@@ -3,9 +3,10 @@
 //! refused.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, TcpStream};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::addr;
 use crate::config::{Allowlist, Credential, LOCAL_DOMAIN, ROUTE_DOMAIN, Route, UpstreamHost};
@@ -13,7 +14,9 @@ use crate::http::{self, Body, Framing, HeadError, Input, Request};
 use crate::links::{Links, Rewriter};
 use crate::log::{Entry, Log, Unwritten};
 use crate::net::{self, Conn, DialError, Net, Upstream};
-use crate::secret::{Scanner, wipe};
+use crate::secret::{Scanner, Secret, base64, wipe};
+use crate::usage::{self, Charge, Reader};
+use crate::warden::Spending;
 
 /// A box's whole request head must arrive within this.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,33 +24,140 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// minutes before its first byte.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The session a box's ticket was issued for, and its project's allowlist.
+/// Most a read or a write waits before it looks again at when its session ends: a renewal moves
+/// the end later, and a refusal or the box's exit ends it at once.
+const SLICE: Duration = Duration::from_secs(1);
+
+/// The session a box's ticket was issued for, its project's allowlist, and its GitHub token. Its
+/// end moves with each renewal, never past its deadline, and is now once it has ended.
 #[derive(Debug)]
 pub struct Session {
     pub run: String,
     pub step: String,
     pub repo: String,
-    /// Unix seconds: the ticket's, after which the box's socket takes nothing more.
-    pub expires_at: u64,
     pub allowlist: Arc<Allowlist>,
+    /// Unix seconds: the box's time limit, which no renewal passes.
+    pub deadline: u64,
+    /// Unix seconds: the current grant's end, after which the box's socket takes nothing more.
+    end: AtomicU64,
+    /// The session's GitHub token, shared with each request that carries it.
+    token: Mutex<Arc<Secret>>,
 }
 
 impl Session {
+    /// A session whose grant ends at `expires_at`, or at its `deadline` if that's sooner.
+    pub fn new(
+        run: String,
+        step: String,
+        repo: String,
+        allowlist: Arc<Allowlist>,
+        expires_at: u64,
+        deadline: u64,
+        token: Secret,
+    ) -> Session {
+        Session {
+            run,
+            step,
+            repo,
+            allowlist,
+            deadline,
+            end: AtomicU64::new(expires_at.min(deadline)),
+            token: Mutex::new(Arc::new(token)),
+        }
+    }
+
+    /// Unix seconds: when the session's access ends, as it stands.
+    pub fn end(&self) -> u64 {
+        self.end.load(Ordering::SeqCst)
+    }
+
     pub fn expired(&self) -> bool {
-        now() >= self.expires_at
+        now() >= self.end()
+    }
+
+    /// Takes a renewal: `token`, until `expires_at` or the deadline, sooner than the grant it
+    /// replaces if the token's end is. The token it replaces is returned, still shared with any
+    /// request that carries it. A session that has ended stays ended and takes no token: None,
+    /// and `token` is dropped, to be revoked with the session's end.
+    pub fn renew(&self, token: Secret, expires_at: u64) -> Option<Arc<Secret>> {
+        let mut held = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        let until = expires_at.min(self.deadline);
+        self.end
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |end| {
+                (end > now()).then_some(until)
+            })
+            .ok()?;
+        Some(std::mem::replace(&mut *held, Arc::new(token)))
+    }
+
+    /// Ends the session now: every read and write through it stops within `SLICE`.
+    pub fn finish(&self) {
+        self.end.store(0, Ordering::SeqCst);
+    }
+
+    /// The session's token as it stands, for one request to hold while it lasts.
+    pub fn token(&self) -> Arc<Secret> {
+        Arc::clone(&self.token.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
-/// How long a read or a write may wait: the idle limit, or less when the ticket ends sooner, to
-/// the millisecond. (A socket takes no zero timeout; an operation that starts after the ticket's
+/// When a read or write must stop: the session's end, as it moves, or a fixed one, whichever is
+/// sooner.
+#[derive(Clone, Copy)]
+struct Until<'a> {
+    session: Option<&'a Session>,
+    at: u64,
+}
+
+impl<'a> Until<'a> {
+    fn session(session: &'a Session) -> Self {
+        Until {
+            session: Some(session),
+            at: u64::MAX,
+        }
+    }
+
+    /// At `at`, whatever becomes of any session.
+    fn fixed(at: u64) -> Self {
+        Until { session: None, at }
+    }
+
+    /// The session's end, or `at` if that's sooner.
+    fn sooner(self, at: u64) -> Self {
+        Until {
+            session: self.session,
+            at: self.at.min(at),
+        }
+    }
+
+    fn at(&self) -> u64 {
+        self.session.map_or(self.at, |s| s.end().min(self.at))
+    }
+
+    fn passed(&self) -> bool {
+        now() >= self.at()
+    }
+}
+
+/// How long a read or a write may wait: the idle limit, or less when the session ends sooner, to
+/// the millisecond. (A socket takes no zero timeout; an operation that starts after the session's
 /// end is refused before it reaches the socket.)
 fn time_limit(expires_at: u64) -> Duration {
-    let end = UNIX_EPOCH + Duration::from_secs(expires_at);
-    let left = end
-        .duration_since(SystemTime::now())
-        .unwrap_or(Duration::ZERO);
+    // An end past what SystemTime holds is further off than the idle limit.
+    let left = UNIX_EPOCH
+        .checked_add(Duration::from_secs(expires_at))
+        .map_or(IDLE_TIMEOUT, |end| {
+            end.duration_since(SystemTime::now())
+                .unwrap_or(Duration::ZERO)
+        });
     IDLE_TIMEOUT.min(left).max(Duration::from_millis(1))
 }
+
+/// Why a request is refused once the box's session is over.
+const ENDED: &str = "the box's session has ended or expired";
+/// Logged for a request allowed whose session ended as its host was dialled or its TLS begun.
+const ENDED_ON_THE_WAY: &str =
+    "the box's session ended as the host was reached, so the request carried nothing";
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -59,6 +169,8 @@ pub fn now() -> u64 {
 pub struct Proxy {
     pub net: Arc<dyn Net>,
     pub log: Arc<dyn Log>,
+    /// The warden's ledger, which a model route's every request reserves from first.
+    pub spending: Arc<dyn Spending>,
 }
 
 /// What became of one request, for the log.
@@ -82,15 +194,17 @@ impl Proxy {
         let Ok(mut out) = conn.clone_conn() else {
             return;
         };
-        // The whole head within HEAD_TIMEOUT, and none of it after the ticket's end: each read
+        // The whole head within HEAD_TIMEOUT, and none of it after the session's end: each read
         // waits only what is left of the two.
+        let head_by = now().saturating_add(HEAD_TIMEOUT.as_secs());
         let mut reading = Input::new(Timed {
             inner: conn,
-            // A ticket that has ended already still gets its refusal, after the head.
-            expires_at: if session.expired() {
-                now() + HEAD_TIMEOUT.as_secs()
+            // A session that has ended already, as a connection is taken while it ends, still
+            // gets its refusal if its head comes within a second or so, and is closed if not.
+            until: if session.expired() {
+                Until::fixed(head_by.min(now().saturating_add(SLICE.as_secs())))
             } else {
-                (now() + HEAD_TIMEOUT.as_secs()).min(session.expires_at)
+                Until::session(session).sooner(head_by)
             },
             limit: |c, d| limit_conn(c.as_ref(), d),
         });
@@ -110,13 +224,7 @@ impl Proxy {
             }
         };
         if session.expired() {
-            self.refuse(
-                &mut out,
-                session,
-                &NONE,
-                403,
-                "the box's proxy ticket has expired",
-            );
+            self.refuse(&mut out, session, &NONE, 403, ENDED);
             return;
         }
         let req = match Request::parse(&head) {
@@ -213,8 +321,8 @@ impl Proxy {
         let _ = self.record(s, o, "deny", why);
     }
 
-    fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>) -> bool {
-        let written = self.record(s, o, "allow", "on the project's allowlist");
+    fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>, reason: &str) -> bool {
+        let written = self.record(s, o, "allow", reason);
         if written.is_err() {
             let _ = out.write_all(&http::answer(
                 503,
@@ -284,7 +392,12 @@ impl Proxy {
                     return;
                 }
             };
-            if !self.allow(&mut out, s, &o) {
+            // As on a route: a session that has ended is neither logged as allowed nor dialled.
+            if s.expired() {
+                self.refuse(&mut out, s, &o, 403, ENDED);
+                return;
+            }
+            if !self.allow(&mut out, s, &o, ALLOWED) {
                 return;
             }
             let upstream = match net::dial_loopback(self.net.as_ref(), ip, port) {
@@ -294,7 +407,7 @@ impl Proxy {
                     return;
                 }
             };
-            let _ = forward(
+            if let Err(Cut::Ended) = forward(
                 input,
                 &mut out,
                 req,
@@ -304,8 +417,11 @@ impl Proxy {
                 path,
                 Auth::Box,
                 None,
-                s.expires_at,
-            );
+                None,
+                Until::session(s),
+            ) {
+                let _ = self.record(s, &o, "deny", ENDED_ON_THE_WAY);
+            }
             return;
         }
         let host = addr::authority(authority, 80).ok();
@@ -361,47 +477,179 @@ impl Proxy {
                 return;
             }
         };
-        // Resolved and checked, then logged, then connected: nothing is reached unlogged.
-        let addrs = match &up.host {
-            UpstreamHost::Name(name) => match net::resolve_public(self.net.as_ref(), name, up.port)
-            {
-                Ok(addrs) => addrs,
-                Err(e) => {
-                    self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+        // A model API's route takes only the requests whose cost it can read.
+        let metered = match &route.usage {
+            None => None,
+            Some(metering) => match usage::path_kind(metering.api, &req.method, path) {
+                Some(kind) => Some(Reader::new(metering, kind)),
+                None => {
+                    self.refuse(
+                        &mut out,
+                        s,
+                        &o,
+                        403,
+                        "a model API's route takes its model requests, token counts and model \
+                         lists alone: the proxy can't count what anything else costs",
+                    );
                     return;
                 }
             },
+        };
+        // Resolved and checked, then logged, then connected: nothing is reached unlogged.
+        // A name can take seconds to resolve: a session that ends meanwhile is waited for no
+        // longer, and reserves nothing.
+        let addrs = match &up.host {
+            UpstreamHost::Name(name) => {
+                match net::resolve_public_until(&self.net, name, up.port, SLICE, &|| s.expired()) {
+                    Some(Ok(addrs)) => addrs,
+                    Some(Err(e)) => {
+                        self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                        return;
+                    }
+                    None => {
+                        self.refuse(&mut out, s, &o, 403, ENDED);
+                        return;
+                    }
+                }
+            }
             UpstreamHost::Loopback(ip) => vec![std::net::SocketAddr::new(*ip, up.port)],
         };
-        if !self.allow(&mut out, s, &o) {
+        if s.expired() {
+            self.refuse(&mut out, s, &o, 403, ENDED);
             return;
         }
-        let tcp = match net::connect(self.net.as_ref(), &addrs, up.port) {
+        let Some(mut meter) = metered else {
+            self.reach(
+                input, out, s, req, route, path, framing, &addrs, &o, None, ALLOWED,
+            );
+            return;
+        };
+        // Reserved before anything reaches the host, and settled whatever becomes of the
+        // request, with what the answer says it cost.
+        let reserve = route.usage.as_ref().map_or(0, |m| m.reserve_usd_micros);
+        let reservation = match self.spending.reserve(&s.run, &s.step, reserve) {
+            Ok(id) => id,
+            Err(refusal) => {
+                let status = if refusal.unavailable { 503 } else { 403 };
+                self.refuse(&mut out, s, &o, status, &refusal.why);
+                return;
+            }
+        };
+        let reason = format!("on the project's allowlist, with reservation {reservation}");
+        self.reach(
+            input,
+            out,
+            s,
+            req,
+            route,
+            path,
+            framing,
+            &addrs,
+            &o,
+            Some(&mut meter),
+            &reason,
+        );
+        self.settle(s, &o, reservation, &meter.charge());
+    }
+
+    /// Reports what a model request was charged, settling its reservation, and logs it. A
+    /// reservation the warden doesn't settle stays charged in full; one whose answer was lost
+    /// may have been, and the warden's log, the ledger, says which.
+    fn settle(&self, s: &Session, o: &Outcome<'_>, reservation: u64, charge: &Charge) {
+        let settled = self.spending.settle(&s.run, &s.step, reservation, charge);
+        let by = match &charge.why {
+            Some(why) => format!("{} ({why})", charge.basis.name()),
+            None => charge.basis.name().to_owned(),
+        };
+        let mut reason = format!(
+            "reservation {reservation} settled: {} charged, by {by}",
+            charge.usd_micros
+        );
+        if let Some(model) = &charge.model {
+            reason.push_str(&format!(", model {model}"));
+        }
+        let decision = match settled {
+            Ok(()) => "allow",
+            Err(why) => {
+                reason = format!(
+                    "reservation {reservation} not shown settled ({} charged, by {by}): {why}; \
+                     unless the warden's log settles it, it stays charged in full",
+                    charge.usd_micros
+                );
+                "deny"
+            }
+        };
+        let o = Outcome {
+            kind: "usage",
+            host: o.host,
+            port: o.port,
+            route: o.route,
+        };
+        let _ = self.record(s, &o, decision, &reason);
+    }
+
+    /// Logs the request, connects to the route's host and forwards it, its answer read by
+    /// `meter` on a model route.
+    #[allow(clippy::too_many_arguments)]
+    fn reach(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        req: &Request,
+        route: &Route,
+        path: &str,
+        framing: Framing,
+        addrs: &[std::net::SocketAddr],
+        o: &Outcome<'_>,
+        meter: Option<&mut Reader<'_>>,
+        reason: &str,
+    ) {
+        let up = &route.upstream;
+        // Nor is a request logged as allowed once the session has ended.
+        if s.expired() {
+            self.refuse(&mut out, s, o, 403, ENDED);
+            return;
+        }
+        if !self.allow(&mut out, s, o, reason) {
+            return;
+        }
+        // A dial under way when the session ends is the last; what it connects carries nothing.
+        let tcp = match net::connect(self.net.as_ref(), addrs, up.port, &|| s.expired()) {
             Ok(tcp) => tcp,
             Err(e) => {
-                self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                self.refuse(&mut out, s, o, 502, dial_reason(&e));
                 return;
             }
         };
         let upstream = if up.tls {
             // The config takes TLS only to a host name.
             let UpstreamHost::Name(name) = &up.host else {
-                self.refuse(&mut out, s, &o, 502, "TLS needs a host name");
+                self.refuse(&mut out, s, o, 502, "TLS needs a host name");
                 return;
             };
-            // No handshake step waits past the ticket's end, or starts after it; `forward`
-            // checks it again once the handshake is done.
-            let each_step = |tcp: &TcpStream| {
+            // The handshake waits in slices, so it follows the session's end as renewals move it
+            // and stops within a slice of it, and lasts the idle limit at most. `forward` checks
+            // the end again once the handshake is done.
+            let started = Instant::now();
+            let each_step = |tcp: &net::Sliced| {
                 if s.expired() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the session ended"));
                 }
-                limit_tcp(tcp, time_limit(s.expires_at));
+                let left = IDLE_TIMEOUT.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "the handshake stalled",
+                    ));
+                }
+                tcp.limit(time_limit(s.end()).min(SLICE).min(left));
                 Ok(())
             };
             match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
                 Ok(u) => u,
                 Err(_) => {
-                    self.refuse(&mut out, s, &o, 502, "can't start TLS to the route's host");
+                    self.refuse(&mut out, s, o, 502, "can't start TLS to the route's host");
                     return;
                 }
             }
@@ -409,12 +657,18 @@ impl Proxy {
             Upstream::Plain(tcp)
         };
         let full_path = format!("{}{}", up.base_path, path);
+        // Held for the whole request, so a token renewed past isn't revoked under it. A session
+        // with no token adds none.
+        let token = route
+            .session_credential
+            .then(|| s.token())
+            .filter(|t| !t.expose().is_empty());
         let links = s.allowlist.links();
         let answer = Answer {
             links: &links,
             rewrite_body: route.rewrite_urls,
         };
-        if let Err(Cut::Quoted) = forward(
+        match forward(
             input,
             &mut out,
             req,
@@ -424,20 +678,29 @@ impl Proxy {
             &full_path,
             Auth::Route {
                 credential: route.credential.as_ref(),
-                box_credential: route.box_credential,
+                session: token.as_deref(),
             },
             Some(answer),
-            s.expires_at,
+            meter,
+            Until::session(s),
         ) {
-            let _ = self.record(
-                s,
-                &o,
-                "cut",
-                "the answer quoted the route's credential, so the box got none of what followed",
-            );
+            Err(Cut::Quoted) => {
+                let _ = self.record(
+                    s,
+                    o,
+                    "cut",
+                    "the answer quoted a credential the proxy adds, so the box got none of what followed",
+                );
+            }
+            Err(Cut::Ended) => {
+                let _ = self.record(s, o, "deny", ENDED_ON_THE_WAY);
+            }
+            _ => {}
         }
     }
 }
+
+const ALLOWED: &str = "on the project's allowlist";
 
 fn dial_reason(e: &DialError) -> &'static str {
     match e {
@@ -495,6 +758,8 @@ fn clean_path(path: &str) -> bool {
 enum Cut {
     /// The answer quoted the credential the proxy added.
     Quoted,
+    /// The session ended as the host was reached, before anything was sent to it.
+    Ended,
     Failed,
 }
 
@@ -512,12 +777,30 @@ fn checked_request(req: &Request) -> Result<Framing, &'static str> {
 enum Auth<'a> {
     /// V3 Studio's MCP endpoint: the box's own, which V3 Studio gave it.
     Box,
-    /// A route: the route's own if it has one, or the box's `authorization` on a route that
-    /// passes it; never another of the box's.
+    /// A route: the route's own if it has one, or the session's GitHub token on a route that
+    /// adds it; never one of the box's.
     Route {
         credential: Option<&'a Credential>,
-        box_credential: bool,
+        session: Option<&'a Secret>,
     },
+}
+
+/// What GitHub takes a token by, for git and its API alike: Basic, as `x-access-token`.
+/// 15 bytes, a whole number of base64's 3-byte groups: the header's base64 holds the token's own
+/// base64 as it is, which the answer's scan looks for.
+const GITHUB_USER: &[u8] = b"x-access-token:";
+
+/// The `authorization` value for a session's GitHub token, a secret too.
+fn github_authorization(token: &Secret) -> Secret {
+    let mut user = Vec::with_capacity(GITHUB_USER.len() + token.expose().len());
+    user.extend_from_slice(GITHUB_USER);
+    user.extend_from_slice(token.expose());
+    let encoded = base64(&user);
+    wipe(&mut user);
+    let mut value = Vec::with_capacity(b"Basic ".len() + encoded.expose().len());
+    value.extend_from_slice(b"Basic ");
+    value.extend_from_slice(encoded.expose());
+    Secret::new(value)
 }
 
 /// How a route's answer is rewritten for the box.
@@ -543,12 +826,17 @@ fn forward(
     path: &str,
     auth: Auth<'_>,
     answer_as: Option<Answer<'_>>,
-    expires_at: u64,
+    mut meter: Option<&mut Reader<'_>>,
+    until: Until<'_>,
 ) -> Result<(), Cut> {
-    let credential = match auth {
-        Auth::Box => None,
-        Auth::Route { credential, .. } => credential,
+    let (credential, session) = match auth {
+        Auth::Box => (None, None),
+        Auth::Route {
+            credential,
+            session,
+        } => (credential, session),
     };
+    let github = session.map(github_authorization);
     let named = http::connection_named(req.headers.iter().map(|(n, v)| (n.as_str(), v.as_slice())));
     let mut head = Vec::with_capacity(4096);
     head.extend_from_slice(req.method.as_bytes());
@@ -564,11 +852,8 @@ fn forward(
         );
         let replaced = match auth {
             Auth::Box => false,
-            Auth::Route {
-                credential,
-                box_credential,
-            } => {
-                (name == "authorization" && !box_credential)
+            Auth::Route { credential, .. } => {
+                name == "authorization"
                     || name == "x-api-key"
                     || credential.is_some_and(|c| *name == c.header)
             }
@@ -592,6 +877,11 @@ fn forward(
         head.extend_from_slice(c.value.expose());
         head.extend_from_slice(b"\r\n");
     }
+    if let Some(value) = &github {
+        head.extend_from_slice(b"authorization: ");
+        head.extend_from_slice(value.expose());
+        head.extend_from_slice(b"\r\n");
+    }
     // An answer the proxy can read, so it can tell if it quotes the credential.
     head.extend_from_slice(b"accept-encoding: identity\r\n");
     match framing {
@@ -602,24 +892,29 @@ fn forward(
     head.extend_from_slice(b"connection: close\r\n\r\n");
 
     // A connect or a TLS handshake (finished in `Upstream::tls`) can take seconds: no credential
-    // goes out once the ticket has ended.
-    if now() >= expires_at {
+    // goes out once the session has ended.
+    if until.passed() {
         wipe(&mut head);
         let _ = out.write_all(&http::answer(
             403,
             "Forbidden",
-            "loop-proxy: the box's proxy ticket has expired\n",
+            &format!("loop-proxy: {ENDED}\n"),
         ));
-        return Err(Cut::Failed);
+        return Err(Cut::Ended);
     }
     // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
-    // credential after the ticket ends. No write to the host waits past the ticket's end, and
+    // credential after the session ends. No write to the host waits past the session's end, and
     // none starts after it.
     let mut upstream = Timed {
         inner: upstream,
-        expires_at,
+        until,
         limit: limit_upstream,
     };
+    // From the first byte written, the host may get all of the request, whatever fails here
+    // after: only a request nothing of which was written is sure to cost nothing.
+    if let Some(meter) = meter.as_deref_mut() {
+        meter.sent();
+    }
     let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
     if sent.is_err() {
@@ -631,12 +926,12 @@ fn forward(
         return Err(Cut::Failed);
     }
     // The body can take as long as the box needs between reads, up to the idle limit, but no
-    // read waits past the ticket's end, and none starts after it.
+    // read waits past the session's end, and none starts after it.
     let (conn, early) = input.into_parts();
     let mut body = Input::with_buffered(
         Timed {
             inner: conn,
-            expires_at,
+            until,
             limit: |c, d| limit_conn(c.as_ref(), d),
         },
         early,
@@ -653,7 +948,7 @@ fn forward(
     }
     let mut up = io::BufWriter::new(upstream);
     let copied = http::copy_body(framing, &mut body, &mut up);
-    if copied.is_err() || now() >= expires_at || up.flush().is_err() {
+    if copied.is_err() || until.passed() || up.flush().is_err() {
         // What's left in the buffer is dropped, not sent.
         drop(up.into_parts());
         let _ = out.write_all(&http::answer(
@@ -667,11 +962,18 @@ fn forward(
         Ok(u) => u.inner,
         Err(_) => return Err(Cut::Failed),
     };
-    let secret = credential.map(Credential::secret).unwrap_or_default();
-    let mut scan = Scanner::new(secret);
+    // The answer is cut the moment it quotes what the proxy added: the route's credential, or
+    // the session's token, as it is or as its header encodes it.
+    let encoded = session.map(|token| base64(token.expose()));
+    let secrets: Vec<&[u8]> = match (credential, session, &encoded) {
+        (Some(c), _, _) => vec![c.secret()],
+        (None, Some(token), Some(encoded)) => vec![token.expose(), encoded.expose()],
+        _ => Vec::new(),
+    };
+    let mut scan = Scanner::with(&secrets);
     let mut answer = Input::new(Timed {
         inner: upstream,
-        expires_at,
+        until,
         limit: limit_upstream,
     });
     let failed = |out: &mut Box<dyn Conn>, why: &str| {
@@ -703,18 +1005,24 @@ fn forward(
             _ => return failed(out, "a malformed answer"),
         }
     };
+    if let Some(meter) = meter.as_deref_mut() {
+        meter.answer(response.code, event_stream(&response.head));
+        if response.body == Body::Close {
+            meter.ends_at_close();
+        }
+    }
     // The proxy reads what the box will: a body in a coding it can't read could hide the
     // credential, so a route's answer must come as it was asked for, uncompressed.
-    if credential.is_some() && response.encoded {
+    if !secrets.is_empty() && response.encoded {
         return failed(
             out,
             "the host's answer was compressed, which a route doesn't pass on",
         );
     }
-    // Nor does a write to the box: one it stops reading ends with the ticket.
+    // Nor does a write to the box: one it stops reading ends with the session.
     let mut to_box = Timed {
         inner: &mut *out,
-        expires_at,
+        until,
         limit: |out: &&mut Box<dyn Conn>, d| limit_conn(out.as_ref(), d),
     };
     let mut rewriter = answer_as
@@ -749,8 +1057,11 @@ fn forward(
     let mut held = Vec::new();
     let mut rewritten = Vec::new();
     let copied = http::copy_response_body(response.body, &mut answer, |piece| {
-        if now() >= expires_at {
-            return Err(io::Error::other("the ticket ended"));
+        if until.passed() {
+            return Err(io::Error::other("the session ended"));
+        }
+        if let Some(meter) = meter.as_deref_mut() {
+            meter.push(piece);
         }
         if scan.found(piece) {
             quoted = true;
@@ -769,6 +1080,9 @@ fn forward(
     });
     if quoted {
         wipe(&mut held);
+        if let Some(meter) = meter {
+            meter.finish(false);
+        }
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
@@ -786,7 +1100,28 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
+    // The box got the answer whole only once its last byte was written.
+    if let Some(meter) = meter {
+        meter.finish(sent.is_ok());
+    }
     sent.map_err(|_| Cut::Failed)
+}
+
+/// Whether an answer's head says its body is a stream of server-sent events.
+fn event_stream(head: &[u8]) -> bool {
+    head.split(|b| *b == b'\n').skip(1).any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(colon) = line.iter().position(|b| *b == b':') else {
+            return false;
+        };
+        let (name, value) = (&line[..colon], &line[colon + 1..]);
+        // The media type alone, without its parameters.
+        let media = value.split(|b| *b == b';').next().unwrap_or_default();
+        name.trim_ascii().eq_ignore_ascii_case(b"content-type")
+            && media
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"text/event-stream")
+    })
 }
 
 /// Writes `bytes` of an answer's body to the box, through `rewriter` if there is one.
@@ -865,44 +1200,65 @@ impl<W: Write> Write for Chunks<W> {
 }
 
 /// A stream whose every read or write waits no longer than the idle limit or what is left of the
-/// ticket, whichever is less, and none starts once the ticket has ended.
-struct Timed<R> {
+/// session, whichever is less, and none starts once the session has ended. Each wait is cut into
+/// slices, so a renewal that moves the end later lets it wait on, and an end that comes sooner
+/// stops it within a slice.
+struct Timed<'a, R> {
     inner: R,
-    expires_at: u64,
+    until: Until<'a>,
     /// Sets the stream's timeouts.
     limit: fn(&R, Duration),
 }
 
-impl<R> Timed<R> {
-    fn ready(&self) -> io::Result<()> {
-        if now() >= self.expires_at {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+impl<R> Timed<'_, R> {
+    /// Sets the next slice's timeout for a wait that began at `started`, or says why it's over.
+    fn ready(&self, started: Instant) -> io::Result<()> {
+        if self.until.passed() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the session ended"));
         }
-        (self.limit)(&self.inner, time_limit(self.expires_at));
+        let idle = IDLE_TIMEOUT.saturating_sub(started.elapsed());
+        if idle.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "idle too long"));
+        }
+        let slice = time_limit(self.until.at()).min(idle).min(SLICE);
+        (self.limit)(&self.inner, slice.max(Duration::from_millis(1)));
         Ok(())
     }
+
+    /// Runs `op` slice by slice until it does something, fails, or the wait is over.
+    fn waiting<T>(&mut self, mut op: impl FnMut(&mut R) -> io::Result<T>) -> io::Result<T> {
+        let started = Instant::now();
+        loop {
+            self.ready(started)?;
+            match op(&mut self.inner) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                done => return done,
+            }
+        }
+    }
 }
 
-impl<W: Write> Write for Timed<W> {
+impl<W: Write> Write for Timed<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.ready()?;
-        self.inner.write(buf)
+        self.waiting(|w| w.write(buf))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.ready()?;
-        self.inner.flush()
+        self.waiting(|w| w.flush())
     }
 }
 
-/// Sets both timeouts of a route's connection to its host.
+/// Bounds the next read or write of a route's connection to its host.
 fn limit_upstream(upstream: &Upstream, limit: Duration) {
-    limit_tcp(upstream.tcp(), limit);
+    upstream.limit(limit);
 }
 
-impl<R: Read> Read for Timed<R> {
+impl<R: Read> Read for Timed<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.ready()?;
-        self.inner.read(buf)
+        self.waiting(|r| r.read(buf))
     }
 }
 
@@ -922,14 +1278,61 @@ fn limit_conn(conn: &dyn Conn, limit: Duration) {
     let _ = conn.set_timeouts(Some(limit), Some(limit));
 }
 
-fn limit_tcp(tcp: &TcpStream, limit: Duration) {
-    let _ = tcp.set_read_timeout(Some(limit));
-    let _ = tcp.set_write_timeout(Some(limit));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_github_header_holds_the_token_s_own_base64() {
+        let token = Secret::new(b"ghs_0123456789abcdefghijklmnopqrstuv".to_vec());
+        let header = github_authorization(&token);
+        let encoded = base64(token.expose());
+        assert!(
+            header
+                .expose()
+                .windows(encoded.expose().len())
+                .any(|w| w == encoded.expose())
+        );
+    }
+
+    #[test]
+    fn a_session_s_end_past_what_the_clock_holds_waits_the_idle_limit() {
+        for expires_at in [(1 << 63) - 1, 1 << 63, u64::MAX] {
+            assert_eq!(time_limit(expires_at), IDLE_TIMEOUT, "{expires_at}");
+        }
+        assert_eq!(time_limit(0), Duration::from_millis(1));
+        let soon = time_limit(now() + 60);
+        assert!(soon > Duration::from_secs(55) && soon <= Duration::from_secs(60));
+    }
+
+    #[test]
+    fn knows_an_event_stream_by_its_media_type() {
+        for (head, stream) in [
+            (
+                &b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"[..],
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\n\r\n",
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-streaming\r\n\r\n",
+                false,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                event_stream(head),
+                stream,
+                "{}",
+                String::from_utf8_lossy(head)
+            );
+        }
+    }
 
     #[test]
     fn reads_route_and_mcp_addresses() {

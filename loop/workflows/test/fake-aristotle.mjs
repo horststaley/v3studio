@@ -1,0 +1,390 @@
+// A stand-in for Aristotle's CLI, as much of it as the proof steps use, with the JSON and exit
+// codes its CLI reference gives. It keeps its state in `fake.json` in its login folder
+// (XDG_CONFIG_HOME), and reads the key `aristotle login` would have stored there.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+const folder = process.env.XDG_CONFIG_HOME ?? "";
+const statePath = NodePath.join(folder, "fake.json");
+const read = () => JSON.parse(NodeFS.readFileSync(statePath, "utf8"));
+// Written whole and renamed into place, so a reader never sees half of it.
+const write = (state) => {
+  NodeFS.writeFileSync(`${statePath}.new`, JSON.stringify(state, null, 1));
+  NodeFS.renameSync(`${statePath}.new`, statePath);
+};
+const print = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const args = process.argv.slice(2);
+const option = (name) => {
+  const at = args.indexOf(name);
+  return at === -1 ? undefined : args[at + 1];
+};
+
+const filesOf = (dir) => {
+  const found = {};
+  const walk = (at) => {
+    for (const entry of NodeFS.readdirSync(at, { withFileTypes: true })) {
+      const path = NodePath.join(at, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else found[NodePath.relative(dir, path)] = NodeFS.readFileSync(path, "utf8");
+    }
+  };
+  walk(dir);
+  return found;
+};
+
+const state = read();
+let key = null;
+try {
+  key = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(folder, "aristotle", "credentials.json"), "utf8"),
+  ).api_key;
+} catch {}
+state.calls.push(args);
+state.envs.push(Object.keys(process.env).toSorted());
+state.authed.push(key === state.key);
+write(state);
+
+// Each change to the fake's state is one second later, so `last_updated_at` orders them.
+const now = () => {
+  state.clock = (state.clock ?? 0) + 1;
+  return new Date(Date.UTC(2026, 11, 24, 0, 0, state.clock)).toISOString().replace("Z", "+00:00");
+};
+const taskJson = (task, status) => ({
+  agent_task_id: task.id,
+  project_id: task.project,
+  status,
+  last_updated_at: task.updated,
+  output_summary:
+    status === "IN_PROGRESS" || status === "QUEUED" ? "" : (task.script.result?.summary ?? ""),
+});
+const allTasks = (s) => s.projects.flatMap((project) => project.tasks);
+// A conversation project's one task has the project's id, and later prompts keep it: the newest
+// with an id is the one it names.
+const taskById = (s, id) => allTasks(s).findLast((each) => each.id === id);
+/** A task of `project` on its files as they stand, taking `prompt`. */
+const newTask = (s, project, prompt) => {
+  const task = {
+    id: project.conversation ? project.id : `t-${allTasks(s).length + 1}`,
+    project: project.id,
+    files: { ...project.files },
+    prompt: NodeFS.readFileSync(prompt, "utf8"),
+    script: s.script[allTasks(s).length] ?? {
+      result: { status: "COMPLETE", summary: "", properties: [] },
+    },
+    answers: {},
+    watches: 0,
+    updated: now(),
+    events: [],
+    ended: false,
+  };
+  project.tasks.push(task);
+  return task;
+};
+const page = (project) => `https://aristotle.test/${project}`;
+const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6 };
+/**
+ * Sets `properties` in the task's project, which holds every run's, as Aristotle's does: by name,
+ * a new one getting an id. Each change is an event of the run.
+ */
+const setProperties = (s, task, properties) => {
+  const project = s.projects.find((each) => each.id === task.project);
+  project.properties ??= [];
+  for (const set of properties) {
+    let held = project.properties.find((each) => each.name === set.name);
+    if (held === undefined) {
+      held = {
+        declaration_id: `d-${(s.declared = (s.declared ?? 0) + 1)}`,
+        name: set.name,
+        last_updated: now(),
+      };
+      project.properties.push(held);
+      task.events.push({
+        agent_task_id: task.id,
+        event_type: 19,
+        declaration_id: held.declaration_id,
+      });
+    } else {
+      // Status changed, or touched and left reading as it did (modified).
+      const moved =
+        held.outcome !== set.outcome || held.evidence_message !== (set.evidence_message ?? "");
+      if (moved) held.last_updated = now();
+      task.events.push({
+        agent_task_id: task.id,
+        event_type: moved ? 21 : 20,
+        declaration_id: held.declaration_id,
+      });
+    }
+    Object.assign(held, {
+      outcome: set.outcome,
+      status: STATUS[set.outcome] ?? 0,
+      evidence: set.outcome === "refuted" ? 1 : null,
+      evidence_message: set.evidence_message ?? "",
+      // A declaration's alone: `show` leaves it out.
+      failure_message: set.outcome === "unresolved" ? "unknown identifier 'ring'" : null,
+    });
+  }
+};
+
+/** A run that ends leaves its result's properties in its project. */
+const end = (s, task) => {
+  if (task.ended) return;
+  task.ended = true;
+  task.updated = now();
+  setProperties(s, task, task.script.result.properties);
+};
+
+const [command] = args;
+if (command === "submit" && args.includes("--dry-run")) {
+  if (state.dryRunRefused === true) {
+    // Errors go to stderr; nothing goes to stdout.
+    process.stderr.write("Error: no code to verify in the folder\n");
+    process.exit(2);
+  }
+  print({ paths: Object.keys(filesOf(option("--project-dir"))) });
+  process.exit(0);
+}
+if (command === "submit") {
+  const project = {
+    id: `p-${state.projects.length + 1}`,
+    name: option("--name"),
+    conversation: state.conversation === "new",
+    files: filesOf(option("--project-dir")),
+    tasks: [],
+  };
+  state.projects.push(project);
+  const task = newTask(state, project, option("--prompt-file"));
+  if (state.loseSubmit === true) {
+    state.loseSubmit = false;
+    write(state);
+    print({ outcome: "unknown", error: "the reply was lost" });
+    process.exit(7);
+  }
+  write(state);
+  print({
+    project: { project_id: project.id },
+    task: taskJson(task, "QUEUED"),
+    web_url: page(project.id),
+  });
+  process.exit(0);
+}
+if (command === "continue") {
+  const project = state.projects.find((each) => each.id === args[1]);
+  if (state.goneProject === true) {
+    // Deleted or archived since the run read it: nothing is sent.
+    process.stderr.write(`Project ${args[1]} not found\n`);
+    process.exit(4);
+  }
+  if (state.oldServer === true) {
+    // An older server starts the task without the folder, on the project's files as they were.
+    const task = newTask(state, project, option("--prompt-file"));
+    write(state);
+    print({ project_id: project.id, task: taskJson(task, "QUEUED"), files_applied: null });
+    process.exit(3);
+  }
+  // Each file sent replaces the project's at its path, or joins them; none is deleted.
+  const sent = filesOf(option("--project-dir"));
+  Object.assign(project.files, sent);
+  // On an account whose new projects are conversation projects, a continue makes an older
+  // project with tasks one for good: its one task then has the project's id.
+  if (state.conversation !== undefined) project.conversation = true;
+  const task = newTask(state, project, option("--prompt-file"));
+  if (state.loseContinue === true) {
+    state.loseContinue = false;
+    write(state);
+    print({ outcome: "unknown", error: "the reply was lost" });
+    process.exit(7);
+  }
+  write(state);
+  print({
+    project_id: project.id,
+    task: taskJson(task, "QUEUED"),
+    files_applied: project.conversation ? null : Object.keys(sent).length,
+    web_url: page(project.id),
+  });
+  process.exit(0);
+}
+if (command === "tasks") {
+  const project = state.projects.find((each) => each.id === args[1]);
+  print({
+    project_id: project.id,
+    // A conversation project shows its work as one task, and no longer lists the earlier ones.
+    tasks: (project.conversation
+      ? [taskById(state, project.id)].filter((task) => task !== undefined)
+      : project.tasks.toReversed()
+    ).map((task) => taskJson(task, "IN_PROGRESS")),
+    pagination_key: null,
+  });
+  process.exit(0);
+}
+if (command === "show" && args[1] === "--json" && args[2] === "--") {
+  // Rate limited, with nothing on stdout.
+  if (state.lookupLimited === true) process.exit(6);
+  const project = state.projects.find((each) => each.name === args[3]);
+  if (project === undefined) process.exit(4);
+  print({
+    project_id: project.id,
+    project: { project_id: project.id },
+    task: taskJson(project.tasks.at(-1), "IN_PROGRESS"),
+    web_url: page(project.id),
+  });
+  process.exit(0);
+}
+if (command === "show" && !args.includes("--non-interactive")) {
+  // A look at a task, waiting for nothing: with `--limit`, its latest events, at most 100.
+  if (Number(option("--limit") ?? 0) > 100) {
+    process.stderr.write("--limit must be between 0 and 100\n");
+    process.exit(2);
+  }
+  const task = taskById(state, option("--task"));
+  const project = state.projects.find((each) => each.id === task.project);
+  print({
+    project_id: project.id,
+    task: taskJson(task, task.ended ? task.script.result.status : "IN_PROGRESS"),
+    events: option("--limit") === undefined ? [] : task.events.slice(-Number(option("--limit"))),
+    properties: project.properties ?? [],
+  });
+  process.exit(0);
+}
+if (command === "properties") {
+  // Rate limited, with nothing on stdout.
+  if (state.propertiesLimitedFrom <= state.calls.filter(([name]) => name === command).length) {
+    process.exit(6);
+  }
+  const project = state.projects.find((each) => each.id === args[1]);
+  // A declaration has its status as a number, and no `outcome`, which only `show` gives.
+  const declarations = (project.properties ?? []).map(({ outcome: _, ...held }) => held);
+  print({ project_id: project.id, declarations, pagination_key: null });
+  process.exit(0);
+}
+if (command === "show") {
+  const task = taskById(state, option("--task"));
+  task.watches++;
+  const progress = task.script.progress?.[task.watches - 1];
+  if (progress !== undefined) setProperties(state, task, progress);
+  write(state);
+  const open = (task.script.questions ?? []).filter(
+    (question) =>
+      !(question.id in task.answers) &&
+      !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
+  );
+  if (open.length > 0) {
+    print({
+      project_id: task.project,
+      task: taskJson(task, "IN_PROGRESS"),
+      questions: open.map((question) => ({
+        question_id: question.id,
+        content: question.content,
+        suggestions: question.suggestions ?? [],
+        state: "PENDING",
+      })),
+    });
+    process.exit(10);
+  }
+  const holding =
+    task.script.hold === true &&
+    (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch);
+  if (holding) {
+    // Runs until the wait's time ends it, as the CLI's --non-interactive wait does.
+    process.on("SIGTERM", () => {
+      print({
+        project_id: task.project,
+        task: taskJson(task, "IN_PROGRESS"),
+        web_url: page(task.project),
+        properties: null,
+      });
+      process.exit(130);
+    });
+    setInterval(() => {}, 1000);
+  } else if (task.watches <= (task.script.unlistedFor ?? 0)) {
+    // Not listed yet: `show` prints no task.
+    print({ project_id: task.project, task: null, properties: null });
+    process.exit(task.script.unlistedExit ?? 0);
+  } else if (task.watches <= (task.script.unreadFor ?? 0)) {
+    // Ended, but its properties couldn't be read: the CLI exits as for the error.
+    print({
+      project_id: task.project,
+      task: taskJson(task, task.script.result.status),
+      properties: null,
+    });
+    process.exit(3);
+  } else {
+    // A conversation project's one task may still show its last run at first.
+    const earlier = state.projects
+      .find((each) => each.id === task.project)
+      .tasks.filter((each) => each.id === task.id && each !== task)
+      .at(-1);
+    const stale =
+      state.staleAlways === true || (state.staleFirstWatch === true && task.watches === 1);
+    const shown = stale && earlier ? earlier : task;
+    if (shown === task) end(state, task);
+    write(state);
+    const project = state.projects.find((each) => each.id === task.project);
+    const result = shown.script.result;
+    print({
+      project_id: task.project,
+      project: { project_id: task.project },
+      task: taskJson(shown, result.status),
+      web_url: page(task.project),
+      properties: (project.properties ?? []).map(({ failure_message: _, ...shown }) => shown),
+    });
+    process.exit(result.status === "COMPLETE" ? 0 : 1);
+  }
+}
+if (command === "questions") {
+  const [id, ...rest] = option("--answer").split("=");
+  const task = allTasks(state).find((each) =>
+    (each.script.questions ?? []).some((question) => question.id === id),
+  );
+  if (task === undefined || task.script.closed === true) process.exit(4);
+  if (task.script.answers === "lost") process.exit(7);
+  if (task.script.answers === "interrupted") process.exit(130);
+  if (task.script.answers === "limited") {
+    // The answer's own request rate limited, after its lookup went through.
+    process.stderr.write("Error: too many requests\n");
+    process.exit(6);
+  }
+  if (task.script.answers === "refusedByProxy" || task.script.answers === "refused") {
+    // The answer's own request refused on the way, by a proxy or a source the CLI can't name,
+    // with nothing on stdout.
+    process.stderr.write(
+      task.script.answers === "refused"
+        ? "Error: request refused (403 Forbidden)\n"
+        : "Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n",
+    );
+    process.exit(4);
+  }
+  if (task.script.answers === "unsent" || task.script.answers === "blocked") {
+    // Its lookup failed before it sent anything: rate limited (6), or a proxy's refusal (4).
+    print({ outcome: "not_processed", error: "the lookup failed" });
+    process.exit(task.script.answers === "unsent" ? 6 : 4);
+  }
+  task.answers[id] = rest.join("=");
+  write(state);
+  print({ project_id: task.project, task: taskJson(task, "IN_PROGRESS"), questions: [] });
+  process.exit(0);
+}
+if (command === "download") {
+  if (state.downloadRefused === true) {
+    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+    process.exit(4);
+  }
+  const project = state.projects.find((each) => each.id === args[1]);
+  const to = option("--destination");
+  const files = [];
+  const missing = [];
+  args.forEach((arg) => {
+    if (!arg.startsWith("--artifact=")) return;
+    const path = arg.slice("--artifact=".length);
+    if (!(path in project.files) || state.dropUploads === true) return missing.push(path);
+    const saved = NodePath.join(to, path);
+    NodeFS.mkdirSync(NodePath.dirname(saved), { recursive: true });
+    NodeFS.writeFileSync(saved, project.files[path]);
+    files.push({ artifact_path: path, saved_path: saved });
+  });
+  print({ files, missing });
+  process.exit(missing.length > 0 ? 4 : 0);
+}
+if (command === "cancel") process.exit(0);
+// A `show` still holding waits for its SIGTERM; anything else is a command the fake doesn't know.
+if (command !== "show") process.stderr.write(`the fake doesn't know ${command}\n`);
+if (command !== "show") process.exit(2);

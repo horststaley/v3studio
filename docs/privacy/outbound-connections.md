@@ -156,7 +156,7 @@ Connections the user asked for: model providers they configured
 ([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C20). T3 Connect
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C21). T3 Connect
 ([C1](#c1-t3-connect)), its agent activity publishing
 ([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
 ([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
@@ -478,16 +478,20 @@ its destination; entries don't repeat that.
   (`apps/web/src/components/ServerUpdateAction.tsx:294`, `:331`;
   `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:147`, `:166`).
 - **Data sent:** the request for the release feed, and before a download, GETs for the release's
-  `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. The updater never downloads on its own
-  (`setAutoDownload(false)`); a download starts when the user, on the desktop or from a paired
-  client, chooses to update. Installing a `.deb` update runs `dpkg` or `apt`, falling back to
+  `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. electron-updater never downloads on
+  its own (`setAutoDownload(false)`). Until GEN-129, a download started only when the user, on the
+  desktop or from a paired client, chose to update. Since that upstream sync, an automatic check
+  that finds a release also downloads it in advance, without installing it
+  (`apps/desktop/src/updates/DesktopUpdates.ts:1369`, `pollForUpdates`), so with **Automatic update
+  checks** on, a download can start without the user asking; with the switch off, there is none. Installing a `.deb` update runs `dpkg` or `apt`, falling back to
   `apt-get install -f -y`, which can reach the distribution's package mirrors
   (`apps/desktop/src/electron/ElectronUpdater.ts:98`).
 - **User's control:** **Automatic update checks** (off by default since GEN-36);
   `T3CODE_DISABLE_AUTO_UPDATE`, which turns the updater off entirely and wins over the switch; the
   update channel in Settings; a managed policy's feed URL or channel block.
 - **Category:** update check.
-- **Risk:** low: a plain feed request to the fork's own releases, with no automatic download.
+- **Risk:** low: a plain feed request to the fork's own releases. A download without the user asking
+  happens only after they turn on automatic checks, and goes to the same releases.
 - **Recommendation:** keep; confirm the fork's release builds set the fork's repository.
 
 #### U2. Model manifest
@@ -660,7 +664,10 @@ its destination; entries don't repeat that.
 - **Trigger:** opening the update track dialog; running `v3studio update`; a client's Update server or
   Update everything action; `v3studio service install`, `v3studio up` or `v3studio connect`, which download the
   runtime only when this version's isn't already pinned
-  (`apps/server/src/cloud/pinnedRuntime.ts:557`). Not in the background.
+  (`apps/server/src/cloud/pinnedRuntime.ts:557`). Not in the background: the upstream sync in GEN-129
+  brought a background service's hourly lookup and download of the newest release
+  (`apps/server/src/cloud/selfUpdate.ts:327`, `stageLatest`), which the fork keeps off
+  (`STAGES_UPDATES_IN_BACKGROUND`, `apps/server/src/cloud/selfUpdate.ts:61`; the privacy check guards it).
 - **Data sent:** the version or channel. `v3studio update` sends a GitHub token to `api.github.com`
   when the user passes one, and otherwise `GH_TOKEN` or `GITHUB_TOKEN` from the environment if
   set (`apps/server/src/cli/update.ts:87`).
@@ -781,7 +788,7 @@ its destination; entries don't repeat that.
   reachability check runs every 5 minutes while a managed tunnel is configured.
 - **Data sent:** account sign-in with Clerk, and on mobile with the identity provider the user
   picks: Apple, or Google through its native SDK in builds with the Google client IDs, contacted
-  from the phone (`apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx:56`,
+  from the phone (`apps/mobile/src/features/cloud/AccountView.tsx:46`,
   `apps/mobile/app.config.ts:395`, `:506`; SDK behaviour, not observed); environment ID, signing
   keys, link and tunnel requests to the relay; the tunnel hostname to Cloudflare's DNS; client
   traffic to the environment goes through the Cloudflare tunnel; webhook requests for scheduled
@@ -947,6 +954,13 @@ its destination; entries don't repeat that.
   without Connect (`apps/mobile/src/lib/appLinking.ts`). The iOS app still links `expo-notifications` (Apple's push
   service, not Firebase), with nothing that asks for permission or registers. Leaving it out there
   too is a follow-up, and Fork CI builds no iOS app, so the iOS side of this change wasn't built.
+
+  **GEN-182** uses `expo-notifications` on iOS again, for workflow questions sent by the user's own
+  server, not a relay ([C21](#c21-workflow-question-notifications-through-apple)): the app asks for
+  permission and fetches a device token only when the user turns that switch on, and again
+  after turning it off, to have each server forget it. Since GEN-202, iPhone and iPad builds
+  without Connect list that switch's page in Settings and open the `settings/notifications` link;
+  Android and Personal Team builds, which get no pushes, do neither.
 
 #### C4. Model providers
 
@@ -1441,7 +1455,7 @@ its destination; entries don't repeat that.
 #### C11. Open VSX theme search
 
 - **Component:** web.
-- **Code:** `apps/web/src/openVsxThemes.ts:16`, `:283`.
+- **Code:** `packages/shared/src/openVsxThemes.ts:20`, `:297`, used by `apps/web/src/components/settings/ThemeSearchSection.tsx`.
 - **Destination:** `open-vsx.org`.
 - **Trigger:** the user searches for or installs an editor theme.
 - **Data sent:** the search text and the extension name.
@@ -1624,7 +1638,7 @@ its destination; entries don't repeat that.
   at `:39`); sent from `apps/web/src/components/chat/useComposerSend.ts:905`, `:919` and
   `apps/mobile/src/state/use-thread-composer-state.ts:796`, `:809`; handled at
   `apps/server/src/ws.ts:2661`, `:2692`; `feedback/upload` with `classification: "bug"` and
-  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:9771`.
+  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:10885`.
 - **Destination:** OpenAI, through the Codex CLI and its sign-in.
 - **Trigger:** the user types `/feedback [reason]` in a Codex thread; there is no confirmation
   step.
@@ -1714,6 +1728,36 @@ its destination; entries don't repeat that.
   approved. Plain HTTP leaves the frontend's source visible on that network, which the user
   guide warns about.
 - **Recommendation:** keep (came with upstream under GEN-98).
+
+#### C21. Workflow question notifications through Apple
+
+- **Component:** server, iOS app.
+- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:177` (`send`), called from
+  `apps/server/src/push/PushNotifier.ts:207` (`pass`, payload `:259`), which reads the key with
+  `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
+  `apps/server/src/cli/push.ts:46`); phone registration
+  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:31` (the device token) and `:92`
+  (`push.register`, `apps/server/src/ws.ts:3103`).
+- **Destination:** Apple Push Notification service, `api.push.apple.com` (TestFlight and App Store
+  builds) or `api.sandbox.push.apple.com` (development builds), straight from the user's own server
+  over HTTP/2. No relay is involved.
+- **Trigger:** the server's owner has stored an Apple push key on it (`v3studio push set-key`), and
+  an iPhone or iPad paired with it has turned on Settings → Notifications → Notify me when a
+  workflow needs my answer. Then a workflow question that opens sends one notification to each such
+  phone, and one silent badge update when it is answered. With no key stored, the server connects
+  to nothing (the phone's setting says the server can't send notifications yet). Questions already
+  open when a phone turns it on aren't sent.
+- **Data sent:** to Apple: a token signed with the owner's key (key ID and team ID), the phone's
+  device token and the app's bundle ID; the text "Needs your answer", the project's name (or the
+  server's name when the question has no project), the number of open questions as the badge, and
+  the question's random ID. Never the question, its answers, the workflow, the thread or the ticket.
+- **User's control:** the phone's switch and its notification permission; the server's owner adds
+  or removes the key (`v3studio push set-key`, `push clear-key`). Signing out a phone's session
+  stops its notifications.
+- **Category:** user-requested service.
+- **Risk:** low: a project name and a random ID go to Apple, only after both the owner and the phone
+  opt in.
+- **Recommendation:** keep (added under GEN-182).
 
 #### O1. Hosted web app links
 
@@ -1848,7 +1892,7 @@ its destination; entries don't repeat that.
   `apps/web/src/components/chat/TimelineToolActivityIcon.tsx:96` (tool favicons, sent with
   `referrerPolicy="no-referrer"` at `:215`), `:110` (provider-supplied logos); provider logos
   from Claude MCP connectors' `icon_url`
-  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:4983`,
+  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:5012`,
   `packages/provider-core/src/server/mcpToolPresentation.ts:52`) and Codex app logos and page
   favicons (`apps/server/src/provider/CodexToolPresentation.ts:114`, `:159`); mobile tool icons
   `apps/mobile/src/features/threads/thread-work-log.tsx:1705`, `:1718`; the mobile gate
@@ -1966,7 +2010,7 @@ its destination; entries don't repeat that.
 - **Category:** other.
 - **Risk:** low: Google learns which sites the user's chats, files and PRs link to, and when.
   Provider-supplied logos (O2) can point at the same service (a recorded Claude connector logo does,
-  `apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
+  `apps/server/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
   so removing `faviconUrlForOrigin` does not stop every request to it.
 - **Recommendation:** remove under GEN-1: use `<origin>/favicon.ico` as O2 does, or no icon.
   Done by #5, with no icon: Markdown links show a globe, or the forge's own icon for a known forge
@@ -2047,8 +2091,8 @@ its destination; entries don't repeat that.
   `apps/server/src/http.ts:214`; web `apps/web/src/components/chat/McpAppFrame.tsx:84`, `:507`,
   from `apps/web/src/components/chat/TimelineAssistantRows.tsx:392`; mobile
   `apps/mobile/src/features/threads/McpAppWebView.tsx:499`, `:572`; providers
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1135`, `:9686`,
-  `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:8698`.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:10338`, `:10362`,
+  `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:5407`, `:5454`.
 - **Destination:** the origins an MCP server declares for its app (`resourceDomains`,
   `connectDomains`, `frameDomains`); with none declared, only inline, `data:` and `blob:`
   resources load and `connect-src` is `'none'`.

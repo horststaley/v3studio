@@ -38,6 +38,25 @@ pub fn wipe(bytes: &mut [u8]) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
+/// `bytes` in base64, padded, as a secret: sized first, so it never grows and leaves a copy.
+pub fn base64(bytes: &[u8]) -> Secret {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]);
+            } else {
+                out.push(b'=');
+            }
+        }
+    }
+    Secret::new(out)
+}
+
 /// How many bytes of a secret in a row count as quoting it: a stream that holds any run this
 /// long of the secret is cut, so quoting it in pieces doesn't get it through either.
 pub const RUN: usize = 16;
@@ -53,11 +72,24 @@ pub struct Scanner {
 
 impl Scanner {
     pub fn new(secret: &[u8]) -> Scanner {
-        let width = secret.len().min(RUN);
+        Scanner::with(&[secret])
+    }
+
+    /// Finds a run of any of `secrets`, as long as the shortest's run.
+    pub fn with(secrets: &[&[u8]]) -> Scanner {
+        let width = secrets
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.len().min(RUN))
+            .min()
+            .unwrap_or(0);
         let runs = if width == 0 {
             HashSet::new()
         } else {
-            secret.windows(width).map(<[u8]>::to_vec).collect()
+            secrets
+                .iter()
+                .flat_map(|s| s.windows(width).map(<[u8]>::to_vec))
+                .collect()
         };
         Scanner {
             runs,
@@ -133,6 +165,37 @@ mod tests {
         // One byte at a time.
         let mut scan = Scanner::new(secret);
         assert!(stream.iter().any(|b| scan.found(std::slice::from_ref(b))));
+    }
+
+    #[test]
+    fn writes_base64() {
+        for (plain, encoded) in [
+            (&b""[..], &b""[..]),
+            (b"f", b"Zg=="),
+            (b"fo", b"Zm8="),
+            (b"foo", b"Zm9v"),
+            (b"foobar", b"Zm9vYmFy"),
+            (
+                b"x-access-token:ghs_abc",
+                b"eC1hY2Nlc3MtdG9rZW46Z2hzX2FiYw==",
+            ),
+            (&[0xff, 0xfe, 0x00], b"//4A"),
+        ] {
+            assert_eq!(base64(plain).expose(), encoded, "{plain:?}");
+        }
+    }
+
+    #[test]
+    fn finds_a_run_of_any_of_its_secrets() {
+        let token = b"ghs_0123456789abcdefghij";
+        let encoded = base64(token);
+        for quoted in [&token[4..], &encoded.expose()[2..]] {
+            let mut scan = Scanner::with(&[token, encoded.expose()]);
+            assert!(scan.found(quoted), "{quoted:?}");
+        }
+        let mut scan = Scanner::with(&[token, encoded.expose()]);
+        assert!(!scan.found(b"nothing of either here, at all"));
+        assert_eq!(Scanner::with(&[]).holds_back(), 0);
     }
 
     #[test]

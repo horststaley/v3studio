@@ -15,6 +15,8 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  newIssueInput,
+  newIssueTargets,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -154,6 +156,24 @@ describe("holdIssuePages", () => {
     expect(held.nextCursors).toEqual(cursors);
   });
 
+  it("keeps a machine's loaded pages when another machine joins the list", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
+    const keys = new Map([[environmentId, "open"]]);
+    const page = holdIssuePages([[environmentId, first]], new Map(), keys).get(environmentId)!;
+    const continued = continueIssuePage(page, answer({ entries: [entry({ key: "2" })] }), cursors);
+    const peer = "env-2" as EnvironmentId;
+    const held = holdIssuePages(
+      [
+        [environmentId, first],
+        [peer, answer({})],
+      ],
+      new Map([[environmentId, continued]]),
+      new Map([...keys, [peer, "open"]]),
+    ).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toEqual(["3", "2"]);
+  });
+
   it("reads the loaded pages again, dropping a continuation ticket closed out of an open list", async () => {
     const cursors = { "github.com acme/api": "page-2" };
     const firstPage = [entry({ key: "4" }), entry({ key: "3" })];
@@ -253,5 +273,126 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+});
+
+describe("newIssueTargets", () => {
+  const capabilities = (create: boolean) =>
+    ({ create, labels: true }) as unknown as NonNullable<IssueTrackerSummary["capabilities"]>;
+  const tracker = (kind: string, host: string, create: boolean): IssueTrackerSummary => ({
+    tracker: kind as IssueTrackerKind,
+    host,
+    projectCount: 1,
+    capabilities: capabilities(create),
+    configured: true,
+    detail: null,
+  });
+  const answer = (
+    trackers: IssueTrackerSummary[],
+    scopes: NonNullable<IssueListResult["scopes"]>,
+  ): IssueListResult => ({
+    viewers: {},
+    trackers,
+    entries: [],
+    errors: [],
+    nextCursors: {},
+    scopes,
+  });
+
+  it("offers each scope whose tracker files issues, once per project, under a project's title", () => {
+    const web = "web" as ProjectId;
+    const listing = answer(
+      [tracker("v3studio", "v3studio", true), tracker("github", "github.com", false)],
+      [
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: web, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        {
+          projectId: api,
+          tracker: "github" as IssueTrackerKind,
+          host: "github.com",
+          scope: "acme/api",
+        },
+        { projectId: "gone" as ProjectId, tracker: "v3studio" as IssueTrackerKind, scope: "OPS" },
+      ],
+    );
+    const titles: Record<string, string> = { api: "API", web: "Web" };
+    expect(
+      newIssueTargets([[environmentId, listing]], (_, projectId) => titles[projectId]),
+    ).toEqual([
+      {
+        environmentId,
+        projectId: api,
+        tracker: "v3studio",
+        host: "v3studio",
+        scope: "GEN",
+        labels: true,
+        label: "API · GEN",
+      },
+      {
+        environmentId,
+        projectId: web,
+        tracker: "v3studio",
+        host: "v3studio",
+        scope: "GEN",
+        labels: true,
+        label: "Web · GEN",
+      },
+    ]);
+  });
+
+  it("names the tracker, then the environment, only where two choices would read alike", () => {
+    const linear = answer(
+      [tracker("v3studio", "v3studio", true), tracker("linear", "linear.app", true)],
+      [
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "linear" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "OPS" },
+      ],
+    );
+    const other = "env-2" as EnvironmentId;
+    const elsewhere = answer(
+      [tracker("v3studio", "v3studio", true)],
+      [{ projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" }],
+    );
+    const labels = newIssueTargets(
+      [
+        [environmentId, linear],
+        [other, elsewhere],
+      ],
+      () => "API",
+      (id) => (id === other ? "Big Box" : undefined),
+    ).map((target) => target.label);
+    expect(labels).toEqual([
+      "API · GEN · V3 Studio · env-1",
+      "API · GEN · Linear",
+      "API · OPS",
+      "API · GEN · V3 Studio · Big Box",
+    ]);
+  });
+
+  it("files a new issue with the label names typed, trimmed and each once", () => {
+    const target = {
+      environmentId: "env-1" as EnvironmentId,
+      projectId: "api" as ProjectId,
+      tracker: "v3studio" as IssueTrackerKind,
+      host: undefined,
+      scope: "GEN",
+      labels: true,
+      label: "API · GEN",
+    };
+    const fields = { title: " Fix it ", body: "Body", labels: " loop, bug ,, loop," };
+    expect(newIssueInput(target, fields)).toEqual({
+      projectId: "api",
+      tracker: "v3studio",
+      scope: "GEN",
+      title: "Fix it",
+      body: "Body",
+      labels: ["loop", "bug"],
+      assignees: [],
+    });
+    expect(newIssueInput({ ...target, host: "jira.example", labels: false }, fields)).toMatchObject(
+      { host: "jira.example", labels: [] },
+    );
   });
 });

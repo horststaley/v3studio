@@ -17,12 +17,13 @@ import {
 } from "../../../native/v5-workspace-context";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
+import { workspaceHeaderButtons } from "./workspace-header-buttons";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
+import { isWorkspacePageTab, shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
 const SEARCH_LABELS = {
@@ -47,8 +48,7 @@ export function WorkspaceToolbar(props: {
   const bottomSearch = duoSearch && sidebarTabs !== "picker";
   const compose = useWorkspaceCompose();
   // The folded Duo has no tab dock, so compose sits in the list's bar.
-  const nativeToolbarCompose =
-    deviceType === "duo-folded" && compose !== null && activeNewTask === null;
+  const foldedCompose = deviceType === "duo-folded" && activeNewTask === null;
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const focused = useIsFocused();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
@@ -59,9 +59,7 @@ export function WorkspaceToolbar(props: {
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
-  const searchLabel = m(
-    SEARCH_LABELS[selectedTab === "usage" || selectedTab === "workflows" ? "threads" : selectedTab],
-  );
+  const searchLabel = m(SEARCH_LABELS[isWorkspacePageTab(selectedTab) ? "threads" : selectedTab]);
   const { isTabActive: isListTabActive } = workspace;
   // A retained tab slot stays mounted while another is shown.
   const isTabActive = (tab: typeof selectedTab) =>
@@ -82,18 +80,14 @@ export function WorkspaceToolbar(props: {
     workspace.dispatch({ type: "search", tab: selectedTab });
     if (props.sidebar && !panes.primarySidebarVisible) togglePrimarySidebar();
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
-  const searchHistory = useThreadSearchHistory(
-    (query) => {
-      enterSearch();
-      workspace.dispatch({ type: "query", query, tab: "threads" });
-      searchRef.current?.setText(query);
-      searchRef.current?.focus();
-    },
-    () => {
-      workspace.dispatch({ type: "query", query: "", tab: "threads" });
-      searchRef.current?.setText("");
-    },
-  );
+  const rememberSearch = useRememberThreadSearch();
+  const lastNativeQueryRef = useRef(tab.query);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
+  useEffect(() => {
+    if (selectedTab !== "threads" || tab.query === lastNativeQueryRef.current) return;
+    lastNativeQueryRef.current = tab.query;
+    searchRef.current?.setText(tab.query);
+  }, [selectedTab, tab.query]);
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
     if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
@@ -101,7 +95,8 @@ export function WorkspaceToolbar(props: {
     return true;
   };
   const cancelSearch = () => {
-    if (selectedTab === "threads") searchHistory.remember(tab.query);
+    if (selectedTab === "threads") rememberSearch(tab.query);
+    lastNativeQueryRef.current = "";
     workspace.cancelSearch(selectedTab);
   };
   const searchFocused = () =>
@@ -117,13 +112,17 @@ export function WorkspaceToolbar(props: {
   const searchHostVisible = focused || settingsListOnTop || primaryColumn?.presented === true;
   const restoreSearch = () => {
     // A search cancelled while its screen was covered leaves its text in the native field.
-    if (tab.searchMode === "resting") searchRef.current?.setText("");
+    if (tab.searchMode === "resting") {
+      lastNativeQueryRef.current = "";
+      searchRef.current?.setText("");
+    }
     if (
       searchHostVisible &&
       searchVisible &&
       isTabActive(selectedTab) &&
       shouldRestoreNativeSearch(tab, duoSearch)
     ) {
+      lastNativeQueryRef.current = tab.query;
       searchRef.current?.setText(tab.query);
       // Integrated search collapses to its button when its screen reappears,
       // which would hide the query that still filters the list.
@@ -150,6 +149,7 @@ export function WorkspaceToolbar(props: {
     deviceType === "duo-unfolded" && bottomSearch && searchVisible && compose !== null;
   const composeButton = (
     <Toolbar.Button
+      key="compose"
       identifier="workspace-compose"
       accessibilityLabel={compose?.label}
       icon="square.and.pencil"
@@ -157,27 +157,60 @@ export function WorkspaceToolbar(props: {
       separateBackground
     />
   );
-  const headerComposeButton =
-    compose !== null &&
+  const headerCompose =
     !isDuoDevice(deviceType) &&
     !(deviceType === "pad" && layout.usesSplitView) &&
     sidebarTabs !== "picker" &&
-    !floatingTabs ? (
-      <Toolbar.Button
-        accessibilityLabel={compose.label}
-        icon="square.and.pencil"
-        onPress={compose.onPress}
-      />
-    ) : null;
-  const searchButton = foldedSearch ? (
-    <Toolbar.Button
-      identifier="workspace-search"
-      accessibilityLabel={searchVisible ? gt`Close search` : searchLabel}
-      icon={searchVisible ? "xmark" : "magnifyingglass"}
-      onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
-      separateBackground
-    />
-  ) : null;
+    !floatingTabs;
+  const headerMenu = workspace.settingsOpen ? settingsMenu : null;
+  const headerButtons = workspaceHeaderButtons({
+    deviceType,
+    searching: tab.searchMode !== "resting",
+    menu: headerMenu !== null,
+    compose: compose !== null && (foldedCompose || headerCompose),
+    search: !NATIVE_LIQUID_GLASS_SUPPORTED && !workspace.settingsOpen,
+  });
+  const headerButton = (button: (typeof headerButtons)[number]) => {
+    switch (button) {
+      case "menu":
+        return headerMenu && createNativeHeaderMenu(headerMenu);
+      case "compose":
+        return foldedCompose ? (
+          composeButton
+        ) : (
+          <Toolbar.Button
+            key="compose"
+            accessibilityLabel={compose?.label}
+            icon="square.and.pencil"
+            onPress={compose?.onPress}
+          />
+        );
+      case "search":
+        return (
+          <Toolbar.Button
+            key="search"
+            identifier={foldedSearch ? "workspace-search" : undefined}
+            accessibilityLabel={searchLabel}
+            icon="magnifyingglass"
+            onPress={focusSearch}
+            separateBackground={foldedSearch}
+          />
+        );
+      case "closeSearch":
+        return (
+          <Toolbar.Button
+            key="search"
+            identifier="workspace-search"
+            accessibilityLabel={gt`Close search`}
+            icon="xmark"
+            onPress={() => searchRef.current?.cancelSearch()}
+            separateBackground
+          />
+        );
+      case "gap":
+        return <Toolbar.Spacer key="gap" width={8} />;
+    }
+  };
   return (
     <>
       <NativeStackScreenOptions
@@ -212,7 +245,7 @@ export function WorkspaceToolbar(props: {
                   onFocus: searchFocused,
                   onBlur: () => workspace.dispatch({ type: "expand", tab: selectedTab }),
                   onSearchButtonPress: () => {
-                    if (selectedTab === "threads") searchHistory.remember(tab.query);
+                    if (selectedTab === "threads") rememberSearch(tab.query);
                     if (selectedTab === "pullRequests" && openPullRequestReference(tab.query)) {
                       workspace.dispatch({ type: "query", query: "", tab: selectedTab });
                       searchRef.current?.setText("");
@@ -220,6 +253,7 @@ export function WorkspaceToolbar(props: {
                     searchRef.current?.blur();
                   },
                   onChangeText: ({ nativeEvent }) => {
+                    lastNativeQueryRef.current = nativeEvent.text;
                     workspace.dispatch({
                       type: "query",
                       query: nativeEvent.text,
@@ -232,32 +266,7 @@ export function WorkspaceToolbar(props: {
         }}
       />
       {/* UIKit lays trailing items out from the edge inward. */}
-      {workspace.settingsOpen ? (
-        <Toolbar placement="right">
-          {searchButton}
-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {createNativeHeaderMenu(settingsMenu)}
-          {nativeToolbarCompose ? composeButton : null}
-          {headerComposeButton}
-        </Toolbar>
-      ) : (
-        <Toolbar placement="right">
-          {searchButton}
-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {selectedTab === "threads" && searchHistory.menu
-            ? createNativeHeaderMenu(searchHistory.menu)
-            : null}
-          {nativeToolbarCompose ? composeButton : null}
-          {headerComposeButton}
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
-            <Toolbar.Button
-              accessibilityLabel={searchLabel}
-              icon="magnifyingglass"
-              onPress={focusSearch}
-            />
-          )}
-        </Toolbar>
-      )}
+      <Toolbar placement="right">{headerButtons.map(headerButton)}</Toolbar>
       <Toolbar placement="bottom">
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}

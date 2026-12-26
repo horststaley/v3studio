@@ -144,6 +144,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Each paired server may tell this phone, through Apple, when a workflow question waits. */
+  readonly workflowPushEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
@@ -182,18 +184,26 @@ export interface Preferences {
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
+  readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
+  /** Unset means off; on, a thread opens at its last user message instead of its end. */
+  readonly openThreadsAtLastUserMessage?: boolean;
   readonly threadSwipes?: ThreadSwipePreferences;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
+  readonly threadRowLayoutSetAt?: string;
+  readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
+  /** The server whose workflow settings were opened last. */
+  readonly workflowSettingsEnvironmentId?: string;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -268,6 +278,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    workflowPushEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
@@ -298,15 +309,20 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     dictationEnabled?: boolean;
+    rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
+    openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    threadRowLayoutSetAt?: string;
+    sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
+    workflowSettingsEnvironmentId?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -359,6 +375,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.workflowPushEnabled === "boolean") {
+    preferences.workflowPushEnabled = parsed.workflowPushEnabled;
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
@@ -469,6 +488,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.dictationEnabled === "boolean") {
     preferences.dictationEnabled = parsed.dictationEnabled;
   }
+  if (typeof parsed.rawAudioEnabled === "boolean") {
+    preferences.rawAudioEnabled = parsed.rawAudioEnabled;
+  }
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
@@ -491,6 +513,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
+  if (typeof parsed.openThreadsAtLastUserMessage === "boolean") {
+    preferences.openThreadsAtLastUserMessage = parsed.openThreadsAtLastUserMessage;
+  }
   if (isThreadSwipePreferences(parsed.threadSwipes)) {
     preferences.threadSwipes = parsed.threadSwipes;
   }
@@ -500,6 +525,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );
+  }
+  if (typeof parsed.threadRowLayoutSetAt === "string") {
+    preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
+  }
+  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
+    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
@@ -512,6 +543,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
+  }
+  if (typeof parsed.workflowSettingsEnvironmentId === "string") {
+    preferences.workflowSettingsEnvironmentId = parsed.workflowSettingsEnvironmentId;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

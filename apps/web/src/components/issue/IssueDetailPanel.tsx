@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -29,6 +30,7 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -43,14 +45,16 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
-import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { isWebUrl } from "~/browser/webUrl";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { RelativeTime } from "~/components/RelativeTime";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -86,7 +90,12 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  IssueGlyph,
+  issueTrackerPresentation,
+  issueStatePresentation,
+  linkedPullRequestTarget,
+} from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -135,6 +144,7 @@ function IssueLabelPicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -214,10 +224,13 @@ function IssueLabelPicker({
               className="size-2 shrink-0 rounded-full bg-muted-foreground"
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1 truncate" dir={textDirection(candidate.name)}>
               {candidate.name}
               {candidate.description ? (
-                <span className="text-muted-foreground"> · {candidate.description}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · <bdi>{candidate.description}</bdi>
+                </span>
               ) : null}
             </span>
             {isSelected(draft, candidate.name, applied.has(candidate.name)) ? (
@@ -246,6 +259,7 @@ function IssueAssigneePicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -351,8 +365,8 @@ function IssueAssigneePicker({
 }
 
 type TimelineItem =
-  | { kind: "comment"; at: string; comment: IssueComment }
-  | { kind: "event"; at: string; event: IssueEvent };
+  | { kind: "comment"; at: number; comment: IssueComment }
+  | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
   link,
@@ -440,6 +454,7 @@ const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 export function IssueDetailPanel({
   environmentId,
   reference,
+  url,
   threadRef = null,
   listEntry = null,
   onSelectPullRequest,
@@ -447,6 +462,8 @@ export function IssueDetailPanel({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
+  /** The link this issue was opened from, kept with any comment fragment for a failed load. */
+  url?: string | undefined;
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   threadRef?: ScopedThreadRef | null;
@@ -457,6 +474,7 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -465,9 +483,10 @@ export function IssueDetailPanel({
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
-  const cwd =
-    projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
-      ?.workspaceRoot ?? "";
+  const project = projects.find(
+    (p) => p.environmentId === environmentId && p.id === reference.projectId,
+  );
+  const cwd = project?.workspaceRoot ?? "";
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
@@ -507,12 +526,23 @@ export function IssueDetailPanel({
   }, [scrollKey]);
 
   if (detail === null) {
+    const hostUrl = url ?? listEntry?.url;
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
+          icon={<IssueGlyph.issue />}
           title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
+          {...(hostUrl
+            ? {
+                host: {
+                  url: hostUrl,
+                  threadRef,
+                  openLabel: gt`Open on ${{ provider: issueTrackerPresentation(reference.tracker).providerName }}`,
+                },
+              }
+            : {})}
         />
       );
     }
@@ -520,9 +550,17 @@ export function IssueDetailPanel({
   }
 
   const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
-    ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    ...comments.map((c): TimelineItem => ({
+      kind: "comment",
+      at: Date.parse(c.createdAt),
+      comment: c,
+    })),
+    ...detail.events.map((e): TimelineItem => ({
+      kind: "event",
+      at: Date.parse(e.createdAt),
+      event: e,
+    })),
+  ].sort((a, b) => a.at - b.at);
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
@@ -564,7 +602,7 @@ export function IssueDetailPanel({
       loadComments({ environmentId, input: { ...reference, cursor } }),
     );
     if (failure) {
-      toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
+      toastManager.add({ type: "error", title: messages(msg("Older comments could not be read")) });
     }
   };
 
@@ -584,10 +622,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The issue could not be updated")),
+        title: messages(msg("The issue could not be updated")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -611,10 +649,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The state could not be changed")),
+        title: messages(msg("The state could not be changed")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -692,18 +730,25 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {isWebUrl(detail.url) ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : (
+              // A tracker kept by this server has no page of its own to open.
+              <span className={cn("shrink-0 font-medium", currentState.toneClassName)}>
+                {detail.displayKey}
+              </span>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -804,13 +849,13 @@ export function IssueDetailPanel({
             <PullRequestActorLabel actor={detail.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
+                opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>
               </T>
             </span>
             {detail.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(detail.closedAt, undefined, messages)}</Var>
+                  closed <Var>{<RelativeTime timestamp={detail.closedAt} />}</Var>
                 </T>
               </span>
             ) : null}
@@ -821,13 +866,7 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
-          <WorkflowRunsAbout
-            environmentId={environmentId}
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
+          <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />
         </div>
 
         <PullRequestSection
@@ -941,24 +980,32 @@ export function IssueDetailPanel({
             title={gt`Linked pull requests`}
           >
             <div className="flex flex-col gap-1">
-              {detail.linkedPullRequests.map((link) => (
-                <LinkedPullRequestRow
-                  key={`${link.repository}#${link.number}`}
-                  link={link}
-                  scope={detail.scope}
-                  onSelect={
-                    onSelectPullRequest
-                      ? () =>
-                          onSelectPullRequest({
-                            projectId: reference.projectId,
-                            ...(reference.host === undefined ? {} : { host: reference.host }),
-                            repository: link.repository,
-                            number: link.number,
-                          })
-                      : null
-                  }
-                />
-              ))}
+              {detail.linkedPullRequests.map((link) => {
+                const target = linkedPullRequestTarget(
+                  detail.tracker,
+                  reference.host,
+                  link.url,
+                  project?.repositoryIdentity?.canonicalKey,
+                );
+                return (
+                  <LinkedPullRequestRow
+                    key={link.url}
+                    link={link}
+                    scope={detail.scope}
+                    onSelect={
+                      onSelectPullRequest && target !== null
+                        ? () =>
+                            onSelectPullRequest({
+                              projectId: reference.projectId,
+                              ...target,
+                              repository: link.repository,
+                              number: link.number,
+                            })
+                        : null
+                    }
+                  />
+                );
+              })}
             </div>
           </PullRequestSection>
         ) : null}
@@ -968,7 +1015,7 @@ export function IssueDetailPanel({
           openKey={`${scrollKey}:activity`}
           title={
             detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
+              ? gt`Activity (${{ count: formatCount(detail.commentCount, locale) }})`
               : gt`Activity`
           }
         >
@@ -1021,11 +1068,11 @@ export function IssueDetailPanel({
                             void openLink(item.comment.url!, { event }).catch(console.error);
                           }}
                         >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </InlineButton>
                       ) : (
                         <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </span>
                       )}
                     </PullRequestMetaLine>
@@ -1058,7 +1105,9 @@ export function IssueDetailPanel({
                     sentence={issueEventSentence(item.event, messages)}
                     onOpen={openEventSource}
                   />
-                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
+                  <span>
+                    <RelativeTime timestamp={item.event.createdAt} />
+                  </span>
                 </PullRequestMetaLine>
               ),
             )}

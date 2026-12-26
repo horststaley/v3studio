@@ -276,9 +276,15 @@ function SwitchRow(props: {
   readonly label: string;
   readonly value: boolean;
   readonly onValueChange: (value: boolean) => void;
+  readonly isLast?: boolean;
 }) {
   return (
-    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
+    <View
+      className={cn(
+        "ml-4 min-h-[48px] flex-row items-center justify-between gap-2 pr-3.5 py-2",
+        props.isLast ? null : "border-b border-border-subtle",
+      )}
+    >
       <Text className="shrink text-base text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
@@ -307,6 +313,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** For a model that is a setting rather than a thread's: no runtime to pick. */
+  readonly hidesRuntime?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -326,6 +334,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly hidesRuntime: boolean;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -589,6 +598,7 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    hidesRuntime: props.hidesRuntime === true,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -825,6 +835,8 @@ function ThreadSettingsOptionsItem(props: {
   const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
+  // Without the runtime row, the last option closes the card.
+  const lastDescriptor = session.hidesRuntime ? session.displayedDescriptors.length - 1 : -1;
   const selectedProvider = session.environmentId
     ? (configs
         .get(session.environmentId)
@@ -848,7 +860,7 @@ function ThreadSettingsOptionsItem(props: {
         className="overflow-hidden rounded-2xl bg-grouped-card"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
-        {session.displayedDescriptors.map((descriptor) => {
+        {session.displayedDescriptors.map((descriptor, index) => {
           if (descriptor.type === "select") {
             const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
             const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
@@ -869,6 +881,7 @@ function ThreadSettingsOptionsItem(props: {
                 layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
               >
                 <OptionMenu
+                  isLast={index === lastDescriptor}
                   label={descriptor.label}
                   value={
                     controlled
@@ -907,6 +920,7 @@ function ThreadSettingsOptionsItem(props: {
               layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
             >
               <SwitchRow
+                isLast={index === lastDescriptor}
                 label={descriptor.label}
                 value={descriptor.currentValue ?? false}
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
@@ -914,26 +928,28 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {session.hidesRuntime ? null : (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === session.runtimeMode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === session.runtimeMode,
+                onPress: () => session.onUpdateRuntimeMode(choice.mode),
+              }))}
+            />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );
@@ -986,6 +1002,7 @@ function ModelRail() {
                       iconUrl={model.providerIconUrl}
                       displayName={model.providerLabel}
                       accentColor={model.providerBadge?.accentColor}
+                      badgeText={model.providerBadge.initials}
                       showBadge
                       surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
                       size={24}
@@ -1078,7 +1095,7 @@ function ThreadSettingsMainContent(props: {
       })
       .then((result) => {
         setIsRefreshingProviders(false);
-        const error = providerCatalogRefreshError(result);
+        const error = providerCatalogRefreshError(result, m);
         if (error) Dialog.alert(gt`Could not refresh models`, error);
       });
   };
@@ -1252,7 +1269,7 @@ function ThreadSettingsModelsScreen() {
         hideBarWithBottomSearch
         hideBottomBorder
       />
-      <ScreenContent surface="screen">
+      <ScreenContent surface="screen" avoidsKeyboard>
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
@@ -1283,6 +1300,7 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
@@ -1321,7 +1339,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThread.projectId,
   );
   const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(route.params, selection);
+    selectThreadModel(route.params, selection, m);
 
   return (
     <ThreadSettingsPickerScreen
@@ -1336,10 +1354,7 @@ export function ExistingThreadSettingsRouteScreen({
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(
-          option.selection,
-          selectedThread.modelSelection,
-        );
+        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
         rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
         updateModelSelection(selection);
       }}

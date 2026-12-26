@@ -1,5 +1,7 @@
 import {
   applyWorkflowRunsUpdate,
+  IssueTrackerKind,
+  ProjectId,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowStep,
@@ -26,8 +28,15 @@ import {
   workflowRunChildren,
   workflowRunState,
   workflowOneLine,
+  workflowPictureMark,
+  workflowPicturedSteps,
   workflowSaidStart,
+  workflowStartInput,
+  workflowStartDrafts,
+  workflowStartStep,
   workflowTriggerLine,
+  workflowRunsAboutIssue,
+  workflowRunsAboutPullRequest,
 } from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -142,7 +151,7 @@ describe("the list of runs", () => {
       const node = only(fields, questions);
       return `${workflowRunState(node).word}: ${workflowRunNow(node)}`;
     };
-    expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: review is working");
+    expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: Review is working");
     expect(told({ status: "waiting", detail: "sleep night" })).toBe("Sleeping: Sleeping at night");
     expect(told({ status: "waiting", detail: "ci" })).toBe("Waiting: Waiting for ci");
     expect(told({ status: "waiting", detail: "approve" }, [question("a")])).toBe(
@@ -151,8 +160,15 @@ describe("the list of runs", () => {
     expect(told({ status: "paused", detail: "build: exit 1\n  at build.ts" })).toBe(
       "Paused: build: exit 1",
     );
+    // A result's fields are the workflow's code, not words: its outcome says what it came to.
     expect(told({ status: "completed", endedAt: at(1), result: { merged: "ba6ac73" } })).toBe(
-      "Done: merged: ba6ac73",
+      "Done: Finished",
+    );
+    expect(
+      told({ status: "completed", endedAt: at(1), detail: "Merged #12", result: { pr: 12 } }),
+    ).toBe("Done: Merged #12");
+    expect(told({ status: "completed", endedAt: at(1), result: "Sent the digest" })).toBe(
+      "Done: Sent the digest",
     );
     expect(told({ status: "cancelled", endedAt: at(1), detail: "superseded" })).toBe(
       "Cancelled: superseded",
@@ -260,24 +276,23 @@ describe("workflowRunRefreshKey", () => {
 });
 
 describe("workflowAgentSummary", () => {
-  it("tells an agent's words apart from the facts of its result", () => {
+  it("keeps an agent's words, else the prose of its result", () => {
     expect(workflowAgentSummary({ result: "Fixed in one line.", said: null })).toEqual({
       said: "Fixed in one line.",
-      facts: [],
     });
     expect(
       workflowAgentSummary({
         said: "Reproduced on main.",
         result: { kind: "bug", reproduced: true, surfaces: ["web", "desktop"], prUrl: null },
       }),
-    ).toEqual({
-      said: "Reproduced on main.",
-      facts: [
-        { label: "kind", value: "bug" },
-        { label: "reproduced", value: "yes" },
-        { label: "surfaces", value: "web, desktop" },
-      ],
-    });
+    ).toEqual({ said: "Reproduced on main." });
+  });
+
+  it("reads a full commit id in its words short", () => {
+    const commit = "1799ab3c".padEnd(40, "0");
+    expect(
+      workflowAgentSummary({ said: `Approved PR #5 at commit ${commit}.`, result: null }),
+    ).toEqual({ said: "Approved PR #5 at commit 1799ab3." });
   });
 });
 
@@ -288,6 +303,11 @@ describe("workflowSaidStart", () => {
     expect(workflowSaidStart(`${first}\n\n${rest}`, 30)).toBe(first);
     expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
     expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
+  });
+
+  it("keeps a skin tone just past the limit with its emoji", () => {
+    const said = `${"字".repeat(8)}👍🏽${"字".repeat(40)}`;
+    expect(workflowSaidStart(said, 10)).toBe(`${"字".repeat(8)}…`);
   });
 });
 
@@ -397,13 +417,27 @@ describe("readWorkflowQuestion", () => {
       choices: [{ value: "yes", description: null, requireReason: false }],
       body: "Diff is small.",
       links: [],
+      pictures: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
       links: [],
+      pictures: null,
     });
+  });
+
+  it("reads the commit a question's pictures are marked against, when it asks for them", () => {
+    const read = (pictures: unknown) =>
+      readWorkflowQuestion(question("r", { title: "Merge?", choices: [], data: { pictures } }))
+        .pictures;
+    expect(read({ at: "abc123" })).toEqual({ at: "abc123" });
+    expect(read({ at: 5 })).toEqual({ at: null });
+    expect(read({})).toEqual({ at: null });
+    expect(read(["abc123"])).toBeNull();
+    expect(read("abc123")).toBeNull();
+    expect(read(undefined)).toBeNull();
   });
 
   it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
@@ -432,10 +466,133 @@ describe("readWorkflowQuestion", () => {
         ],
         body: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
+        pictures: null,
       });
     } finally {
       URL.parse = parse;
     }
+  });
+});
+
+describe("a question's pictures", () => {
+  const picture = (role: string, commit: string | null) => ({
+    attachmentId: `${role}-${commit}`,
+    caption: "The page",
+    view: "wide light",
+    role,
+    commit,
+    takenAt: at(2),
+    width: 1440,
+    height: 900,
+  });
+
+  it("lists the steps with pictures or a refused line, newest first, and nothing before the steps are read", () => {
+    expect(workflowPicturedSteps(undefined)).toBeNull();
+    expect(workflowPicturedSteps([])).toEqual([]);
+    const built = picture("builder", "b".repeat(40));
+    expect(
+      workflowPicturedSteps([
+        step("build", "agent", at(1), at(2), { title: "Building", pictures: [built] }),
+        step("review/1/first", "agent", at(2), at(3), { picturesRefused: "1 picture refused" }),
+        step("pictures/1", "step", at(3), at(4)),
+      ]),
+    ).toEqual([
+      {
+        name: "review/1/first",
+        label: "Review 1 · first",
+        pictures: [],
+        picturesRefused: "1 picture refused",
+      },
+      { name: "build", label: "Building", pictures: [built], picturesRefused: null },
+    ]);
+  });
+
+  it("tells a builder's picture by its step, and marks another commit's or an unknown one", () => {
+    const head = "a".repeat(40);
+    const older = "c".repeat(40);
+    expect(workflowPictureMark(picture("reviewer", head), "review/2/first", head)).toBeNull();
+    expect(workflowPictureMark(picture("builder", older), "build", head)).toEqual({
+      kind: "built",
+    });
+    expect(workflowPictureMark(picture("builder", older), "fix/2", head)).toEqual({
+      kind: "fixing",
+      round: 2,
+    });
+    expect(workflowPictureMark(picture("builder", null), "fix/3", head)).toEqual({
+      kind: "fixing",
+      round: 3,
+    });
+    expect(workflowPictureMark(picture("reviewer", older), "review/1/first", head)).toEqual({
+      kind: "older",
+      commit: older,
+    });
+    expect(workflowPictureMark(picture("builder", older), "other", head)).toEqual({
+      kind: "older",
+      commit: older,
+    });
+    expect(workflowPictureMark(picture("reviewer", null), "review/2/first", head)).toEqual({
+      kind: "unknown",
+    });
+  });
+});
+
+describe("starting a run by hand", () => {
+  it("asks only to confirm a workflow that takes nothing, and for its payload otherwise", () => {
+    expect(workflowStartStep({ name: "nightly", version: 1, triggers: [] })).toBe("confirm");
+    expect(
+      workflowStartStep({ name: "triage", version: 1, triggers: [], payload: "{ issue: number }" }),
+    ).toBe("payload");
+  });
+
+  it("keeps a start's key, past closing and failures, until it goes through or its text changes", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const first = drafts.read("env", "triage");
+    expect(first).toEqual({ text: "", key: "key-1" });
+    // A second tap, or the sheet opened again after a lost reply: the same start.
+    expect(drafts.read("env", "triage")).toBe(first);
+    expect(drafts.edit("env", "triage", "")).toBe(first);
+    expect(drafts.read("env", "nightly").key).toBe("key-2");
+    expect(drafts.read("other", "triage").key).toBe("key-3");
+    const typed = drafts.edit("env", "triage", '{"issue": 7}');
+    expect(typed).toEqual({ text: '{"issue": 7}', key: "key-4" });
+    expect(drafts.read("env", "triage")).toBe(typed);
+    drafts.started("env", "triage", "key-4");
+    expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-5" });
+  });
+
+  it("leaves a newer start's draft be when an older one settles", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    drafts.edit("env", "triage", '{"issue": 7}');
+    // Sent under key-1, then edited while it was out: key-2 is the start now being made.
+    const newer = drafts.edit("env", "triage", '{"issue": 8}');
+    drafts.started("env", "triage", "key-1");
+    expect(drafts.read("env", "triage")).toBe(newer);
+  });
+
+  it("forgets an environment's drafts when it's removed, and only that one's", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const gone = drafts.edit("env", "triage", '{"issue": 7}');
+    const other = drafts.edit("other", "triage", '{"issue": 8}');
+    drafts.forget("env");
+    const fresh = drafts.read("env", "triage");
+    expect(fresh.text).toBe("");
+    expect(fresh.key).not.toBe(gone.key);
+    expect(drafts.read("other", "triage")).toBe(other);
+  });
+
+  it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {
+    expect(workflowStartInput("triage", ' { "issue": 7 } ', "k1")).toEqual({
+      input: { workflow: "triage", payload: { issue: 7 }, idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "  \n", "k1")).toEqual({
+      input: { workflow: "triage", idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "{ issue: 7 }", "k1")).toEqual({
+      problem: "This is not valid JSON.",
+    });
   });
 });
 
@@ -496,5 +653,41 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("workflowRunsAboutPullRequest", () => {
+  const ref = { projectId: ProjectId.make("p1"), repository: "acme/app", number: 7 };
+  it("names the host the pull request's address has when its reference names none", () => {
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "" }, "https://git.acme.dev/acme/app/pull/7"),
+    ).toEqual({
+      subject: "https://git.acme.dev/acme/app/pull/7",
+      pullRequest: { ...ref, host: "git.acme.dev" },
+    });
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "github.com" }, "not a url").pullRequest,
+    ).toEqual({ ...ref, host: "github.com" });
+    expect(workflowRunsAboutPullRequest(ref, "not a url").pullRequest).toEqual(ref);
+  });
+});
+
+describe("workflowRunsAboutIssue", () => {
+  it("names the host the issue was read from when its reference names none", () => {
+    const ref = {
+      projectId: ProjectId.make("p1"),
+      tracker: IssueTrackerKind.make("github"),
+      scope: "acme/app",
+      key: "7",
+    };
+    const detail = { url: "https://github.com/acme/app/issues/7", host: "github.com" };
+    expect(workflowRunsAboutIssue({ ...ref, host: "" }, detail)).toEqual({
+      subject: detail.url,
+      issue: { ...ref, host: "github.com" },
+    });
+    expect(workflowRunsAboutIssue({ ...ref, host: "ghe.acme.dev" }, detail).issue).toEqual({
+      ...ref,
+      host: "ghe.acme.dev",
+    });
   });
 });

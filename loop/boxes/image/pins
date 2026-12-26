@@ -3,8 +3,8 @@
 # Containerfile; the base image's digest is the Containerfile's BASE.
 
 # Claude Code's Linux x64 build from npm, and its tarball's SHA-512 (npm's integrity, as hex).
-CLAUDE_CODE_VERSION=2.1.345
-CLAUDE_CODE_SHA512=1dc7c95eff44ee9ab573ebd3e7f81e4e4113afcccefaa73106e4716c9cb8a9df85a28fae34f3ecf8a528ca7df5b9bcbdc5626ef7e63c32b110383fc07e7cde06
+CLAUDE_CODE_VERSION=2.1.357
+CLAUDE_CODE_SHA512=275e43e1d26be545d347cff07f3ea76583dac62ccf9d19551807969c6ac0863c548cece9b7cb4b78ae35017a536c7e57931cef761a9ca71b247b07cb3e1f64c2
 
 # Codex's Linux x64 build from npm, and its tarball's SHA-512 (npm's integrity, as hex).
 CODEX_VERSION=0.178.0

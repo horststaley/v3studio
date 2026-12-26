@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, useMessages, type Msg } from "gt-react";
+import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
@@ -33,6 +33,7 @@ export type SettingsPath =
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
+  | "/settings/workflows"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -56,6 +57,7 @@ export interface SettingsSearchItem {
   readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
+  readonly keybindingCommand?: KeybindingCommand;
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -65,6 +67,8 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
+  /** Shown when a connected environment has workflows on. */
+  readonly workflowsOnly?: boolean;
   readonly cloudOnly?: boolean;
   /** Shown before the user starts T3 Connect, which loads its config: the row offers Sign in. */
   readonly cloudBuildOnly?: boolean;
@@ -99,6 +103,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly hasWorkflowEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -115,6 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/workflows": msg("Workflows"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -165,6 +171,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
+      "/settings/workflows",
     ],
   },
   {
@@ -183,16 +190,24 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 ];
 
 /**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers,
+ * Tools when an environment has MCP servers to manage or the Labs gateway on, and Workflows when
+ * one has workflows on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
+  hasWorkflowEnvironment: boolean,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  const hidden = [
+    ...(hasSecretProvidersEnvironment ? [] : ["/settings/secrets"]),
+    ...(hasMcpGatewayEnvironment ? [] : ["/settings/tools"]),
+    ...(hasWorkflowEnvironment ? [] : ["/settings/workflows"]),
+  ];
+  const key = hidden.join();
+  const built = navGroupsByHidden.get(key) ?? navGroupsWithout(new Set(hidden));
+  navGroupsByHidden.set(key, built);
+  return built;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -202,12 +217,7 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
+const navGroupsByHidden = new Map<string, ReturnType<typeof navGroupsWithout>>();
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -225,9 +235,9 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
+    keybindingCommand: command,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
-    ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
 });
 
@@ -254,7 +264,7 @@ function sourceControlHostSearchItems(
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
-            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential`
+            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential${credentials.accountRules ? " owner organization org work company per repository" : ""}`
             : `${names} ${Object.keys(definition.settings.fields).join(" ")} token credentials sign in`,
         ],
         environmentOnly: true,
@@ -511,6 +521,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "shared-panel-width",
+    title: msg("Shared panel width"),
+    to: "/settings/appearance",
+    searchTerms: [msg("right side panel diff changes browser resize size every all threads")],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",
@@ -565,7 +581,17 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
+  },
+  {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
     id: "boring-sidebar-multiline",
@@ -576,6 +602,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "broadcast-mode",
+    title: msg("Broadcast mode"),
+    to: "/settings/labs",
+    searchTerms: [msg("streaming screen sharing privacy secrets")],
+  },
+  {
     id: "thread-popout-windows",
     title: msg("Thread pop-out windows"),
     to: "/settings/labs",
@@ -583,6 +615,12 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
 
+  {
+    id: "open-threads-at-last-user-message",
+    title: msg("Open threads at your last message"),
+    to: "/settings/chat",
+    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+  },
   {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
@@ -757,6 +795,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {
@@ -1262,6 +1308,12 @@ const SETTINGS_SEARCH_ITEMS = [
     textGeneratorsOnly: true,
   },
   {
+    id: "provider-auto-update",
+    title: msg("Automatically update provider CLIs"),
+    to: "/settings/providers",
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-health-check-interval",
     title: msg("Health check interval"),
     to: "/settings/providers",
@@ -1274,6 +1326,13 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
+  },
+  {
+    id: "workflows",
+    title: msg("Workflows"),
+    to: "/settings/workflows",
+    searchTerms: [msg("workflow settings projects models briefs reviewers runs")],
+    workflowsOnly: true,
   },
   {
     id: "agent-html-remote-content",
@@ -1751,6 +1810,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/workflows": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
@@ -1894,7 +1954,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.workflowsOnly || availability.hasWorkflowEnvironment === true),
   );
 }
 
@@ -1922,7 +1983,7 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
 export function searchSettings(
   query: string,
   items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
-  translate: (message: string | Msg) => string = mFallback,
+  translate: (message: string | Msg) => string = mSource,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
@@ -1930,7 +1991,7 @@ export function searchSettings(
 
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
-      const title = normalizeSearchText(mFallback(item.title));
+      const title = normalizeSearchText(mSource(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
@@ -1941,7 +2002,7 @@ export function searchSettings(
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
-        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
       if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) return [];

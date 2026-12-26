@@ -503,6 +503,8 @@ export const IssueCandidates = Schema.Struct({
   assigneeSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
+  /** The states an issue can move through, from a tracker that names them without an issue. */
+  states: Schema.optional(Schema.Array(IssueState)),
 });
 export type IssueCandidates = typeof IssueCandidates.Type;
 
@@ -595,8 +597,9 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
+/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim()}`;
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {
@@ -629,6 +632,10 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   host: TrimmedNonEmptyString,
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
+  /** The plural, when adding an "s" is wrong: "prefixes". */
+  scopeNounPlural: Schema.optional(TrimmedNonEmptyString),
+  /** Kept by this server itself: always connected, with no credential to save or remove. */
+  builtIn: Schema.optional(Schema.Boolean),
   credential: Schema.Struct({
     /** What the tracker calls the credential: "Personal API key", "API token". */
     label: TrimmedNonEmptyString,

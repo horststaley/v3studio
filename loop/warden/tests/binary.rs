@@ -427,7 +427,8 @@ fn my_uid() -> u32 {
 }
 
 /// The built binary hands out credentials over its socket, against the fake GitHub and V3
-/// Studio, and neither its stderr nor its audit log holds the token, ticket, JWT or key.
+/// Studio, and neither its stderr nor its audit log holds the ticket. The launcher gets no
+/// token: GitHub isn't asked for one until the proxy claims the ticket.
 #[test]
 fn hands_out_credentials_and_logs_no_secret() {
     let Some(dir) = setup("credentials", true) else {
@@ -491,8 +492,8 @@ fn hands_out_credentials_and_logs_no_secret() {
     });
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
-    let asked =
-        json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r","role":"builder"});
+    let asked = json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r",
+        "role":"builder","time_limit_secs":600});
     let granted = ask(&mut reader, &asked);
     assert_eq!(granted["decision"], "allow", "{granted}");
     let ticket = granted["credentials"]["proxy_ticket"]
@@ -504,18 +505,12 @@ fn hands_out_credentials_and_logs_no_secret() {
         &json!({"op":"spend","run":"run-1","step":"build","usd_micros":10}),
     );
     assert_eq!(spent["decision"], "allow", "{spent}");
-    github.set(fakes::Mode::TwoRepos);
-    assert_eq!(ask(&mut reader, &asked)["decision"], "deny");
+    assert!(granted["credentials"].get("token").is_none(), "{granted}");
     drop(reader);
     drop(running);
 
     let state = github.state();
-    assert!(
-        state
-            .seen
-            .iter()
-            .all(|seen| seen.path.starts_with("/api/v3/"))
-    );
+    assert!(state.seen.is_empty());
     let mut secrets = state.minted.clone();
     secrets.extend(state.jwts.iter().cloned());
     secrets.push(ticket);
@@ -530,7 +525,7 @@ fn hands_out_credentials_and_logs_no_secret() {
         said + &rest.join().unwrap(),
         fs::read_to_string(dir.join("audit.log")).unwrap(),
     );
-    assert!(audit.contains("\"grant\":{\"repo\":\"o/r\""), "{audit}");
+    assert!(audit.contains("\"op\":\"credentials\""), "{audit}");
     for secret in &secrets {
         assert!(!stderr.contains(secret.as_str()), "stderr holds a secret");
         assert!(

@@ -1,9 +1,16 @@
-// The loop's settings, `projects.json` beside the workflow file (or the file `LOOP_PROJECTS`
-// names): where the warden and GitHub are, and each project's entry. It stays on the machine;
-// `projects.example.json` shows every field.
+// The loop's settings: each project's rounds, models (reviewers' too), time limits, labels, states,
+// merge method and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps
+// the machine's part (warden, GitHub, keys, boxes, folders, screens), which reviewers there are, and
+// the reviewer's brief. `projects.example.json` shows it all.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+
+import type { WorkflowSettingsValues } from "@t3tools/contracts";
+
+import { BLANKS } from "./briefs.ts";
+import { type WardenRead, wardenView } from "./outside.ts";
+import { settings as wardenSettings } from "./warden.ts";
 
 const Model = Schema.Struct({
   instanceId: Schema.String,
@@ -22,6 +29,13 @@ const Span = Schema.String.check(
 /** A span the settings hold, which `Span` checked when they were read. */
 export const span = (text: string) => text as Duration.Input;
 const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+const REVIEWER_NAME = /^[A-Za-z0-9_-]+$/;
+const Reviewers = Schema.Array(
+  Schema.Struct({
+    name: Schema.String.check(Schema.isPattern(REVIEWER_NAME)),
+    model: Model,
+  }),
+).check(Schema.isMinLength(2));
 
 const Entry = Schema.Struct({
   /** The V3 Studio project's id (`v3studio project list`), whose tracker holds the tickets. */
@@ -35,17 +49,26 @@ const Entry = Schema.Struct({
   labels: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
   /** The tracker state a merged ticket moves to. */
   done: Schema.String,
+  /** The tracker state a ticket moves to once the loop picks it up; without it, none. */
+  started: Schema.optional(Schema.String),
   /** The folder holding `dispatch.md`, `builder.md` and `reviewer.md`. */
   briefs: Schema.String,
   dispatch: Schema.optional(Model),
   builder: Model,
   /** Two or more, on different models. Each name is one the warden's gate config lists. */
-  reviewers: Schema.Array(
+  reviewers: Reviewers,
+  /**
+   * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
+   * (whose model reads images) looked at, or the owner is asked. A change to a `phone` path,
+   * which no box can run, always asks. Unset, no change needs pictures.
+   */
+  pictures: Schema.optional(
     Schema.Struct({
-      name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/)),
-      model: Model,
+      paths: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+      phone: Schema.optional(Schema.Array(Schema.String)),
+      seeing: Schema.optional(Schema.Array(Schema.String)),
     }),
-  ).check(Schema.isMinLength(2)),
+  ),
   /** Review rounds before the run asks whether to go on. */
   rounds: Positive,
   merge_method: Schema.Literals(["merge", "squash", "rebase"]),
@@ -54,9 +77,60 @@ const Entry = Schema.Struct({
   /** The project's checkout and the folder its worktrees are made in, for cleanup. */
   checkout: Schema.optional(Schema.String),
   worktrees: Schema.optional(Schema.String),
+  /**
+   * Offers to have Aristotle prove part of an approved PR: how long the run waits for a result
+   * before it asks the owner, and how long one watch lasts. Without it, nothing is proved.
+   */
+  prove: Schema.optional(Schema.Struct({ wait: Span, watch: Schema.optional(Span) })),
 });
 
-const Settings = Schema.Struct({
+/**
+ * A project's entry in the file. What moved to the app is read once, as its first settings, and
+ * may then be left out. Read as it is here: the settings' declaration checks it where it counts
+ * (as the first settings, or for a project the file brings in), so a value left stale in the
+ * file once the app holds the field can't stop the loop loading.
+ */
+const Moved = Schema.optional(Schema.Unknown);
+const FileEntry = Schema.Struct({
+  ...Entry.fields,
+  project: Moved,
+  repo: Moved,
+  base: Moved,
+  labels: Moved,
+  started: Moved,
+  done: Moved,
+  dispatch: Moved,
+  builder: Moved,
+  rounds: Moved,
+  merge_method: Moved,
+  timeouts: Moved,
+  ci: Moved,
+  prove: Moved,
+  /** Read once into the app's settings: `{ runs, wakes }` turns the project's dispatcher on. */
+  dispatcher: Moved,
+});
+type FileEntry = typeof FileEntry.Type;
+
+/**
+ * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
+ * the run passes the folder, never the key.
+ */
+// Absolute: the CLI runs in the login folder, where a relative path would mean another one.
+const Absolute = Schema.String.check(Schema.isPattern(/^\//));
+const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
+
+/**
+ * Archimedes for the experiment workflow: the owner's clone, which no box mounts, the commit a run
+ * requires it at, and the folder the runs' trainer jobs and evaluator reports go in.
+ */
+const Archimedes = Schema.Struct({
+  checkout: Absolute,
+  commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
+  data: Absolute,
+});
+export type Archimedes = typeof Archimedes.Type;
+
+const Machine = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
   github: Schema.Struct({
     api: Schema.String,
@@ -69,18 +143,23 @@ const Settings = Schema.Struct({
   }),
   /** `loop-box`, whose `clean RUN` removes a run's boxes at its end. */
   boxes: Schema.optional(Schema.String),
-  sweep: Schema.optional(Span),
-  projects: Schema.Record(Schema.String, Entry),
+  /** Read once into the app's settings, as their first sweep, which checks it. */
+  sweep: Moved,
+  /** Stays here, out of the app, as the warden and GitHub do. */
+  aristotle: Schema.optional(Aristotle),
+  archimedes: Schema.optional(Archimedes),
+  projects: Schema.Record(Schema.String, FileEntry),
 });
-export type Settings = typeof Settings.Type;
+export type Machine = typeof Machine.Type;
 
 /** One project's entry with what the run needs beside it, as the run journals it once. */
 export const Project = Schema.Struct({
   ...Entry.fields,
   name: Schema.String,
-  warden: Settings.fields.warden,
-  github: Settings.fields.github,
+  warden: Machine.fields.warden,
+  github: Machine.fields.github,
   boxes: Schema.optional(Schema.String),
+  aristotle: Schema.optional(Aristotle),
   templates: Schema.Struct({
     dispatch: Schema.String,
     builder: Schema.String,
@@ -93,78 +172,667 @@ export const settingsPath = () =>
   process.env["LOOP_PROJECTS"] ??
   NodeURL.fileURLToPath(new URL("../projects.json", import.meta.url));
 
-const problems = (settings: Settings): ReadonlyArray<string> => [
-  // One entry for each repo, as the warden's gate config has one for each repo.
-  ...Object.entries(
-    Object.groupBy(Object.entries(settings.projects), ([, entry]) => entry.repo),
-  ).flatMap(([repo, shared]) =>
-    (shared?.length ?? 0) > 1
-      ? [
-          `${(shared ?? []).map(([name]) => name).join(" and ")} share ${repo}: give each repo one entry`,
-        ]
-      : [],
-  ),
-  ...Object.entries(settings.projects).flatMap(([name, entry]) => {
-    const models = entry.reviewers.map(
-      (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
-    );
-    const names = entry.reviewers.map((reviewer) => reviewer.name);
-    return [
-      ...(new Set(models).size === models.length
-        ? []
-        : [`${name}: each reviewer needs a model of its own`]),
-      ...(new Set(names).size === names.length ? [] : [`${name}: two reviewers share a name`]),
-      // The warden's gate config and the PR names it reads are lowercase.
-      ...(entry.repo === entry.repo.toLowerCase()
-        ? []
-        : [`${name}: write repo in lowercase, ${entry.repo.toLowerCase()}`]),
-    ];
-  }),
-];
+const decodeMachine = Schema.decodeUnknownSync(Machine);
 
-const decodeSettings = Schema.decodeUnknownSync(Settings);
-
-const decode = (text: string, from: string): Settings => {
-  const settings = decodeSettings(JSON.parse(text));
-  const found = problems(settings);
-  if (found.length > 0) throw new Error(`${from}: ${found.join("; ")}`);
-  if ((settings.warden.path === undefined) === (settings.warden.port === undefined)) {
+/**
+ * The machine's part of the settings as the file is now, or undefined with no file: then the
+ * workflows are defined, and nothing starts them.
+ */
+export const loadMachine = (): Machine | undefined => {
+  const from = settingsPath();
+  if (!NodeFS.existsSync(from)) return undefined;
+  const machine = decodeMachine(JSON.parse(NodeFS.readFileSync(from, "utf8")));
+  if ((machine.warden.path === undefined) === (machine.warden.port === undefined)) {
     throw new Error(`${from}: warden names its socket's path`);
   }
-  return settings;
+  return machine;
+};
+
+const MERGE_METHODS = [
+  { value: "squash", label: "Squash and merge" },
+  { value: "merge", label: "Merge commit" },
+  { value: "rebase", label: "Rebase and merge" },
+];
+const PROJECT = "Project";
+const TICKETS = "Tickets";
+const REVIEW = "Review";
+const AGENTS = "Agents";
+const LIMITS = "Time limits and CI";
+const MERGING = "Merging";
+const BRIEFS = "Briefs";
+const PROVING = "Proving";
+const DISPATCHER = "Project dispatcher";
+/** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
+const DISPATCHER_RUNS = 2;
+const DISPATCHER_WAKES = 6;
+
+/** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
+interface Fields {
+  readonly project: string;
+  readonly repo: string;
+  readonly base: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly started?: string;
+  readonly done: string;
+  readonly rounds: number;
+  readonly reviewers: typeof Reviewers.Type;
+  readonly dispatch?: typeof Model.Type;
+  readonly builder: typeof Model.Type;
+  readonly timeout_dispatch: string;
+  readonly timeout_build: string;
+  readonly timeout_review: string;
+  readonly timeout_question: string;
+  readonly ci_poll: string;
+  readonly ci_polls: number;
+  readonly merge_method: "merge" | "squash" | "rebase";
+  readonly brief_dispatch: string;
+  readonly brief_builder: string;
+  readonly brief_reviewer: string;
+  readonly prove: boolean;
+  readonly prove_wait: string;
+  readonly prove_watch?: string;
+  readonly dispatcher?: boolean;
+  readonly dispatcher_model?: typeof Model.Type;
+  readonly dispatcher_runs?: number;
+  readonly dispatcher_wakes?: number;
+  readonly dispatcher_thread?: string;
+  readonly brief_dispatcher?: string;
+}
+
+const brief = (folder: string | undefined, role: string) => {
+  if (folder === undefined) return undefined;
+  const file = NodePath.join(folder, `${role}.md`);
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
 };
 
 /**
- * The settings as the file is now, read as the workflow file loads, for its triggers. No file is
- * no projects: the workflows are defined, and nothing starts them.
+ * `key` of a group such as `timeouts`. A group that isn't one gives each of its fields itself,
+ * wrapped, which no field takes, so the import refuses each by name.
  */
-export const loadSettings = (): Settings | undefined => {
-  const from = settingsPath();
-  if (!NodeFS.existsSync(from)) return undefined;
-  return decode(NodeFS.readFileSync(from, "utf8"), from);
+const inside = (group: unknown, key: string) => {
+  if (group === undefined) return undefined;
+  return group !== null && typeof group === "object" && !Array.isArray(group)
+    ? (group as Record<string, unknown>)[key]
+    : { [key]: group };
 };
 
-/** The project entry `name` and its brief templates, read for a run's `project` step. */
-export const readProject = (name: string) =>
+/** A file entry's values as the app's fields hold them, leaving out what it leaves out. */
+const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
+  const fields: Record<string, unknown> = {
+    project: entry.project,
+    repo: entry.repo,
+    base: entry.base,
+    labels: entry.labels,
+    started: entry.started,
+    done: entry.done,
+    rounds: entry.rounds,
+    reviewers: entry.reviewers,
+    dispatch: entry.dispatch,
+    builder: entry.builder,
+    timeout_dispatch: inside(entry.timeouts, "dispatch"),
+    timeout_build: inside(entry.timeouts, "build"),
+    timeout_review: inside(entry.timeouts, "review"),
+    timeout_question: inside(entry.timeouts, "question"),
+    ci_poll: inside(entry.ci, "poll"),
+    ci_polls: inside(entry.ci, "polls"),
+    merge_method: entry.merge_method,
+    brief_dispatch: brief(entry.briefs, "dispatch"),
+    brief_builder: brief(entry.briefs, "builder"),
+    brief_reviewer: brief(entry.briefs, "reviewer"),
+    prove: entry.prove === undefined ? undefined : true,
+    prove_wait: inside(entry.prove, "wait"),
+    prove_watch: inside(entry.prove, "watch"),
+    dispatcher: entry.dispatcher === undefined ? undefined : true,
+    dispatcher_runs: inside(entry.dispatcher, "runs"),
+    dispatcher_wakes: inside(entry.dispatcher, "wakes"),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+};
+
+/** Today's rules, across a project's fields and across projects. */
+const problems = (values: WorkflowSettingsValues) => {
+  const entries = Object.entries(values.entries).map(
+    ([name, entry]) => [name, entry.values as unknown as Fields, entry.on] as const,
+  );
+  const machine = loadMachine();
+  return [
+    // One entry for each repo, as the warden's gate config has one for each repo.
+    ...Object.entries(Object.groupBy(entries, ([, entry]) => entry.repo)).flatMap(
+      ([repo, shared]) =>
+        (shared?.length ?? 0) > 1
+          ? [
+              `${(shared ?? []).map(([name]) => name).join(" and ")} share ${repo}: give each repo one entry`,
+            ]
+          : [],
+    ),
+    // A V3 Studio project with a dispatcher on has one entry: its dispatcher alone starts the
+    // project's runs, with its labels and number, and is told of its proposals alone.
+    ...Object.entries(
+      Object.groupBy(
+        entries.filter(([, , on]) => on),
+        ([, fields]) => fields.project,
+      ),
+    ).flatMap(([, shared]) =>
+      (shared?.length ?? 0) > 1 && (shared ?? []).some(([, fields]) => fields.dispatcher === true)
+        ? (shared ?? []).map(([entry]) => ({
+            entry,
+            field: "dispatcher",
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, and a project with a dispatcher on has one entry: turn the dispatcher off, or move the others to their own project`,
+          }))
+        : [],
+    ),
+    ...entries.flatMap(([entry, fields, on]) => {
+      // A project added in the app has no reviewers until the file lists it, and stays off.
+      const reviewers = fields.reviewers ?? [];
+      const models = reviewers.map(
+        (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
+      );
+      const found: Array<{ readonly field?: string; readonly message: string }> = [];
+      if (new Set(models).size !== models.length) {
+        found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      }
+      if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
+        found.push({
+          field: "prove",
+          message: `proving needs Aristotle's CLI and login folder (aristotle) at the top of ${settingsPath()} on the server: add them there first`,
+        });
+      }
+      // A run's `Project` and its step names take only these.
+      const badNames = reviewers.filter((reviewer) => !REVIEWER_NAME.test(reviewer.name));
+      if (badNames.length > 0) {
+        found.push({
+          field: "reviewers",
+          message: `name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
+        });
+      }
+      if (fields.dispatcher && machine?.projects[entry]?.environment !== undefined) {
+        found.push({
+          field: "dispatcher",
+          message: "a project dispatcher runs on this server, so its project's agents must too",
+        });
+      }
+      if (fields.started === fields.done) {
+        found.push({
+          field: "started",
+          message: `started and done name one state, ${fields.done}`,
+        });
+      }
+      if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(fields.repo)) {
+        found.push({ field: "repo", message: "write the repo as owner/name" });
+      } else if (fields.repo !== fields.repo.toLowerCase()) {
+        // The warden's gate config and the PR names it reads are lowercase.
+        found.push({
+          field: "repo",
+          message: `write repo in lowercase, ${fields.repo.toLowerCase()}`,
+        });
+      }
+      if (on && machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
+        found.push({
+          message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder and reviewers: add one there`,
+        });
+      }
+      return found.map((problem) => ({ entry, ...problem }));
+    }),
+  ];
+};
+
+/** The loop's settings, as `T3.settings("loop", LOOP)` declares them for the app. */
+export const LOOP = {
+  title: "Loop",
+  description: "How the loop takes each project's tickets to a merged pull request.",
+  entries: "project",
+  shared: {
+    sweep: {
+      kind: "span",
+      title: "Sweep",
+      help: "How often the loop looks for open tickets that have no run",
+      default: "15 minutes",
+    },
+  },
+  fields: {
+    project: {
+      kind: "choice",
+      from: "projects",
+      title: "V3 Studio project",
+      help: "Its tracker holds the tickets",
+      group: PROJECT,
+    },
+    repo: {
+      kind: "choice",
+      from: "repos",
+      project: "project",
+      title: "Repository",
+      help: "The GitHub repository the project's checkout pushes to, as the warden's policies name it",
+      group: PROJECT,
+    },
+    base: {
+      kind: "choice",
+      from: "branches",
+      project: "project",
+      title: "Base branch",
+      help: "The branch pull requests merge into",
+      group: PROJECT,
+    },
+    labels: {
+      kind: "choices",
+      from: "tracker-labels",
+      project: "project",
+      title: "Ticket labels",
+      help: "A ticket the loop takes carries every one",
+      min: 1,
+      default: ["loop"],
+      group: TICKETS,
+    },
+    started: {
+      kind: "choice",
+      from: "tracker-states",
+      project: "project",
+      title: "Started state",
+      help: "Where a ticket moves once the loop picks it up; none moves it nowhere",
+      optional: true,
+      group: TICKETS,
+    },
+    done: {
+      kind: "choice",
+      from: "tracker-states",
+      project: "project",
+      title: "Done state",
+      help: "Where a ticket moves once its pull request merges",
+      default: "Done",
+      group: TICKETS,
+    },
+    rounds: {
+      kind: "number",
+      title: "Review rounds",
+      help: "Rounds before the run asks you whether to go on",
+      min: 1,
+      max: 20,
+      default: 3,
+      group: REVIEW,
+    },
+    reviewers: {
+      kind: "model-slots",
+      title: "Reviewers",
+      help: "Each on a model of its own. Their names and how many there are change in projects.json and the warden's gate config on the server",
+      min: 2,
+      fixedNames: true,
+      group: REVIEW,
+    },
+    builder: {
+      kind: "model",
+      title: "Builder",
+      help: "Builds the change and fixes what CI and the reviewers find",
+      group: AGENTS,
+    },
+    dispatch: {
+      kind: "model",
+      title: "Planner",
+      help: "Decides whether to build a ticket and plans the work; none uses the server's default",
+      optional: true,
+      group: AGENTS,
+    },
+    timeout_dispatch: {
+      kind: "span",
+      title: "Planning",
+      help: "Longest the planner may take",
+      default: "30 minutes",
+      group: LIMITS,
+    },
+    timeout_build: {
+      kind: "span",
+      title: "Building",
+      help: "Longest a build or a fix may take",
+      default: "4 hours",
+      group: LIMITS,
+    },
+    timeout_review: {
+      kind: "span",
+      title: "Reviewing",
+      help: "Longest one review may take",
+      default: "1 hour",
+      group: LIMITS,
+    },
+    timeout_question: {
+      kind: "span",
+      title: "Your answer",
+      help: "How long a question waits for you before the run takes it as no",
+      default: "7 days",
+      group: LIMITS,
+    },
+    ci_poll: {
+      kind: "span",
+      title: "CI check every",
+      help: "How often the run looks at CI while it waits",
+      default: "2 minutes",
+      spans: ["30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes"],
+      group: LIMITS,
+    },
+    ci_polls: {
+      kind: "number",
+      title: "CI checks before giving up",
+      help: "How many times the run looks before it stops for CI that didn't finish",
+      min: 1,
+      max: 1000,
+      default: 60,
+      group: LIMITS,
+    },
+    merge_method: {
+      kind: "choice",
+      title: "Merge method",
+      options: MERGE_METHODS,
+      default: "squash",
+      group: MERGING,
+    },
+    brief_dispatch: {
+      kind: "long-text",
+      title: "Planner's brief",
+      help: "Tells the agent that plans each ticket, or turns it down, what to do",
+      blanks: BLANKS.dispatch,
+      group: BRIEFS,
+    },
+    brief_builder: {
+      kind: "long-text",
+      title: "Builder's brief",
+      help: "Tells the agent that builds each change what to do",
+      blanks: BLANKS.builder,
+      group: BRIEFS,
+    },
+    brief_reviewer: {
+      kind: "long-text",
+      title: "Reviewer's brief",
+      help: "Tells each agent that reviews a pull request what to do",
+      blanks: BLANKS.reviewer,
+      confirm: true,
+      group: BRIEFS,
+    },
+    prove: {
+      kind: "switch",
+      title: "Prove with Aristotle",
+      help: "Offers to have Aristotle prove part of an approved PR that changes C, C++, Rust or Verilog, once you say so. Needs Aristotle's CLI and login named in projects.json on the server",
+      default: false,
+      group: PROVING,
+    },
+    prove_wait: {
+      kind: "span",
+      title: "Proof wait",
+      help: "How long the run waits for a proof's result before it asks you",
+      default: "6 hours",
+      group: PROVING,
+    },
+    prove_watch: {
+      kind: "span",
+      title: "One watch",
+      help: "How long one watch of a proof lasts; none is 5 minutes. The run reads how far the proof is after each watch",
+      optional: true,
+      group: PROVING,
+    },
+    dispatcher: {
+      kind: "switch",
+      title: "Project dispatcher",
+      help: "One thread that looks after this project's tickets. It gets a message when a run ends, fails or needs you, and when it's time to pick more tickets.",
+      default: false,
+      group: DISPATCHER,
+    },
+    dispatcher_model: {
+      kind: "model",
+      title: "Its model",
+      help: "Opus 5.6 with the builder's provider, unless you pick another.",
+      optional: true,
+      empty: "Opus 5.6 with the builder's provider",
+      group: DISPATCHER,
+    },
+    dispatcher_runs: {
+      kind: "number",
+      title: "Runs at a time",
+      help: "How many tickets it keeps going. It gets a message when fewer are running, saying how many ready tickets wait.",
+      min: 1,
+      max: 20,
+      default: DISPATCHER_RUNS,
+      group: DISPATCHER,
+    },
+    dispatcher_wakes: {
+      kind: "number",
+      title: "Messages an hour",
+      help: "The most messages it gets in an hour. The rest wait.",
+      min: 1,
+      max: 60,
+      default: DISPATCHER_WAKES,
+      group: DISPATCHER,
+    },
+    dispatcher_thread: {
+      kind: "text",
+      title: "Its thread",
+      help: "Leave empty to keep its current thread. To go back to an earlier one, paste that thread's id.",
+      optional: true,
+      group: DISPATCHER,
+    },
+    brief_dispatcher: {
+      kind: "long-text",
+      title: "Project dispatcher's brief",
+      help: "What you want from it, in your own words. Leave empty for the standard brief.",
+      optional: true,
+      group: BRIEFS,
+    },
+  },
+  check: problems,
+  outside: (values) => {
+    const machine = loadMachine();
+    const read: Promise<WardenRead> =
+      machine === undefined
+        ? Promise.resolve({ settings: null })
+        : Effect.runPromise(
+            wardenSettings(machine.warden).pipe(
+              Effect.map((settings): WardenRead => ({ settings })),
+              Effect.catch((error) => Effect.succeed<WardenRead>({ problem: error.message })),
+            ),
+          );
+    return read.then((warden) =>
+      wardenView({
+        values,
+        machine,
+        from: NodePath.basename(settingsPath()),
+        warden,
+        exists: NodeFS.existsSync,
+      }),
+    );
+  },
+  seed: () => {
+    const machine = loadMachine();
+    if (machine === undefined) return undefined;
+    return {
+      from: NodePath.basename(settingsPath()),
+      values: {
+        shared: machine.sweep === undefined ? {} : { sweep: machine.sweep },
+        entries: Object.fromEntries(
+          Object.entries(machine.projects).map(([name, entry]) => [
+            name,
+            { values: fieldsOf(entry) },
+          ]),
+        ),
+      },
+    };
+  },
+} satisfies Parameters<typeof T3.settings>[1];
+
+export type Loop = ReturnType<typeof T3.settings>;
+
+/**
+ * The projects turned on, each with its V3 Studio project and labels, for the triggers. With no
+ * machine file there are none, whatever is saved: a run could not read its project.
+ */
+export const projectsOn = (loop: Loop) =>
+  Object.fromEntries(
+    Object.entries(loadMachine() === undefined ? {} : loop.now().entries).flatMap(
+      ([name, entry]) => {
+        if (!entry.on) return [];
+        const fields = entry.values as unknown as Fields;
+        return [[name, { project: fields.project, labels: fields.labels }]];
+      },
+    ),
+  );
+
+/** The project entry `name` with the machine's part beside it, read for a run's `project` step. */
+export const readProject = (loop: Loop, name: string) =>
   Effect.try({
     try: (): Project => {
+      const { entries } = loop.now();
+      const found = Object.hasOwn(entries, name) ? entries[name] : undefined;
+      if (found === undefined) throw new Error(`The loop's settings have no project ${name}`);
+      if (!found.on) throw new Error(`${name} is turned off in the loop's settings`);
+      const fields = found.values as unknown as Fields;
+      const machine = loadMachine();
       const from = settingsPath();
-      const settings = decode(NodeFS.readFileSync(from, "utf8"), from);
-      const entry = settings.projects[name];
+      if (machine === undefined) throw new Error(`${from} is not there`);
+      const entry = Object.hasOwn(machine.projects, name) ? machine.projects[name] : undefined;
       if (entry === undefined) throw new Error(`${from} has no project ${name}`);
-      const template = (role: string) =>
-        NodeFS.readFileSync(NodePath.join(entry.briefs, `${role}.md`), "utf8");
+      // Proving is turned on in the app; where Aristotle is stays in the file.
+      const { aristotle } = machine;
+      if (fields.prove && aristotle === undefined) {
+        throw new Error(
+          `${name} proves, but ${from} names no aristotle (its CLI and login folder)`,
+        );
+      }
+      const prove = fields.prove
+        ? {
+            wait: fields.prove_wait,
+            ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
+          }
+        : undefined;
       return {
-        ...entry,
-        name,
-        warden: settings.warden,
-        github: settings.github,
-        ...(settings.boxes === undefined ? {} : { boxes: settings.boxes }),
-        templates: {
-          dispatch: template("dispatch"),
-          builder: template("builder"),
-          reviewer: template("reviewer"),
+        project: fields.project,
+        ...(entry.environment === undefined ? {} : { environment: entry.environment }),
+        repo: fields.repo,
+        base: fields.base,
+        labels: fields.labels,
+        done: fields.done,
+        ...(fields.started === undefined ? {} : { started: fields.started }),
+        briefs: entry.briefs,
+        ...(fields.dispatch === undefined ? {} : { dispatch: fields.dispatch }),
+        builder: fields.builder,
+        reviewers: fields.reviewers,
+        rounds: fields.rounds,
+        merge_method: fields.merge_method,
+        timeouts: {
+          dispatch: fields.timeout_dispatch,
+          build: fields.timeout_build,
+          review: fields.timeout_review,
+          question: fields.timeout_question,
         },
+        ci: { poll: fields.ci_poll, polls: fields.ci_polls },
+        ...(entry.checkout === undefined ? {} : { checkout: entry.checkout }),
+        ...(entry.worktrees === undefined ? {} : { worktrees: entry.worktrees }),
+        ...(entry.pictures === undefined ? {} : { pictures: entry.pictures }),
+        name,
+        warden: machine.warden,
+        github: machine.github,
+        ...(machine.boxes === undefined ? {} : { boxes: machine.boxes }),
+        // Only a project that proves carries where Aristotle is.
+        ...(prove === undefined || aristotle === undefined ? {} : { prove, aristotle }),
+        templates: {
+          dispatch: fields.brief_dispatch,
+          builder: fields.brief_builder,
+          reviewer: fields.brief_reviewer,
+        },
+      };
+    },
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
+/** A project's dispatcher, as its run reads it once, in its first step. */
+export const Dispatching = Schema.Struct({
+  name: Schema.String,
+  project: Schema.String,
+  repo: Schema.String,
+  base: Schema.String,
+  runs: Positive,
+  wakes: Positive,
+  model: Model,
+  thread: Schema.optional(Schema.String),
+  brief: Schema.optional(Schema.String),
+});
+export type Dispatching = typeof Dispatching.Type;
+
+/** Opus 5.6 on the builder's provider, for a dispatcher whose settings name no model. */
+const DISPATCHER_MODEL = "claude-opus-5-6";
+
+/**
+ * Each project's dispatcher as the watcher sees it: on only while the project and its dispatcher
+ * both are. With no machine file every one is off, as `projectsOn` has no projects then.
+ */
+export const dispatchersOf = (loop: Loop) => {
+  const machine = loadMachine();
+  /** The V3 Studio projects that already have a dispatcher on, by an entry earlier by name. */
+  const taken = new Set<string>();
+  return Object.fromEntries(
+    Object.entries(loop.now().entries)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, entry]) => {
+        const fields = entry.values as unknown as Fields;
+        // Off for a project whose agents run in a linked environment: this server's dispatcher
+        // can't reach them, whenever the machine file came to say so. One a project: settings
+        // saved before that rule keep only the first entry's on.
+        const on =
+          machine !== undefined &&
+          machine.projects[name]?.environment === undefined &&
+          entry.on &&
+          fields.dispatcher === true &&
+          !taken.has(fields.project);
+        if (on) taken.add(fields.project);
+        return [
+          name,
+          {
+            on,
+            project: fields.project,
+            labels: fields.labels,
+            runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+            wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
+          },
+        ];
+      }),
+  );
+};
+
+/**
+ * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while a
+ * dispatcher is on in its V3 Studio project, its own or another entry's (settings saved before
+ * one such project had one entry), which starts them alone, within the owner's number.
+ */
+export const loopStarts = (loop: Loop, name: string) => {
+  const dispatchers = dispatchersOf(loop);
+  const project = dispatchers[name]?.project;
+  return !Object.values(dispatchers).some((one) => one.on && one.project === project);
+};
+
+/** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */
+export const readDispatching = (loop: Loop, name: string) =>
+  Effect.try({
+    try: (): Dispatching => {
+      const { entries } = loop.now();
+      const found = Object.hasOwn(entries, name) ? entries[name] : undefined;
+      if (found === undefined) throw new Error(`The loop's settings have no project ${name}`);
+      const fields = found.values as unknown as Fields;
+      if (!found.on || fields.dispatcher !== true) {
+        throw new Error(`${name}'s dispatcher is turned off in the loop's settings`);
+      }
+      if (loadMachine()?.projects[name]?.environment !== undefined) {
+        throw new Error(`${name}'s agents run in a linked environment, which a dispatcher can't`);
+      }
+      const thread = fields.dispatcher_thread?.trim();
+      return {
+        name,
+        project: fields.project,
+        repo: fields.repo,
+        base: fields.base,
+        runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+        wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
+        model: fields.dispatcher_model ?? {
+          instanceId: fields.builder.instanceId,
+          model: DISPATCHER_MODEL,
+        },
+        ...(thread === undefined || thread === "" ? {} : { thread }),
+        ...(fields.brief_dispatcher === undefined || fields.brief_dispatcher.trim() === ""
+          ? {}
+          : { brief: fields.brief_dispatcher }),
       };
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),

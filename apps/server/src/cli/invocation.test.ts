@@ -121,6 +121,38 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         }),
       ).toBe("sudo /opt/v3studio/v3studio browser setup");
 
+      // The POSIX install script execs the versioned runtime instead of symlinking it.
+      const runtime = path.join(home, "data/runtime/versions/1.0.0/v3studio");
+      const otherRuntime = path.join(home, "data/runtime/versions/0.9.0/v3studio");
+      const runtimeAlias = path.join(home, ".t3/runtime/versions/1.0.0/v3studio");
+      const installBin = path.join(home, "install-bin");
+      yield* fs.makeDirectory(path.dirname(runtime), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(otherRuntime), { recursive: true });
+      yield* fs.makeDirectory(installBin, { recursive: true });
+      yield* fs.writeFileString(runtime, "", { mode: 0o755 });
+      yield* fs.writeFileString(otherRuntime, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(home, "data"), path.join(home, ".t3"));
+      const installLauncher = path.join(installBin, "v3studio");
+      const installed = { node: runtime, entry: runtime, executable: true, path: installBin };
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(runtimeAlias), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" v3studio browser setup');
+      const launcherAlias = path.join(home, "launcher-alias");
+      yield* fs.makeDirectory(launcherAlias, { recursive: true });
+      yield* fs.symlink(installLauncher, path.join(launcherAlias, "v3studio"));
+      expect(yield* rootCommand({ ...installed, path: launcherAlias })).toBe(
+        'sudo env "PATH=$PATH" v3studio browser setup',
+      );
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(otherRuntime), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+      yield* fs.writeFileString(installLauncher, posixLauncherScript("./v3studio"), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+
       // A global npm launcher runs the downloaded executable; PATH's `t3` is that launcher.
       const prefix = path.join(home, "npm");
       const npmLauncher = path.join(prefix, "lib/node_modules/v3studio/bin/v3studio.mjs");

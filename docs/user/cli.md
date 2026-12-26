@@ -31,6 +31,7 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 | `v3studio thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-v3studio-thread). |
 | `v3studio project`  | Manage projects on the host (e.g. `v3studio project add <path> --track <folder>`).                                                                                                                                               |
 | `v3studio workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                           |
+| `v3studio tickets`  | Back up and restore V3 Studio's own tickets (`export [file]`, `import <file>`). The server also writes one file a day to `~/.v3studio/userdata/backups/tickets/` and keeps 30.                                                   |
 
 ## Environments, auth, themes, and policy
 
@@ -47,5 +48,6 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | `v3studio doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `v3studio browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
+| `v3studio browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |
 | `v3studio trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
 | `v3studio triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the V3 Studio triage playbook.             |

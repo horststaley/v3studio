@@ -77,6 +77,7 @@ export const KEPT_T3 = [
   "T3 account",
   "T3 relay",
   "T3.workflow",
+  "T3.settings",
   "T3.Env",
   "-Namespace T3",
   "T3-Head-Moved-At",

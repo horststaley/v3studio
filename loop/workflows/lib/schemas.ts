@@ -22,6 +22,25 @@ export const Built = Schema.Struct({
 });
 export type Built = typeof Built.Type;
 
+/**
+ * The builder's answer to one finding it was sent back, by the finding's number in its brief:
+ * `fixed`, or `rejected` as not a real problem. It approves nothing.
+ */
+export const Answer = Schema.Struct({
+  finding: PullNumber,
+  answer: Schema.Literals(["fixed", "rejected"]),
+  /** Why, in a sentence. */
+  reason: Schema.String,
+});
+export type Answer = typeof Answer.Type;
+
+/** What a builder sent back hands in. A result stored before builders answered has no `answers`. */
+export const Fixed = Schema.Struct({
+  ...Built.fields,
+  answers: Schema.optional(Schema.Array(Answer)),
+});
+export type Fixed = typeof Fixed.Type;
+
 export const Finding = Schema.Struct({
   summary: Schema.String,
   file: Schema.optional(Schema.String),
@@ -62,10 +81,19 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
-/** Where CI stands on a PR's head. */
+/**
+ * The PR as read after a round's reviews. `sooner` marks a read by the version that asks when the
+ * points stop falling, so a round a run in flight read before it never asks on its replay.
+ */
+export const Reviewed = Schema.Struct({
+  ...Pull.fields,
+  sooner: Schema.optional(Schema.Literal(true)),
+});
+
+/** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */
 export const Ci = Schema.Struct({
   head: CommitId,
-  state: Schema.Literals(["pending", "passing", "failing", "closed"]),
+  state: Schema.Literals(["pending", "passing", "failing", "closed", "conflict"]),
   failing: Schema.Array(Schema.String),
 });
 export type Ci = typeof Ci.Type;
@@ -76,6 +104,8 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("moved"), head: CommitId }),
   Schema.Struct({ outcome: Schema.Literal("closed") }),
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
+  /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
+  Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
   Schema.Struct({ outcome: Schema.Literal("refused"), why: Schema.String }),
 ]);
 export type Landed = typeof Landed.Type;
@@ -90,3 +120,131 @@ export const TicketFacts = Schema.Struct({
   closed: Schema.Boolean,
 });
 export type TicketFacts = typeof TicketFacts.Type;
+
+/**
+ * Whether the head's screens were seen: why the owner is asked before the gate (`hold`), or null,
+ * with a line for each reviewer. `moved` when the PR's head was no longer the one checked.
+ */
+export const PicturesCheck = Schema.Struct({
+  moved: Schema.Boolean,
+  hold: Schema.NullOr(Schema.String),
+  points: Schema.Array(Schema.String),
+});
+export type PicturesCheck = typeof PicturesCheck.Type;
+/** The builder's answer to whether an approved PR has a part worth proving. */
+export const Offer = Schema.Struct({
+  worth: Schema.Boolean,
+  /** Why, in a sentence. */
+  why: Schema.String,
+  /** The files to prove, at least one of them the PR's: empty when nothing is worth proving. */
+  files: Schema.Array(Schema.String),
+  /** Unchanged files the code needs, such as its headers and build files. */
+  context: Schema.Array(Schema.String),
+  /** Each property in plain English. */
+  properties: Schema.Array(Schema.String),
+});
+export type Offer = typeof Offer.Type;
+
+/** The builder's reply to Aristotle's question: an answer, or the owner's to decide. */
+export const ProofReply = Schema.Struct({
+  decision: Schema.Literals(["answer", "owner"]),
+  /** The answer, or for the owner the builder's recommendation. */
+  answer: Schema.String,
+  /** Why, in a sentence: for the owner, what the ticket leaves open. */
+  why: Schema.String,
+});
+export type ProofReply = typeof ProofReply.Type;
+
+const Property = Schema.Struct({
+  id: Schema.String,
+  mark: Schema.String,
+  name: Schema.String,
+  outcome: Schema.Literals(["proved", "refuted", "in_progress", "unresolved", "unknown"]),
+  why: Schema.String,
+});
+
+/** How an Aristotle run ended, as the run keeps it. */
+export const ProofResult = Schema.Struct({
+  status: Schema.String,
+  updated: Schema.NullOr(Schema.String),
+  summary: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  properties: Schema.Array(Property),
+});
+
+/** A continued project before the send: its tasks, and its properties as they stood. */
+export const ProofBefore = Schema.NullOr(
+  Schema.Struct({
+    tasks: Schema.Array(Schema.String),
+    properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+  }),
+);
+
+/** A proof's start: its project and task, or why it didn't start, or that the CLI can't say. */
+export const ProofStarted = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("started"),
+    project: Schema.String,
+    task: Schema.NullOr(Schema.String),
+    /** The project's page on Aristotle, and when it started; absent from an older start. */
+    url: Schema.optional(Schema.NullOr(Schema.String)),
+    at: Schema.optional(Schema.String),
+    files: Schema.Union([
+      Schema.Struct({ kind: Schema.Literals(["sent", "unsure"]) }),
+      Schema.Struct({ kind: Schema.Literal("older"), why: Schema.String }),
+    ]),
+  }),
+  Schema.Struct({ state: Schema.Literal("unknown") }),
+  Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
+]);
+
+/** How far a proof was when a watch looked: how many of its properties stood where. */
+export const ProofProgress = Schema.Struct({
+  proved: Schema.Number,
+  refuted: Schema.Number,
+  unresolved: Schema.Number,
+  /** With no result yet. */
+  open: Schema.Number,
+  /** The project's others, which read as they did before this proof. */
+  earlier: Schema.Number,
+  /** How many of those are refuted; absent from a watch before it was kept. */
+  earlierRefuted: Schema.optional(Schema.Number),
+  /** When one of this proof's last changed, and when it looked, as ISO times. */
+  changed: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+export type ProofProgress = typeof ProofProgress.Type;
+
+/** What every watch keeps: how long it waited, and, since watches kept it, how long it might. */
+const watchedFor = { waited: Schema.Number, given: Schema.optional(Schema.Number) };
+/** How far the proof was after a watch that didn't end it, when Aristotle said. */
+const progress = Schema.optional(ProofProgress);
+
+/** One watch of a proof: questions waiting, the run ended, or still going after so long. */
+export const ProofWatched = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("asked"),
+    questions: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        content: Schema.String,
+        suggestions: Schema.Array(Schema.String),
+      }),
+    ),
+    ...watchedFor,
+    progress,
+  }),
+  Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
+  Schema.Struct({
+    state: Schema.Literal("running"),
+    url: Schema.optional(Schema.String),
+    ...watchedFor,
+    progress,
+  }),
+]);
+
+/** What the run checked before asking to prove: the files it may send, or why none can go. */
+export const ProofChecked = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
+  Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
+]);

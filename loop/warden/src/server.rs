@@ -105,7 +105,14 @@ pub fn connection(stream: UnixStream, warden: &Warden, limits: Limits) -> std::i
         } else {
             warden.handle(&line, peer, unix_now())
         };
-        match send(&mut writer, &reply, limits.write) {
+        // The line may hold a ticket, a session's key or a token.
+        wipe(&mut line);
+        let sent = send(&mut writer, &reply, limits.write);
+        if sent.is_err() {
+            // A token no one got is revoked.
+            warden.undelivered(&reply, peer, unix_now());
+        }
+        match sent {
             Ok(()) => {}
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 return Ok(());

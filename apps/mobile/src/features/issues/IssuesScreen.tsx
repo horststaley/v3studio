@@ -9,6 +9,7 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   createIssuePageRereader,
+  newIssueTargets,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
@@ -37,7 +38,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -196,7 +197,7 @@ export function IssuesScreen(
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
-      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+      failure: failure instanceof Error ? failure.message : messages(msg("The next page failed.")),
     };
   };
   const [rereadPages] = useState(createIssuePageRereader);
@@ -277,6 +278,16 @@ export function IssuesScreen(
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
+  const creatable = newIssueTargets(
+    [...held.entries()].map(([environmentId, page]) => [environmentId, page.answer] as const),
+    (environmentId, projectId) =>
+      projects.find(
+        (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
+      )?.title,
+    (environmentId) =>
+      environments.find((environment) => environment.environmentId === environmentId)
+        ?.environmentLabel,
+  );
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
     selectDetail({
@@ -455,6 +466,15 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
+              {creatable.length > 0 ? (
+                <Chip
+                  label={gt`New issue`}
+                  icon="plus"
+                  glass
+                  colorScheme={themeAppearance}
+                  onPress={() => navigation.navigate("IssueNew", { targets: creatable })}
+                />
+              ) : null}
               <SavedViewsMenu<IssueSavedViewScope>
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}

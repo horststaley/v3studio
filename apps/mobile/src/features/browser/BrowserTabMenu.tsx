@@ -15,7 +15,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
-import { m } from "../../i18n/messages";
+
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -57,12 +57,14 @@ export function BrowserTabMenu({
   tab,
   streaming,
   onPaste,
+  onSignIn,
   onReleaseControl,
 }: {
   readonly environmentId: EnvironmentId;
   readonly tab: PreviewSessionSnapshot;
   readonly streaming: boolean;
   readonly onPaste?: () => void;
+  readonly onSignIn?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
   const openLocalPreview = useOpenLocalPreview();
@@ -103,6 +105,15 @@ export function BrowserTabMenu({
     ...openOnDevice,
     ...(onPaste
       ? [{ id: "paste", title: gt({ context: "verb" })`Paste`, image: "doc.on.clipboard" }]
+      : []),
+    ...(onSignIn
+      ? [
+          {
+            id: "sign-in",
+            title: gt({ context: "menu action, fills a web page's login" })`Sign in`,
+            image: "person.crop.circle",
+          },
+        ]
       : []),
     ...(onReleaseControl
       ? [{ id: "release-control", title: gt`Release control`, image: "hand.raised" }]
@@ -152,13 +163,15 @@ export function BrowserTabMenu({
 
   const run = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
     const result = await adjust({ environmentId, input: { ...target, ...change } });
-    if (result._tag === "Failure") Dialog.alert(m(msg("Could not change this browser tab")));
+    if (result._tag === "Failure")
+      Dialog.alert(resolveMessage(msg("Could not change this browser tab")));
   };
 
   const onAction = (id: string) => {
     if (id === "close") {
       void close({ environmentId, input: target }).then((result) => {
-        if (result._tag === "Failure") Dialog.alert(m(msg("Could not close this browser tab")));
+        if (result._tag === "Failure")
+          Dialog.alert(resolveMessage(msg("Could not close this browser tab")));
       });
       return;
     }
@@ -166,6 +179,7 @@ export function BrowserTabMenu({
       return openLocalPreview({ environmentId, threadId: tab.threadId }, deviceUrl);
     }
     if (id === "paste") return onPaste?.();
+    if (id === "sign-in") return onSignIn?.();
     if (id === "release-control") return onReleaseControl?.();
     if (id === "hard-reload") return void run({ hardReload: true });
     if (id === "zoom:in") return void run({ zoomFactor: zoomTo(1) });
@@ -183,7 +197,8 @@ export function BrowserTabMenu({
       if (!option) return;
       void resize({ environmentId, input: { ...target, viewport: option.setting } }).then(
         (result) => {
-          if (result._tag === "Failure") Dialog.alert(m(msg("Could not change the viewport")));
+          if (result._tag === "Failure")
+            Dialog.alert(resolveMessage(msg("Could not change the viewport")));
         },
       );
     }

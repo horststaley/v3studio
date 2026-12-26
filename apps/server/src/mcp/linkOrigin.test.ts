@@ -1,7 +1,7 @@
-import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   ContextTransferId,
@@ -12,6 +12,7 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
   type OrchestrationV2WorkflowOrigin,
+  type OrchestratorMcpThreadListResult,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -21,49 +22,49 @@ import {
   ThreadId,
   type ThreadGroup,
   TurnItemId,
+  withMessageSenderNote,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { claudeQueryEnvironment } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { workflowOriginOf } from "./workflowRoles.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
-import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 
 // A linked environment's session drives this one's real orchestrator through
 // its real T3 tools. What the link starts carries its origin, and the link
@@ -71,161 +72,139 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("project:link-origin");
-const adapter = {
+const boxEnvironmentId = EnvironmentId.make("environment:box");
+const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider process needed for these commands"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
-const layerDatabase = SqlitePersistence.layerMemory;
-const layerOrchestrator = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
+};
+
+const makeTestLayer = () => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
+    Layer.provide(NodeServices.layer),
+  );
+  const layerSettings = ServerSettings.layerTest();
+  const layerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(boxEnvironmentId),
+      getDescriptor: Effect.succeed(descriptorOf(boxEnvironmentId, "Box")),
+    }),
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerStores = Layer.mergeAll(
+    layerDatabase,
+    EventStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+  );
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "link-origin" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false, threadGroupsEnabled: true },
-  ),
-);
-const layerOrchestration = ThreadManagement.layer.pipe(
-  Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-  Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-);
-
-/** Launches dispatch the real thread.create, and nothing more: no workspace, no run. */
-const layerLaunches = Layer.effect(
-  ThreadLaunch.ThreadLaunchService,
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    return ThreadLaunch.ThreadLaunchService.of({
-      launch: (input: ThreadLaunch.ThreadLaunchInput) =>
-        threads
-          .dispatch({
-            type: "thread.create",
-            commandId: input.commandId,
-            threadId: input.threadId!,
-            projectId: input.projectId,
-            title: input.title,
-            modelSelection: input.modelSelection,
-            runtimeMode: input.runtimeMode,
-            interactionMode: input.interactionMode,
-            branch: null,
-            worktreePath: null,
-            ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
-            ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-            ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
-            createdBy: input.createdBy,
-            creationSource: input.creationSource,
-          })
-          .pipe(
-            Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
-            Effect.map((projection) => ({
+  );
+  const layerOrchestration = ThreadManagement.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+  );
+  const layerPeers = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(FetchHttpClient.layer),
+  );
+  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerOrchestration),
+    Layer.provideMerge(layerSecrets),
+    Layer.provideMerge(layerEnvironment),
+    Layer.provideMerge(layerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  /** Launches dispatch the real thread.create, and nothing more: no workspace, no run. */
+  const layerLaunches = Layer.effect(
+    ThreadLaunch.ThreadLaunchService,
+    Effect.gen(function* () {
+      const real = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      return ThreadLaunch.ThreadLaunchService.of({
+        ...real,
+        launch: (input: ThreadLaunch.ThreadLaunchInput) =>
+          threads
+            .dispatch({
+              type: "thread.create",
+              commandId: input.commandId,
               threadId: input.threadId!,
-              projection,
-              resumed: false,
-            })),
-            Effect.orDie,
-          ),
-    } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
-  }),
-);
-
-const layerTools = Layer.mergeAll(
-  McpHttpServer.layerOrchestratorToolkit,
-  McpHttpServer.layerThreadToolkit,
-  McpHttpServer.layerProjectRegistration,
-).pipe(
-  Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(layerLaunches),
-  Layer.provide(NodeCrypto.layer),
-  Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
-  Layer.provide(
-    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-      list: () => Effect.succeed([]),
+              projectId: input.projectId,
+              title: input.title,
+              modelSelection: input.modelSelection,
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              branch: null,
+              worktreePath: null,
+              ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+              ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+              createdBy: input.createdBy,
+              creationSource: input.creationSource,
+            })
+            .pipe(
+              Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
+              Effect.map((projection) => ({
+                threadId: input.threadId!,
+                projection,
+                resumed: false,
+              })),
+              Effect.orDie,
+            ),
+      });
     }),
-  ),
-  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-  Layer.provide(
-    Layer.mock(ProjectService.ProjectService)({
-      getById: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? Option.some({
-                id,
-                title: "t3code",
-                workspaceRoot: "/p/t3code",
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: "2026-10-18T00:00:00.000Z",
-                updatedAt: "2026-10-18T00:00:00.000Z",
-                deletedAt: null,
-              })
-            : Option.none(),
-        ),
-      create: (input) =>
-        Effect.succeed({
-          id: input.projectId,
-          title: input.title,
-          workspaceRoot: input.workspaceRoot,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-10-18T00:00:00.000Z",
-          updatedAt: "2026-10-18T00:00:00.000Z",
-          deletedAt: null,
-        }),
-      update: (input) =>
-        Effect.succeed({
-          id: input.projectId,
-          title: input.title ?? "Untitled",
+  );
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      yield* projectStore.apply({
+        sequence: 1,
+        eventId: EventId.make("seed:project:link-origin"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: "2026-10-18T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "t3code",
           workspaceRoot: "/p/t3code",
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-10-18T00:00:00.000Z",
           updatedAt: "2026-10-18T00:00:00.000Z",
-          deletedAt: null,
-        }),
+        },
+      });
     }),
-  ),
-  Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
-  Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-  Layer.provide(
-    Layer.merge(
-      Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-      Layer.merge(
-        Layer.mock(ThreadImportService.ThreadImportService)({}),
-        HandoffTestkit.layerUnused,
-      ),
-    ),
-  ),
-  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-  Layer.provide(
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
-  ),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provide(
-    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-      cloneRepository: (input) =>
-        Effect.succeed({
-          cwd: input.destinationPath,
-          remoteUrl: "https://github.com/pingdotgg/t3code.git",
-          repository: null,
-        }),
-    }),
-  ),
-  Layer.provide(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
-      Layer.provide(NodeServices.layer),
-    ),
-  ),
-  Layer.provide(NodeServices.layer),
-);
+  );
+  return Layer.mergeAll(
+    McpHttpServer.layerOrchestratorToolkit,
+    McpHttpServer.layerThreadToolkit,
+    McpHttpServer.layerProjectRegistration,
+  ).pipe(
+    Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(layerSeed),
+    Layer.provide(layerLaunches),
+    Layer.provideMerge(layerSupport),
+  );
+};
 
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -313,7 +292,40 @@ const usersOwnThread = Effect.gen(function* () {
   return threadId;
 });
 
-it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
+it.layer(makeTestLayer())("work a link starts", (it) => {
+  it.effect("finds only the caller's accepted launch without starting or replaying work", () =>
+    Effect.gen(function* () {
+      const events = yield* EventStore.EventStoreV2;
+      const clientRequestId = "lost-reply";
+      const lookup = (scope: McpInvocationContext.McpInvocationScope) =>
+        call(scope, "t3_thread_list", { projectId, clientRequestId }).pipe(
+          Effect.map((result) => {
+            assert.isFalse(result.isError, JSON.stringify(result.content));
+            return (result.structuredContent as OrchestratorMcpThreadListResult).threads.map(
+              (thread) => thread.threadId,
+            );
+          }),
+        );
+      const before = yield* events.latestApplicationSequence;
+      assert.deepEqual(yield* lookup(laptop), []);
+      assert.equal(yield* events.latestApplicationSequence, before);
+
+      const id = yield* launch(laptop, "Lost reply", { clientRequestId });
+      yield* launch(laptop, "Lost reply", { clientRequestId: "another" });
+      const accepted = yield* events.latestApplicationSequence;
+      assert.deepEqual(yield* lookup(desk), []);
+      assert.deepEqual(yield* lookup(laptop), [id]);
+      assert.equal(yield* events.latestApplicationSequence, accepted);
+
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete:lost-reply"),
+        threadId: id,
+      });
+      assert.deepEqual(yield* lookup(laptop), []);
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -385,6 +397,28 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("names the linked thread that delegated a task in its first message", () =>
+    Effect.gen(function* () {
+      const sender = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-parent"),
+        title: "Laptop parent",
+      };
+      const delegating = { ...laptop, client: { ...laptop.client!, senderThread: sender } };
+      const task = yield* launch(delegating, "Delegated with a brief", {
+        delegatedFrom: sender,
+        message: "Do the work.",
+      });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const [first] = (yield* threads.getThreadProjection(task)).messages;
+      assert.isDefined(first);
+      assert.equal(
+        withMessageSenderNote(first!, first!.text),
+        '[T3 Code: the agent in T3 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
+      );
     }),
   );
 
@@ -556,6 +590,14 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       yield* setGroup(parent, moved);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);
+      // An agent sets the icon, and a rename that leaves it out keeps it.
+      const icon = { kind: "lucide", name: "rocket", color: "violet" } as const;
+      yield* call(agent(true), "t3_thread_group", { action: "group", group: { ...moved, icon } });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: moved.id, name: "Shipped" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);
@@ -592,6 +634,25 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         );
       yield* linked(Effect.void);
       yield* linked(Effect.void);
+      assert.equal(joins, 1);
+      // A subagent made while subagents still inherited groups keeps its parent's; its launch joins none.
+      const asOldSubagent: typeof threads = {
+        ...threads,
+        getThreadShell: (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.map(
+              (shell) =>
+                shell && {
+                  ...shell,
+                  lineage: { ...shell.lineage, relationshipToParent: "subagent" as const },
+                },
+            ),
+          ),
+      };
+      assert.isNotNull(yield* groupOf(parent));
+      yield* SpawnGroup.groupSpawnedThread(agent(true), asOldSubagent, parent, () =>
+        Effect.sync(() => void joins++),
+      );
       assert.equal(joins, 1);
       // A machine that cannot group the new thread leaves an ungrouped parent ungrouped.
       yield* setGroup(parent, null);
@@ -685,6 +746,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         access: "full-access",
       });
 
+      const fs = yield* FileSystem.FileSystem;
+      const newProjectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-origin-proj-" });
       const renamed = yield* call(trusted, "t3_thread_update", {
         threadId: users,
         action: "rename",
@@ -693,7 +756,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.equal(renamed.isError, false, JSON.stringify(renamed.content));
       for (const [name, args] of [
         ["t3_project_update", { projectId, title: "The desk's now" }],
-        ["t3_project_create", { title: "t3code", workspaceRoot: "/p/t3code" }],
+        ["t3_project_create", { title: "t3code-desk", workspaceRoot: newProjectRoot }],
       ] as const) {
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
@@ -736,7 +799,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           status: "ready",
           cwd: "/repo",
           model: "gpt-5",
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -813,7 +876,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 });
 
 // A workflow step with a role holds what it starts and what it changes to that role.
-it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role", (it) => {
+it.layer(makeTestLayer())("a step with a role", (it) => {
   const origin = (
     step: string,
     role?: "builder" | "reviewer",
@@ -896,7 +959,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
       assert.deepEqual(launched?.workflowRun, step);
       assert.isUndefined(launched?.group ?? undefined);
       // Naming another run doesn't shed the role, even for a step a link started here.
-      const roleless = origin("other");
+      const roleless = {
+        ...origin("other"),
+        environmentId: EnvironmentId.make("environment:laptop"),
+      };
       const linkedStep = origin("build-linked", "builder");
       const linkedBuilder = agentOf(
         yield* liveThread("builder-linked", linkedStep, {
@@ -1063,6 +1129,236 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
         const result = yield* read(plain, threadId);
         assert.equal(result.isError, false, JSON.stringify(result.content));
       }
+    }),
+  );
+});
+
+// A linked environment's workflow run continues a thread it started here as its next step.
+it.layer(makeTestLayer())("a linked run's step", (it) => {
+  const stepThere = (
+    step: string,
+    runId = "run:linked",
+    environmentId = "environment:laptop",
+  ): OrchestrationV2WorkflowOrigin => ({
+    environmentId: EnvironmentId.make(environmentId),
+    runId,
+    workflow: "fix",
+    step,
+    ...(step === "check" ? { role: "reviewer" as const } : { role: "builder" as const }),
+  });
+  const send = (
+    scope: McpInvocationContext.McpInvocationScope,
+    threadId: ThreadId,
+    workflowRun: OrchestrationV2WorkflowOrigin,
+  ) =>
+    call(scope, "t3_thread_send", { threadId, message: "Check it.", mode: "queue", workflowRun });
+  const refusal = (result: McpSchema.CallToolResult) => {
+    const text = result.content[0];
+    assert.equal(result.isError, true, JSON.stringify(result.content));
+    return text?.type === "text"
+      ? (JSON.parse(text.text) as { code: string; message: string })
+      : undefined;
+  };
+
+  it.effect("is taken only from the link whose run started the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const write = stepThere("write");
+      const check = stepThere("check");
+      // Full-access links, so the link fence lets every send through and only the run's check decides.
+      const thread = yield* launch(trusted, "Write it", { workflowRun: write });
+      const anotherRuns = yield* launch(trusted, "Another run's", {
+        workflowRun: stepThere("write", "run:other"),
+      });
+      const users = yield* usersOwnThread;
+      const otherLink = clientScope("trusted-too", true, "full-access");
+      const forwarded: McpInvocationContext.McpInvocationScope = {
+        ...trusted,
+        client: {
+          ...trusted.client!,
+          senderThread: {
+            environmentId: EnvironmentId.make("environment:laptop"),
+            threadId: ThreadId.make("thread:agent-there"),
+            title: "An agent there",
+          },
+        },
+      };
+      // An agent here, its own thread with a turn running so it may act.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const agentThread = ThreadId.make("thread:agent-here");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agent-here"),
+        threadId: agentThread,
+        projectId,
+        title: "An agent here",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:agent-here"),
+        threadId: agentThread,
+        messageId: MessageId.make("message:agent-here"),
+        text: "Work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agentHere: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: `session:${agentThread}`,
+        thread: {
+          threadId: agentThread,
+          providerSessionId: `session:${agentThread}`,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const state = (threadId: ThreadId) =>
+        Effect.map(threads.getThreadProjection(threadId), ({ thread, runs }) => ({
+          step: thread.workflowRun,
+          runs: runs.length,
+        }));
+
+      for (const [scope, target, step, code, says] of [
+        // Another link, naming the same run.
+        [
+          otherLink,
+          thread,
+          check,
+          "invalid_request",
+          "wasn't started by run run:linked through this link",
+        ],
+        // The same link, for a thread another of its runs started.
+        [trusted, anotherRuns, check, "invalid_request", "wasn't started by run run:linked"],
+        // The same run, said to live somewhere else.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:desk"),
+          "invalid_request",
+          "through this link",
+        ],
+        // The same run, said to live here, where it would pass for this machine's own.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:box"),
+          "invalid_request",
+          "can't be one of this environment's",
+        ],
+        // A thread that isn't here, which is final.
+        [trusted, ThreadId.make("thread:gone"), check, "thread_not_found", "no longer exists"],
+        // The owner's own thread.
+        [trusted, users, check, "invalid_request", "wasn't started by a workflow step"],
+        // An agent's call the link forwards, and an agent here.
+        [forwarded, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+        [agentHere, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+      ] as const) {
+        const refused = refusal(yield* send(scope, target, step));
+        assert.equal(refused?.code, code, refused?.message);
+        assert.include(refused?.message, says);
+      }
+      // A send it would refuse for the result it asks is refused before the thread changes hands.
+      const command = refusal(
+        yield* call(trusted, "t3_thread_send", {
+          threadId: thread,
+          message: "/compact",
+          mode: "queue",
+          outputSchema: { type: "object" },
+          workflowRun: check,
+        }),
+      );
+      assert.equal(command?.code, "invalid_request", command?.message);
+      assert.include(command?.message, "A command cannot be asked for a result");
+      // Each refusal came before the send: nothing changed hands, and no turn was queued.
+      assert.deepEqual(yield* state(thread), { step: write, runs: 0 });
+      assert.deepEqual(yield* state(anotherRuns), {
+        step: stepThere("write", "run:other"),
+        runs: 0,
+      });
+      assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
+
+      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      // No step here takes the thread between the two: one held at its send keeps a local step's
+      // continuation out until the send is done.
+      const atSend = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      const order: Array<string> = [];
+      const sendNow = threads.sendToThread;
+      const sending = vi
+        .spyOn(threads, "sendToThread")
+        .mockImplementation((sendInput) =>
+          Deferred.succeed(atSend, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(sendNow(sendInput)),
+          ),
+        );
+      const linked = yield* Effect.forkChild(send(trusted, thread, check));
+      yield* Deferred.await(atSend);
+      const local = yield* Effect.forkChild(
+        threads.withWorkflowContinuation(
+          thread,
+          Effect.sync(() => order.push("local")),
+        ),
+      );
+      // However long it is given, the local step waits while the linked send is held.
+      const waited = yield* Effect.forkChild(
+        Fiber.join(local).pipe(Effect.timeoutOption("1 minute")),
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(Option.isNone(yield* Fiber.join(waited)));
+      order.push("linked sent");
+      yield* Deferred.succeed(go, undefined);
+      const sent = yield* Fiber.join(linked);
+      yield* Fiber.join(local);
+      sending.mockRestore();
+      assert.equal(sent.isError, false, JSON.stringify(sent.content));
+      assert.deepEqual(order, ["linked sent", "local"]);
+      assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
+      // So the next session starts the step's program with the step it now serves.
+      const environment = claudeQueryEnvironment(
+        { PATH: "/usr/bin" },
+        (yield* threads.getThreadProjection(thread)).thread,
+        undefined,
+      );
+      assert.equal(environment.T3CODE_WORKFLOW_RUN_ID, "run:linked");
+      assert.equal(environment.T3CODE_WORKFLOW_STEP, "check");
+      assert.equal(environment.T3CODE_WORKFLOW_ROLE, "reviewer");
+    }),
+  );
+
+  it.effect("can't be started by a link as a run of this machine's own", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const launchAs = (workflowRun: OrchestrationV2WorkflowOrigin) =>
+        call(trusted, "t3_thread_launch", {
+          projectId,
+          title: "Write it",
+          modelSelection: { instanceId, model: "gpt-5" },
+          clientRequestId: "launch:local-run",
+          workflowRun,
+        });
+      const refused = refusal(yield* launchAs(stepThere("write", "run:linked", "environment:box")));
+      assert.equal(refused?.code, "invalid_request", refused?.message);
+      assert.include(refused?.message, "can't be one of this environment's");
+      // Nothing was started: the same request, naming the run where it lives, starts it afresh.
+      const started = yield* launchAs(stepThere("write"));
+      assert.equal(started.isError, false, JSON.stringify(started.content));
+      const threadId = (started.structuredContent as { threadId: ThreadId }).threadId;
+      assert.deepEqual(
+        (yield* projections.getThreadShell(threadId))?.workflowRun,
+        stepThere("write"),
+      );
     }),
   );
 });

@@ -1,0 +1,657 @@
+// Aristotle, the proof checker, through its own CLI, whose JSON and exit codes are documented;
+// it documents no HTTP API. The CLI reads the loop's key from its login folder itself and runs
+// with an environment built from nothing, so the key never reaches an argument, a step's result or
+// an error. Used only inside steps.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { scrub, sendable, startOf } from "./proof.ts";
+
+export interface AristotleConfig {
+  /** The `aristotle` command. */
+  readonly cli: string;
+  /** The folder `aristotle login` stored the loop's key under, as `XDG_CONFIG_HOME`. */
+  readonly config: string;
+}
+
+/** A question Aristotle waits on, as `show --non-interactive` gives it. */
+export interface Question {
+  readonly id: string;
+  readonly content: string;
+  readonly suggestions: ReadonlyArray<string>;
+}
+
+/** One property as a run left it. */
+export interface Property {
+  /** Its declaration's id, which stays the same across a project's runs. */
+  readonly id: string;
+  /** What a re-check would change: its status, failure reason, evidence and message. */
+  readonly mark: string;
+  readonly name: string;
+  readonly outcome: "proved" | "refuted" | "in_progress" | "unresolved" | "unknown";
+  /** Why it was refuted, or why it stayed unresolved, in Aristotle's words. */
+  readonly why: string;
+}
+
+/** One property as it stands while a run goes on. */
+export interface Standing {
+  readonly id: string;
+  readonly mark: string;
+  readonly outcome: Property["outcome"];
+  /** When it last changed, as an ISO time; null when the CLI doesn't say. */
+  readonly updated: string | null;
+}
+
+/** How a run ended: its status, its summary (with its assumptions), its page and properties. */
+export interface Result {
+  readonly status: string;
+  /** The task's `last_updated_at`, which tells a conversation project's runs apart. */
+  readonly updated: string | null;
+  readonly summary: string;
+  readonly url: string | null;
+  readonly properties: ReadonlyArray<Property>;
+}
+
+/**
+ * Whether the files went with the prompt: `sent` when Aristotle says it took them all, `unsure`
+ * when it doesn't say, and `older` when it took the prompt without them, saying `why`.
+ */
+export type Files =
+  | { readonly kind: "sent" }
+  | { readonly kind: "unsure" }
+  | { readonly kind: "older"; readonly why: string };
+
+export type Started =
+  | {
+      readonly state: "started";
+      readonly project: string;
+      readonly task: string | null;
+      readonly files: Files;
+      /** The project's page on Aristotle; null when the CLI doesn't give it. */
+      readonly url: string | null;
+    }
+  | { readonly state: "unknown" }
+  | { readonly state: "refused"; readonly why: string };
+
+export type Watched =
+  | { readonly state: "asked"; readonly questions: ReadonlyArray<Question> }
+  | { readonly state: "ended"; readonly result: Result }
+  /** `url`, the project's page, where the CLI printed it. */
+  | { readonly state: "running"; readonly url?: string };
+
+/** The statuses a task stops at: `PAUSED` waits for its owner, which the loop never is. */
+export const ENDED = new Set([
+  "COMPLETE",
+  "COMPLETE_WITH_ERRORS",
+  "OUT_OF_BUDGET",
+  "FAILED",
+  "CANCELED",
+  "PAUSED",
+]);
+
+// Long enough for any upload's reply, which the CLI itself waits up to 10 minutes for.
+const CALL_MS = 15 * 60_000;
+// A look at how far a run is: the run goes on without one that takes longer.
+const LOOK_MS = 60_000;
+const OUTPUT_MAX = 16 * 1024 * 1024;
+const SUMMARY_MAX = 6000;
+const TASK_PAGES = 20;
+// The most `show --limit` takes; a run with more leaves its earlier changes reading as before.
+const EVENTS = 100;
+// PROPERTY_ADDED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them: a property
+// only modified (20), which reads the same, may not be re-checked.
+const PROPERTY_EVENTS = new Set([19, 21]);
+
+interface Exit {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
+const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : `${startOf(text, max - 1)}…`;
+
+/**
+ * Runs the CLI with `args`, never through a shell, with only what it needs: its login folder, a
+ * PATH, a language. After `ms` it gets SIGTERM, on which a wait prints where it stood: this sends
+ * it, as Node's own timeout would throw that output away. SIGKILL follows if it doesn't end.
+ */
+const exec = (
+  config: AristotleConfig,
+  args: ReadonlyArray<string>,
+  ms: number,
+  signal?: AbortSignal,
+) =>
+  new Promise<Exit>((resolve, reject) => {
+    let hard: ReturnType<typeof setTimeout> | undefined;
+    const child = NodeChildProcess.execFile(
+      config.cli,
+      args,
+      {
+        env: {
+          PATH: "/usr/local/bin:/usr/bin:/bin",
+          HOME: config.config,
+          XDG_CONFIG_HOME: config.config,
+          LANG: "C.UTF-8",
+          NO_COLOR: "1",
+        },
+        cwd: config.config,
+        maxBuffer: OUTPUT_MAX,
+        windowsHide: true,
+        ...(signal === undefined ? {} : { signal }),
+      },
+      (error, stdout, stderr) => {
+        clearTimeout(soft);
+        clearTimeout(hard);
+        if (error !== null && typeof error.code === "string") {
+          // It didn't start, or its output outgrew the buffer.
+          return reject(
+            new Error(`Aristotle's CLI didn't run: ${scrub(error.message).slice(0, 200)}`),
+          );
+        }
+        resolve({
+          code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
+          stdout: String(stdout),
+          stderr: String(stderr),
+        });
+      },
+    );
+    // oxlint-disable-next-line effecttsgo/global-timers -- The child's own Promise callback, outside a fiber.
+    const soft = setTimeout(() => {
+      child.kill("SIGTERM");
+      // oxlint-disable-next-line effecttsgo/global-timers -- As above.
+      hard = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    }, ms);
+  });
+
+const json = (exit: Exit): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(exit.stdout);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const field = (from: unknown, key: string): unknown =>
+  typeof from === "object" && from !== null ? (from as Record<string, unknown>)[key] : undefined;
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** The most of an answer sent: 4 bytes a character at most keeps it well within one argument. */
+const ANSWER_MAX = 20_000;
+
+/** The last line the CLI wrote to stderr, where it says what went wrong, scrubbed and cut. */
+const said = (exit: Exit) => cut(scrub(exit.stderr.trim().split("\n").at(-1) ?? ""), 300);
+
+const failure = (what: string, exit: Exit) => {
+  const last = said(exit);
+  return new Error(
+    `Aristotle's CLI ${what} exited ${exit.code ?? "on a signal"}${last === "" ? "" : `: ${last}`}`,
+  );
+};
+
+const attempt = <A>(use: (signal: AbortSignal) => Promise<A>) =>
+  Effect.tryPromise({
+    try: use,
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
+const projectOf = (reply: Record<string, unknown>) =>
+  text(field(reply, "project_id")) || text(field(field(reply, "project"), "project_id"));
+const taskOf = (reply: Record<string, unknown>) =>
+  text(field(field(reply, "task"), "agent_task_id")) || null;
+
+/** The project's page as a reply gives it, or null for anything but a web address. */
+const pageOf = (reply: Record<string, unknown>) => {
+  const url = cut(scrub(text(field(reply, "web_url"))), 500);
+  return /^https?:$/.test(URL.parse(url)?.protocol ?? "") ? url : null;
+};
+
+const OUTCOMES = new Set(["proved", "refuted", "in_progress", "unresolved"]);
+/** What `properties` gives as a number, as `aristotlelib.DeclarationStatus` numbers them. */
+const STATUSES: Readonly<Record<number, Property["outcome"]>> = {
+  1: "in_progress",
+  2: "refuted",
+  3: "proved",
+  6: "unresolved",
+};
+/** A property Aristotle withdrew, which `show` leaves out. */
+const REMOVED = 4;
+
+/** A property's id, and what a re-check of it would change, as `show` and `properties` give it. */
+const marked = (declaration: unknown) => ({
+  id: String(field(declaration, "declaration_id") ?? ""),
+  mark: [
+    field(declaration, "status"),
+    field(declaration, "failure_reason"),
+    field(declaration, "evidence"),
+    // Only what `show` gives as well: `failure_message` is a declaration's alone.
+    NodeCrypto.createHash("sha256")
+      .update(text(field(declaration, "evidence_message")))
+      .digest("hex")
+      .slice(0, 16),
+  ]
+    .map((part) => String(part ?? ""))
+    .join("|"),
+});
+
+const resultOf = (reply: Record<string, unknown>, listed: ReadonlyArray<unknown>): Result => {
+  return {
+    status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
+    updated: text(field(field(reply, "task"), "last_updated_at")) || null,
+    summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
+    url: pageOf(reply),
+    properties: listed.map((each): Property => {
+      const outcome = text(field(each, "outcome"));
+      return {
+        ...marked(each),
+        name: cut(scrub(text(field(each, "name"))), 200),
+        outcome: OUTCOMES.has(outcome) ? (outcome as Property["outcome"]) : "unknown",
+        why: cut(
+          scrub(
+            text(field(each, "evidence_message")) ||
+              text(field(each, "failure_message")) ||
+              text(field(each, "failure_reason_name")),
+          ),
+          1000,
+        ),
+      };
+    }),
+  };
+};
+
+/** The prompt goes in a file beside the upload, not in an argument, for any length. */
+const withPrompt = async <A>(folder: string, prompt: string, use: (file: string) => Promise<A>) => {
+  const file = NodePath.join(NodePath.dirname(folder), "prompt.md");
+  await NodeFSP.writeFile(file, prompt, { mode: 0o600 });
+  return use(file);
+};
+
+/**
+ * The paths the CLI would upload from `folder`, sending nothing, or why it would send nothing
+ * (exit 2, as when no file it takes for code would go up).
+ */
+export const wouldUpload = (config: AristotleConfig, folder: string) =>
+  attempt(async (signal): Promise<ReadonlyArray<string> | { readonly refused: string }> => {
+    const exit = await exec(
+      config,
+      ["submit", "--dry-run", "--json", "--project-dir", folder, "Dry run"],
+      CALL_MS,
+      signal,
+    );
+    if (exit.code === 2) return { refused: said(exit) || "it would send nothing" };
+    const listed = field(json(exit), "paths");
+    if (exit.code !== 0 || !Array.isArray(listed)) throw failure("dry run", exit);
+    return listed.filter((path): path is string => typeof path === "string");
+  });
+
+/**
+ * A new project of `folder`, named `name`, without waiting. `unknown` when the CLI can't say
+ * whether it went through, which a lookup by `name` settles; `refused` when it surely didn't.
+ */
+export const submit = (
+  config: AristotleConfig,
+  sent: { readonly folder: string; readonly prompt: string; readonly name: string },
+) =>
+  attempt((signal) =>
+    withPrompt(sent.folder, sent.prompt, async (file): Promise<Started> => {
+      const exit = await exec(
+        config,
+        [
+          "submit",
+          "--prompt-file",
+          file,
+          "--project-dir",
+          sent.folder,
+          "--name",
+          sent.name,
+          "--json",
+        ],
+        CALL_MS,
+        signal,
+      );
+      return startedOf(exit, "submit");
+    }),
+  );
+
+/**
+ * Sends `project` the prompt with the files of `folder`, which replace or join its own: it never
+ * deletes one. The files count as sent only when Aristotle says it applied all `count` of them.
+ */
+export const continueProject = (
+  config: AristotleConfig,
+  project: string,
+  sent: { readonly folder: string; readonly prompt: string; readonly count: number },
+) =>
+  attempt((signal) =>
+    withPrompt(sent.folder, sent.prompt, async (file): Promise<Started> => {
+      const exit = await exec(
+        config,
+        [
+          "continue",
+          project,
+          "--prompt-file",
+          file,
+          "--project-dir",
+          sent.folder,
+          "--send-folder",
+          "--json",
+        ],
+        CALL_MS,
+        signal,
+      );
+      const reply = json(exit);
+      const task = reply === undefined ? null : taskOf(reply);
+      const applied = field(reply, "files_applied");
+      if (exit.code === 3 && task !== null) {
+        // An older server starts the task without the folder.
+        return {
+          state: "started",
+          project,
+          task,
+          files: { kind: "older", why: "Aristotle took the prompt without the files" },
+          url: reply === undefined ? null : pageOf(reply),
+        };
+      }
+      if (exit.code === 0 && task !== null) {
+        const files: Files =
+          typeof applied !== "number"
+            ? // A conversation project doesn't say.
+              { kind: "unsure" }
+            : applied === sent.count
+              ? { kind: "sent" }
+              : { kind: "older", why: `Aristotle applied ${applied} of the ${sent.count} files` };
+        return {
+          state: "started",
+          project,
+          task,
+          files,
+          url: reply === undefined ? null : pageOf(reply),
+        };
+      }
+      return notStarted(exit, reply, "continue");
+    }),
+  );
+
+const startedOf = (exit: Exit, what: string): Started => {
+  const reply = json(exit);
+  const project = reply === undefined ? "" : projectOf(reply);
+  if (reply !== undefined && project !== "" && exit.code === 0) {
+    return {
+      state: "started",
+      project,
+      task: taskOf(reply),
+      files: { kind: "sent" },
+      url: pageOf(reply),
+    };
+  }
+  return notStarted(exit, reply, what);
+};
+
+/** A reply that didn't start a task: `refused` when it surely went nowhere, else `unknown`. */
+const notStarted = (exit: Exit, reply: Record<string, unknown> | undefined, what: string) => {
+  if (text(field(reply, "outcome")) === "not_processed") {
+    return {
+      state: "refused",
+      why: cut(scrub(text(field(reply, "error"))), 300) || what,
+    } satisfies Started;
+  }
+  // A usage error (2), a project the key can't see or an action Aristotle refused (4), or a
+  // credential problem (5) sends nothing. Exit 7, or any answer that doesn't say, may have.
+  if (exit.code === 2 || exit.code === 4 || exit.code === 5) {
+    return { state: "refused", why: failure(what, exit).message } satisfies Started;
+  }
+  return { state: "unknown" } satisfies Started;
+};
+
+/** The project named `name`, and its latest task, if Aristotle has one by that name. */
+export const findByName = (config: AristotleConfig, name: string) =>
+  attempt(async (signal): Promise<Started> => {
+    const exit = await exec(config, ["show", "--json", "--", name], CALL_MS, signal);
+    // Not found yet (4), or a server error, a rate limit or a cut-off wait: look again later.
+    if (LOOK_AGAIN.includes(exit.code)) return { state: "unknown" };
+    const reply = json(exit);
+    const project = reply === undefined ? "" : projectOf(reply);
+    if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
+    // Found, but nothing in the lookup says the files went up with it.
+    return {
+      state: "started",
+      project,
+      task: taskOf(reply),
+      files: { kind: "unsure" },
+      url: pageOf(reply),
+    };
+  });
+
+/**
+ * The ids of the tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle
+ * has taken it; null when it doesn't list them, as while Aristotle moves a project.
+ */
+export const taskIds = (config: AristotleConfig, project: string) =>
+  attempt(async (signal) => {
+    const ids: Array<string> = [];
+    let page: string | null = null;
+    for (let read = 0; read < TASK_PAGES; read++) {
+      const exit = await exec(
+        config,
+        ["tasks", project, "--json", ...(page === null ? [] : ["--pagination-key", page])],
+        CALL_MS,
+        signal,
+      );
+      const reply = json(exit);
+      const tasks = field(reply, "tasks");
+      if (exit.code !== 0 || !Array.isArray(tasks)) return null;
+      ids.push(
+        ...tasks.map((task) => text(field(task, "agent_task_id"))).filter((id) => id !== ""),
+      );
+      page = text(field(reply, "pagination_key")) || null;
+      if (page === null) return ids;
+    }
+    // More pages than it reads: it can't tell every task apart.
+    return null;
+  });
+
+/** What `aristotle properties` lists, every page of it, or null. It only reads. */
+const declarationsOf = async (
+  config: AristotleConfig,
+  project: string,
+  ms: number,
+  signal: AbortSignal,
+): Promise<ReadonlyArray<unknown> | null> => {
+  const exit = await exec(config, ["properties", project, "--json"], ms, signal);
+  const listed = field(json(exit), "declarations");
+  return exit.code !== 0 || !Array.isArray(listed) ? null : listed;
+};
+
+/**
+ * The project's properties as they stand, each with what a re-check would change; null when the
+ * CLI doesn't list them.
+ */
+export const propertiesOf = (config: AristotleConfig, project: string) =>
+  attempt(
+    async (signal) => (await declarationsOf(config, project, CALL_MS, signal))?.map(marked) ?? null,
+  );
+
+/** How the project's properties stand while a run goes on; null when Aristotle doesn't answer. */
+export const standing = (config: AristotleConfig, project: string) =>
+  attempt(async (signal): Promise<ReadonlyArray<Standing> | null> => {
+    const listed = await declarationsOf(config, project, LOOK_MS, signal);
+    return (
+      listed
+        ?.filter((each) => field(each, "status") !== REMOVED)
+        .map((each) => {
+          const updated = Date.parse(text(field(each, "last_updated")));
+          return {
+            ...marked(each),
+            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+            updated: Number.isFinite(updated) ? new Date(updated).toISOString() : null,
+          };
+        }) ?? null
+    );
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/**
+ * The properties `task` added or moved, by the events it recorded;
+ * null when the CLI doesn't give them. It reads the task's latest `EVENTS` events.
+ */
+export const changedBy = (config: AristotleConfig, project: string, task: string) =>
+  attempt(async (signal) => {
+    const exit = await exec(
+      config,
+      ["show", project, "--task", task, "--json", "--limit", String(EVENTS)],
+      CALL_MS,
+      signal,
+    );
+    const events = field(json(exit), "events");
+    if (exit.code !== 0 || !Array.isArray(events)) return null;
+    return events
+      .filter(
+        (event) =>
+          text(field(event, "agent_task_id")) === task &&
+          PROPERTY_EVENTS.has(Number(field(event, "event_type"))),
+      )
+      .map((event) => String(field(event, "declaration_id") ?? ""))
+      .filter((id) => id !== "");
+  });
+
+/**
+ * Whether `project` holds each of `files` as it is here, read back with `download --artifact`,
+ * and why not when it doesn't or can't be read back.
+ */
+export const holds = (
+  config: AristotleConfig,
+  project: string,
+  files: ReadonlyArray<{ readonly path: string; readonly content: string }>,
+) =>
+  attempt(async (signal) => {
+    const into = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loop-held-"));
+    try {
+      const exit = await exec(
+        config,
+        [
+          "download",
+          project,
+          // Joined, so a path that starts with "-" can't read as an option.
+          ...files.map((file) => `--artifact=${file.path}`),
+          "--destination",
+          into,
+          "--json",
+        ],
+        CALL_MS,
+        signal,
+      );
+      const missing = field(json(exit), "missing");
+      if (exit.code === 4 && Array.isArray(missing)) {
+        const named = missing.filter((path): path is string => typeof path === "string");
+        return `Aristotle's project has no ${cut(scrub(named.join(", ")), 300) || "such file"}`;
+      }
+      // Refused on the way, rate limited, or cut off: not read back, so not confirmed either.
+      if (exit.code !== 0) {
+        return `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`;
+      }
+      for (const file of files) {
+        const held = await NodeFSP.readFile(NodePath.join(into, file.path), "utf8").catch(
+          () => undefined,
+        );
+        if (held !== file.content) return `Aristotle's project holds another ${file.path}`;
+      }
+      return null;
+    } finally {
+      await NodeFSP.rm(into, { recursive: true, force: true });
+    }
+  });
+
+/**
+ * Follows the task for at most `ms`: it returns at once when Aristotle waits on questions or the
+ * task ends, and otherwise says it's still running. It only reads, so running it again is safe.
+ */
+export const watch = (config: AristotleConfig, project: string, task: string | null, ms: number) =>
+  attempt(async (signal): Promise<Watched> => {
+    const exit = await exec(
+      config,
+      ["show", project, ...(task === null ? [] : ["--task", task]), "--non-interactive", "--json"],
+      ms,
+      signal,
+    );
+    const reply = json(exit);
+    // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
+    // handler (130) or before it (a signal): look again later.
+    if (reply === undefined && LOOK_AGAIN.includes(exit.code)) {
+      return { state: "running" };
+    }
+    if (reply === undefined) throw failure("show", exit);
+    const status = text(field(field(reply, "task"), "status"));
+    const asked = field(reply, "questions");
+    if (exit.code === 10 && Array.isArray(asked) && status !== "PAUSED") {
+      return {
+        state: "asked",
+        questions: asked
+          .filter((question) => {
+            const state = text(field(question, "state"));
+            return state === "" || state === "PENDING";
+          })
+          .map((question) => ({
+            id: text(field(question, "question_id")),
+            content: cut(scrub(text(field(question, "content"))), 4000),
+            suggestions: (Array.isArray(field(question, "suggestions"))
+              ? (field(question, "suggestions") as ReadonlyArray<unknown>)
+              : []
+            )
+              .filter((each): each is string => typeof each === "string")
+              .slice(0, 3)
+              .map((each) => cut(scrub(each), 500)),
+          }))
+          .filter((question) => question.id !== ""),
+      };
+    }
+    const listed = field(reply, "properties");
+    if (ENDED.has(status) && Array.isArray(listed)) {
+      return { state: "ended", result: resultOf(reply, listed) };
+    }
+    // Still going, or ended with its properties unread (null, after an error), or not listed yet
+    // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
+    // later.
+    const unlisted = field(reply, "task") === null;
+    if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5) {
+      const url = pageOf(reply);
+      return { state: "running", ...(url === null ? {} : { url }) };
+    }
+    throw failure("show", exit);
+  });
+
+/**
+ * Sends one answer: `closed` when Aristotle takes no answer to the question any more, `unsure`
+ * when the reply was lost after it may have gone in, and `unsent` when it surely didn't go.
+ */
+export const answer = (config: AristotleConfig, project: string, question: string, reply: string) =>
+  attempt(async (signal) => {
+    // One argument holds at most 128 KiB on Linux, and none holds a NUL (`proof.sendable` drops
+    // them before the secret scan; this keeps the call safe on its own).
+    const sent = cut(sendable(reply), ANSWER_MAX);
+    const exit = await exec(
+      config,
+      ["questions", project, "--answer", `${question}=${sent}`, "--json"],
+      CALL_MS,
+      signal,
+    );
+    if (exit.code === 0) return "answered" as const;
+    // Its lookup failed before it sent anything: exit 3, 6, or 4 where a proxy refused it.
+    if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
+    // A refusal that isn't Aristotle's, as the CLI words a proxy's or an unknown source's: nothing
+    // reached Aristotle, so it can go again. Any other exit 4 is Aristotle's: the question closed.
+    if (exit.code === 4 && /request (blocked by a proxy|refused) \(/.test(exit.stderr)) {
+      return "unsent" as const;
+    }
+    if (exit.code === 4) return "closed" as const;
+    // Anything else may or may not have gone in: lost after it was sent (7), cut off by the timer
+    // or a signal, or the answer's own request failing (3, or 6 when rate limited).
+    return "unsure" as const;
+  });

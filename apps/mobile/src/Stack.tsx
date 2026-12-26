@@ -42,6 +42,7 @@ import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditS
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
 import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen";
+import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
@@ -70,6 +71,7 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
@@ -110,7 +112,7 @@ import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThrea
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
-import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
+import { AccountRouteScreen, AccountSheetHost } from "./features/layout/account-presentation";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
@@ -150,7 +152,16 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
+import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
+import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
+import {
+  WorkflowSettingsBranchRouteScreen,
+  WorkflowSettingsChoicesRouteScreen,
+  WorkflowSettingsModelRouteScreen,
+} from "./features/workflows/settings/WorkflowSettingsPickers";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -224,7 +235,12 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  WorkflowSettings: msg("Workflow settings"),
+  WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
+  WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
+  WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -451,12 +467,12 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({
-    screen: SettingsAuthRouteScreen,
+    screen: AccountRouteScreen,
     linking: "settings/auth",
     options: { headerShown: false, presentation: "modal" },
   }),
   SettingsWaitlist: createNativeStackScreen({
-    screen: SettingsAuthRouteScreen,
+    screen: AccountRouteScreen,
     linking: "settings/waitlist",
     options: { headerShown: false, presentation: "modal" },
   }),
@@ -663,6 +679,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: IssueEditScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
+    IssueNew: createNativeStackScreen({
+      screen: IssueNewScreen,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
     IssueLabels: createNativeStackScreen({
       screen: IssueLabelsScreen,
       options: SEARCH_SHEET_ROUTE,
@@ -808,6 +828,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
+    NeedsYouItem: createNativeStackScreen({
+      screen: NeedsYouItemRouteScreen,
+      linking: { path: "needs-you/:item" },
+      options: pageRoute(),
+    }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,
       linking: { path: "workflows/:environmentId/:runId" },
@@ -817,9 +842,37 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
     }),
+    WorkflowStart: createNativeStackScreen({
+      screen: WorkflowStartSheet,
+      options: sheetRoute({ detent: 0.6, androidFit: true }),
+    }),
+    WorkflowSettings: createNativeStackScreen({
+      screen: WorkflowSettingsRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsBrief: createNativeStackScreen({
+      screen: WorkflowSettingsBriefRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsModel: createNativeStackScreen({
+      screen: WorkflowSettingsModelRouteScreen,
+      options: THREAD_SETTINGS_ROUTE,
+    }),
+    WorkflowSettingsBranch: createNativeStackScreen({
+      screen: WorkflowSettingsBranchRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsChoices: createNativeStackScreen({
+      screen: WorkflowSettingsChoicesRouteScreen,
+      options: settingsPage(),
+    }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,
-      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+      options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
+    }),
+    ThreadGroupEdit: createNativeStackScreen({
+      screen: ThreadGroupEditSheet,
+      options: sheetRoute({ detent: 0.82, itemStyle: "editor" }),
     }),
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,
@@ -884,9 +937,8 @@ const RootStackConfig = createWorkspaceStackNavigator({
     Welcome: createNativeStackScreen({
       screen: WelcomeRouteScreen,
       options: {
-        ...immersiveRoute({ fullWidth: true }),
+        ...immersiveRoute({ spansRail: true }),
         animation: "none",
-        statusBarStyle: "light",
       },
     }),
     ConnectOnboarding: createNativeStackScreen({
@@ -930,6 +982,7 @@ function GuardedScreenLayout(props: {
       )}
     >
       {props.children}
+      {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? <AccountSheetHost /> : null}
     </RenderErrorBoundary>
   );
 }
@@ -957,6 +1010,14 @@ registerPresentedRoutes(
   Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
     const options = (screen as { readonly options?: unknown }).options;
     return options && typeof options === "object" && isPresentedRoute(options) ? [name] : [];
+  }),
+);
+
+// A full-screen modal takes the root's views out of the window, so it hosts the account sheet.
+const FULL_SCREEN_MODAL_ROUTES = new Set(
+  Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
+    const options = (screen as { readonly options?: { readonly presentation?: string } }).options;
+    return options?.presentation === "fullScreenModal" ? [name] : [];
   }),
 );
 

@@ -1,0 +1,207 @@
+name: iOS TestFlight
+
+# Builds the iPhone app for the App Store on GitHub's macOS runner and uploads it to TestFlight
+# under the owner's Apple team. Started by hand only, from main, or from horststaley/workflows-loop
+# until that branch merges (see the ref check). Its job is the only one that runs in the
+# `apple-testflight` environment, which holds the App Store Connect key Xcode signs through. The
+# archive is signed ad hoc, without the key; only the export signs for the App Store, with Apple's
+# cloud-managed distribution certificate, so no certificate or provisioning profile is stored in
+# the repository or in GitHub; what Xcode makes on the runner goes with it. See
+# docs/operations/03_release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App version, X.Y.Z; empty keeps the app's own
+        required: false
+        type: string
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Build and upload to TestFlight
+    # GitHub's image with Xcode 27; its macos-26 image has only Xcode 26.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    environment: apple-testflight
+    # The whole job: expo-constants evaluates the app config again while Xcode archives, and must
+    # see what `expo prebuild` saw. The check step adds the build number and any version.
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      EXPO_NO_TELEMETRY: "1"
+      T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      # The JavaScript bundle needs more than Node's default heap, as in eas.json. Not 8 GB, as the
+      # bigger runners get: GitHub's standard macOS runner has 7 GB in all.
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      # Before any of the repository's code runs. Only whether each secret is set reaches this
+      # step, and the API key itself, to mask each line of it.
+      - id: check
+        name: Check the run and the Apple material
+        env:
+          VERSION: ${{ inputs.version }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          HAS_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          # The workflows-loop exception is for trying that branch on TestFlight before it merges;
+          # the branch's merge into main must remove it.
+          if [[ "$GITHUB_REF" != refs/heads/main \
+            && "$GITHUB_REF" != refs/heads/horststaley/workflows-loop ]]; then
+            echo "::error::TestFlight builds are made from main, not $GITHUB_REF."
+            exit 1
+          fi
+          if [[ -n "$VERSION" && ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.3, not $VERSION."
+            exit 1
+          fi
+          while IFS= read -r line; do
+            [[ -z "$line" ]] || echo "::add-mask::$line"
+          done <<< "$APPLE_API_KEY"
+          missing=()
+          for name in APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            has="HAS_${name}"
+            [[ "${!has}" == true ]] || missing+=("$name")
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::The apple-testflight environment is missing: ${missing[*]}. See docs/operations/03_release.md."
+            exit 1
+          fi
+          # Each upload of a version needs a higher build number than the last.
+          build_number="$(date -u +%s)"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "T3CODE_IOS_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
+          [[ -z "$VERSION" ]] || echo "T3CODE_MOBILE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      # The app's newest native code needs the iOS 27.1 SDK, and App Store Connect takes no beta
+      # Xcode's builds; the image's default Xcode is a release.
+      - name: Check the iOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          major="${sdk%%.*}"
+          minor=0
+          [[ "$sdk" != *.* ]] || minor="$(cut -d. -f2 <<< "$sdk")"
+          if (( major < 27 || (major == 27 && minor < 1) )); then
+            echo "::error::This runner's default Xcode has the iOS $sdk SDK; the app needs 27.1 or later."
+            exit 1
+          fi
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: ./node_modules/.bin/expo prebuild --clean --platform ios
+
+      # No Apple key and no certificate: archived unsigned, then signed ad hoc with each target's
+      # entitlements, for the export to sign with. Signing it for real would make a new Apple
+      # Development certificate on every run, its key lost with the runner, until Apple allows no more.
+      - name: Archive
+        run: python3 .github/scripts/ios-testflight.py archive apps/mobile/ios "$RUNNER_TEMP/V3Studio.xcarchive" "$T3CODE_APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
+
+      # The key is on disk only for this step. Xcode signs the export for the App Store with
+      # Apple's cloud-managed distribution certificate, first to a file that is checked, then again,
+      # from the same archive, straight to App Store Connect.
+      - name: Sign, check and upload
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/t3-testflight.XXXXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          # Named as App Store Connect names it, which Xcode may expect.
+          key_path="$work/AuthKey_${APPLE_API_KEY_ID}.p8"
+          (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+          # Xcode needs only the file.
+          unset APPLE_API_KEY
+
+          export_to() {
+            cat > "$work/$1.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>$1</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>$APPLE_TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+            xcodebuild -exportArchive \
+              -archivePath "$RUNNER_TEMP/V3Studio.xcarchive" \
+              -exportOptionsPlist "$work/$1.plist" \
+              -exportPath "$work/$1" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$key_path" \
+              -authenticationKeyID "$APPLE_API_KEY_ID" \
+              -authenticationKeyIssuerID "$APPLE_API_ISSUER" 2>&1 | tee "$work/$1.log" && return
+            if grep -qi 'maximum number of certificates' "$work/$1.log"; then
+              echo "::error::Nothing was uploaded: the Apple Developer account has as many certificates of a type as Apple allows (the log above names it). Revoke unused ones of that type, such as the Apple Development ones named Created via API, under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list), then run this workflow again. See docs/operations/03_release.md."
+            fi
+            return 1
+          }
+          export_to export
+          python3 .github/scripts/ios-testflight.py check-export apps/mobile/ios "$work/export" "$APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
+          export_to upload
+
+      # A development certificate made here would have its key in this runner's keychain, which
+      # starts with none.
+      - name: Check that no development certificate was made
+        if: always()
+        run: |
+          if ! identities="$(security find-identity -p codesigning)"; then
+            echo "::warning::The keychain could not be read, so this run may have made an Apple Development certificate."
+          elif [[ "$identities" == *"Apple Development"* ]]; then
+            echo "::warning::This run made an Apple Development certificate, which nothing can use again: revoke it under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list)."
+          else
+            echo "No development certificate was made."
+          fi
+
+      - name: Summarize
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ steps.check.outputs.build_number }}
+        run: |
+          {
+            echo "### Uploaded to TestFlight"
+            echo
+            echo "Version ${VERSION:-as in the app config}, build $BUILD_NUMBER. App Store Connect processes"
+            echo "it before testers can install it."
+          } >> "$GITHUB_STEP_SUMMARY"

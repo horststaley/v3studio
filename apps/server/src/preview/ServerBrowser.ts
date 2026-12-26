@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -90,6 +91,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as LoginFill from "./LoginFill.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -98,6 +100,28 @@ import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
+
+type ServerBrowserContextsLike = Pick<
+  ServerBrowserContexts,
+  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close"
+>;
+
+interface ServerBrowserContextsFactory {
+  readonly create: (
+    options: ConstructorParameters<typeof ServerBrowserContexts>[0],
+  ) => ServerBrowserContextsLike;
+  readonly presentAsChrome: typeof presentAsChrome;
+}
+
+export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserContextsFactory>(
+  "t3/preview/ServerBrowser/ServerBrowserContextsProvider",
+  {
+    defaultValue: () => ({
+      create: (options) => new ServerBrowserContexts(options),
+      presentAsChrome,
+    }),
+  },
+);
 
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
 // Each client's report is capped, but the saved catalog is their union, so it has no cap.
@@ -320,6 +344,8 @@ export type ServerBrowserViewerOutput =
       readonly _tag: "frame";
       readonly data: Uint8Array;
       readonly ack: Effect.Effect<void>;
+      /** The page it shows, which a sign-in tap on it is checked against. */
+      readonly view?: LoginFill.LoginFrameView | null;
     }
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
@@ -374,6 +400,7 @@ export type ServerBrowserViewerOutput =
       readonly fileName: string;
       readonly sizeBytes: number;
     }
+  | { readonly _tag: "login"; readonly requestId: string; readonly result: LoginFill.LoginAnswer }
   | { readonly _tag: "gone" }
   | { readonly _tag: "reconnect" };
 
@@ -442,6 +469,8 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  /** Sends a fresh still even if it looks as the last frame did, so a sign-in tap has one. */
+  readonly refresh: () => void;
   paused: boolean;
   scrolledAt: number;
 
@@ -464,7 +493,14 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  crashed: boolean;
 }
+
+const recorderCrashed = (stage: string) =>
+  new ServerBrowserPage.ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: `The recording encoder crashed ${stage}; the recording was discarded.`,
+  });
 
 interface DialogResponse {
   readonly accept: boolean;
@@ -568,6 +604,16 @@ interface ServerTab {
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
   capturing: number;
+  /** The main document by loader id, and the one viewers' frames show: null from a
+   * navigation until its document first paints, since the old page's pixels can stay up. */
+  mainDocument: string | null;
+  paintedDocument: string | null;
+  /** Each viewer's call for a picture once a document paints: its paint's frame can come first. */
+  readonly onPainted: Set<() => void>;
+  /** The size viewers were last told, and when it last changed: a frame drawn before that maps
+   * a tap by the wrong size. */
+  reportedViewport: { readonly width: number; readonly height: number } | null;
+  viewportChangedAt: number;
 }
 
 interface ServerDownload {
@@ -596,14 +642,12 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 // Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
 // provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
 const cutText = (text: string, limit: number) => {
   if (text.length <= limit) return text;
   let kept = "";
-  for (const { segment } of graphemes.segment(text)) {
+  for (const { segment } of graphemeSegmenter().segment(text)) {
     if (kept.length + segment.length > limit) break;
     kept += segment;
   }
@@ -785,7 +829,8 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-  const contexts = new ServerBrowserContexts({
+  const contextsProvider = yield* ServerBrowserContextsProvider;
+  const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
@@ -980,6 +1025,12 @@ const make = Effect.gen(function* () {
     ]);
   };
 
+  // A tab's page starts on about:blank; going back there shows a blank page under the old URL.
+  const canGoBack = (history: { currentIndex: number; entries: Array<{ url: string }> } | null) =>
+    history !== null &&
+    history.currentIndex > 0 &&
+    !(history.currentIndex === 1 && history.entries[0]?.url === "about:blank");
+
   const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
@@ -1001,7 +1052,7 @@ const make = Effect.gen(function* () {
           tabId: tab.tabId,
           serverControlled: true,
           navStatus,
-          canGoBack: index > 0,
+          canGoBack: canGoBack(history),
           canGoForward: index < count - 1,
         };
         if (NodeUtil.isDeepStrictEqual(tab.lastReport, input)) return;
@@ -1180,6 +1231,10 @@ const make = Effect.gen(function* () {
   const broadcastViewport = async (tab: ServerTab) => {
     const size = await layoutSize(tab);
     if (!size || tab.closing) return;
+    if (tab.reportedViewport?.width !== size.width || tab.reportedViewport.height !== size.height) {
+      tab.reportedViewport = { width: size.width, height: size.height };
+      tab.viewportChangedAt = Date.now();
+    }
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
@@ -1231,24 +1286,27 @@ const make = Effect.gen(function* () {
 
   // Closing the session makes the desktop destroy its webview, which drops an unload still in
   // progress, and `runBeforeUnload` resolves before it runs. So wait for the page's `pagehide`.
-  const unloadDesktopPage = async (page: Page) => {
+  // A CDP binding, not `exposeFunction`: Playwright creates that one's disposable under the page,
+  // and when the desktop destroys the webview first, the orphaned create throws uncaught.
+  const unloadDesktopPage = async ({ page, cdp }: ServerTab) => {
     const unloaded = Promise.withResolvers<void>();
     const timeout = setTimeout(unloaded.resolve, PAGE_CLOSE_GRACE_MS);
     const binding = `__t3PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+    const onBinding = ({ name }: { name: string }) => {
+      if (name === binding) unloaded.resolve();
+    };
+    cdp.on("Runtime.bindingCalled", onBinding);
     void (async () => {
-      await page.exposeFunction(binding, unloaded.resolve);
-      await page.evaluate((name) => {
-        const target = globalThis as unknown as {
-          addEventListener: (type: string, listener: () => void) => void;
-        };
-        target.addEventListener("pagehide", () =>
-          Reflect.apply(Reflect.get(target, name), target, []),
-        );
-      }, binding);
+      await cdp.send("Runtime.addBinding", { name: binding });
+      const { exceptionDetails } = await cdp.send("Runtime.evaluate", {
+        expression: `addEventListener("pagehide", () => ${binding}(""))`,
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.text);
       await page.close({ runBeforeUnload: true });
     })().catch(unloaded.resolve);
     await unloaded.promise;
     clearTimeout(timeout);
+    cdp.off("Runtime.bindingCalled", onBinding);
   };
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
@@ -1273,7 +1331,7 @@ const make = Effect.gen(function* () {
           const pending = unloadingTabs.get(tab);
           if (pending) return pending;
           tab.closing = true;
-          const unloading = unloadDesktopPage(tab.page);
+          const unloading = unloadDesktopPage(tab);
           unloadingTabs.set(tab, unloading);
           return unloading;
         }),
@@ -1488,6 +1546,11 @@ const make = Effect.gen(function* () {
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
+      mainDocument: null,
+      paintedDocument: null,
+      onPainted: new Set(),
+      reportedViewport: null,
+      viewportChangedAt: 0,
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -1497,7 +1560,7 @@ const make = Effect.gen(function* () {
     await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
-    if (!desktop) await presentAsChrome(cdp, host);
+    if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
     if (!desktop) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
@@ -1533,6 +1596,31 @@ const make = Effect.gen(function* () {
       });
       await cdp.send("Page.enable");
     }
+    // A sign-in tap is tied to the document its frame showed, once that document has painted: a
+    // page of bare fields paints but has no contentful paint.
+    cdp.on("Page.lifecycleEvent", ({ loaderId, name }) => {
+      if (
+        (name === "firstPaint" || name === "firstContentfulPaint") &&
+        loaderId === tab.mainDocument &&
+        tab.paintedDocument !== loaderId
+      ) {
+        tab.paintedDocument = loaderId;
+        for (const painted of tab.onPainted) painted();
+      }
+    });
+    // Not awaited: a tab opens without waiting on them, and a tap before they answer is refused.
+    void cdp.send("Page.setLifecycleEventsEnabled", { enabled: true }).catch(constVoid);
+    void LoginFill.watchLoginScrolls(cdp).catch(constVoid);
+    void cdp
+      .send("Page.getFrameTree")
+      .then(({ frameTree }) => {
+        // A navigation heard meanwhile is newer.
+        if (tab.mainDocument !== null) return;
+        tab.mainDocument = frameTree.frame.loaderId;
+        tab.paintedDocument = frameTree.frame.loaderId;
+        for (const painted of tab.onPainted) painted();
+      })
+      .catch(constVoid);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1596,7 +1684,10 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (frame.parentId) return;
+      tab.mainDocument = frame.loaderId;
+      tab.paintedDocument = null;
+      for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
@@ -1692,7 +1783,7 @@ const make = Effect.gen(function* () {
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
         tab.closing = true;
-        await unloadDesktopPage(page).catch(constVoid);
+        await unloadDesktopPage(tab).catch(constVoid);
       }
       await control.close().catch(constVoid);
       throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
@@ -1784,7 +1875,12 @@ const make = Effect.gen(function* () {
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
-    const path = NodePath.join(downloadDir(tab), id);
+    // Clients and asset previews pick a viewer from the path's extension.
+    const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    const path = NodePath.join(
+      downloadDir(tab),
+      /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
+    );
     const navigation =
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
@@ -2600,9 +2696,21 @@ const make = Effect.gen(function* () {
 
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
+      if (tab.recording?.crashed) {
+        await retireRecording(tab, tab.recording);
+        throw recorderCrashed("during the recording");
+      }
       if (tab.recording) return tab.recording;
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
+      let encoderCrashed = false;
+      let recording: Recording | null = null;
+      encoder.once("crash", () => {
+        encoderCrashed = true;
+        if (!recording) return;
+        recording.crashed = true;
+        void recording.session.send("Page.stopScreencast").catch(constVoid);
+      });
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
         // Seed idle pages before returning so an immediate stop has a frame to encode.
@@ -2646,7 +2754,7 @@ const make = Effect.gen(function* () {
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
                 [next.data, width] as const,
               )
-              .catch(() => true);
+              .catch(() => !encoderCrashed);
             if (!accepted) {
               pendingFrame = null;
               await opened.send("Page.stopScreencast").catch(constVoid);
@@ -2671,19 +2779,21 @@ const make = Effect.gen(function* () {
         });
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
-        const recording: Recording = {
+        if (encoderCrashed) throw recorderCrashed("while the recording started");
+        recording = {
           encoder,
           session: opened,
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          crashed: false,
         };
         tab.recording = recording;
         return recording;
       } catch (cause) {
         await encoder.close().catch(constVoid);
         await session?.detach().catch(constVoid);
-        throw cause;
+        throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
     }).finally(() => {
       if (tab.recordingStart === started) tab.recordingStart = null;
@@ -2696,7 +2806,8 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || (!paused && tab.capturing > 0)) return;
+      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+        return;
       await recording.session
         .send(
           paused ? "Page.stopScreencast" : "Page.startScreencast",
@@ -2751,7 +2862,9 @@ const make = Effect.gen(function* () {
           message: "No recording is active for this tab.",
         });
       }
+      const crashedBeforeStop = recording.crashed;
       try {
+        if (crashedBeforeStop) throw recorderCrashed("during the recording");
         if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -2836,16 +2949,24 @@ const make = Effect.gen(function* () {
           createdAt: new Date().toISOString(),
           uploadedAttachmentId: pendingId,
         };
+      } catch (cause) {
+        throw !crashedBeforeStop && recording.crashed
+          ? recorderCrashed("while the recording was finishing")
+          : cause;
       } finally {
-        // Retire before cleanup so a late queued restart cannot revive this
-        // recording. Cleanup acknowledgements must not keep the capture lock.
-        tab.recording = null;
-        await settleScreencasts([
-          recording.session.detach().catch(constVoid),
-          recording.encoder.close().catch(constVoid),
-        ]);
+        await retireRecording(tab, recording);
       }
     });
+
+  // Retire before cleanup so a late queued restart cannot revive this
+  // recording. Cleanup acknowledgements must not keep the capture lock.
+  const retireRecording = async (tab: ServerTab, recording: Recording) => {
+    tab.recording = null;
+    await settleScreencasts([
+      recording.session.detach().catch(constVoid),
+      recording.encoder.close().catch(constVoid),
+    ]);
+  };
 
   let pointerSequence = 0;
   const pointerFor =
@@ -3681,6 +3802,11 @@ const make = Effect.gen(function* () {
         }
         return;
       case "history":
+        if (
+          num(message.delta) < 0 &&
+          !canGoBack(await tab.cdp.send("Page.getNavigationHistory").catch(() => null))
+        )
+          return;
         tab.pendingInitialRequestUrl = null;
         await leaveBusyPage(tab, session);
         tab.control.trackUntilHandoff(
@@ -3744,6 +3870,46 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // Sign-in values reach only the page: no log, span, error or other output carries them.
+  // The tab's own session, since its snapshot world holds the marks that hide what was filled.
+  const answerLogin = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    message: Record<string, unknown>,
+  ) => {
+    const requestId = message.requestId;
+    if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > 64) return;
+    const run = async (): Promise<LoginFill.LoginAnswer> => {
+      if (message.type === "loginSite") {
+        return LoginFill.readLoginSite(tab.cdp);
+      }
+      if (message.type === "loginPlace") {
+        const place = LoginFill.loginPlace(message);
+        if (place === null || tab.dialog) return { outcome: "failed" };
+        // A picture drawn before the viewers' size last changed is one the tap was mapped wrongly
+        // onto, even if it reached the phone later.
+        // Date.now() counts whole milliseconds; a frame's time can fall within the same one.
+        const stale = place.seen !== null && Math.floor(place.seen.at) <= tab.viewportChangedAt;
+        const result = await LoginFill.placeLogin(
+          tab.cdp,
+          stale ? { ...place, seen: null } : place,
+        );
+        // A page that changed without drawing anew would refuse every tap on what is shown.
+        if (result.outcome === "moved") viewer.refresh();
+        return result;
+      }
+      const origin = LoginFill.loginOrigin(message.origin);
+      const values = LoginFill.loginValues(message);
+      // A JavaScript dialog holds the page's scripts, so the fill would wait behind it.
+      if (origin === null || values === null || tab.dialog) return { outcome: "failed" };
+      return LoginFill.fillLogin(tab.cdp, origin, values);
+    };
+    const result = await tab.control
+      .human(viewer.id, run)
+      .catch((): LoginFill.LoginAnswer => ({ outcome: "notInControl" }));
+    viewer.push({ _tag: "login", requestId, result });
+  };
+
   const attachViewer: ServerBrowser["Service"]["attachViewer"] = Effect.fn(
     "ServerBrowser.attachViewer",
   )(function* (input) {
@@ -3776,11 +3942,21 @@ const make = Effect.gen(function* () {
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;
+    let freshWanted = false;
     let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
-    const isDuplicateFrame = (data: Buffer) =>
-      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
+    // What the last frame sent showed. A frame alike in its pixels still goes when it shows
+    // another document or scroll, as after a reload, so a sign-in tap on it is tied right.
+    let lastView: LoginFill.LoginFrameView | null = null;
+    const sameView = (view: LoginFill.LoginFrameView | null) =>
+      view === null ||
+      (lastView !== null &&
+        lastView.document === view.document &&
+        Math.abs(lastView.scrollX - view.scrollX) <= 1 &&
+        Math.abs(lastView.scrollY - view.scrollY) <= 1);
+    const isDuplicateFrame = (data: Buffer, view: LoginFill.LoginFrameView | null) =>
+      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData) && sameView(view);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
     let streamPaused = input.paused === true;
@@ -3807,13 +3983,21 @@ const make = Effect.gen(function* () {
       });
       return screencastParams;
     };
-    const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
-      if (isDuplicateFrame(data)) {
+    const pushFrame = (
+      data: Buffer,
+      ack: Effect.Effect<void>,
+      view: LoginFill.LoginFrameView | null,
+      fresh = false,
+    ) => {
+      if (!fresh && isDuplicateFrame(data, view)) {
         runFork(ack);
         return "duplicate" as const;
       }
-      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
-        if (data.byteLength > 0) lastFrameData = data;
+      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, view })) {
+        if (data.byteLength > 0) {
+          lastFrameData = data;
+          lastView = view;
+        }
         return "queued" as const;
       }
       runFork(ack);
@@ -3831,44 +4015,70 @@ const make = Effect.gen(function* () {
           recentFrames.length = 0;
           void startScreencast(1);
         }
-        void pushStill(true);
+        const wanted = freshWanted;
+        freshWanted = false;
+        void pushStill(true, wanted);
       }, SCREENCAST_SETTLE_MS);
     };
-    const pushStill = async (crispRecovery: boolean) => {
+    const pushStill = async (crispRecovery: boolean, fresh = false) => {
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
-      const data = await withCaptureLock(tab, () => {
-        if (
-          viewerClosed ||
-          streamPaused ||
-          streamGeneration !== requestedStreamGeneration ||
-          (!crispRecovery && liveFrameGeneration !== requestedGeneration)
-        ) {
-          return Promise.resolve(null);
-        }
+      let view: LoginFill.LoginFrameView | null = null;
+      const unwanted = () =>
+        viewerClosed ||
+        streamPaused ||
+        streamGeneration !== requestedStreamGeneration ||
+        (!crispRecovery && liveFrameGeneration !== requestedGeneration);
+      const data = await withCaptureLock(tab, async () => {
+        if (unwanted()) return null;
+        // Read before the capture, so a scroll between them refuses a sign-in tap rather than
+        // letting a stale picture pass.
+        const document = tab.paintedDocument;
+        const at = Date.now();
+        let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+        const layout = await Promise.race([
+          session.send("Page.getLayoutMetrics").catch(() => null),
+          new Promise<null>((resolve) => {
+            layoutTimer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(layoutTimer));
+        if (unwanted()) return null;
         captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
+        const captured = await ServerBrowserPage.captureViewport(session, {
           format: "jpeg",
           quality,
           timeoutMs: VIEWER_STILL_TIMEOUT_MS,
           ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
         });
+        // A browser that leaves the layout viewport out gives no view, so no tap on this still.
+        const viewport: { readonly pageX: number; readonly pageY: number } | undefined =
+          layout?.cssLayoutViewport;
+        view =
+          document !== null && viewport !== undefined && tab.paintedDocument === document
+            ? { document, scrollX: viewport.pageX, scrollY: viewport.pageY, at }
+            : null;
+        return captured;
       }).catch(() => null);
       if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
         return;
       }
       if (liveFrameGeneration !== captureGeneration) {
         if (crispRecovery) {
+          // A fresh still asked for stays fresh when it is taken again.
           if (settleTimer !== null) {
             mayHaveDropped = true;
+            freshWanted ||= fresh;
           } else {
-            void pushStill(true);
+            void pushStill(true, fresh);
           }
         }
         return;
       }
-      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
+      if (
+        pushFrame(Buffer.from(data, "base64"), Effect.void, view, fresh) === "dropped" &&
+        !crispRecovery
+      ) {
         mayHaveDropped = true;
         scheduleSettle();
       }
@@ -3880,6 +4090,9 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
+      refresh: () => {
+        if (!viewerClosed && !streamPaused) void pushStill(true, true);
+      },
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
@@ -3901,6 +4114,7 @@ const make = Effect.gen(function* () {
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
+            "login",
           ].includes(next._tag)
         ) {
           const dropped = runSyncExit(Queue.clear(output));
@@ -3965,9 +4179,17 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
+    // A document's first paint can be heard after the frame that drew it went out with no view:
+    // a still then gives a sign-in tap a picture tied to it, on a page that won't paint again.
+    const onPainted = () => {
+      if (viewerClosed || streamPaused || lastView?.document === tab.paintedDocument) return;
+      void pushStill(true);
+    };
+    tab.onPainted.add(onPainted);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
+        tab.onPainted.delete(onPainted);
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = null;
       }),
@@ -3993,12 +4215,26 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      const arrivedAt = Date.now();
+      const document = tab.paintedDocument;
+      // When the frame was drawn, by the browser's clock; its arrival when that is missing or odd.
+      const drawnAt = (frame.metadata.timestamp ?? 0) * 1000;
+      const view =
+        document === null ||
+        !Number.isFinite(frame.metadata.scrollOffsetX) ||
+        !Number.isFinite(frame.metadata.scrollOffsetY)
+          ? null
+          : {
+              document,
+              scrollX: frame.metadata.scrollOffsetX,
+              scrollY: frame.metadata.scrollOffsetY,
+              at: drawnAt <= arrivedAt && drawnAt > arrivedAt - 5_000 ? drawnAt : arrivedAt,
+            };
+      if (isDuplicateFrame(data, view)) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
       }
-      const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
@@ -4015,7 +4251,7 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
+      if (pushFrame(data, ack, view) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
@@ -4115,6 +4351,12 @@ const make = Effect.gen(function* () {
               });
               broadcastControl(tab);
               await releasing;
+            } else if (
+              message.type === "loginSite" ||
+              message.type === "login" ||
+              message.type === "loginPlace"
+            ) {
+              await answerLogin(tab, viewer, message);
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&

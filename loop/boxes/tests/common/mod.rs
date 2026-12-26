@@ -17,7 +17,9 @@ use loop_box::checkout::BOX_OBJECTS;
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
-pub const TOKEN: &str = "ghs_testtoken0123456789";
+/// The box's `GH_TOKEN`: no token of GitHub's reaches the launcher or the box.
+#[allow(unused_imports)]
+pub use loop_box::launch::GH_PLACEHOLDER;
 pub const TICKET: &str = "wpt_testticket0123456789";
 /// The role the bed's project has an image for.
 pub const ROLE: &str = "builder";
@@ -335,25 +337,33 @@ tr '\0' '\n' < /proc/$$/environ | cut -d= -f1 | sort > {r}/sudo.env
 [[ $1 == -n && $2 == -u && $4 == -- ]] || {{ echo "fake sudo: unexpected form" >&2; exit 1; }}
 shift 4
 keep=()
-for name in LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
+for name in LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
   [[ -n ${{!name+x}} ]] && keep+=("$name=${{!name}}")
 done
 exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
 "#
             ),
         );
-        // podman: records its arguments; `run` starts the entrypoint with the variables named
-        // by --env, in --workdir; `ps` prints the bed's list; `rm` only records.
+        // podman: like rootless podman, refuses a working folder it can't enter by its path, then
+        // records its arguments and folder under its command's name; `run` starts the entrypoint
+        // with the variables named by --env, in --workdir; `ps` prints the bed's list; `rm` only
+        // records; `image exists` fails as `podman-fails` says, with its exit code.
         write_exec(
             &fakes.join("podman"),
             &format!(
                 r#"#!/bin/bash
-printf '%s\0' "$@" > {r}/podman-$1.args
+here=$(pwd -P)
+cd "$here" 2>/dev/null || {{ echo "cannot chdir to $here: Permission denied" >&2; exit 1; }}
+all=("$@")
+while [[ $1 == --* ]]; do shift; done
+printf '%s\0' "${{all[@]}}" > {r}/podman-$1.args
 env > {r}/podman-$1.env
+echo "$here" > {r}/podman-$1.cwd
 case $1 in
   ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
   rm) exit 0 ;;
-  image) [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
+  image) [[ -e {control}/podman-fails ]] && {{ echo "fake podman: storage is broken" >&2; exit "$(cat {control}/podman-fails)"; }}
+    [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
   pull) [[ -e {control}/no-image ]] && {{ echo "fake podman: no such image" >&2; exit 125; }}; exit 0 ;;
   run) ;;
   *) exit 125 ;;
@@ -500,7 +510,6 @@ esac
         let mut c = Command::new(&self.bin);
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())
@@ -552,6 +561,47 @@ impl Drop for Bed {
         }
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::remove_dir_all(&self.proxy_dir);
+    }
+}
+
+/// A folder in one its user can't search, as the owner's home is to the agents' user: a command
+/// [`Shut::start_in`] starts works in it, but nothing it starts can enter it by its path.
+/// Opened again when dropped, so declare it after the bed whose folder holds it.
+pub struct Shut {
+    pub outer: PathBuf,
+    pub inner: PathBuf,
+}
+
+impl Shut {
+    pub fn new(root: &Path) -> Shut {
+        let outer = root.join("shut");
+        let inner = outer.join("in");
+        fs::create_dir_all(&inner).unwrap();
+        Shut { outer, inner }
+    }
+
+    /// Starts `command` in the inner folder, and shuts the outer one just before it runs.
+    pub fn start_in<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::process::CommandExt;
+        // Open, for the child to enter, if an earlier command shut it.
+        fs::set_permissions(&self.outer, fs::Permissions::from_mode(0o755)).unwrap();
+        let outer = std::ffi::CString::new(self.outer.as_os_str().as_bytes()).unwrap();
+        command.current_dir(&self.inner);
+        // SAFETY: chmod is async-signal-safe, and the closure owns the path it is given.
+        unsafe {
+            command.pre_exec(move || match libc::chmod(outer.as_ptr(), 0) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+        command
+    }
+}
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.outer, fs::Permissions::from_mode(0o755));
     }
 }
 

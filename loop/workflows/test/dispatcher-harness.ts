@@ -1,0 +1,327 @@
+// A test V3 Studio for a project's dispatcher: the server's own loader and engine on a throwaway
+// database, a stub agent for its thread, and stand-in ticket runs that end, fail or ask.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import {
+  WorkflowAgentError,
+  WorkflowAgents,
+} from "../../../apps/server/src/workflows/WorkflowAgents.ts";
+import * as WorkflowEngine from "../../../apps/server/src/workflows/WorkflowEngine.ts";
+import {
+  type IssueDetail,
+  unavailable,
+  WorkflowForge,
+  WorkflowForgeError,
+} from "../../../apps/server/src/workflows/WorkflowForge.ts";
+import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import { issue as sample, MIGRATIONS } from "./harness.ts";
+
+/** A ticket in the test's tracker. */
+export interface Ticket {
+  readonly key: string;
+  title: string;
+  body: string;
+  closed: boolean;
+  labels: ReadonlyArray<string>;
+  /** Another V3 Studio project's ticket, as its link resolves. */
+  readonly projectId?: string;
+  /** In a team the project's account reaches but no binding of the project names. */
+  readonly unbound?: boolean;
+}
+
+export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
+
+const detailOf = (ticket: Ticket) =>
+  ({
+    ...sample,
+    ...(ticket.projectId === undefined ? {} : { projectId: ticket.projectId }),
+    key: ticket.key,
+    displayKey: ticket.key,
+    title: ticket.title,
+    url: urlOf(ticket.key),
+    body: ticket.body,
+    state: ticket.closed
+      ? { category: "closed", name: "Done" }
+      : { category: "open", name: "Todo" },
+    labels: ticket.labels.map((name) => ({ name, color: null })),
+    writable: true,
+    states: [],
+    comments: [],
+  }) as unknown as IssueDetail;
+
+const HERE = import.meta.dirname;
+const MODULE = NodePath.join(HERE, "dispatching.ts");
+
+interface Turn {
+  readonly runId: string;
+  readonly step: string;
+  readonly role: string | undefined;
+  readonly thread: string | undefined;
+  readonly prompt: string;
+}
+
+let lifetimes = 3000;
+
+/** A test server's life: `body` runs with its workflows, on a database kept across restarts. */
+export const world = (
+  dispatcher: { readonly runs: number; readonly wakes: number } | undefined,
+  options: {
+    /** Steps that find the thread busy with another step's turn. */
+    readonly busy?: ReadonlySet<string>;
+    /** How many of the newest ticket runs a look reads. */
+    readonly newest?: number;
+    /** The most events one message tells. */
+    readonly batch?: number;
+    /** How often, at most, the tracker is read for ready tickets, in milliseconds. */
+    readonly trackerEvery?: number;
+    /** How the tracker keeps a body it is given; as given by default. */
+    readonly keeps?: (body: string) => string;
+    /** Steps whose turn someone stops once it has started. */
+    readonly stopped?: ReadonlySet<string>;
+    /** Steps whose turn fails once it has started, with this detail. */
+    readonly failed?: ReadonlyMap<string, string>;
+    /** Steps the server refuses outright, as it does a thread that was archived. */
+    readonly refused?: ReadonlySet<string>;
+  } = {},
+) => {
+  const busy = options.busy ?? new Set<string>();
+  const stopped = options.stopped ?? new Set<string>();
+  const failed = options.failed ?? new Map<string, string>();
+  const refused = options.refused ?? new Set<string>();
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-dispatcher-"));
+  NodeFS.cpSync(NodePath.join(HERE, "..", "briefs.example"), NodePath.join(folder, "briefs"), {
+    recursive: true,
+  });
+  const example = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(HERE, "..", "projects.example.json"), "utf8"),
+  ) as { projects: { example: Record<string, unknown> } };
+  const write = (on: typeof dispatcher, project = "project-1") =>
+    NodeFS.writeFileSync(
+      NodePath.join(folder, "projects.json"),
+      JSON.stringify({
+        warden: { port: 1 },
+        github: {
+          api: "http://127.0.0.1:1",
+          app: { client_id: "Iv-test", private_key: "none.pem", installation: 1 },
+          gate_app: "loop-gate[bot]",
+        },
+        projects: {
+          example: {
+            ...example.projects.example,
+            project,
+            repo: "example/shop",
+            briefs: NodePath.join(folder, "briefs"),
+            checkout: undefined,
+            worktrees: undefined,
+            ...(on === undefined ? {} : { dispatcher: on }),
+          },
+        },
+      }),
+    );
+  write(dispatcher);
+  process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
+  process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
+  process.env["LOOP_TEST_BATCH"] = String(options.batch ?? 50);
+  process.env["LOOP_TEST_TRACKER"] = String(options.trackerEvery ?? 5 * 60_000);
+
+  const turns: Array<Turn> = [];
+  const threads = new Map<string, string>();
+  /** Every turn started, by step, a turn started again included. */
+  const starts: Array<string> = [];
+  const stepOfTurn = new Map<string, string>();
+  const agents = WorkflowAgents.of({
+    start: Effect.fn("test.agents.start")(function* (input) {
+      // A step in `busy` finds the thread still at another step's turn, as the server refuses it.
+      if (busy.has(input.origin.step)) {
+        return yield* new WorkflowAgentError({
+          reason: 'Thread thread-1 still has a turn of step "wake/1/0" queued or running.',
+          final: true,
+        });
+      }
+      if (refused.has(input.origin.step)) {
+        return yield* new WorkflowAgentError({
+          reason: "Thread thread-1 is archived.",
+          final: true,
+        });
+      }
+      const { runId, step } = input.origin;
+      starts.push(step);
+      stepOfTurn.set(input.key, step);
+      if (!turns.some((turn) => turn.runId === runId && turn.step === step)) {
+        turns.push({
+          runId,
+          step,
+          role: input.origin.role,
+          thread: input.thread,
+          prompt: input.prompt,
+        });
+      }
+      // Each new thread its own, the same again for a step started again.
+      const made = threads.get(`${runId}/${step}`) ?? `thread-${threads.size + 1}`;
+      if (input.thread === undefined) threads.set(`${runId}/${step}`, made);
+      return yield* Effect.succeed({ threadId: input.thread ?? made, turnId: input.key });
+    }),
+    result: Effect.fn("test.agents.result")(function* (input) {
+      const step = stepOfTurn.get(input.turnId) ?? "";
+      const failure = failed.get(step);
+      const ended = failure !== undefined ? "failed" : stopped.has(step) ? "stopped" : "completed";
+      return yield* Effect.succeed({
+        ending: ended as "completed" | "failed" | "stopped",
+        detail: failure ?? "",
+        reply: "Noted.",
+        output: undefined as never,
+      });
+    }),
+    interrupt: Effect.fn("test.agents.interrupt")(function* () {
+      return yield* Effect.succeed("ended" as const);
+    }),
+  });
+  /** Whether the tracker's listing fails for one of the project's scopes. */
+  let unreadable = false;
+  /** The test's tracker, by each ticket's web address. */
+  const tracker = new Map<string, Ticket>();
+  /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
+  const file = (ticket: Omit<Ticket, "closed" | "labels"> & Partial<Ticket>) => {
+    tracker.set(urlOf(ticket.key), { closed: false, labels: ["loop"], ...ticket });
+    return urlOf(ticket.key);
+  };
+  const found = (address: unknown) => {
+    const url = (address as { readonly url?: string }).url ?? "";
+    const ticket = tracker.get(url);
+    return ticket === undefined
+      ? Effect.fail(new WorkflowForgeError({ reason: `No ticket at ${url}` }))
+      : Effect.succeed(ticket);
+  };
+  const forge = WorkflowForge.of({
+    ...unavailable,
+    issues: {
+      ...unavailable.issues,
+      list: () => Effect.succeed([]),
+      // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
+      listPage: (query) =>
+        Effect.succeed({
+          entries: [...tracker.values()]
+            .filter(
+              (ticket) =>
+                !ticket.closed &&
+                (query.labels ?? []).every((label) => ticket.labels.includes(label)),
+            )
+            .map(detailOf),
+          cursors: undefined,
+          complete: !unreadable,
+          incomplete: unreadable,
+        }),
+      read: (address) => Effect.map(found(address), detailOf),
+      bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
+      create: (input) =>
+        Effect.sync(() => {
+          const key = `GEN-${1900 + tracker.size + 1}`;
+          const body = (options.keeps ?? String)(input.body ?? "");
+          file({ key, title: input.title, body, labels: input.labels ?? [] });
+          return { key, displayKey: key, url: urlOf(key) } as never;
+        }),
+      update: (address, change) =>
+        Effect.map(found(address), (ticket) => {
+          if (change.title !== undefined) ticket.title = change.title;
+          if (change.body !== undefined) ticket.body = (options.keeps ?? String)(change.body);
+          if (change.labels !== undefined) ticket.labels = change.labels;
+        }),
+    },
+  });
+  const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
+  const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>) =>
+    Effect.gen(function* () {
+      const loaded = yield* Effect.orDie(loadDefinitions(MODULE, ++lifetimes));
+      return yield* Effect.scoped(
+        Effect.provide(
+          body,
+          WorkflowEngine.layer(loaded).pipe(
+            Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+            Layer.provide(Layer.succeed(WorkflowForge, forge)),
+            Layer.provide(database),
+            Layer.provide(PlatformCrypto.layer),
+            Layer.orDie,
+          ),
+        ),
+      );
+    });
+  let passes = 0;
+  /** One pass of the watcher, as its timer would start it. */
+  const watch = Effect.gen(function* () {
+    const workflows = yield* Workflows.Workflows;
+    const { runId } = yield* workflows.start(
+      "loop-dispatch-watch",
+      { scheduledAt: `pass-${++passes}` },
+      { idempotencyKey: `watch-${passes}` },
+    );
+    return yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+  });
+  /** The newest dispatcher run. */
+  const dispatcherRun = Effect.gen(function* () {
+    const runs = yield* (yield* Workflows.Workflows).list({ limit: 100 });
+    return runs.find((run) => run.workflow === "loop-dispatcher");
+  });
+  /** Waits until the dispatcher's run rests at `detail`: a wait for news, or the hourly cap's sleep. */
+  const restsAt = (detail: string) =>
+    Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const run = yield* dispatcherRun;
+      if (run === undefined) return yield* Effect.die(new Error("No dispatcher run started."));
+      return yield* workflows
+        .waitFor(run.runId, (now) => now.status === "waiting" && now.detail === detail)
+        .pipe(Effect.timeout("30 seconds"));
+    });
+  let tickets = 0;
+  /** Starts a stand-in ticket run and waits until it is where `how` leaves it. */
+  const ticket = (how: "end" | "fail" | "ask" | "unsettled", title: string) =>
+    Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start(
+        "stand-in-ticket",
+        { how, title },
+        { idempotencyKey: `loop/ticket/example/shop/${++tickets}/` },
+      );
+      return yield* workflows
+        .waitFor(runId, (run) =>
+          how === "end"
+            ? run.status === "completed"
+            : how === "fail"
+              ? run.status === "paused"
+              : run.status === "waiting" && (run.detail?.includes("/") ?? false),
+        )
+        .pipe(Effect.timeout("30 seconds"));
+    });
+  const run = <A, E>(program: Effect.Effect<A, E, Layer.Success<typeof NodeServices.layer>>) =>
+    Effect.runPromise(Effect.provide(program, NodeServices.layer)).finally(() =>
+      NodeFS.rmSync(folder, { recursive: true, force: true }),
+    );
+  return {
+    tickets: tracker,
+    /** Makes the listing leave out a scope it couldn't read, or read every one again. */
+    unreadableListing: (now: boolean) => {
+      unreadable = now;
+    },
+    file,
+    turns,
+    starts,
+    serve,
+    watch,
+    restsAt,
+    dispatcherRun,
+    ticket,
+    run,
+    write,
+    migrate: Effect.provide(MIGRATIONS, database),
+  };
+};
+
+export const wakes = (turns: ReadonlyArray<Turn>) =>
+  turns.filter((turn) => turn.step.startsWith("wake/"));

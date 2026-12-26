@@ -66,8 +66,7 @@ pub struct Record {
     pub prev: String,
 }
 
-/// A token handed out, as the log keeps it: never the token, only its repo, role and expiry. Its
-/// proxy ticket expires with it.
+/// A token handed out, as the log keeps it: never the token, only its repo, role and expiry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     pub repo: String,
@@ -84,6 +83,12 @@ pub struct Grant {
 pub struct Spent {
     pub project: String,
     pub usd_micros: u64,
+    /// A reservation, which counts until a usage record settles it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reserve: bool,
+    /// For a usage record: the seq of the reservation it settles, charging this in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settles: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,32 +353,75 @@ pub fn recorded_policies(path: &Path) -> Result<HashSet<String>, String> {
     }
 }
 
-/// What each project spent, by the spends the log records as allowed with a time on `day`
-/// (Unix days, UTC). The log is the ledger, so a restart forgets nothing spent.
-pub fn spent_on(path: &Path, day: u64) -> Result<HashMap<String, u64>, String> {
+/// A reservation no usage record has settled yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reservation {
+    pub project: String,
+    pub run: String,
+    pub step: String,
+    pub usd_micros: u64,
+    /// Unix seconds.
+    pub time: u64,
+}
+
+/// Each project's total for a day, and the reservations left open, by their records' seq.
+pub type Spending = (HashMap<String, u64>, BTreeMap<u64, Reservation>);
+
+/// What the log says each project spent on `day` (Unix days, UTC), and the reservations it
+/// leaves open that were made after `since`. A day's total is its allowed spends and
+/// reservations, each settled one's usage counted in its place, on the day it was made. The
+/// log is the ledger, so a restart forgets nothing spent.
+pub fn spent_on(path: &Path, day: u64, since: u64) -> Result<Spending, String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut spent = HashMap::new();
+    let mut spent: HashMap<String, u64> = HashMap::new();
+    let mut open = BTreeMap::new();
     let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
     let mut line = Vec::new();
     loop {
         line.clear();
         reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
         if line.pop() != Some(b'\n') {
-            return Ok(spent);
+            break;
         }
         let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
-        if record.op == "spend"
-            && record.decision == Verdict::Allow
-            && record.time / 86400 == day
-            && let Some(Spent {
-                project,
-                usd_micros,
-            }) = record.spend
-        {
-            let total: &mut u64 = spent.entry(project).or_default();
-            *total = total.saturating_add(usd_micros);
+        let Some(spend) = record.spend.filter(|_| record.decision == Verdict::Allow) else {
+            continue;
+        };
+        let mut time = record.time;
+        match record.op.as_str() {
+            "spend" if spend.reserve => {
+                open.insert(
+                    record.seq,
+                    Reservation {
+                        project: spend.project,
+                        run: record.run.unwrap_or_default(),
+                        step: record.step.unwrap_or_default(),
+                        usd_micros: spend.usd_micros,
+                        time: record.time,
+                    },
+                );
+                continue;
+            }
+            "usage" => {
+                // Counted on the day of the reservation it settles.
+                if let Some(reserved) = spend.settles.and_then(|seq| open.remove(&seq)) {
+                    time = reserved.time;
+                }
+            }
+            "spend" => {}
+            _ => continue,
+        }
+        if time / 86400 == day {
+            let total = spent.entry(spend.project).or_default();
+            *total = total.saturating_add(spend.usd_micros);
         }
     }
+    for reserved in open.values().filter(|r| r.time / 86400 == day) {
+        let total = spent.entry(reserved.project.clone()).or_default();
+        *total = total.saturating_add(reserved.usd_micros);
+    }
+    open.retain(|_, r| r.time > since);
+    Ok((spent, open))
 }
 
 fn open_read(path: &Path) -> std::io::Result<File> {
@@ -556,6 +604,8 @@ mod tests {
             record.spend = Some(Spent {
                 project: project.into(),
                 usd_micros,
+                reserve: false,
+                settles: None,
             });
             record
         };
@@ -569,8 +619,57 @@ mod tests {
         log.append(spend(86400 + 9, "p", 50, Verdict::Deny))
             .unwrap();
         log.append(Record::new(86400 + 9, None, "check")).unwrap();
-        let spent = spent_on(&path, 1).unwrap();
+        let (spent, reserved) = spent_on(&path, 1, 0).unwrap();
         assert_eq!(spent, HashMap::from([("p".into(), 12), ("q".into(), 1)]));
+        assert!(reserved.is_empty());
+    }
+
+    #[test]
+    fn spent_on_counts_a_reservation_until_its_usage_settles_it() {
+        let path = temp_log("holds");
+        let mut log = AuditLog::open(&path).unwrap();
+        let record = |time: u64, op: &str, usd_micros: u64, reserve: bool, settles: Option<u64>| {
+            let mut record = Record::new(time, None, op);
+            record.decision = Verdict::Allow;
+            record.run = Some("r".into());
+            record.step = Some("s".into());
+            record.spend = Some(Spent {
+                project: "p".into(),
+                usd_micros,
+                reserve,
+                settles,
+            });
+            record
+        };
+        const DAY: u64 = 86400;
+        // Yesterday's reservation, settled today: yesterday is charged the usage, today nothing.
+        let late = log
+            .append(record(DAY - 5, "spend", 1000, true, None))
+            .unwrap();
+        // Today's reservations: one settled, one still open, one refused.
+        let settled = log
+            .append(record(DAY + 1, "spend", 1000, true, None))
+            .unwrap();
+        let open = log
+            .append(record(DAY + 2, "spend", 1000, true, None))
+            .unwrap();
+        let mut refused = record(DAY + 2, "spend", 1000, true, None);
+        refused.decision = Verdict::Deny;
+        log.append(refused).unwrap();
+        log.append(record(DAY + 3, "usage", 40, false, Some(settled)))
+            .unwrap();
+        log.append(record(DAY + 4, "usage", 7, false, Some(late)))
+            .unwrap();
+        let (spent, reserved) = spent_on(&path, 1, 0).unwrap();
+        assert_eq!(spent, HashMap::from([("p".into(), 1000 + 40)]));
+        assert_eq!(reserved.keys().copied().collect::<Vec<_>>(), [open]);
+        assert_eq!(reserved[&open].run, "r");
+        let (spent, _) = spent_on(&path, 0, 0).unwrap();
+        assert_eq!(spent, HashMap::from([("p".into(), 7)]));
+        // Reservations made before `since` are forgotten, but still counted.
+        let (spent, reserved) = spent_on(&path, 1, DAY + 3).unwrap();
+        assert_eq!(spent["p"], 1040);
+        assert!(reserved.is_empty());
     }
 
     #[test]

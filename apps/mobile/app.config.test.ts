@@ -1,6 +1,9 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { buildHasIosPush } from "./src/features/agent-awareness/iosPushEntitlement";
+import { settingsConnections } from "./src/features/settings/SettingsRouteScreen.logic";
+
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
   // app.config.ts copies these into process.env, which would turn an undefined into "undefined".
@@ -10,6 +13,7 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
         "APP_VARIANT",
         "T3CODE_ANDROID_VERSION_CODE",
         "T3CODE_APPLE_TEAM_ID",
+        "T3CODE_IOS_BUILD_NUMBER",
         "T3CODE_IOS_PERSONAL_TEAM",
         "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
       ].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
@@ -61,6 +65,22 @@ it.each(["0", "1.5", "01", "abc", "2100000001"])(
   },
 );
 
+it("leaves the iOS build number to Expo unless a build sets one", async () => {
+  expect((await loadConfig("production")).ios?.buildNumber).toBeUndefined();
+  vi.stubEnv("T3CODE_IOS_BUILD_NUMBER", "1766200000");
+  expect((await loadConfig("production")).ios?.buildNumber).toBe("1766200000");
+});
+
+it.each(["0", "1.5", "01", "abc", "2147483648"])(
+  "rejects T3CODE_IOS_BUILD_NUMBER=%j",
+  async (value) => {
+    vi.stubEnv("T3CODE_IOS_BUILD_NUMBER", value);
+    await expect(loadConfig("production")).rejects.toThrow(
+      "T3CODE_IOS_BUILD_NUMBER must be a whole number from 1 to 2147483647.",
+    );
+  },
+);
+
 it("names no upstream Apple team, EAS project or owner", async () => {
   const config = await loadConfig("production");
   expect(config.ios?.appleTeamId).toBeUndefined();
@@ -74,6 +94,21 @@ it("uses the Apple team a build names, except in a Personal Team build", async (
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
   expect((await loadConfig("production")).ios?.appleTeamId).toBeUndefined();
+});
+
+it("lists Notifications in Settings only in builds that can get workflow notifications", async () => {
+  const connections = async (platform: string) => {
+    const extra = (await loadConfig("production")).extra;
+    return settingsConnections({
+      cloudConfigured: extra?.clerk.publishableKey !== null,
+      workflowPush: buildHasIosPush(platform, extra),
+    });
+  };
+  expect(await connections("ios")).toEqual(["SettingsEnvironments", "SettingsNotifications"]);
+  expect(await connections("android")).toEqual(["SettingsEnvironments"]);
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
+  expect(await connections("ios")).toEqual(["SettingsEnvironments"]);
 });
 
 it.each(["abcde12345", "ABCDE1234", "ABCDE-1234"])(

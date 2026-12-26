@@ -3,13 +3,19 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import { startOf } from "./proof.ts";
+
 /** The kinds of question, as a workflow's `asks` lists them. */
 export const ASKS = {
   pickup: "Pick up a ticket",
   permit: "Allow a policy",
   merge: "Merge a pull request",
-  stuck: "Out of review rounds",
+  stuck: "Reviews not settling",
   refused: "Not merged",
+  prove: "Prove part of a pull request",
+  proofQuestion: "Answer Aristotle",
+  proofLate: "Proof still running",
+  proofLost: "Proof not found",
 } as const;
 
 /** The name the warden reads a run's merge question for `head` under. */
@@ -51,8 +57,15 @@ const chosen = <C extends string>(
     ? answer.value.choice
     : undefined;
 
+/** How a question's step reads beside it in the apps: never part of what it asks. */
+export interface AskLabel {
+  readonly title?: string;
+  readonly group?: string;
+  readonly section?: string | { readonly text: string; readonly stopped?: string };
+}
+
 const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
@@ -64,10 +77,12 @@ export const pickup = (
     readonly plan: string;
     readonly timeout: Duration.Input;
   },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "pickup",
+      ...(label === undefined ? {} : { label }),
       title: cut(`Pick up ${asked.ticket}, ${asked.title}?`, 200),
       choices: [
         { value: "Build", description: `Build it in ${asked.repo} and open a PR.` },
@@ -93,12 +108,14 @@ export const pickup = (
 export const permit = (
   name: string,
   asked: { readonly title: string; readonly policy: string; readonly timeout: Duration.Input },
+  label?: AskLabel,
 ) => {
   const body = permitBody(asked.policy);
   if (body === undefined) return Effect.succeed("unaskable" as const);
   return Effect.map(
     T3.ask(name, {
       kind: "permit",
+      ...(label === undefined ? {} : { label }),
       title: cut(asked.title, 200),
       choices: [
         {
@@ -115,70 +132,162 @@ export const permit = (
 };
 
 /**
- * The merge question for one head, under the name the warden reads. `merge` for the owner's
- * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR.
+ * The merge question's title, and what its yes approves, which gives `why` whole when the title
+ * has no room for all of it: the proof's counts come last there.
  */
-export const merge = (asked: {
-  readonly pr: string;
-  readonly base: string;
-  readonly head: string;
+export const mergeWords = (asked: {
   readonly ticket: string;
   readonly why: string;
-  readonly timeout: Duration.Input;
+  readonly note?: string;
 }) => {
+  const whole = `Merge ${asked.ticket}'s PR? ${asked.why}`;
+  const title = cut(whole, 200);
+  return {
+    title,
+    approves: [
+      "CI passed and both reviewers approved this head. Merge it once the gate passes.",
+      asked.note ?? "",
+      title === whole ? "" : asked.why,
+    ]
+      .filter((part) => part !== "")
+      .join(" "),
+  };
+};
+
+/**
+ * The merge question for one head, under the name the warden reads. `merge` for the owner's
+ * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR. The apps
+ * show the run's pictures on it, each marked when taken at a commit other than `head`.
+ */
+export const merge = (
+  asked: {
+    readonly pr: string;
+    readonly base: string;
+    readonly head: string;
+    readonly ticket: string;
+    readonly why: string;
+    /** More on what was approved, which the title, cut short, could lose. */
+    readonly note?: string;
+    /** Pages to look at first, such as the proof's. */
+    readonly links?: ReadonlyArray<{ readonly label: string; readonly url: string }>;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
   const body = mergeBody(asked.pr, asked.base, asked.head);
   if (body === undefined) return Effect.succeed("unaskable" as const);
+  const words = mergeWords(asked);
   return Effect.map(
     T3.ask(mergeQuestion(asked.head), {
       kind: "merge",
-      title: cut(`Merge ${asked.ticket}'s PR? ${asked.why}`, 200),
+      ...(label === undefined ? {} : { label }),
+      title: words.title,
       choices: [
-        {
-          value: "Merge",
-          description:
-            "CI passed and both reviewers approved this head. Merge it once the gate passes.",
-        },
+        { value: "Merge", description: words.approves },
         { value: "Hold", description: "Don't merge it; the run stops." },
       ],
-      data: { pr: asked.pr, base: asked.base, head: asked.head, body },
+      data: {
+        pr: asked.pr,
+        base: asked.base,
+        head: asked.head,
+        body,
+        pictures: { at: asked.head },
+      },
+      links: asked.links ?? [],
       timeout: asked.timeout,
     }),
     (answer) => (chosen(answer) === "Merge" ? ("merge" as const) : ("hold" as const)),
   );
 };
 
-/** The review rounds ran out. True to give it as many again. */
+/** What the owner said to a run whose reviews don't settle. */
+export type GoOn =
+  /** `unanswered` when the question timed out or was withdrawn, not answered `Stop`. */
+  | { readonly kind: "stop"; readonly unanswered?: true }
+  /** `instruction` is the owner's own words; `dropped` an instruction no signed-in app sent. */
+  | { readonly kind: "go"; readonly instruction?: string; readonly dropped?: true };
+
+const INSTRUCT = "Go on with an instruction";
+
+const goOn = (
+  answer: Option.Option<{
+    readonly choice: string;
+    readonly reason?: string;
+    readonly asking?: string;
+    readonly answeredBySession?: string;
+  }>,
+): GoOn => {
+  const choice = chosen(answer);
+  if (choice === undefined || Option.isNone(answer)) return { kind: "stop", unanswered: true };
+  if (choice === "Stop") return { kind: "stop" };
+  if (choice !== INSTRUCT) return { kind: "go" };
+  const { reason, answeredBySession: session } = answer.value;
+  // Only an app the owner signed in to records a session: the CLI, an MCP client or a thread
+  // records none, so what they typed is no one's instruction.
+  return typeof session === "string" && session !== "" && reason !== undefined
+    ? { kind: "go", instruction: reason.trim() }
+    : { kind: "go", dropped: true };
+};
+
+/**
+ * Whether a run whose reviews don't settle goes on, when its rounds run out or its points stop
+ * falling: to go on, `go`; to go on with an instruction the builder and both reviewers get in
+ * every later round; or to stop.
+ */
 export const stuck = (
   name: string,
   asked: {
-    readonly ticket: string;
-    readonly rounds: number;
-    readonly last: string;
+    readonly title: string;
+    readonly go: string;
+    /** What going on does. */
+    readonly goes: string;
+    readonly body: string;
     readonly timeout: Duration.Input;
   },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "stuck",
-      title: cut(`${asked.ticket} hasn't passed review in ${asked.rounds} rounds. Go on?`, 200),
+      label: {
+        ...label,
+        outcome: (answer) => {
+          const said = goOn(answer);
+          return said.kind === "stop"
+            ? undefined
+            : said.dropped === true
+              ? "Went on. The instruction came from no signed-in app, so no agent gets it"
+              : said.instruction === undefined
+                ? undefined
+                : "Went on with your instruction, which every later round gets";
+        },
+      },
+      title: cut(asked.title, 200),
       choices: [
-        { value: "More rounds", description: `Give it ${asked.rounds} more rounds.` },
+        { value: asked.go, description: asked.goes },
+        {
+          value: INSTRUCT,
+          description: `${asked.goes} Type an instruction, such as what to leave out or how to settle a disagreement: the builder and both reviewers get it in every later round, as your own words.`,
+          requireReason: true,
+        },
         { value: "Stop", description: "The run stops, and the PR stays open." },
       ],
-      data: { body: asked.last },
+      data: { body: asked.body },
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "More rounds",
+    goOn,
   );
 
 /** The gate or the merge refused. True to gate again. */
 export const refused = (
   name: string,
   asked: { readonly ticket: string; readonly why: string; readonly timeout: Duration.Input },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "refused",
+      ...(label === undefined ? {} : { label }),
       title: cut(`${asked.ticket}'s PR wasn't merged. Try again?`, 200),
       choices: [
         {
@@ -191,4 +300,207 @@ export const refused = (
       timeout: asked.timeout,
     }),
     (answer) => chosen(answer) === "Gate again",
+  );
+
+const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
+
+/** Whether to have Aristotle prove what the builder offered: true for `Prove it`. */
+export const prove = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly pr: string;
+    readonly head: string;
+    readonly files: ReadonlyArray<string>;
+    readonly context: ReadonlyArray<string>;
+    readonly properties: ReadonlyArray<string>;
+    readonly why: string;
+    /** Whether it continues the last proof's project or starts a new one, and why. */
+    readonly project: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "prove",
+      ...(label === undefined ? {} : { label }),
+      // Credits first: the title is cut at 200 characters, and the body names every file.
+      title: cut(
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? asked.files[0] : `${asked.files.length} files`} for ${asked.ticket}?`,
+        200,
+      ),
+      choices: [
+        {
+          value: "Prove it",
+          description: `Send these files at ${asked.head.slice(0, 7)} to Aristotle, which uses its credits, and wait for the proof.`,
+        },
+        { value: "Skip", description: "Send nothing, and ask no more for this run." },
+      ],
+      data: {
+        ticket: asked.ticket,
+        pr: asked.pr,
+        head: asked.head,
+        body: [
+          `To prove, in ${asked.files.join(", ")}:`,
+          bullets(asked.properties),
+          ...(asked.context.length === 0
+            ? []
+            : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
+          "",
+          `Why: ${asked.why}`,
+          "",
+          asked.project,
+        ].join("\n"),
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Prove it",
+  );
+
+/**
+ * A design decision Aristotle asked about that the ticket leaves open: the text the owner chose,
+ * or typed, or undefined when no one answered.
+ */
+export const proofQuestion = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly question: string;
+    readonly suggestions: ReadonlyArray<string>;
+    readonly recommendation: string;
+    readonly why: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel & {
+    /** What it came to, from the text that answers it, or undefined when no one did. */
+    readonly outcome?: (answer: string | undefined) => {
+      readonly text: string;
+      readonly points: ReadonlyArray<string>;
+    };
+  },
+) => {
+  const offered = [
+    ...(asked.recommendation.trim() === "" ? [] : [asked.recommendation]),
+    ...asked.suggestions.filter((suggestion) => suggestion !== asked.recommendation),
+  ].slice(0, 4);
+  const values = offered.map((_, index) =>
+    index === 0 && asked.recommendation.trim() !== "" ? "Recommended" : `Choice ${index + 1}`,
+  );
+  const saying = (
+    answer: Option.Option<{
+      readonly choice: string;
+      readonly reason?: string;
+      readonly asking?: string;
+    }>,
+  ) => {
+    const choice = chosen(answer);
+    if (choice === undefined || Option.isNone(answer)) return undefined;
+    if (choice === "Answer") return answer.value.reason;
+    return offered[values.indexOf(choice)];
+  };
+  const outcome = label?.outcome;
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofQuestion",
+      label: {
+        ...label,
+        outcome: outcome === undefined ? () => undefined : (answer) => outcome(saying(answer)),
+      },
+      title: cut(
+        `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
+        200,
+      ),
+      choices: [
+        ...offered.map((text, index) => ({ value: values[index]!, description: text })),
+        { value: "Answer", description: "Type your own answer.", requireReason: true },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: `${asked.question}\n\nWhy it's yours: ${asked.why}`,
+      },
+      timeout: asked.timeout,
+    }),
+    saying,
+  );
+};
+
+/** The proof ran past the wait: true to wait on, false to go on without it. */
+export const proofLate = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly waited: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "proofLate",
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Wait on"
+            ? `Waiting up to ${asked.waited} more for the proof`
+            : "Went on without the proof, which keeps running and may use more credits",
+      },
+      title: cut(
+        `Aristotle hasn't finished ${asked.ticket}'s proof in ${asked.waited}. Wait on?`,
+        200,
+      ),
+      choices: [
+        { value: "Wait on", description: `Wait up to ${asked.waited} more.` },
+        {
+          value: "Go on without it",
+          description:
+            "Go on to the merge without the result. The proof keeps running on Aristotle.",
+        },
+      ],
+      data: { ticket: asked.ticket, body: "" },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Wait on",
+  );
+
+/** A proof's start may have gone through, but Aristotle doesn't show it: true to send it again. */
+export const proofLost = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    /** Where on Aristotle to look for it. */
+    readonly look: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "proofLost",
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Send again"
+            ? "Sending it once more"
+            : "Went on without the proof, which may have started and used credits",
+      },
+      title: cut(
+        `${asked.ticket}'s proof may have started, but Aristotle doesn't show it. Send it again?`,
+        200,
+      ),
+      choices: [
+        {
+          value: "Send again",
+          description:
+            "Send it once more, to a new project, which may start a second run and use its credits too.",
+        },
+        { value: "Go on without it", description: "Send nothing more and go on to the merge." },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: `${asked.look} before you answer.`,
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Send again",
   );

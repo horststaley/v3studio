@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::addr;
 use crate::links::Links;
 use crate::secret::{Secret, wipe};
+use crate::usage::{Api, Metering};
 
 const MAX_CONFIG: u64 = 1024 * 1024;
 const MAX_CREDENTIAL: u64 = 8 * 1024;
@@ -45,10 +46,10 @@ pub struct RouteFile {
     /// `https://host[:port][/path]`, or `http://` to this machine's loopback address.
     pub upstream: String,
     pub credential: Option<CredentialFile>,
-    /// The box's own `authorization` goes on to the host, as on GitHub's routes, where the box's
-    /// token is the one the warden minted for its step's role.
+    /// The proxy adds the box's session's GitHub token, which the warden minted for its step's
+    /// role and renews, as on GitHub's routes. The box holds no token.
     #[serde(default)]
-    pub box_credential: bool,
+    pub session_credential: bool,
     /// In this route's answers, every URL of a route the box's allowlist names is rewritten to
     /// that route's: for an index that names its download host, as crates.io's does.
     #[serde(default)]
@@ -58,6 +59,9 @@ pub struct RouteFile {
     /// API as `api.github.localhost`.
     #[serde(default)]
     pub local_names: Vec<String>,
+    /// A model API's route: each request reserves spending with the warden first, and its
+    /// answer's usage is charged in place of the reservation.
+    pub usage: Option<Metering>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,9 +107,10 @@ pub struct Route {
     pub name: String,
     pub upstream: Upstream,
     pub credential: Option<Credential>,
-    pub box_credential: bool,
+    pub session_credential: bool,
     pub rewrite_urls: bool,
     pub local_names: Vec<String>,
+    pub usage: Option<Metering>,
 }
 
 impl Route {
@@ -218,29 +223,54 @@ impl Config {
             }
             let upstream =
                 upstream(&route.upstream).map_err(|e| format!("routes.{name}.upstream: {e}"))?;
+            if !upstream.base_path.is_empty() && under(&upstream, &["anthropic.com", "openai.com"])
+            {
+                return Err(format!(
+                    "routes.{name}.upstream: Anthropic's and OpenAI's APIs are at their host's \
+                     root, so a route to one names no path"
+                ));
+            }
             let credential = match route.credential {
                 None => None,
                 Some(c) => Some(
                     credential(c, &read).map_err(|e| format!("routes.{name}.credential: {e}"))?,
                 ),
             };
-            if credential.is_some() && route.box_credential {
+            if credential.is_some() && route.session_credential {
                 return Err(format!(
-                    "routes.{name}: a route adds its own credential or passes the box's, not both"
+                    "routes.{name}: a route adds its own credential or the session's, not both"
                 ));
             }
-            if route.box_credential && !passes_box_credential(&upstream) {
+            if route.session_credential && !takes_session_credential(&upstream) {
                 return Err(format!(
                     "routes.{name}: only a route to GitHub (github.com, api.github.com or a \
-                     GHE.com host, over https) or to this machine passes the box's credential, \
-                     its GitHub token"
+                     GHE.com host, over https) or to this machine gets the session's \
+                     credential, its GitHub token"
                 ));
             }
-            if (credential.is_some() || route.box_credential)
+            if (credential.is_some() || route.session_credential)
                 && !upstream.tls
                 && !matches!(upstream.host, UpstreamHost::Loopback(_))
             {
                 return Err(format!("routes.{name}: a credential goes only over https"));
+            }
+            if let Some(usage) = &route.usage {
+                usage
+                    .check()
+                    .map_err(|e| format!("routes.{name}.usage: {e}"))?;
+                if credential.is_none() || route.rewrite_urls {
+                    return Err(format!(
+                        "routes.{name}: a model API's route adds its own credential and rewrites \
+                         nothing"
+                    ));
+                }
+                model_path_prefix(&upstream, usage.api)
+                    .map_err(|e| format!("routes.{name}.upstream: {e}"))?;
+            } else if credential.is_some() && model_api(&upstream) {
+                return Err(format!(
+                    "routes.{name}: a route that adds its credential to a model API needs usage, \
+                     so its spending is reserved and counted"
+                ));
             }
             routes.insert(
                 name.clone(),
@@ -248,9 +278,10 @@ impl Config {
                     name,
                     upstream,
                     credential,
-                    box_credential: route.box_credential,
+                    session_credential: route.session_credential,
                     rewrite_urls: route.rewrite_urls,
                     local_names: route.local_names,
+                    usage: route.usage,
                 }),
             );
         }
@@ -326,10 +357,10 @@ impl Allowlist {
     }
 }
 
-/// Whether a route to `upstream` may pass on the box's `authorization`, which holds the GitHub
-/// token the warden minted: only to GitHub itself, over https, or to a stand-in for it on this
-/// machine's loopback, as a route's own credential may go.
-fn passes_box_credential(upstream: &Upstream) -> bool {
+/// Whether a route to `upstream` may get the session's GitHub token, which the warden minted:
+/// only GitHub itself, over https, or a stand-in for it on this machine's loopback, as a route's
+/// own credential may go.
+fn takes_session_credential(upstream: &Upstream) -> bool {
     let host = match &upstream.host {
         UpstreamHost::Loopback(_) => return true,
         UpstreamHost::Name(host) => host,
@@ -339,6 +370,51 @@ fn passes_box_credential(upstream: &Upstream) -> bool {
         .map(|name| name.strip_prefix("api.").unwrap_or(name))
         .is_some_and(|name| !name.is_empty() && !name.contains('.'));
     upstream.tls && (host == "github.com" || host == "api.github.com" || ghe)
+}
+
+/// Whether `upstream` is a model provider's, whose requests cost money: a host of Anthropic's,
+/// OpenAI's or Fireworks'.
+fn model_api(upstream: &Upstream) -> bool {
+    under(upstream, &["anthropic.com", "openai.com", "fireworks.ai"])
+}
+
+/// Whether `upstream` names one of `domains`, or a host under one.
+fn under(upstream: &Upstream, domains: &[&str]) -> bool {
+    let UpstreamHost::Name(host) = &upstream.host else {
+        return false;
+    };
+    domains
+        .iter()
+        .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
+}
+
+/// Why a model route's upstream can't have the path it names, if it can't: only an Anthropic
+/// API served under a fixed prefix of plain segments (Fireworks' `/inference`) has one.
+fn model_path_prefix(upstream: &Upstream, api: Api) -> Result<(), String> {
+    if upstream.base_path.is_empty() {
+        return Ok(());
+    }
+    if api != Api::Anthropic {
+        return Err(
+            "a model API's route names its host alone, with no path, but for an Anthropic \
+             API served under a prefix"
+                .into(),
+        );
+    }
+    let plain = upstream.base_path[1..].split('/').all(|seg| {
+        !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    });
+    if !plain {
+        return Err(
+            "a model API's path prefix is segments of letters, digits, '.', '_' and '-'".into(),
+        );
+    }
+    Ok(())
 }
 
 impl Upstream {
@@ -646,8 +722,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passes_the_box_credential_to_github_alone() {
-        let to = |url: &str| upstream(url).map(|u| passes_box_credential(&u));
+    fn gives_the_session_credential_to_github_alone() {
+        let to = |url: &str| upstream(url).map(|u| takes_session_credential(&u));
         for url in [
             "https://github.com",
             "https://api.github.com",
@@ -681,7 +757,7 @@ mod tests {
         let config = Config::build(example(), fake_read).unwrap();
         let list = config.allowlist("Owner/Repo").unwrap();
         let github = &list.routes["github"];
-        assert!(github.box_credential && github.credential.is_none());
+        assert!(github.session_credential && github.credential.is_none());
         assert_eq!(github.url(), "http://github.localhost");
         assert_eq!(list.routes["npm"].url(), "http://npm.loop.internal");
         for (host, route) in [
@@ -700,7 +776,7 @@ mod tests {
             );
         }
         assert!(list.routes["crates-index"].rewrite_urls);
-        assert!(!list.routes["npm"].rewrite_urls && !list.routes["npm"].box_credential);
+        assert!(!list.routes["npm"].rewrite_urls && !list.routes["npm"].session_credential);
         assert_eq!(
             list.links()
                 .url(b"https://static.crates.io/crates/a/1.0.0/download"),
@@ -713,6 +789,11 @@ mod tests {
         );
         assert_eq!(list.links().url(b"https://github.com:8443/o/r.git"), None);
         let route = &list.routes["anthropic"];
+        assert_eq!(
+            route.usage.as_ref().unwrap().api,
+            crate::usage::Api::Anthropic
+        );
+        assert!(list.routes["openai"].usage.is_some() && list.routes["npm"].usage.is_none());
         let credential = route.credential.as_ref().unwrap();
         assert_eq!(credential.value.expose(), b"sk-test-0123456789");
         assert!(list.mcp.as_ref().unwrap().allows_path("/mcp"));
@@ -761,12 +842,12 @@ mod tests {
             (r#""https://github.com""#, r#""http://github.com""#),
             (
                 r#""upstream": "https://api.anthropic.com","#,
-                r#""upstream": "https://api.anthropic.com", "box_credential": true,"#,
+                r#""upstream": "https://api.anthropic.com", "session_credential": true,"#,
             ),
             // The box's credential is its GitHub token: it goes to GitHub alone.
             (
                 r#""upstream": "https://registry.npmjs.org""#,
-                r#""upstream": "https://registry.npmjs.org", "box_credential": true"#,
+                r#""upstream": "https://registry.npmjs.org", "session_credential": true"#,
             ),
             (
                 r#""https://api.github.com""#,
@@ -788,6 +869,25 @@ mod tests {
             (r#""https://github.com""#, r#""https://github.localhost""#),
             (r#""https://github.com""#, r#""https://localhost""#),
             (r#""https://github.com""#, r#""https://npm.loop.internal""#),
+            // A model API's route reserves and counts its spending, on the API's own paths.
+            (
+                r#""https://api.anthropic.com""#,
+                r#""https://api.anthropic.com/v1""#,
+            ),
+            (
+                r#""upstream": "https://api.anthropic.com","#,
+                r#""upstream": "https://api.anthropic.com", "rewrite_urls": true,"#,
+            ),
+            (
+                r#""reserve_usd_micros": 2000000"#,
+                r#""reserve_usd_micros": 0"#,
+            ),
+            (r#""example-model": {"#, r#""example model": {"#),
+            (r#""api": "anthropic""#, r#""api": "other""#),
+            (
+                r#""upstream": "https://registry.npmjs.org""#,
+                r#""upstream": "https://registry.npmjs.org", "usage": {"api": "openai", "reserve_usd_micros": 1, "prices": {}}"#,
+            ),
         ];
         for (from, to) in bad {
             assert!(text.contains(from), "{from}");
@@ -796,6 +896,184 @@ mod tests {
                 assert!(Config::build(file, fake_read).is_err(), "{to} was taken");
             }
         }
+    }
+
+    #[test]
+    fn a_route_that_adds_its_key_to_a_model_api_must_count_its_spending() {
+        let build = |route: &str, upstream: &str, usage: bool| {
+            let mut file: serde_json::Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            file["routes"][route]["upstream"] = upstream.into();
+            if !usage {
+                file["routes"][route]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("usage");
+            }
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        for (route, upstream) in [
+            ("anthropic", "https://api.anthropic.com"),
+            ("openai", "https://api.openai.com"),
+            ("openai", "https://eu.api.openai.com"),
+            ("anthropic", "https://anthropic.com"),
+        ] {
+            assert!(build(route, upstream, true).is_ok(), "{upstream}");
+            let refused = build(route, upstream, false).unwrap_err();
+            assert!(refused.contains("needs usage"), "{upstream}: {refused}");
+        }
+        // Another host, or a stand-in on this machine, may go unmetered.
+        assert!(build("anthropic", "https://api.example.com", false).is_ok());
+        assert!(build("anthropic", "http://127.0.0.1:8080", false).is_ok());
+        assert!(build("anthropic", "https://notanthropic.com", false).is_ok());
+    }
+
+    /// The example with the Fireworks example's route added to its routes and its allowlist, as
+    /// the README says to.
+    fn with_fireworks() -> serde_json::Value {
+        let mut file: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let more: serde_json::Value =
+            serde_json::from_str(include_str!("../config.fireworks.example.json")).unwrap();
+        for (name, route) in more["routes"].as_object().unwrap() {
+            file["routes"][name] = route.clone();
+            let routes = file["allowlists"]["example"]["routes"]
+                .as_array_mut()
+                .unwrap();
+            routes.push(name.clone().into());
+        }
+        file
+    }
+
+    #[test]
+    fn an_anthropic_api_on_another_host_may_sit_under_a_path_prefix() {
+        let build = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut file = with_fireworks();
+            edit(&mut file["routes"]["fireworks"]);
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        let upstream_is =
+            |url: &'static str| move |r: &mut serde_json::Value| r["upstream"] = url.into();
+        let config = build(&|_| {}).unwrap();
+        let list = config.allowlist("owner/repo").unwrap();
+        let route = &list.routes["fireworks"];
+        assert_eq!(route.upstream.base_path, "/inference");
+        assert_eq!(route.url(), "http://fireworks.loop.internal");
+        assert_eq!(route.credential.as_ref().unwrap().header, "authorization");
+        // An answer naming a URL under the prefix names the route; one outside it, nothing.
+        assert_eq!(
+            list.links()
+                .url(b"https://api.fireworks.ai/inference/v1/models"),
+            Some(b"http://fireworks.loop.internal/v1/models".to_vec())
+        );
+        assert_eq!(
+            list.links().url(b"https://api.fireworks.ai/v1/models"),
+            None
+        );
+        for url in [
+            "https://api.fireworks.ai/inference/",
+            "https://us.api.fireworks.ai/inference",
+            "https://api.example.com/a/b-c/v_2.0",
+            "http://127.0.0.1:8080/inference",
+            "https://api.fireworks.ai",
+        ] {
+            assert!(build(&upstream_is(url)).is_ok(), "{url}");
+        }
+        for url in [
+            // Anthropic's and OpenAI's own APIs are at their hosts' roots.
+            "https://api.anthropic.com/inference",
+            "https://anthropic.com/v1",
+            "https://eu.api.openai.com/inference",
+            // A prefix is plain segments.
+            "https://api.fireworks.ai/in~ference",
+            "https://api.fireworks.ai/a;b",
+            "https://api.fireworks.ai/a//b",
+            "https://api.fireworks.ai/a/./b",
+            "https://api.fireworks.ai/a/%2e%2e",
+            "https://api.fireworks.ai/inference?x=1",
+        ] {
+            let refused = build(&upstream_is(url));
+            assert!(refused.is_err(), "{url} was taken");
+        }
+        // An OpenAI API's route names its host alone.
+        let openai = build(&|r| r["usage"]["api"] = "openai".into()).unwrap_err();
+        assert!(openai.contains("no path"), "{openai}");
+        assert!(
+            build(&|r| {
+                r["usage"]["api"] = "openai".into();
+                r["upstream"] = "https://api.fireworks.ai".into();
+            })
+            .is_ok()
+        );
+        // With a prefix, a model route still adds its own credential, is metered and rewrites
+        // nothing; and Fireworks is a model API, whose key goes only on a metered route.
+        let unmetered = build(&|r| {
+            r.as_object_mut().unwrap().remove("usage");
+        })
+        .unwrap_err();
+        assert!(unmetered.contains("needs usage"), "{unmetered}");
+        let keyless = build(&|r| {
+            r.as_object_mut().unwrap().remove("credential");
+        })
+        .unwrap_err();
+        assert!(keyless.contains("adds its own credential"), "{keyless}");
+        assert!(build(&|r| r["rewrite_urls"] = true.into()).is_err());
+        assert!(
+            build(&|r| {
+                r.as_object_mut().unwrap().remove("usage");
+                r["upstream"] = "https://us.api.fireworks.ai/inference".into();
+            })
+            .unwrap_err()
+            .contains("needs usage")
+        );
+        // A price table names Fireworks' models by their whole names, 64 bytes at most.
+        let priced = |name: &str| {
+            let name = name.to_owned();
+            build(&move |r| {
+                r["usage"]["prices"] =
+                    serde_json::json!({ name.clone(): {"input": 1, "output": 1} });
+            })
+        };
+        assert!(priced("accounts/fireworks/models/deepseek-v4p1-flash-1214").is_ok());
+        assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(38))).is_ok());
+        assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(39))).is_err());
+        assert!(priced("accounts/fireworks/models/a b").is_err());
+        // Two names the warden would read as one.
+        let both = build(&|r| {
+            r["usage"]["prices"] =
+                serde_json::json!({"a/b": {"input": 1, "output": 1}, "a:b": {"input": 2, "output": 2}});
+        })
+        .unwrap_err();
+        assert!(both.contains("one name to the warden"), "{both}");
+    }
+
+    #[test]
+    fn a_route_to_anthropic_or_openai_names_no_path() {
+        let build = |route: &str, upstream: &str, usage: bool| {
+            let mut file: serde_json::Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            file["routes"][route]["upstream"] = upstream.into();
+            if !usage {
+                let route = file["routes"][route].as_object_mut().unwrap();
+                route.remove("usage");
+                route.remove("credential");
+            }
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        for usage in [true, false] {
+            for (route, upstream) in [
+                ("anthropic", "https://api.anthropic.com/v1"),
+                ("anthropic", "https://anthropic.com/inference"),
+                ("openai", "https://api.openai.com/v1"),
+                ("openai", "https://eu.api.openai.com/x"),
+            ] {
+                let refused = build(route, upstream, usage).unwrap_err();
+                assert!(refused.contains("names no path"), "{upstream}: {refused}");
+            }
+        }
+        // Another host, unmetered, keeps its path as before.
+        assert!(build("anthropic", "https://api.example.com/v1", false).is_ok());
+        assert!(build("anthropic", "https://notanthropic.com/v1", false).is_ok());
     }
 
     #[test]

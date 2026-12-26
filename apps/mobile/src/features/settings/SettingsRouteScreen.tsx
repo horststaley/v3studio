@@ -8,6 +8,7 @@ import {
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -24,16 +25,25 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/connectStart";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
-import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import {
+  SettingsEnvironmentFilterPills,
+  useSettingsEnvironmentMenu,
+} from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { filterSettingsSections } from "./settings-search";
+import { openSettings } from "./settings-navigation";
+import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
+import { settingsConnections } from "./SettingsRouteScreen.logic";
+import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
+import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
+import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -103,7 +113,7 @@ export function SettingsListScreen(props: {
   );
 }
 
-type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
+type SettingsListRow = ComponentProps<typeof SettingsRow> & SettingsSearchRow;
 
 interface SettingsListSection {
   readonly title?: string;
@@ -112,58 +122,54 @@ interface SettingsListSection {
 
 function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
-  const navigation = useNavigation();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
-  const { savedConnectionsById } = useSavedRemoteConnections();
   const accountLabel = !isLoaded
     ? gt`Checking`
     : !isSignedIn
       ? gt`Sign in`
       : (user?.primaryEmailAddress?.emailAddress ?? gt`Signed in`);
+  const connections = useConnectionRows({
+    id: "account",
+    icon: "person.crop.circle",
+    label: gt`T3 Account`,
+    value: accountLabel,
+    disabled: !isLoaded,
+    onPress: openAccount,
+  });
 
-  return (
-    <SettingsList
-      connections={[
-        {
-          id: "account",
-          icon: "person.crop.circle",
-          label: gt`T3 Account`,
-          value: accountLabel,
-          disabled: !isLoaded,
-          onPress: () => navigation.navigate("SettingsAuth"),
-        },
-        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt`Notifications`,
-          target: "SettingsNotifications",
-        },
-      ]}
-    />
-  );
+  return <SettingsList connections={connections} />;
 }
 
 function LocalSettingsRouteScreen() {
-  const gt = useGT();
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  return (
-    <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
-    />
-  );
+  return <SettingsList connections={useConnectionRows()} />;
 }
 
-function environmentsRow(label: string, count: number): SettingsListRow {
-  return {
-    id: "SettingsEnvironments",
-    icon: "desktopcomputer",
-    label,
-    value: `${count}`,
-    valuePosition: "trailing",
-    target: "SettingsEnvironments",
-  };
+/** `account` is T3 Connect's own row, so only a build with it configured passes one. */
+function useConnectionRows(account?: SettingsListRow): SettingsListRow[] {
+  const gt = useGT();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const rows = {
+    account,
+    SettingsEnvironments: {
+      id: "SettingsEnvironments",
+      icon: "desktopcomputer",
+      label: gt`Environments`,
+      value: `${Object.keys(savedConnectionsById).length}`,
+      valuePosition: "trailing",
+      target: "SettingsEnvironments",
+    },
+    SettingsNotifications: {
+      id: "SettingsNotifications",
+      icon: "bell.badge",
+      label: gt`Notifications`,
+      target: "SettingsNotifications",
+    },
+  } satisfies Record<string, SettingsListRow | undefined>;
+  return settingsConnections({
+    cloudConfigured: account !== undefined,
+    workflowPush: workflowPushSupported(),
+  }).flatMap((id) => rows[id] ?? []);
 }
 
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
@@ -178,8 +184,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
+  const menusInPage = useWorkspaceMenusInPage();
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections();
+  const indexSections = useSettingsIndexSections(
+    // The Workflows tab is listed above the pages then, so its settings need a name of their own.
+    overflowRows.some(({ id }) => id === "workflows") ? gt`Workflow settings` : gt`Workflows`,
+  );
   const sections = filterSettingsSections(
     [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
     query,
@@ -191,6 +201,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
         contentContainerClassName="gap-4 px-5 pt-4"
@@ -203,6 +214,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 18, workspace?.bottomClearance ?? 0),
         }}
       >
+        {menusInPage ? <SettingsEnvironmentFilterPills /> : null}
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
@@ -223,8 +235,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -250,6 +263,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
+  const openWorkflowSettings = useWorkflowSettingsOpener((environmentId) =>
+    openSettings(navigation, "WorkflowSettings", { environmentId }),
+  );
   // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {
@@ -269,6 +285,17 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        ...(openWorkflowSettings === null
+          ? []
+          : [
+              {
+                id: "WorkflowSettings",
+                icon: NAVIGATION_TAB_ICONS.workflows,
+                label: workflowSettingsLabel,
+                opens: "WorkflowSettings" as const,
+                onPress: openWorkflowSettings,
+              },
+            ]),
       ],
     },
     {
@@ -304,8 +331,10 @@ function useOverflowRows(): SettingsListRow[] {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView ? [] : overflowNavigationTabs(order, hidden);
+  const floatingTabs = useAndroidFloatingTabs();
+  // Android's side rail holds every section; its floating bar, like the phone's, holds four.
+  const rail = Platform.OS === "android" && layout.usesSplitView && !floatingTabs;
+  const tabs = rail ? [] : overflowNavigationTabs(order, hidden);
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

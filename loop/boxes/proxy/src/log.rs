@@ -10,13 +10,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 /// What one line says. It names hosts and routes, never a path, a header or a body, so nothing
-/// a request carries, the credentials the proxy adds among it, can reach the log.
+/// a request carries, the credentials the proxy adds among it, can reach the log. Of an answer
+/// it names at most a key of its usage, saying why it's charged its reservation.
 #[derive(Debug, Serialize)]
 pub struct Entry<'a> {
     pub run: &'a str,
     pub step: &'a str,
     pub repo: &'a str,
-    /// `open`, `connect` (refused), `route`, `mcp` or `refused`.
+    /// `open`, `connect` (refused), `route`, `mcp`, `refused`, or `usage` for what a model
+    /// request was charged.
     pub kind: &'a str,
     pub host: Option<&'a str>,
     pub port: Option<u16>,

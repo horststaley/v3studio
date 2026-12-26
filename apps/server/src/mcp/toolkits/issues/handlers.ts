@@ -10,6 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -88,6 +89,47 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
+  /**
+   * A project's dispatcher reads only its own project's tickets, however it names another's: by
+   * key or scope, only its project's own trackers; by URL, only one in its project's own scope,
+   * never another repository or team its project's account merely can read (`ownScope` false).
+   */
+  const heldToOwnProject = Effect.fn("IssuesToolkit.heldToOwnProject")(function* (
+    projectId: ProjectId,
+    ownScope = true,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    if (!ownScope || (yield* callerThread())?.projectId !== projectId) {
+      return yield* new IssueProjectNotFoundError({ projectId });
+    }
+  });
+
+  /**
+   * A dispatcher's link must name one of its project's own bindings too: a standalone tracker's
+   * link resolves writable for any team or workspace its account reaches, bound to the project or not.
+   */
+  const boundToOwnProject = Effect.fn("IssuesToolkit.boundToOwnProject")(function* (resolved: {
+    readonly projectId: ProjectId;
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+  }) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    const bound = yield* issues
+      .projectScope(resolved.projectId, { scope: resolved.scope })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      bound === null ||
+      bound.tracker !== resolved.tracker ||
+      bound.host.toLowerCase() !== resolved.host.toLowerCase() ||
+      bound.scope.toLowerCase() !== resolved.scope.toLowerCase()
+    ) {
+      return yield* new IssueProjectNotFoundError({ projectId: resolved.projectId });
+    }
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
@@ -97,6 +139,7 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    yield* heldToOwnProject(projectId);
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
@@ -116,13 +159,17 @@ const make = Effect.gen(function* () {
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
+      // `writable` is a link in the resolving project's own scope, not one it only lends to.
+      yield* heldToOwnProject(resolved.projectId, resolved.writable);
+      yield* boundToOwnProject(resolved);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
-      key: input.key,
+      // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
+      key: input.key.trim().toUpperCase(),
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
@@ -145,6 +192,26 @@ const make = Effect.gen(function* () {
     scope: target.scope,
     key: target.key,
   });
+
+  /** An issue write from a tool is the agent's, named by its thread or its client. */
+  const writerOfCaller = Effect.fn("IssuesToolkit.writerOfCaller")(function* () {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread !== undefined) {
+      const shell = yield* callerThread();
+      return {
+        kind: "agent" as const,
+        name: shell === undefined ? "An agent" : `An agent in "${shell.title}"`,
+        ref: scope.thread.threadId,
+      };
+    }
+    return {
+      kind: "agent" as const,
+      name: scope.client?.label ?? "An agent",
+      ref: scope.client?.sessionId ?? null,
+    };
+  });
+  const asAgent = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    Effect.provideServiceEffect(write, IssueWriterRef, writerOfCaller());
 
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
@@ -236,13 +303,15 @@ const make = Effect.gen(function* () {
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
-        const created = yield* issues.create({
-          ...scope,
-          title: input.title,
-          body: input.body ?? "",
-          labels: input.labels ?? [],
-          assignees: input.assignees ?? [],
-        });
+        const created = yield* asAgent(
+          issues.create({
+            ...scope,
+            title: input.title,
+            body: input.body ?? "",
+            labels: input.labels ?? [],
+            assignees: input.assignees ?? [],
+          }),
+        );
         return {
           ...scope,
           key: created.key,
@@ -254,17 +323,30 @@ const make = Effect.gen(function* () {
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+        yield* asAgent(
+          issues.comment({ ...refOf(target), body: input.body, audience: input.audience }),
+        );
+        return identityOf(target);
+      }),
+    ),
+    update_issue: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* asAgent(
+          issues.update({
+            ...refOf(target),
+            title: input.title,
+            body: input.body,
+            labels: input.labels,
+          }),
+        );
         return identityOf(target);
       }),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.setState({
-          ...refOf(target),
-          state: input.state,
-        });
+        yield* asAgent(issues.setState({ ...refOf(target), state: input.state }));
         return identityOf(target);
       }),
     ),

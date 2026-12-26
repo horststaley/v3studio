@@ -20,9 +20,11 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import {
+  HttpBody,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
+  HttpPlatform,
   HttpRouter,
   HttpServerRequest,
   HttpServerResponse,
@@ -35,11 +37,7 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  ORCHESTRATION_PROTOCOL_HEADER,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -49,11 +47,17 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import { PICTURE_MAX_BYTES } from "./workflows/picturePng.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 
 const STRICT_HTML_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'self'";
@@ -195,6 +199,7 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has("dpop")).toBe(true);
       expect(allowedHeaders.has("if-none-match")).toBe(true);
       expect(allowedHeaders.has("if-modified-since")).toBe(true);
+      expect(allowedHeaders.has("range")).toBe(true);
 
       const getResponse = await handler(
         new Request("https://backend.example/api/environment", {
@@ -202,9 +207,11 @@ describe("browser API CORS", () => {
           headers: { origin: "https://app.t3.codes" },
         }),
       );
-      expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
-        "etag",
-      );
+      const exposedHeaders = getResponse.headers
+        .get("access-control-expose-headers")
+        ?.toLowerCase();
+      expect(exposedHeaders).toContain("etag");
+      expect(exposedHeaders).toContain("content-range");
     } finally {
       await dispose();
     }
@@ -271,73 +278,90 @@ describe("browser API CORS", () => {
   });
 });
 
-describe("browser trace export", () => {
-  const authenticated = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-    authenticateHttpRequest: () =>
-      Effect.succeed({
-        sessionId: AuthSessionId.make("otlp-test"),
-        subject: "otlp-test",
-        method: "bearer-access-token",
-        scopes: [AuthOrchestrationOperateScope],
-      }),
-  });
+const layerBrowserTraceAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
+);
 
-  it("collects plain and gzip OTLP and caps the decoded size", async () => {
-    const names: Array<string> = [];
-    const layer = ServerHttp.layerOtlpTracesProxyRoute.pipe(
-      Layer.provideMerge([
-        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }),
-        authenticated,
-        Layer.mock(BrowserTraceCollector.BrowserTraceCollector, {
-          record: (records) =>
-            Effect.sync(() => {
-              for (const record of records) names.push(record.name);
-            }),
-        }),
+it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
+  it.effect("collects plain and gzip OTLP and caps the decoded size", () =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const config = yield* ServerConfig.ServerConfig;
+      const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+      const names: Array<string> = [];
+      const routeDeps = Layer.mergeAll(
+        ServerConfig.layer(config),
+        Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
+        Layer.succeed(
+          BrowserTraceCollector.BrowserTraceCollector,
+          BrowserTraceCollector.BrowserTraceCollector.of({
+            record: (records) =>
+              Effect.sync(() => {
+                for (const record of records) names.push(record.name);
+              }),
+          }),
+        ),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("unexpected export")),
         ),
         layerOtlpSerialization("http/json"),
-      ]),
-      Layer.provide(NodeServices.layer),
-    );
-    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
-    const post = (body: string | Uint8Array<ArrayBuffer>) =>
-      handler(
-        new Request("https://backend.example/api/observability/v1/traces", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
-          },
-          body,
-        }),
       );
-    const json = JSON.stringify({
-      resourceSpans: [
-        {
-          scopeSpans: [
-            { spans: [{ name: "browser.work", startTimeUnixNano: "0", endTimeUnixNano: "1000" }] },
-          ],
-        },
-      ],
-    });
-    try {
-      expect((await post(json)).status).toBe(204);
-      expect((await post(NodeZlib.gzipSync(json))).status).toBe(204);
+      const services = yield* Layer.build(
+        HttpRouter.serve(ServerHttp.layerOtlpTracesProxyRoute, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.provide(routeDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
+      );
+      const client = Context.get(services, HttpClient.HttpClient);
+      const post = (body: string | Uint8Array<ArrayBuffer>) =>
+        client.execute(
+          HttpClientRequest.post("/api/observability/v1/traces", {
+            headers: {
+              authorization: `Bearer ${session.token}`,
+              "content-type": "application/json",
+              ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
+            },
+            body:
+              typeof body === "string"
+                ? HttpBody.text(body, "application/json")
+                : HttpBody.uint8Array(body, "application/json"),
+          }),
+        );
+      const json = JSON.stringify({
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [{ name: "browser.work", startTimeUnixNano: "0", endTimeUnixNano: "1000" }],
+              },
+            ],
+          },
+        ],
+      });
+
+      expect((yield* post(json)).status).toBe(204);
+      expect((yield* post(NodeZlib.gzipSync(json))).status).toBe(204);
       expect(
-        (await post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
+        (yield* post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
       ).toBe(413);
-      expect((await post(new Uint8Array([1, 2, 3]))).status).toBe(400);
+      expect((yield* post(new Uint8Array([1, 2, 3]))).status).toBe(400);
       expect(names).toEqual(["browser.work", "browser.work"]);
-    } finally {
-      await dispose();
-    }
-  });
+    }),
+  );
 
   it.effect("keeps the collector URL's credentials out of the failed-export log", () =>
     Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
       const otlpTracesUrl =
         "https://user:url-password@collector.example/v1/traces?auth=query-secret";
       const logs: Array<string> = [];
@@ -350,15 +374,20 @@ describe("browser trace export", () => {
           HttpServerRequest.fromWeb(
             new Request("https://backend.example/api/observability/v1/traces", {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: {
+                authorization: `Bearer ${session.token}`,
+                "content-type": "application/json",
+              },
               body: JSON.stringify({ resourceSpans: [] }),
             }),
           ),
         ),
         Effect.provide([
           ServerConfig.layer({ ...config, otlpTracesUrl }),
-          authenticated,
-          Layer.mock(BrowserTraceCollector.BrowserTraceCollector, { record: () => Effect.void }),
+          Layer.succeed(
+            BrowserTraceCollector.BrowserTraceCollector,
+            BrowserTraceCollector.BrowserTraceCollector.of({ record: () => Effect.void }),
+          ),
           Layer.succeed(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
@@ -381,14 +410,99 @@ describe("browser trace export", () => {
       expect(logged).toContain("Failed to export browser OTLP traces");
       expect(logged).not.toContain("url-password");
       expect(logged).not.toContain("query-secret");
-    }).pipe(
-      Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
-          Layer.provideMerge(NodeServices.layer),
+    }),
+  );
+});
+
+describe("workflow picture uploads", () => {
+  it("keeps at most a byte past the limit, and reads every body to its end before answering", async () => {
+    const seen: Array<{ token: string; declared: number | undefined; read: number | null }> = [];
+    const refused = "cd".repeat(32);
+    const layer = ServerHttp.layerWorkflowPictureUploadRoute.pipe(
+      Layer.provideMerge(
+        Layer.effect(
+          WorkflowPictures.WorkflowPictures,
+          Effect.map(WorkflowPictures.make, (pictures) =>
+            WorkflowPictures.WorkflowPictures.of({
+              ...pictures,
+              upload: (token, declared, read) =>
+                // One token is refused before its body is read, as a used one or too big a one is.
+                token === refused
+                  ? Effect.succeed({ status: 413, text: "Refused.\n" })
+                  : read.pipe(
+                      Effect.orElseSucceed(() => null),
+                      Effect.map((bytes) => {
+                        seen.push({ token, declared, read: bytes?.length ?? null });
+                        return { status: 201, text: "Kept.\n" };
+                      }),
+                    ),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-picture-upload-" })),
+          Layer.provide(NodeServices.layer),
         ),
       ),
-    ),
-  );
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const token = "ab".repeat(32);
+    const big = PICTURE_MAX_BYTES * 2;
+    // In pieces, as a socket gives it; `left` says how many the route never read.
+    const post = (path: string, size: number) => {
+      const pieces = Array.from(
+        { length: Math.ceil(size / 65536) },
+        (_, i) => new Uint8Array(Math.min(65536, size - i * 65536)),
+      );
+      const response = handler(
+        new Request(`http://127.0.0.1:3773${path}`, {
+          method: "POST",
+          headers: { "content-length": String(size) },
+          body: new ReadableStream({
+            pull: (controller) => {
+              const piece = pieces.shift();
+              if (piece === undefined) controller.close();
+              else controller.enqueue(piece);
+            },
+          }),
+          duplex: "half",
+        } as RequestInit),
+      );
+      return response.then((answer) => ({ answer, left: pieces.length }));
+    };
+    try {
+      const kept = await post(`/mcp/pictures/${token}`, 3);
+      expect(kept.answer.status).toBe(201);
+      expect(await kept.answer.text()).toBe("Kept.\n");
+      const streamed = await post(`/mcp/pictures/${token}`, big);
+      expect(streamed).toMatchObject({ left: 0 });
+      expect(streamed.answer.status).toBe(201);
+      // One large piece is cut to a byte past the limit, not kept whole.
+      const whole = await handler(
+        new Request(`http://127.0.0.1:3773/mcp/pictures/${token}`, {
+          method: "POST",
+          headers: { "content-length": String(big) },
+          body: new Uint8Array(big),
+        }),
+      );
+      expect(whole.status).toBe(201);
+      const early = await post(`/mcp/pictures/${refused}`, big);
+      expect(early).toMatchObject({ left: 0 });
+      expect(await early.answer.text()).toBe("Refused.\n");
+      for (const path of ["/mcp/pictures/short", `/mcp/pictures/${token}/more`]) {
+        const answer = await post(path, big);
+        expect(answer).toMatchObject({ left: 0 });
+        expect(answer.answer.status).toBe(404);
+      }
+      expect(seen).toEqual([
+        { token, declared: 3, read: 3 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
+      ]);
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 describe("desktop readiness proof", () => {
@@ -452,13 +566,16 @@ const layerFileResponse = Layer.mergeAll(
   NodeCrypto.layerDigest,
 );
 
-const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
+const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
+  staticDir: string,
+  layerPlatform: typeof NodeHttpPlatform.layer = NodeHttpPlatform.layer,
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const layerApp = Layer.merge(
     ServerHttp.layerStaticAndDevRoute,
     ServerHttp.layerHttpCompression,
-  ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+  ).pipe(Layer.provideMerge(layerPlatform));
   // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
@@ -477,6 +594,20 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect("serves favicon.ico as an icon", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-favicon-" });
+      yield* fs.writeFile(path.join(staticDir, "favicon.ico"), new Uint8Array([0, 0, 1, 0]));
+      const request = yield* makeStaticRequest(staticDir);
+
+      const response = yield* request("/favicon.ico");
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toMatch(/^image\/(x-icon|vnd\.microsoft\.icon)$/);
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -507,7 +638,7 @@ it.layer(
         expect(yield* response.text).toBe("");
       }
       const mismatched = yield* request("/app.js", {
-        headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
+        headers: { "if-none-match": '"another,*,build"', "if-modified-since": lastModified },
       });
       expect(mismatched.status).toBe(200);
       expect(yield* mismatched.text).toContain("first");
@@ -568,6 +699,89 @@ it.layer(
       expect(unchanged.status).toBe(304);
       expect(yield* unchanged.text).toBe("");
       expect(reads).toBe(readsAfterGet);
+    }),
+  );
+
+  it.effect("compresses a hashed build asset once per encoding and file version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      let compressions = 0;
+      const layerCountingPlatform = Layer.effect(
+        HttpPlatform.HttpPlatform,
+        Effect.gen(function* () {
+          const platform = yield* HttpPlatform.HttpPlatform;
+          return {
+            ...platform,
+            compression: {
+              algorithms: platform.compression.algorithms,
+              compressResponse: (
+                ...args: Parameters<HttpPlatform.Compression["compressResponse"]>
+              ) => {
+                compressions += 1;
+                return platform.compression.compressResponse(...args);
+              },
+            },
+          };
+        }),
+      ).pipe(Layer.provide(NodeHttpPlatform.layer));
+
+      // Bodies above the sync compression limit reach the platform, which is what gets counted.
+      const firstBuild = "export const value = 1;\n".repeat(3000);
+      const nextBuild = "export const value = 2;\n".repeat(3000);
+      for (const withHandle of [true, false]) {
+        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-immutable-" });
+        const assetPath = path.join(staticDir, "assets", "app-12345678.js");
+        yield* fs.makeDirectory(path.join(staticDir, ".vite"));
+        yield* fs.makeDirectory(path.join(staticDir, "assets"));
+        yield* fs.writeFileString(
+          path.join(staticDir, ".vite", "manifest.json"),
+          JSON.stringify({ "index.html": { file: "assets/app-12345678.js" } }),
+        );
+        yield* fs.writeFileString(assetPath, firstBuild);
+        // Electron asar files can be statted and read even when opening a handle fails.
+        const fileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          open: (candidate, options) =>
+            withHandle || candidate !== assetPath
+              ? fs.open(candidate, options)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "open",
+                    pathOrDescriptor: candidate,
+                  }),
+                ),
+        });
+        const request = yield* makeStaticRequest(staticDir, layerCountingPlatform).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
+        const get = Effect.fn(function* (encoding: string, expected: string) {
+          const response = yield* request("/assets/app-12345678.js", {
+            headers: { "accept-encoding": encoding },
+          });
+          expect(response.status).toBe(200);
+          expect(response.headers["content-encoding"]).toBe(encoding);
+          expect(response.headers["cache-control"]).toContain("immutable");
+          expect(yield* response.text).toBe(expected);
+        });
+
+        compressions = 0;
+        yield* get("gzip", firstBuild);
+        yield* get("gzip", firstBuild);
+        expect(compressions).toBe(1);
+        yield* get("br", firstBuild);
+        yield* get("br", firstBuild);
+        expect(compressions).toBe(2);
+
+        yield* fs.writeFileString(assetPath, nextBuild);
+        const replacedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2001-01-01T00:00:00.000Z"));
+        yield* fs.utimes(assetPath, replacedAt, replacedAt);
+        yield* get("gzip", nextBuild);
+        yield* get("gzip", nextBuild);
+        expect(compressions).toBe(3);
+      }
     }),
   );
 
@@ -645,17 +859,25 @@ it.layer(
               yield* Deferred.succeed(blocked, undefined);
               return yield* Effect.never;
             }
-            return new Proxy(file, {
-              get(target, key) {
-                if (key === "readAlloc") {
-                  return (size: number) => {
-                    bodyReads += 1;
-                    return target.readAlloc(size);
-                  };
-                }
-                return Reflect.get(target, key, target);
+            const trackedFile: FileSystem.File = {
+              [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+              get stat() {
+                return file.stat;
               },
-            });
+              seek: (offset, from) => file.seek(offset, from),
+              get sync() {
+                return file.sync;
+              },
+              read: (buffer, readOptions) => file.read(buffer, readOptions),
+              readAlloc: (size, readOptions) => {
+                bodyReads += 1;
+                return file.readAlloc(size, readOptions);
+              },
+              truncate: (length) => file.truncate(length),
+              write: (buffer) => file.write(buffer),
+              writeAll: (buffer) => file.writeAll(buffer),
+            };
+            return trackedFile;
           }),
       });
       const request = yield* makeStaticRequest(staticDir).pipe(
@@ -1487,8 +1709,10 @@ describe("assetResponseHeaders", () => {
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       );
     }
-    expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
+    // An image opened on its own gets a policy too, one that runs nothing.
+    expect(assetResponseHeaders("/workspace/photo.png")).toHaveProperty(
       "Content-Security-Policy",
+      "default-src 'none'; sandbox",
     );
   });
 
@@ -1572,6 +1796,15 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
+  it("keeps percent escapes out of the legacy filename and literal in filename*", () => {
+    expect(downloadContentDisposition("build%20notes.txt")).toBe(
+      "attachment; filename=\"build_20notes.txt\"; filename*=UTF-8''build%2520notes.txt",
+    );
+    expect(downloadContentDisposition("50% complete.txt")).toBe(
+      'attachment; filename="50% complete.txt"',
+    );
+  });
+
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');

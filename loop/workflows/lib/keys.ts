@@ -5,7 +5,7 @@
 export const ticketRun = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
-) => `loop/ticket/${project}/${issue.scope}/${issue.key}/`;
+) => `${ticketRuns(project)}${issue.scope}/${issue.key}/`;
 
 /**
  * The checkouts the server made for a run's agents, which its cleanup removes. Its own prefix:
@@ -18,3 +18,43 @@ export const commented = (runId: string) => `loop/commented/${runId}/`;
 
 /** Marks a comment a step posted, so the step run again finds it and posts nothing. */
 export const commentMarker = (runId: string, step: string) => `<!-- loop ${runId} ${step} -->`;
+
+/** The proof starts a run has sent, or is sending, by step, so one run again never sends twice. */
+export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
+
+/** The trainer jobs an experiment run recorded before submitting them, which its cleanup ends. */
+export const experimentJobs = (runId: string) => `archimedes/jobs/${runId}/`;
+
+/** A project's dispatcher runs, one per generation: `<prefix><generation>/`. */
+export const dispatcherRuns = (project: string) => `loop/dispatcher/${project}/runs/`;
+
+/** What the watcher keeps for a project's dispatcher: the events told, queued and sent. */
+export const dispatcherWatched = (project: string) => `loop/dispatcher/${project}/watched/`;
+
+/**
+ * The threads a project's dispatcher runs made in V3 Studio project `projectId`, and the last,
+ * which its next run goes on in: an entry moved to another project starts a thread there.
+ */
+export const dispatcherThread = (project: string, projectId: string) =>
+  `loop/dispatcher/${project}/thread/${projectId}/`;
+
+/** Where a project's dispatcher keeps its project file; the server's `t3_dispatch` writes it. */
+export const dispatcherNotes = (projectId: string) => `dispatcher/${projectId}/notes`;
+
+/**
+ * The proposals a dispatcher made in V3 Studio project `projectId`, which the server's
+ * `t3_dispatch` starts: the watcher tells the dispatcher when one ends.
+ */
+export const dispatcherProposals = (projectId: string) => `loop/dispatcher-proposals/${projectId}/`;
+
+/** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
+export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
+
+/**
+ * The owner's Yes to a ticket's exact title and body, which a project's dispatcher proposed: its
+ * run then starts without the pickup question, as long as the ticket still reads so.
+ */
+export const dispatcherApproval = (
+  project: string,
+  issue: { readonly scope: string; readonly key: string },
+) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;

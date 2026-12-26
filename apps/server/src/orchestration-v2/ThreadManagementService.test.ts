@@ -6,12 +6,15 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -21,20 +24,23 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   ThreadWorktreeRestore,
   WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as WorkflowHttp from "../workflows/http.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -42,17 +48,17 @@ const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
 
 const makeStubAdapter = (
   instanceId: ProviderInstanceId,
-): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("ThreadManagementService test does not execute provider turns"),
 });
 
 const makeLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
-  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
@@ -71,22 +77,19 @@ const makeLayer = (options?: {
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
-  const layerMgmt =
-    options?.worktreeRestore === undefined
-      ? Layer.fresh(ThreadManagementService.layer).pipe(
-          Layer.provide(Layer.mergeAll(layerCore, layerReceipts, layerSettings)),
-        )
-      : Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              layerCore,
-              layerReceipts,
-              layerSettings,
-              LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
-              options.worktreeRestore,
-            ),
+  const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(
+      options?.worktreeRestore === undefined
+        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
+        : Layer.mergeAll(
+            layerCore,
+            layerReceipts,
+            layerSettings,
+            LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
+            options.worktreeRestore,
           ),
-        );
+    ),
+  );
   const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
     Layer.provideMerge(NodeCrypto.layer),
   );
@@ -107,6 +110,12 @@ it("stamps authoritative provenance on commands that create threads or messages"
     interactionMode: "default",
     branch: null,
     worktreePath: null,
+    reviewPullRequest: {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    },
     linkOrigin: { sessionId: "forged", label: "Somewhere else" },
     delegatedFrom: {
       environmentId: EnvironmentId.make("environment:elsewhere"),
@@ -131,10 +140,68 @@ it("stamps authoritative provenance on commands that create threads or messages"
     creationSource: "web",
   });
   expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
+  expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+});
+
+it("says a message came from a signed-in app only when the server knows it did", () => {
+  const message = (fields: Partial<OrchestrationV2Command> = {}): OrchestrationV2Command =>
+    ({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:thread-management:message"),
+      threadId: ThreadId.make("thread:thread-management:message"),
+      messageId: MessageId.make("message:thread-management:message"),
+      text: "Look at the cart ticket",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      ...fields,
+    }) as OrchestrationV2Command;
+  const app = { sessionId: "session-1" };
+  // A client can't say so itself: provenance drops it, and only a signed-in app's session adds it.
+  const forged = ThreadManagementService.withCreationProvenance(
+    message({ fromSignedInApp: true } as never),
+    { createdBy: "user", creationSource: "web" },
+  );
+  expect(forged).not.toHaveProperty("fromSignedInApp");
+  expect(ThreadManagementService.fromSignedInApp(message(), app)).toMatchObject({
+    fromSignedInApp: true,
+  });
+  // A command-line token names no session; a guest's message or a schedule's is neither's.
+  for (const [command, sentBy] of [
+    [message(), {}],
+    [message({ guestMessageId: "guest-1" } as never), app],
+    [message({ scheduledTaskId: "task-1" } as never), app],
+  ] as const) {
+    expect(ThreadManagementService.fromSignedInApp(command, sentBy)).not.toHaveProperty(
+      "fromSignedInApp",
+    );
+  }
+  // An edit of a queued message says the same, so the message keeps the mark only for the app's.
+  const edit = {
+    type: "queued-run.edit",
+    commandId: CommandId.make("command:thread-management:edit"),
+    threadId: ThreadId.make("thread:thread-management:message"),
+    runId: RunId.make("run:thread-management:edit"),
+    text: "Look at the cart ticket first",
+  } as const satisfies OrchestrationV2Command;
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      { ...edit, fromSignedInApp: true },
+      {
+        createdBy: "user",
+        creationSource: "web",
+      },
+    ),
+  ).not.toHaveProperty("fromSignedInApp");
+  expect(ThreadManagementService.fromSignedInApp(edit, app)).toMatchObject({
+    fromSignedInApp: true,
+  });
+  expect(ThreadManagementService.fromSignedInApp(edit, {})).not.toHaveProperty("fromSignedInApp");
 });
 
 it.effect(
@@ -473,6 +540,111 @@ it.effect(
   },
 );
 
+it.effect("keeps on its message that the owner's app sent it, so its turn is the owner's", () => {
+  const projectId = ProjectId.make("project:thread-management:owner-turn");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const turnOf = (name: string, fromApp: boolean) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread:thread-management:owner-turn:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "Owner turn",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Which tickets wait?",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+          ...(fromApp ? { fromSignedInApp: true as const } : {}),
+        });
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        return {
+          kept: messages.find((message) => message.role === "user")?.fromSignedInApp,
+          owners: yield* WorkflowHttp.ownerTurnOf(threads, threadId),
+        };
+      });
+    expect(yield* turnOf("app", true)).toEqual({ kept: true, owners: true });
+    // Not from a signed-in app, as a token's, an agent's or a schedule's message isn't.
+    expect(yield* turnOf("token", false)).toEqual({ kept: undefined, owners: false });
+  }).pipe(Effect.provide(makeLayer()));
+});
+
+it.effect("drops the owner's mark from a queued message another sender edits", () => {
+  const projectId = ProjectId.make("project:thread-management:owner-edit");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const editedBy = (name: string, fromApp: boolean) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread:thread-management:owner-edit:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "Owner edit",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const [n, dispatchMode] of [
+          [1, { type: "start_immediately" }],
+          [2, { type: "queue_after_active" }],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${threadId}:${n}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:${n}`),
+            text: `Question ${n}`,
+            attachments: [],
+            dispatchMode,
+            createdBy: "user",
+            creationSource: "web",
+            fromSignedInApp: true,
+          });
+        }
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.status === "queued",
+        );
+        expect(queued).toBeDefined();
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make(`${threadId}:edit`),
+          threadId,
+          runId: queued!.id,
+          text: "Question 2, edited",
+          ...(fromApp ? { fromSignedInApp: true as const } : {}),
+        });
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        return messages.find((message) => message.id === `${threadId}:2`)?.fromSignedInApp;
+      });
+    expect(yield* editedBy("app", true)).toBe(true);
+    // An agent's thread tools or a token edit it: the words are no longer only the owner's.
+    expect(yield* editedBy("agent", false)).toBeUndefined();
+  }).pipe(Effect.provide(makeLayer()));
+});
+
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");
   const threadId = ThreadId.make("thread:thread-management:force-stop");
@@ -544,4 +716,81 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("item, timeline and transcript reads carry a running command's live output", () => {
+  const projectId = ProjectId.make("project:thread-management:live-output");
+  const threadId = ThreadId.make("thread:thread-management:live-output");
+  const itemId = TurnItemId.make("item:thread-management:live-output");
+  const layer = makeLayer();
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const hub = yield* CommandOutputHub.CommandOutputHub;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Live output",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const command: OrchestrationV2TurnItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "command_execution",
+      input: "serve",
+      output: "starting\n",
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: command,
+        },
+      ],
+    });
+    yield* hub.append({ threadId, itemId, chunk: "starting\nready\n" });
+
+    const outputOf = (item: OrchestrationV2TurnItem | null | undefined) =>
+      item?.type === "command_execution" ? item.output : undefined;
+    expect(outputOf((yield* threads.getTurnItem({ threadId, itemId })).item)).toBe(
+      "starting\nready\n",
+    );
+    const page = yield* threads.getTimelinePage(threadId, { view: "activity", limit: 10 });
+    expect(outputOf(page.items[0]?.item)).toBe("starting\nready\n");
+    const transcript = yield* threads.getThreadTranscript(threadId);
+    expect(outputOf(transcript.items[0]?.item)).toBe("starting\nready\n");
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
+    }),
+  );
 });

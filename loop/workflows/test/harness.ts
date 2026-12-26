@@ -10,10 +10,12 @@ import * as NodePath from "node:path";
 
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { IssueDetail } from "@t3tools/contracts";
+import type { IssueDetail, WorkflowRunReference } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../../../apps/server/src/persistence/Migrations/110_Workflows.ts";
@@ -33,8 +35,14 @@ import {
   type Issue,
   unavailable,
   WorkflowForge,
+  WorkflowForgeError,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
+import {
+  type PicturesSeen,
+  WorkflowPictures,
+} from "../../../apps/server/src/workflows/WorkflowPictures.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import * as keys from "../lib/keys.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
@@ -71,6 +79,9 @@ export interface PullState {
   base: string;
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
+  /** Its description. */
+  body?: string;
+  draft?: boolean;
 }
 
 interface StatusState {
@@ -93,6 +104,26 @@ export class GitHubState {
   readonly comments = new Map<number, Array<{ body: string }>>();
   readonly merges: Array<{ number: number; sha: string; method: string }> = [];
   readonly calls: Array<string> = [];
+  /** Each PR taken out of draft, in order. */
+  readonly readies: Array<number> = [];
+  /** GitHub's reason for refusing to take a PR out of draft; it doesn't refuse when unset. */
+  refuseReady: string | undefined;
+  /** What happens on GitHub once a PR leaves draft. */
+  afterReady: ((number: number) => void) | undefined;
+  /** A reason GitHub refuses every merge for, such as a branch rule; none when unset. */
+  refuseMerge: string | undefined;
+  /** For so many more reads, a commit's checks are still running, and block its merge. */
+  readonly running = new Map<string, number>();
+  /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
+  readonly unknown = new Map<number, number>();
+  /** What happens on GitHub after each read of a commit's check runs. */
+  afterChecksRead: ((commit: string) => void) | undefined;
+  /** The paths the PR changes. */
+  changed: Array<string> = ["a.ts"];
+  /** Each file's text, the same at every commit. */
+  readonly files = new Map<string, string>();
+  /** The commit each read of a file's text asked for, so a test can check it read the right one. */
+  readonly refs: Array<string> = [];
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -128,35 +159,205 @@ export interface WardenScript {
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
+  /** Why a turn's agent dies, returning nothing, as its provider says; undefined where it doesn't. */
+  readonly dies?: (turn: Turn) => string | undefined;
   /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
   readonly worktree?: (turn: Turn) => string | undefined;
-  /** The owner's answer to each question, by name; undefined is a question the test didn't expect. */
-  readonly answer: (name: string, world: World) => string | undefined;
+  /**
+   * The owner's answer to each question, by name, with a reason where the choice needs one;
+   * undefined is a question the test didn't expect, and null one left to time out. `unsigned` is
+   * sent as the CLI sends it, from no signed-in app.
+   */
+  readonly answer: (
+    name: string,
+    world: World,
+  ) =>
+    | string
+    | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
+    | null
+    | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
   /** The open tickets the tracker lists. */
   readonly listed?: ReadonlyArray<Issue>;
-  /** Started by two sweeps, not directly. */
-  readonly sweep?: boolean;
+  /**
+   * Started by two sweeps, not directly. `"retried"`: the second is due when the first was, as the
+   * first's step tried again would be.
+   */
+  readonly sweep?: boolean | "retried";
+  /** The owner's Yes to the ticket's text, as a dispatcher's proposal keeps it. */
+  readonly approved?: {
+    readonly title: string;
+    readonly body: string;
+    /** The ticket it was given for; the run's own by default. */
+    readonly url?: string;
+  };
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
   readonly pruned?: ReadonlyArray<string>;
+  /** Tracker states the tracker refuses to move the ticket to. */
+  readonly refuses?: ReadonlyArray<string>;
+  /** Tracker states whose first move goes through but whose reply is lost. */
+  readonly losesReply?: ReadonlyArray<string>;
+  /**
+   * Started under the workflow file `from`; the server restarts onto `ticket.ts` once the run
+   * first waits at the question `at`, as an update that lands while a run is in flight. Where
+   * `at` is an agent step the run paused at, the run is resumed there after the restart.
+   */
+  readonly upgrade?: { readonly from: string; readonly at: string };
+  /** The run's pictures and the steps shown them, as the server would have them; none if unset. */
+  readonly pictures?: (world: World) => PicturesSeen;
+  /**
+   * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
+   * run is doing. It's checked each time the fake's state changes. With `from`, it ran that
+   * workflow file until then, as before an update.
+   */
+  readonly restart?: {
+    readonly when: (fake: FakeAristotle) => boolean;
+    readonly from?: string;
+  };
+  /** Sets GitHub up before the run starts. */
+  readonly github?: (state: GitHubState) => void;
+  /** What the fake Aristotle does with each task, in the order they're made. */
+  readonly aristotle?: {
+    readonly script: ReadonlyArray<FakeTask>;
+    /** The first submit makes its project, then its reply is lost (exit 7). */
+    readonly loseSubmit?: boolean;
+    /** The first continue goes in, then its reply is lost (exit 7). */
+    readonly loseContinue?: boolean;
+    /**
+     * An account whose new projects are conversation projects: `new` makes one at each submit,
+     * and `move` makes an older project with tasks one at its next continue.
+     */
+    readonly conversation?: "new" | "move";
+    /** An older server, which starts a continue's task without its folder (exit 3). */
+    readonly oldServer?: boolean;
+    /** A lookup by name is rate limited (exit 6). */
+    readonly lookupLimited?: boolean;
+    /** The last proof's project is gone by the time of a continue (exit 4). */
+    readonly goneProject?: boolean;
+    /** No uploaded file reads back, as if none arrived. */
+    readonly dropUploads?: boolean;
+    /** A proxy refuses every `download`, so nothing reads back. */
+    readonly downloadRefused?: boolean;
+    /** The CLI's dry run finds nothing it would send (exit 2). */
+    readonly dryRunRefused?: boolean;
+    /** A conversation project's first watch after a continue still shows its last run. */
+    readonly staleFirstWatch?: boolean;
+    /** ...or shows its last run at every watch, its time never moving. */
+    readonly staleAlways?: boolean;
+    /** `properties` is rate limited from this call of it on (exit 6). */
+    readonly propertiesLimitedFrom?: number;
+  };
 }
+
+/** One task the fake Aristotle runs. */
+export interface FakeTask {
+  readonly questions?: ReadonlyArray<{
+    readonly id: string;
+    readonly content: string;
+    readonly suggestions?: ReadonlyArray<string>;
+  }>;
+  /** After this many watches it goes on without the answers it still waits for. */
+  readonly goesOnAfter?: number;
+  /** Its questions take no answer any more. */
+  readonly closed?: boolean;
+  /**
+   * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
+   * sent: rate limited, or blocked by a proxy.
+   */
+  readonly answers?:
+    | "lost"
+    | "unsent"
+    | "blocked"
+    | "interrupted"
+    | "refusedByProxy"
+    | "refused"
+    | "limited";
+  /** Its first this many watches find it ended, but can't read its properties. */
+  readonly unreadFor?: number;
+  /** How many watches show no task at first, as before Aristotle lists it. */
+  readonly unlistedFor?: number;
+  /** How those watches exit: 130 is a wait cut off that printed its last state. */
+  readonly unlistedExit?: number;
+  /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
+  readonly hold?: boolean;
+  readonly endOnWatch?: number;
+  /** The properties its project holds from each watch on, the first watch's first. */
+  readonly progress?: ReadonlyArray<ReadonlyArray<FakeProperty>>;
+  readonly result?: {
+    readonly status: string;
+    readonly summary: string;
+    readonly properties: ReadonlyArray<FakeProperty>;
+  };
+}
+
+interface FakeProperty {
+  readonly name: string;
+  readonly outcome: string;
+  readonly evidence_message?: string;
+}
+
+/** The fake Aristotle's state: what was sent to it, and every call. */
+export interface FakeAristotle {
+  readonly key: string;
+  readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+  readonly envs: ReadonlyArray<ReadonlyArray<string>>;
+  readonly authed: ReadonlyArray<boolean>;
+  readonly projects: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly conversation: boolean;
+    /** The project's properties as they stand, every run's. */
+    readonly properties?: ReadonlyArray<{
+      readonly declaration_id: string;
+      readonly name: string;
+      readonly outcome: string;
+    }>;
+    /** The project's files as they stand. */
+    readonly files: Readonly<Record<string, string>>;
+    readonly tasks: ReadonlyArray<{
+      readonly id: string;
+      /** The project's files when it started. */
+      readonly files: Readonly<Record<string, string>>;
+      readonly prompt: string;
+      readonly answers: Readonly<Record<string, string>>;
+      readonly watches: number;
+    }>;
+  }>;
+}
+
+/** The key the fake Aristotle's login holds, which nothing the run keeps may show. */
+// Built from parts, so no whole key shape is in the source.
+export const ARISTOTLE_KEY = ["arstl", "fake", "key", "never", "shown", "0".repeat(10)].join("_");
 
 export interface World {
   readonly github: GitHubState;
   readonly warden: WardenScript;
   readonly wardenRequests: Array<Record<string, unknown>>;
   readonly turns: Array<Turn>;
+  /** Each step an agent was started for, every time, a replay's too. */
+  readonly agentStarts: Array<string>;
   readonly ticketComments: Array<string>;
+  /** The ticket's body as the tracker holds it now; a test may edit it mid-run. */
+  ticketBody: string;
+  /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
+  /** Moves the tracker refused. */
+  readonly refusedMoves: Array<string>;
   readonly answered: Array<{
     readonly name: string;
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** How each sweep a scenario runs ended, and what it named itself. */
+  readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
+  /** The fake Aristotle as it stands; undefined without one. */
+  readonly aristotle: () => FakeAristotle | undefined;
+  /** The run as it paused at `upgrade.at`, before the restart. */
+  paused?: Ended;
 }
 
 export const issue: Issue = {
@@ -182,7 +383,7 @@ export const issue: Issue = {
 /** The branch the loop names for `issue`. */
 export const BRANCH = branchOf(issue);
 
-const MIGRATIONS = WorkflowsMigration.pipe(
+export const MIGRATIONS = WorkflowsMigration.pipe(
   Effect.andThen(WorkflowSkippedRunsMigration),
   Effect.andThen(WorkflowRunIndexesMigration),
   Effect.andThen(WorkflowRunTagsMigration),
@@ -242,6 +443,26 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       return send(201, { token: "ghs_test", expires_at: "2099-01-01T00:00:00Z" });
     }
     if (auth !== "Bearer ghs_test") return send(401, { message: "Bad credentials" });
+    if (route === "POST /graphql") {
+      const asked = JSON.parse(body) as { query: string; variables: { id: string } };
+      const pull = [...state.pulls.values()].find(
+        (each) => `PR_${each.number}` === asked.variables.id,
+      );
+      if (!asked.query.includes("markPullRequestReadyForReview") || pull === undefined)
+        return send(200, { data: null, errors: [{ type: "NOT_FOUND", message: "Not found" }] });
+      if (state.refuseReady !== undefined) {
+        return send(200, {
+          data: { markPullRequestReadyForReview: null },
+          errors: [{ type: "FORBIDDEN", message: state.refuseReady }],
+        });
+      }
+      pull.draft = false;
+      state.readies.push(pull.number);
+      state.afterReady?.(pull.number);
+      return send(200, {
+        data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
+      });
+    }
     const prefix = `/repos/${REPO}`;
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     const path = url.pathname.slice(prefix.length);
@@ -249,17 +470,28 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (match !== null && request.method === "GET") {
       const pull = state.pulls.get(Number(match[1]));
       if (pull === undefined) return send(404, { message: "Not Found" });
+      const unknown = state.unknown.get(pull.number) ?? 0;
+      if (unknown > 0) state.unknown.set(pull.number, unknown - 1);
       return send(200, {
         number: pull.number,
+        node_id: `PR_${pull.number}`,
         state: pull.state,
+        draft: pull.draft === true,
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
-        mergeable_state: pull.conflicted === true ? "dirty" : "clean",
+        mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
+        body: pull.body ?? null,
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },
       });
+    }
+    if (match !== null && request.method === "PATCH") {
+      const pull = state.pulls.get(Number(match[1]));
+      if (pull === undefined) return send(404, { message: "Not Found" });
+      pull.body = (JSON.parse(body) as { body: string }).body;
+      return send(200, {});
     }
     match = /^\/pulls\/(\d+)\/merge$/.exec(path);
     if (match !== null && request.method === "PUT") {
@@ -268,7 +500,11 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (pull === undefined) return send(404, { message: "Not Found" });
       if (pull.merged || pull.state !== "open" || pull.conflicted === true)
         return send(405, { message: "Pull Request is not mergeable" });
+      if (pull.draft === true) return send(405, { message: "Pull Request is still a draft" });
       if (asked.sha !== pull.head) return send(409, { message: "Head branch was modified." });
+      if (state.refuseMerge !== undefined) return send(405, { message: state.refuseMerge });
+      if ((state.running.get(pull.head) ?? 0) > 0)
+        return send(405, { message: 'Required status check "Test" is in progress.' });
       pull.merged = true;
       pull.state = "closed";
       state.merges.push({ number: pull.number, sha: asked.sha, method: asked.merge_method });
@@ -276,9 +512,21 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(path);
     if (match !== null) {
-      const runs = state.checks.get(match[1]!) ?? [
-        { name: "Test", status: "completed", conclusion: "success" },
-      ];
+      const commit = match[1]!;
+      // GitHub runs no CI for a PR that conflicts with its base.
+      const conflicted = [...state.pulls.values()].some(
+        (pull) => pull.head === commit && pull.state === "open" && pull.conflicted === true,
+      );
+      const running = state.running.get(commit) ?? 0;
+      if (running > 0) state.running.set(commit, running - 1);
+      const runs = conflicted
+        ? []
+        : running > 0
+          ? [{ name: "Test", status: "in_progress", conclusion: null }]
+          : (state.checks.get(commit) ?? [
+              { name: "Test", status: "completed", conclusion: "success" },
+            ]);
+      state.afterChecksRead?.(commit);
       return send(200, { total_count: runs.length, check_runs: runs });
     }
     match = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path);
@@ -291,6 +539,37 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
     if (match !== null) return send(200, state.statuses.get(match[1]!) ?? []);
+    match = /^\/pulls\/(\d+)\/files$/.exec(path);
+    if (match !== null) {
+      // 100 a page, as the client asks; GitHub lists no more than 3,000.
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return send(
+        200,
+        state.changed
+          .slice(0, 3000)
+          .slice((page - 1) * 100, page * 100)
+          .map((filename) => ({ filename, status: "modified" })),
+      );
+    }
+    match = /^\/contents\/(.+)$/.exec(path);
+    if (match !== null) {
+      const file = state.files.get(decodeURIComponent(match[1]!));
+      state.refs.push(url.searchParams.get("ref") ?? "");
+      if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
+        return send(404, { message: "Not Found" });
+      }
+      if (file.length > 1_000_000) {
+        return send(403, {
+          message: "This API returns blobs up to 1 MB in size.",
+          errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+        });
+      }
+      return send(200, {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(file).toString("base64"),
+      });
+    }
     match = /^\/issues\/(\d+)\/comments$/.exec(path);
     if (match !== null) {
       const number = Number(match[1]);
@@ -374,17 +653,23 @@ const wardenServer = (world: World) =>
     });
   });
 
-const ticketDetail = (world: World) =>
-  ({
+/** The tracker's workflow, in its order. */
+const TICKET_STATES = [
+  { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
+  { category: "open", name: "In Review" },
+  { category: "closed", name: "Done", closeReason: "completed" },
+  { category: "closed", name: "Canceled", closeReason: "canceled" },
+] as const;
+
+const ticketDetail = (world: World) => {
+  const name = world.ticketStates.at(-1) ?? "Todo";
+  return {
     ...issue,
-    // Where the run's own moves left it.
-    state: { category: "open", name: world.ticketStates.at(-1) ?? "Todo" },
-    body: "Please add the thing.",
+    state: TICKET_STATES.find((state) => state.name === name) ?? { category: "open", name },
+    body: world.ticketBody,
     writable: true,
-    states: [
-      { category: "open", name: "Todo" },
-      { category: "closed", name: "Done" },
-    ],
+    states: TICKET_STATES,
     comments: world.ticketComments.map((body, index) => ({
       id: `c${index}`,
       author: null,
@@ -392,7 +677,8 @@ const ticketDetail = (world: World) =>
       createdAt: "2026-12-16T00:00:00.000Z",
       url: null,
     })),
-  }) as unknown as IssueDetail;
+  } as unknown as IssueDetail;
+};
 
 /** The run's journaled steps and its end, once it has ended or stopped to ask nothing more. */
 export interface Ended {
@@ -404,34 +690,55 @@ export interface Ended {
     readonly result: unknown;
     readonly request?: unknown;
     readonly detail: string | null;
+    /** How the step reads to a person, as the server keeps it beside the step. */
+    readonly title?: string;
+    readonly task?: string;
+    readonly taskPoints?: ReadonlyArray<string>;
+    readonly outcome?: string;
+    readonly points?: ReadonlyArray<string>;
+    readonly group?: string;
+    readonly together?: string;
+    readonly section?: string;
+    readonly sectionStopped?: string;
+    readonly bookkeeping?: boolean;
   }>;
+  /** What the run touched, and which steps did. */
+  readonly references: ReadonlyArray<WorkflowRunReference>;
 }
 
-const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
+export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "completed",
   "stopped",
   "skipped",
   "cancelled",
   "paused",
 ];
-const QUESTION = /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+)$/;
+const QUESTION =
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
 
 let lifetimes = 0;
 
 /** Two sweeps, which start the one ticket run between them: its id. */
 const sweepTwice = Effect.fn("test.sweepTwice")(function* (
   workflows: Workflows.Workflows["Service"],
+  world: World,
+  retried: boolean,
 ) {
+  let due: string | undefined;
   for (const key of ["sweep-1", "sweep-2"]) {
+    // Each sweep is due when it starts, as its trigger's would be.
+    due = retried && due !== undefined ? due : DateTime.formatIso(yield* DateTime.now);
     const { runId } = yield* workflows.start(
       "loop-sweep",
-      { scheduledAt: "2026-12-16T00:00:00.000Z" },
+      { scheduledAt: due },
       { idempotencyKey: key },
     );
     const swept = yield* workflows
       .waitFor(runId, (run) => ENDED.includes(run.status))
       .pipe(Effect.timeout("30 seconds"));
-    if (swept.status !== "completed") {
+    world.sweeps.push({ status: swept.status, title: swept.title, detail: swept.detail });
+    // A sweep that begins no run and is refused none had nothing to do.
+    if (swept.status !== "completed" && swept.status !== "skipped") {
       return yield* Effect.die(new Error(`The sweep ended ${swept.status}: ${swept.detail}`));
     }
   }
@@ -443,6 +750,46 @@ const sweepTwice = Effect.fn("test.sweepTwice")(function* (
   }
   return tickets[0]!.runId;
 });
+
+/**
+ * Puts the fake Aristotle in `folder`: a launcher `aristotle` for its script, and the login folder
+ * `aristotle-login` it keeps its state in, with the key `aristotle login` would have stored.
+ */
+export const installAristotle = (folder: string, aristotle: NonNullable<Scenario["aristotle"]>) => {
+  const login = NodePath.join(folder, "aristotle-login");
+  const fakeState = NodePath.join(login, "fake.json");
+  const cli = NodePath.join(folder, "aristotle");
+  NodeFS.mkdirSync(NodePath.join(login, "aristotle"), { recursive: true, mode: 0o700 });
+  NodeFS.writeFileSync(
+    NodePath.join(login, "aristotle", "credentials.json"),
+    JSON.stringify({ api_key: ARISTOTLE_KEY }),
+    { mode: 0o600 },
+  );
+  NodeFS.writeFileSync(
+    fakeState,
+    JSON.stringify({
+      key: ARISTOTLE_KEY,
+      ...aristotle,
+      projects: [],
+      calls: [],
+      envs: [],
+      authed: [],
+    }),
+  );
+  NodeFS.writeFileSync(
+    cli,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
+    { mode: 0o700 },
+  );
+  return {
+    config: { cli, config: login },
+    /** Its state, or nothing once its folder is gone. */
+    read: () =>
+      NodeFS.existsSync(fakeState)
+        ? (JSON.parse(NodeFS.readFileSync(fakeState, "utf8")) as FakeAristotle)
+        : undefined,
+  };
+};
 
 /**
  * Runs the scenario's ticket from its start to its end on a fresh server, answering each question
@@ -459,6 +806,9 @@ export const runTicket = async (scenario: Scenario) => {
     recursive: true,
   });
 
+  const fake =
+    scenario.aristotle === undefined ? undefined : installAristotle(folder, scenario.aristotle);
+  let lastFake: FakeAristotle | undefined;
   const world: World = {
     github: new GitHubState(),
     warden: {
@@ -469,10 +819,20 @@ export const runTicket = async (scenario: Scenario) => {
     },
     wardenRequests: [],
     turns: [],
+    sweeps: [],
+    agentStarts: [],
     ticketComments: [],
+    ticketBody: "Please add the thing.",
     ticketStates: [],
+    refusedMoves: [],
     answered: [],
+    aristotle: () => {
+      // Read while the run's folder is there, and kept for after.
+      lastFake = fake?.read() ?? lastFake;
+      return lastFake;
+    },
   };
+  scenario.github?.(world.github);
   const github = gitHubServer(world.github, publicKey);
   const warden = wardenServer(world);
   const [githubPort, wardenPort] = await Promise.all([listen(github), listen(warden)]);
@@ -482,6 +842,7 @@ export const runTicket = async (scenario: Scenario) => {
     projects: { example: Record<string, unknown> };
   };
   const settings = {
+    ...(fake === undefined ? {} : { aristotle: fake.config }),
     warden: { port: wardenPort },
     github: {
       api: `http://127.0.0.1:${githubPort}`,
@@ -491,6 +852,8 @@ export const runTicket = async (scenario: Scenario) => {
     projects: {
       example: {
         ...example.projects.example,
+        // The example names screens; a test that wants them sets them.
+        pictures: undefined,
         project: "project-1",
         repo: REPO,
         briefs: NodePath.join(folder, "briefs"),
@@ -504,6 +867,7 @@ export const runTicket = async (scenario: Scenario) => {
           name,
           {
             ...example.projects.example,
+            pictures: undefined,
             project: "project-1",
             repo: REPO,
             briefs: NodePath.join(folder, "briefs"),
@@ -520,9 +884,11 @@ export const runTicket = async (scenario: Scenario) => {
 
   const outputs = new Map<string, unknown>();
   const worktrees = new Map<string, string>();
+  const deaths = new Map<string, string>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
+      world.agentStarts.push(input.origin.step);
       if (!outputs.has(input.key)) {
         const turn: Turn = {
           key: input.key,
@@ -536,13 +902,17 @@ export const runTicket = async (scenario: Scenario) => {
           prompt: input.prompt,
         };
         world.turns.push(turn);
-        outputs.set(input.key, scenario.agent(turn, world));
+        const death = scenario.dies?.(turn);
+        if (death !== undefined) deaths.set(input.key, death);
+        outputs.set(input.key, death === undefined ? scenario.agent(turn, world) : undefined);
         const worktree = scenario.worktree?.(turn);
         if (worktree !== undefined) worktrees.set(input.key, worktree);
       }
       return yield* Effect.succeed({ threadId, turnId: input.key });
     }),
     result: Effect.fn("test.agents.result")(function* (turn) {
+      const death = deaths.get(turn.turnId);
+      if (death !== undefined) return { ending: "failed" as const, detail: death, reply: "" };
       const worktree = worktrees.get(turn.turnId);
       return yield* Effect.succeed({
         ending: "completed" as const,
@@ -556,6 +926,7 @@ export const runTicket = async (scenario: Scenario) => {
       return yield* Effect.succeed("ended" as const);
     }),
   });
+  const lostReplies = new Set<string>();
   const forge = WorkflowForge.of({
     ...unavailable,
     issues: {
@@ -563,7 +934,17 @@ export const runTicket = async (scenario: Scenario) => {
       list: () => Effect.succeed(scenario.listed ?? []),
       read: () => Effect.sync(() => ticketDetail(world)),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
-      setState: (_, name) => Effect.sync(() => void world.ticketStates.push(name)),
+      setState: (_, name) =>
+        Effect.suspend(() => {
+          if (scenario.refuses?.includes(name)) {
+            world.refusedMoves.push(name);
+            return Effect.fail(new WorkflowForgeError({ reason: `The tracker refused ${name}.` }));
+          }
+          world.ticketStates.push(name);
+          if (!scenario.losesReply?.includes(name) || lostReplies.has(name)) return Effect.void;
+          lostReplies.add(name);
+          return Effect.fail(new WorkflowForgeError({ reason: `The reply to ${name} was lost.` }));
+        }),
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
@@ -579,59 +960,159 @@ export const runTicket = async (scenario: Scenario) => {
       }),
       database,
     );
-    const loaded = yield* Effect.orDie(loadDefinitions(TICKET, ++lifetimes));
-    const engine = WorkflowEngine.layer(loaded).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents)),
-      Layer.provide(Layer.succeed(WorkflowForge, forge)),
-      Layer.provide(database),
-      Layer.provide(PlatformCrypto.layer),
-      Layer.orDie,
-    );
+    const pictureChanges = yield* PubSub.unbounded<string>();
+    const pictures =
+      scenario.pictures === undefined
+        ? Layer.empty
+        : Layer.mock(WorkflowPictures)({
+            seen: () => Effect.sync(() => scenario.pictures!(world)),
+            changes: pictureChanges,
+          });
+    /** A server whose workflows are the file `module`'s. */
+    const serve = (module: string) =>
+      Effect.map(Effect.orDie(loadDefinitions(module, ++lifetimes)), (loaded) =>
+        WorkflowEngine.layer(loaded).pipe(
+          Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+          Layer.provide(pictures),
+          Layer.provide(Layer.succeed(WorkflowForge, forge)),
+          Layer.provide(database),
+          Layer.provide(PlatformCrypto.layer),
+          Layer.orDie,
+        ),
+      );
+    const asked = new Set<string>();
+    /** Answers the run's questions until it ends, or, with `until`, until it waits there. */
+    const drive = Effect.fn("test.drive")(function* (
+      workflows: Workflows.Workflows["Service"],
+      runId: string,
+      until?: string,
+    ) {
+      for (;;) {
+        const run = yield* workflows
+          .waitFor(
+            runId,
+            (now) =>
+              ENDED.includes(now.status) ||
+              (now.status === "waiting" &&
+                now.detail !== null &&
+                (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
+          )
+          .pipe(Effect.timeout("60 seconds"));
+        const read = yield* workflows.get(runId);
+        if (ENDED.includes(run.status)) {
+          return { run, steps: read.steps, references: read.references } as Ended;
+        }
+        const name = run.detail!;
+        if (name === until) return undefined;
+        asked.add(name);
+        const question = read.questions.find((open) => open.name === name);
+        const given = scenario.answer(name, world);
+        if (question === undefined || given === undefined) {
+          return yield* Effect.die(
+            new Error(`The run asked ${name}, which the test didn't expect.`),
+          );
+        }
+        if (given === null) continue;
+        const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
+        world.answered.push({ name, choice: answer.choice, request: question.request });
+        yield* workflows.answer(
+          runId,
+          name,
+          { ...answer, asking: question.asking ?? "" },
+          unsigned === true ? undefined : { label: "test", sessionId: OWNER_SESSION },
+        );
+      }
+    });
+    const startRun = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      if (scenario.approved !== undefined) {
+        yield* workflows.storeSet(keys.dispatcherApproval("example", issue), {
+          url: issue.url,
+          ...scenario.approved,
+          sessionId: OWNER_SESSION,
+          at: "2026-12-16T00:00:00.000Z",
+        });
+      }
+      return scenario.sweep
+        ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
+        : (yield* workflows.start(
+            "loop-ticket",
+            { project: "example", issue },
+            { idempotencyKey: "ticket-under-test" },
+          )).runId;
+    });
+    const upgrade = scenario.upgrade;
+    const restart = scenario.restart;
+    /** Waits until `when` holds of the fake's state, woken by each change to its folder. */
+    const until = (when: (fake: FakeAristotle) => boolean) =>
+      Effect.callback<void>((resume) => {
+        const check = () => {
+          const fake = world.aristotle();
+          if (fake !== undefined && when(fake)) {
+            watcher.close();
+            resume(Effect.void);
+          }
+        };
+        const watcher = NodeFS.watch(fake!.config.config, check);
+        check();
+        return Effect.sync(() => watcher.close());
+      });
+    const runId =
+      restart !== undefined
+        ? yield* Effect.scoped(
+            Effect.provide(
+              Effect.gen(function* () {
+                const started = yield* startRun;
+                const first = yield* Effect.raceFirst(
+                  Effect.map(drive(yield* Workflows.Workflows, started), (ended) => ended ?? null),
+                  Effect.as(until(restart.when), undefined),
+                );
+                if (first !== undefined) {
+                  return yield* Effect.die(
+                    new Error(
+                      `The run ended ${first?.run.status} before the restart: ${first?.run.detail}`,
+                    ),
+                  );
+                }
+                return started;
+              }),
+              yield* serve(restart.from ?? TICKET),
+            ),
+          )
+        : upgrade === undefined
+          ? undefined
+          : yield* Effect.scoped(
+              Effect.provide(
+                Effect.gen(function* () {
+                  const started = yield* startRun;
+                  const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
+                  if (ended !== undefined) {
+                    if (
+                      ended.run.status !== "paused" ||
+                      ended.run.detail?.startsWith(`${upgrade.at}: `) !== true
+                    ) {
+                      return yield* Effect.die(
+                        new Error(
+                          `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                        ),
+                      );
+                    }
+                    world.paused = ended;
+                  }
+                  return started;
+                }),
+                yield* serve(upgrade.from),
+              ),
+            );
     return yield* Effect.scoped(
       Effect.provide(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
-          const runId = scenario.sweep
-            ? yield* sweepTwice(workflows)
-            : (yield* workflows.start(
-                "loop-ticket",
-                { project: "example", issue },
-                { idempotencyKey: "ticket-under-test" },
-              )).runId;
-          const asked = new Set<string>();
-          for (;;) {
-            const run = yield* workflows
-              .waitFor(
-                runId,
-                (now) =>
-                  ENDED.includes(now.status) ||
-                  (now.status === "waiting" &&
-                    now.detail !== null &&
-                    QUESTION.test(now.detail) &&
-                    !asked.has(now.detail)),
-              )
-              .pipe(Effect.timeout("30 seconds"));
-            const read = yield* workflows.get(runId);
-            if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
-            const name = run.detail!;
-            asked.add(name);
-            const question = read.questions.find((open) => open.name === name);
-            const choice = scenario.answer(name, world);
-            if (question === undefined || choice === undefined) {
-              return yield* Effect.die(
-                new Error(`The run asked ${name}, which the test didn't expect.`),
-              );
-            }
-            world.answered.push({ name, choice, request: question.request });
-            yield* workflows.answer(
-              runId,
-              name,
-              { choice, asking: question.asking ?? "" },
-              { label: "test", sessionId: OWNER_SESSION },
-            );
-          }
+          if (world.paused !== undefined) yield* workflows.resume(world.paused.run.runId);
+          const ended = yield* drive(workflows, runId ?? (yield* startRun));
+          return ended!;
         }),
-        engine,
+        yield* serve(TICKET),
       ),
     );
   });
@@ -639,6 +1120,7 @@ export const runTicket = async (scenario: Scenario) => {
     const ended = await Effect.runPromise(Effect.provide(program, NodeServices.layer));
     return { world, ...ended };
   } finally {
+    world.aristotle();
     github.close();
     warden.close();
     NodeFS.rmSync(folder, { recursive: true, force: true });

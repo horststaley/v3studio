@@ -41,10 +41,19 @@ export const WorkflowRunProgress = Schema.Struct({
   step: Schema.NullOr(
     Schema.Struct({
       name: Schema.String,
+      /** The step in words, as its workflow titled it. Absent for a step with no title. */
+      title: Schema.optional(Schema.String),
       kind: Schema.String,
       status: Schema.String,
       startedAt: Schema.String,
     }),
+  ),
+  /**
+   * The step that failed last, when one has: with steps in parallel, `step` can be another still
+   * under way. Absent from a server older than it.
+   */
+  failedStep: Schema.optional(
+    Schema.Struct({ name: Schema.String, title: Schema.optional(Schema.String) }),
   ),
 });
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
@@ -55,7 +64,10 @@ export const WorkflowRun = Schema.Struct({
   version: Schema.Number,
   title: Schema.String,
   status: WorkflowRunStatus,
-  /** Why it is paused, what it waits on, or how it ended. */
+  /**
+   * Why it is paused, what it waits on, or how it ended: for a completed run, what it came to in
+   * the words its workflow gives, or null.
+   */
   detail: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.Json),
   /** How many times in a row it has been paused by a failing step. */
@@ -79,6 +91,25 @@ export const WorkflowRun = Schema.Struct({
   endedAt: Schema.NullOr(Schema.String),
 });
 export type WorkflowRun = typeof WorkflowRun.Type;
+
+/**
+ * A picture an agent of the step took, from a loop box's browser. The server, not the agent,
+ * recorded who took it, the commit its checkout started at and when; the agent set only the
+ * caption and view. `attachmentId` is a PNG among the server's attachments.
+ */
+export const WorkflowStepPicture = Schema.Struct({
+  attachmentId: Schema.String,
+  caption: Schema.String,
+  view: Schema.String,
+  /** The role the step's agent had, such as `builder` or `reviewer`. */
+  role: Schema.String,
+  /** The commit the step's checkout started at; null where the server couldn't read it. */
+  commit: Schema.NullOr(Schema.String),
+  takenAt: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+});
+export type WorkflowStepPicture = typeof WorkflowStepPicture.Type;
 
 export const WorkflowStep = Schema.Struct({
   name: Schema.String,
@@ -104,10 +135,124 @@ export const WorkflowStep = Schema.Struct({
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
   ahead: Schema.optional(Schema.Number),
+  /**
+   * The step in words, as its workflow titled it. Its `name` stays what replays and services key
+   * on. This and the fields below are the workflow's text: plain, one line, and cut short.
+   */
+  title: Schema.optional(Schema.String),
+  /** What it was asked to do, in words, from its start: the build a ticket asks for. */
+  task: Schema.optional(Schema.String),
+  /** The points under its task, such as the findings a fix works on. */
+  taskPoints: Schema.optional(Schema.Array(Schema.String)),
+  /** What it came to, in words, once it completed. */
+  outcome: Schema.optional(Schema.String),
+  /** The points under its outcome, such as a reviewer's findings, one line each. */
+  points: Schema.optional(Schema.Array(Schema.String)),
+  /** The heading it sits under, such as a review round. */
+  group: Schema.optional(Schema.String),
+  /** What it and the steps that run at the same time under the same words are called: "2 reviews". */
+  together: Schema.optional(Schema.String),
+  /**
+   * The part of the run it belongs to: steps in a row under the same words are one row, folded
+   * until it is opened.
+   */
+  section: Schema.optional(Schema.String),
+  /**
+   * What its section reads as once it failed, or its run stopped partway through it, so it doesn't
+   * say it goes on.
+   */
+  sectionStopped: Schema.optional(Schema.String),
+  /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
+  bookkeeping: Schema.optional(Schema.Boolean),
+  /** The pictures its agent took and the server kept, oldest first. */
+  pictures: Schema.optional(Schema.Array(WorkflowStepPicture)),
+  /** One plain line on the pictures the server refused or that never arrived whole. */
+  picturesRefused: Schema.optional(Schema.String),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });
 export type WorkflowStep = typeof WorkflowStep.Type;
+
+const WORKFLOW_NAME_HEX = /^[0-9a-f]{12,}$/;
+
+/**
+ * A step's name as words, for a step its workflow gave no title: `review/1/kimi` reads "Review 1 ·
+ * kimi", or "review 1 · kimi" inside a sentence. A commit in a name shows as its first seven characters.
+ */
+export function readableWorkflowStepName(name: string, sentenceStart = true): string {
+  const parts: string[] = [];
+  for (const segment of name.split("/")) {
+    const words = WORKFLOW_NAME_HEX.test(segment)
+      ? segment.slice(0, 7)
+      : segment
+          .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+          .replace(/[_-]+/g, " ")
+          .trim();
+    if (words === "") continue;
+    if (/^\d+$/.test(words) && parts.length > 0) parts[parts.length - 1] += ` ${words}`;
+    else parts.push(words);
+  }
+  const line = parts.join(" · ");
+  if (line === "") return name;
+  return sentenceStart ? `${line.charAt(0).toUpperCase()}${line.slice(1)}` : line;
+}
+
+// Bookkeeping still under way after this long is stuck, and shows. A sleep is stuck once it is
+// this long past when it was to wake.
+const WORKFLOW_STUCK_MS = 2 * 60_000;
+
+/** Whether a step still under way at `nowMs` has gone on so long that it must show. */
+const workflowStepStuck = (
+  step: Pick<WorkflowStep, "kind" | "status" | "detail" | "startedAt">,
+  nowMs: number,
+): boolean => {
+  if (step.status !== "running") return false;
+  const wakes = step.kind === "sleep" && step.detail !== null ? Date.parse(step.detail) : NaN;
+  return Number.isFinite(wakes)
+    ? nowMs - wakes >= WORKFLOW_STUCK_MS
+    : nowMs - Date.parse(step.startedAt) >= WORKFLOW_STUCK_MS;
+};
+
+/**
+ * Whether a step shows where a run is read without all its steps: bookkeeping does only once it
+ * fails or is stuck.
+ */
+export const workflowStepShown = (
+  step: Pick<WorkflowStep, "kind" | "status" | "detail" | "startedAt" | "bookkeeping">,
+  nowMs: number,
+): boolean =>
+  step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
+
+/**
+ * Whether a paused run's detail is the failure of step `name`, whose own recorded failure is
+ * `reason`: a step's failure pauses its run with "<name>: <reason>", and the server keeps the
+ * step's reason cut as the run's detail is, so the two are the same text. A break in the
+ * workflow's own code that starts with the name is not it.
+ */
+export const workflowPausedBy = (
+  detail: string | null,
+  name: string,
+  reason: string | null,
+): boolean => detail !== null && reason !== null && detail === `${name}: ${reason}`;
+
+/**
+ * A result too large to keep or list whole, which the server sent as a string of its JSON cut
+ * short: data, not words, though it is a string. It starts as JSON does and ends with "…".
+ */
+export const workflowResultCut = (result: unknown): boolean =>
+  typeof result === "string" && /^[\s\uFEFF]*[[{"]/.test(result) && result.endsWith("…");
+
+/**
+ * What a step reads as in a line, in its workflow's words: what it came to once it ended, else its
+ * title, else its name made readable. A failed step has an outcome only when its workflow took the
+ * failure as an answer (`agent.try`) and its label said what that came to.
+ */
+export const workflowStepWords = (
+  step: Pick<WorkflowStep, "name" | "status" | "title" | "outcome">,
+): string =>
+  (step.status === "running" ? undefined : step.outcome) ??
+  step.title ??
+  readableWorkflowStepName(step.name);
 
 /**
  * The GitHub repo a project's checkout pushes to, read from its git remote: `origin` when the
@@ -201,10 +346,16 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,
+  /** Its name in plain words, as its definition gives it: "Work on a ticket". */
+  title: Schema.optional(Schema.String),
+  /** What it does, in a sentence its definition gives. Absent when it gives none. */
+  description: Schema.optional(Schema.String),
   /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */
   triggers: Schema.Array(Schema.String),
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
+  /** What a run takes, in short, as in `{ issue: number; note?: string }`. Absent when nothing. */
+  payload: Schema.optional(Schema.String),
 });
 export type WorkflowSummary = typeof WorkflowSummary.Type;
 
@@ -449,6 +600,18 @@ export const WorkflowAnswerInput = Schema.Struct({
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
+
+/**
+ * A run of a registered workflow, started by a person. A second start with the same key is the
+ * same run. Without `payload`, the run is given `{}`.
+ */
+export const WorkflowRunStartInput = Schema.Struct({
+  workflow: Schema.String,
+  payload: Schema.optionalKey(Schema.Json),
+  idempotencyKey: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+});
+export type WorkflowRunStartInput = typeof WorkflowRunStartInput.Type;
+export const WorkflowRunStartResult = Schema.Struct({ runId: Schema.String });
 
 export const WorkflowRunCancelInput = Schema.Struct({
   runId: Schema.String,

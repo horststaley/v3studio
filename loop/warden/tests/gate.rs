@@ -1895,3 +1895,25 @@ fn a_hold_sent_while_the_gate_posts_waits_for_the_post() {
     // It takes effect after: the next gate is held.
     refused_only(&s.gate(), "checks");
 }
+
+#[test]
+fn settings_shows_the_gate_and_counts_the_confirmed_sessions() {
+    let s = setup("settings", BASE);
+    let reply = s.warden.handle(br#"{"op":"settings"}"#, None, 1);
+    assert_eq!(reply.decision, Verdict::Allow);
+    let text = serde_json::to_string(&reply).unwrap();
+    assert!(!text.contains(PHONE), "a session id is shown: {text}");
+    let shown: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        shown["settings"]["gate"],
+        json!({
+            "reviewers": ["glm", "kimi"],
+            "repos": {"o/r": {"required_checks": ["Lint"]}},
+            "confirmed_sessions": 1,
+        })
+    );
+    // Spending isn't configured on this warden.
+    assert_eq!(shown["settings"]["daily_floors"], Value::Null);
+    // It reads neither GitHub nor V3 Studio.
+    assert_eq!(s.hub().reads, 0);
+}

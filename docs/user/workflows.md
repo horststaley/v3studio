@@ -40,12 +40,53 @@ export default workflow(
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
+### Words a run reads in
+
+A run shows each step by its name made readable (`review/1/kimi` reads "Review 1 · kimi") unless the workflow gives it words. Give a workflow a plain name with `title: "Work on a ticket"` and say what a finished run came to with `outcome: (result) => "Merged #12"`. Give a step words with `label`, on `step`, `step.try`, `sleep`, `wait`, `agent`, `agent.try` and `ask`:
+
+```ts
+const verdict =
+  yield *
+  agent("review/1/kimi", {
+    brief,
+    returns: Verdict,
+    label: {
+      title: "Kimi is reviewing", // its row while it runs
+      group: "Round 1", // the heading it sits under
+      task: "Review commit 0c1d2e3, round 1", // what it was asked to do, from its start
+      together: "2 reviews", // what it and the steps beside it are called while they run at once
+      section: "Reviewing the fix", // the part of the run it folds into, as one row
+      outcome: (v) =>
+        v.approved ? "Kimi approved" : { text: "Kimi asked for 2 changes", points: v.findings },
+    },
+  });
+yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookkeeping: true } });
+```
+
+- `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
+- Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
+- Steps in a row with the same `section`, under the same heading, are one row, folded until someone opens it. While it goes on, the row says its `section`, what its latest step says and how long it has taken; a question in it says it needs you, and the question itself still shows outside the fold. Give `{ text, stopped }` instead of a line to say what the row reads as once it failed, or the run stopped partway through it, such as "The check of the release stopped". Once it ends, it says what the last step shown in it came to and how long it took, and a failure shows on it too. A step shown between them, without that `section`, starts a new row. **Show all steps** lists every step on its own.
+- On `step.try` and `agent.try`, `outcome` and a `bookkeeping` function are given the attempt, `{ outcome: "done", value }` or `{ outcome: "failed", reason }`: a failure the workflow takes as an answer reads by what its label says it came to.
+- `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway. `bookkeeping: { onceDone: true }` (or a function there) shows the step while it runs and keeps it out once it's done, such as one long wait of many.
+- The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
+- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title and its `section` 120, tasks and outcomes 200, each point 2,000 and at most 12 of them, headings and `together` names 60), never as links. An `outcome` function that throws is ignored; the step goes on.
+- A full 40-character commit id in a step's result shows as a short commit link when its field is named for a commit, such as `head`, `sha`, `base` or `mergeCommit`, and the pull requests the run touched are all in one repository on one host.
+- A server older than these options refuses a workflow file that uses them, so update the server first.
+
+## Wait for delegated work
+
+If a later step needs the result of delegated work, give `T3.agent` a `returns` schema. In the `brief`, tell the agent to end its turn while it waits and call `t3_submit_output` when the result arrives.
+
+Choose a `quiet` period longer than the expected wait. With `quiet: "20 minutes"`, the workflow can prompt the agent for a missing result after its thread has been idle for 20 minutes, even if a delegated task is still running. The `timeout: "45 minutes"` timer starts after the first turn launches and includes the wait for the result and any corrections.
+
+Without `quiet`, the workflow asks for a missing result as soon as the turn ends. Without `returns`, the step ignores `quiet` and returns the agent's last message when the first turn completes. If the agent sends no text, V3 Studio supplies `Child task completed without an assistant result.` on the workflow server or an empty string in a linked environment.
+
 ## CLI commands
 
 ```sh
 v3studio workflow start <name> --input '<json>' --key <key>
 v3studio workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-v3studio workflow show <run>
+v3studio workflow show <run> [--all] [--json]
 v3studio workflow resume <run>
 v3studio workflow cancel <run> [--reason '<why>']
 v3studio workflow questions [--kind <kind>]
@@ -58,6 +99,7 @@ v3studio workflow store set <key> '<json>'
 ```
 
 - `--key` deduplicates starts across retries and version bumps.
+- `show` lists steps in their workflow's words, with each step's name beside them; `--all` adds the bookkeeping steps, and `--json` prints what the server sent, names and all.
 - `signal` answers an open question or wakes a channel wait (signals sent before a channel wait are buffered for 7 days by default).
 - An answer names the question's `asking`, which `questions` lists. A question asked again under the same name is a new asking, and an answer to the earlier one is refused.
 - `withdraw` cancels an open question so `ask` returns `None`.
@@ -67,6 +109,7 @@ v3studio workflow store set <key> '<json>'
 
 - **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `v3studio workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
+- **A step's links**: Inside a step's code, call `link(url, title)` to link a web page the step is about, such as a job it started elsewhere. The step and its run show it from then on.
 - **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `v3studio workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
 
 ## Concurrency limits
@@ -85,9 +128,14 @@ v3studio workflow store set <key> '<json>'
 
 Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
 
+**Needs you** in the sidebar (web and desktop, or **Open Needs you** in the command palette) is one list for the whole app: every connected server's open workflow questions, along with every thread waiting for your approval or answer, oldest first, with a count beside it. Pick one to answer it in place, from the run's real question or the thread's real request. An answer given anywhere (here, on the run's page, or in the thread) clears it everywhere. With nothing waiting, it says so in one line. The Workflows tab keeps its own **Needs you** view.
+
+- **Workflow settings**: Workflows that declare settings share one page. Open it from the settings button in the Workflows tab's header, or from **Workflows** in the app's own settings. On the phone with more than one server, it opens on the one chosen in the Settings filter, or else on the one you used last; the menu at the top switches to another. The long texts that instruct agents (briefs) are rows at the end of the settings: open one to read it, see the blanks the app fills in, and edit it.
+- **Start by hand**: **Start**, beside **Definitions** on the web and desktop and under the runs in the phone's Workflows tab, starts a run of any workflow the server has, by its plain name; workflows with triggers sit apart under **Run by themselves**, marked automatic. A workflow that takes no payload starts after a confirm. Otherwise you type its payload as JSON, under a short hint of its shape (left blank, it starts with `{}`); the workflow checks it, and a payload that doesn't fit is turned down with the reason before any run exists. The run opens once started, titled "_name_, started by hand at _time_ UTC" until the workflow gives it a title. A second tap, or a retry after a lost reply, is the same run.
+
 - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `role`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
-- **Roles**: An agent step with a role can call only the T3 tools its role lists, and a tool added later starts refused. Every role gets `t3_submit_output`, `tool_search` and `tool_call`, `orchestrator_capabilities` and `t3_background_wait`. `"builder"` also gets `delegate_task`, `task_status` and `task_cancel`, with its tasks only on its own provider instance, and `t3_thread_read` and `t3_thread_wait` for its own run's threads. `"reviewer"` and `"dispatch"` get no more. No role gets a tool that acts with the server's sign-ins, runs on this machine, or reaches another run's threads or yours, and none gets your own MCP servers; a builder opens its pull request with `gh` in its own checkout. The server refuses any other tool call, whatever the thread's permission mode. Every thread the step's agent starts (a delegated task, or a fork its agent makes) is part of the same run and step and has the same role. Its tools reach only this machine: it can't read, delegate or change anything on a linked environment, not even a task its thread started there before it had the role. Cancelling a task of its own here still stops what that task started there. A step with a role starts in a linked environment only if that machine's T3 Code version holds it to the role. A fork or side chat you make of the step has no role.
-- **Launchers**: To start a step's agent through a launcher program, add a Claude or Codex provider instance whose binary path is the launcher, and name that instance in the step's `model`. Other providers' steps may share a process with other threads and don't get the variables below. A Codex step gets an app-server of its own, which stops two minutes after the step's last turn; other Codex threads share the instance's as before. The launcher starts with `T3CODE_WORKFLOW_RUN_ID` and `T3CODE_WORKFLOW_STEP` set to the step's run and name, as do tasks the step delegates to the same instance. A step can continue only a `thread` on this machine that a step started; continuing any other thread fails before anything is sent to it, and so does continuing a Codex step's thread that still shares the instance's app-server (one started before Codex steps had their own). A step can't yet continue a thread in a linked environment: it fails before anything is sent there. Starting a new thread in a linked environment works as before, and so does asking that thread again for a result the step's turn didn't give. A step that continues another step's `thread` gives it its own run, step and `role` (none if the step names none), so its turns get the tools that step was given: the thread's open agent session is closed, so its next turn starts the agent program afresh with them. While a turn of another step is queued or running in that thread, background agents or commands that step's agent started are still running, or a question or approval of that step is still waiting for an answer, the step fails rather than take it over, and you can resume it once they end.
-- **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.
+- **Roles**: An agent step with a role can call only the T3 tools its role lists, and a tool added later starts refused. Every role gets `t3_submit_output`, `tool_search` and `tool_call`, `orchestrator_capabilities` and `t3_background_wait`. `"builder"` also gets `delegate_task`, `task_status` and `task_cancel`, with its tasks only on its own provider instance, and `t3_thread_read` and `t3_thread_wait` for its own run's threads. `"reviewer"` and `"dispatch"` get no more. `"dispatcher"`, a project's dispatcher, also gets `list_issues` and `read_issue` for its own project's tickets, and `t3_dispatch`, which reads its project's ticket runs, keeps its project file, proposes tickets for your Yes on a card, starts the runs of tickets you said yes to within your number, and runs a failed step again at most twice; its thread is listed in the sidebar, unlike other steps' threads, and you can write in it between its wakes: a turn that a message from an app you signed in to starts runs with the same role, box and repo, and what you write is never a Yes to start a ticket. No role gets a tool that acts with the server's sign-ins, runs on this machine, or reaches another run's threads or yours, and none gets your own MCP servers; a builder opens its pull request with `gh` in its own checkout. The server refuses any other tool call, whatever the thread's permission mode. Every thread the step's agent starts (a delegated task, or a fork its agent makes) is part of the same run and step and has the same role. Its tools reach only this machine: it can't read, delegate or change anything on a linked environment, not even a task its thread started there before it had the role. Cancelling a task of its own here still stops what that task started there. A step with a role starts in a linked environment only if that machine's T3 Code version holds it to the role. A fork or side chat you make of the step has no role.
+- **Launchers**: To start a step's agent through a launcher program, add a Claude or Codex provider instance whose binary path is the launcher, and name that instance in the step's `model`. Other providers' steps may share a process with other threads and don't get the variables below. A Codex step gets an app-server of its own, which stops two minutes after the step's last turn; other Codex threads share the instance's as before. The launcher starts with `T3CODE_WORKFLOW_RUN_ID` and `T3CODE_WORKFLOW_STEP` set to the step's run and name, as do tasks the step delegates to the same instance. A step can continue only a `thread` on this machine that a step started; continuing any other thread fails before anything is sent to it, and so does continuing a Codex step's thread that still shares the instance's app-server (one started before Codex steps had their own). In a linked environment, a step can continue only a thread a step of the same run started there through the same link, and only if that machine's T3 Code version can give the thread to the step; anything else fails, and nothing is sent there when that version can't. After you link that machine again, threads started through the old link can't be continued. On an older version, asking the step's own thread again for a result its turn didn't give still works. A step that continues another step's `thread` gives it its own run, step and `role` (none if the step names none), so its turns get the tools that step was given: the thread's open agent session is closed, so its next turn starts the agent program afresh with them. While a turn of another step is queued or running in that thread, background agents or commands that step's agent started are still running, or a question or approval of that step is still waiting for an answer, the step fails rather than take it over, and you can resume it once they end.
+- **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently. An agent step that runs again with a `workspace` naming a `branch` takes over the branch its earlier try left, on this machine: it starts from what that try pushed, if anything, else from the base. Commits, changes or untracked files the new start lacks stay on `<branch>-kept`, in their checkout, and the new thread says so. A branch the step's earlier tries didn't make, one another thread uses, or a pushed branch of that name holding commits that no push from this clone shows they made stops the step with the branch's name.
 - **Skipped runs**: Up to 500 skipped top-level runs are kept per workflow (configurable via **Settings → Labs → Skipped runs kept** or `"workflowSkippedRunsKept"` in `settings.json`).
 - **Always-on requirement**: Runs only advance while the server that started them is online.

@@ -15,6 +15,10 @@ description: How to build, test and push from inside a loop box, where every con
   or the request wasn't to a route. Report it; don't work around it.
 - **The model:** reached by its route too, with the credential added outside the box. The
   `*_API_KEY` values in the box are placeholders.
-- **git:** `git push origin HEAD:<your branch>` uses the session's GitHub token, which lasts an
-  hour. Run git at the worktree's root.
-- **Time:** the box and its token end; commit and push your work as you go.
+- **git:** `git push origin HEAD:<your branch>` goes through the proxy, which adds the session's
+  GitHub token outside the box and renews it while the box lasts. Run git at the worktree's root.
+- **Time:** the box and its access end with its time limit, or sooner if the step ends or a
+  renewal is refused; commit and push your work as you go.
+- **Screens:** when your brief names the project's screens and your change touches one, take
+  pictures of each screen it touches and send them, as the box-browser skill says. The run asks
+  the owner before it merges a screen change no one who can read images has seen.

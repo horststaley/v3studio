@@ -1,17 +1,19 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
+  type GitCommandError,
   MessageId,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,38 +23,35 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A dispatch hook writes outside the Effect runtime.
+import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A dispatch hook commits outside the Effect runtime.
+import * as NodeChildProcess from "node:child_process";
 
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
-import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as WorkflowStepBranch from "./workflowStepBranch.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -60,10 +59,10 @@ const modelSelection = {
   model: "gpt-5.1-codex",
 } as const;
 
-const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("provider execution is disabled in launch tests"),
 };
@@ -74,6 +73,12 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Commands the orchestrator turns away, as it does a workspace change a busy session vetoes. */
+  readonly refuse?: (command: OrchestrationV2ServerCommand) => boolean;
+  /** A command dispatched just before the given one, as another client's that lands first. */
+  readonly before?: (command: OrchestrationV2ServerCommand) => OrchestrationV2ServerCommand | null;
+  /** A command dispatched just after the given one, as another client's that lands next. */
+  readonly after?: (command: OrchestrationV2ServerCommand) => OrchestrationV2ServerCommand | null;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -95,142 +100,93 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
-  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerDb = SqlitePersistence.layerMemory;
-  const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
+  const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-launch-test-",
-  }).pipe(Layer.provide(layerNode));
-  const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
-    Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
-    Layer.provide(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerGitWorkflow = GitWorkflow.layerGitOnly.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerCheckpointStore = CheckpointStore.layer.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerTerminalManager = Layer.effect(
-    TerminalManager.TerminalManager,
-    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
-      TerminalManager.makeWithOptions({
-        logsDir: config.terminalLogsDir,
-        ptyAdapter: { spawn: () => Effect.die("unused pty") },
+    name: "thread-launch",
+    baseDir: options.workspaceRoot,
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+  });
+  const overrides = Layer.mergeAll(
+    Layer.effect(
+      ProjectService.ProjectService,
+      Effect.map(ProjectService.ProjectService, (service) =>
+        ProjectService.ProjectService.of({
+          ...service,
+          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getByWorkspaceRoot: () => Effect.succeedSome(project),
+        }),
+      ),
+    ),
+    Layer.succeed(
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+        runForThread: (input) => {
+          setupCalls.push(input);
+          return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
+        },
       }),
     ),
-  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(layerConfig), Layer.provide(layerNode));
-  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-launch" },
-    ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
-    {
-      databaseLayer: layerDb,
-      runEffectWorker: false,
-      ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
-    },
-  );
-  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
-  const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDb));
-  const layerProjections = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
-    Layer.provide(layerDb),
-  );
-  const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
-    Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
-  );
-  const layerWorktreeSetup = WorktreeSetupTracker.layer;
-  const layerExternal = Layer.mergeAll(
-    layerWorktreeSetup,
-    layerGit,
-    layerGitWorkflow,
-    layerCheckpointStore,
-    layerTerminalManager,
-    layerServerSettings,
-    ProviderRegistry.layerEmpty,
-    Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
-      start: () => Effect.die("unused"),
-      cancel: () => Effect.succeed(false),
-      retry: () => Effect.succeed(false),
-      discard: () => Effect.void,
-      get: () => Effect.succeed(null),
-      stream: Stream.empty,
-    }),
-    Layer.succeed(ProjectService.ProjectService, {
-      create: () => Effect.die("unused"),
-      bootstrap: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
-      finishClone: () => Effect.die("unused"),
-      delete: () => Effect.die("unused"),
-      listPage: () => Effect.die("unused"),
-      getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-      getByWorkspaceRoot: () => Effect.succeedSome(project),
-      workspaceScanDirectory: () => Effect.die("unused"),
-      snapshot: Effect.die("unused"),
-      getShell: () => Effect.die("unused"),
-      listShells: () => Effect.die("unused"),
-      topologyRevision: Effect.succeed(0),
-    }),
-    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-      runForThread: (input) => {
-        setupCalls.push(input);
-        return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
-      },
-    }),
-    Layer.succeed(TextGeneration.TextGeneration, {
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateReviewGuide: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
-      generateBranchName:
-        options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
-    }),
+    Layer.effect(
+      TextGeneration.TextGeneration,
+      Effect.map(TextGeneration.TextGeneration, (service) =>
+        TextGeneration.TextGeneration.of({
+          ...service,
+          generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
+          generateBranchName:
+            options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
+        }),
+      ),
+    ),
+    Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.map(ThreadManagement.ThreadManagementService, (threads) =>
+        ThreadManagement.ThreadManagementService.of({
+          ...threads,
+          dispatch: (command: OrchestrationV2ServerCommand) =>
+            options.refuse?.(command) === true
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause: "The current session is still running background agents or commands.",
+                  }),
+                )
+              : Effect.gen(function* () {
+                  const first = options.before?.(command) ?? null;
+                  if (first !== null) yield* threads.dispatch(first);
+                  const result = yield* threads.dispatch(command);
+                  const next = options.after?.(command) ?? null;
+                  if (next !== null) yield* threads.dispatch(next);
+                  return result;
+                }),
+        }),
+      ),
+    ),
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
         trackedFolders: [],
         thread: null,
-      }).pipe(Layer.provide(layerGit), Layer.orDie),
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedNone,
-      settledScratchRoot: Effect.succeedNone,
-      ensureScratchProject: Effect.die("unused"),
-      isScratchProject: () => Effect.succeed(false),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused"),
-    }),
-  );
-  const layerLaunch = ThreadLaunch.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerOrchestrator,
-        layerExternal,
-        layerThreadManagement,
-        layerReceipts,
-        layerProjections,
-        IdAllocator.layer,
-      ).pipe(Layer.provideMerge(layerNode)),
+      }).pipe(Layer.orDie),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+        ManagedProjectFolders.ManagedProjectFolders.of({
+          ...service,
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          isScratchProject: () => Effect.succeed(false),
+          folderForThread: () => Effect.succeedNone,
+          namedProjectsRoot: "/projects",
+        }),
+      ),
     ),
-  );
+  ).pipe(Layer.provideMerge(base));
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
-    layer: Layer.mergeAll(
-      layerLaunch,
-      layerThreadManagement,
-      layerOutbox,
-      layerOrchestrator,
-      layerExternal,
-    ).pipe(Layer.provideMerge(layerNode)),
+    layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
   };
 };
 
@@ -342,11 +298,20 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const request = launchInput({
-          command: "command:launch:concurrent",
-          message: "Race me",
-          workspace: { type: "worktree", baseRef: "main" },
-        });
+        const reviewPullRequest = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+        };
+        const request = {
+          reviewPullRequest,
+          ...launchInput({
+            command: "command:launch:concurrent",
+            message: "Race me",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        };
         const results = yield* Effect.all(
           [launches.launch(request).pipe(Effect.exit), launches.launch(request).pipe(Effect.exit)],
           { concurrency: "unbounded" },
@@ -374,6 +339,16 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.pullRequests, [
+          {
+            ...reviewPullRequest,
+            source: "agent",
+            reviewTarget: true,
+            linkedAt: DateTime.formatIso(projection.thread.createdAt),
+            snapshot: null,
+            stack: null,
+          },
+        ]);
         assert.equal(projection.messages.length, 1);
         assert.equal(projection.runs.length, 1);
         yield* Deferred.await(setupEntered);
@@ -737,6 +712,137 @@ it.live(
     ),
 );
 
+const launchInExistingTaskFolder = <E>(
+  prefix: string,
+  run: (folder: {
+    readonly projectPath: string;
+    readonly api: string;
+    readonly branch: string;
+    readonly current: (cwd: string) => Effect.Effect<string>;
+  }) => Effect.Effect<
+    void,
+    E,
+    ThreadLaunch.ThreadLaunchService | ThreadManagement.ThreadManagementService
+  >,
+) =>
+  withGitRepo(prefix, ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const folders = yield* TaskFolders.TaskFolders;
+        const branch = "t3/aaaa1111";
+        const plan = yield* folders.plan({ projectId });
+        assert(plan !== null);
+        const { taskFolder } = yield* folders.create({
+          plan,
+          branch,
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const current = (cwd: string) =>
+          git.execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] }).pipe(
+            Effect.map(({ stdout }) => stdout.trim()),
+            Effect.orDie,
+          );
+        yield* run({
+          projectPath: taskFolder.projectPath,
+          api: taskFolder.repositories[0]!.worktreePath,
+          branch,
+          current,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+it.live("an existing task folder moves every checkout and its threads to the new branch", () =>
+  launchInExistingTaskFolder("launch-existing-folder-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const siblingId = ThreadId.make("thread:api-sibling");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("sibling:create"),
+        threadId: siblingId,
+        projectId,
+        title: "API",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: api,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-folder",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(projectPath), "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(
+        (yield* threads.getThreadProjection(siblingId)).thread.branch,
+        "generated-branch",
+      );
+    }),
+  ),
+);
+
+it.live("a thread on one checkout of a task folder renames only that checkout", () =>
+  launchInExistingTaskFolder("launch-existing-nested-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-nested",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: api, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(yield* current(projectPath), branch);
+    }),
+  ),
+);
+
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
@@ -785,39 +891,1184 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
   ),
 );
 
-it.live("leaves delegated tasks out of the top-level project list", () =>
-  withGitRepo("launch-list-filter-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const parent = yield* launches.launch(
-        launchInput({
-          command: "command:list:parent",
-          thread: "thread:list-parent",
-          message: "Hi",
-        }),
-      );
-      const firstRun = (yield* threads.getThreadProjection(parent.threadId)).runs[0]!;
-      yield* threads.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("command:list:delegate"),
-        parentThreadId: parent.threadId,
-        parentRunId: firstRun.id,
-        parentNodeId: firstRun.rootNodeId!,
-        task: "Subtask",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
-      assert.deepEqual(
-        listed.map((row) => row.id),
-        [parent.threadId],
-      );
-    }).pipe(Effect.provide(fixture.layer));
+it.live(
+  "a worktree child of a thread at the root of a plain folder with more than 8 repositories gets a checkout",
+  () =>
+    withGitRepo("launch-child-many-repos-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = Array.from({ length: 9 }, (_, index) =>
+          path.join(umbrella, `repo${index + 1}`),
+        );
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: repositories.map((repository) => ({
+            path: repository,
+            name: path.basename(repository),
+          })),
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-many-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, yield* TaskFolders.TaskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            // delegate_task has no way to name repositories, so a parent at the project root
+            // must still get a worktree child that holds some of them.
+            const exit = yield* Effect.exit(
+              launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
+            );
+            assert.isTrue(Exit.isSuccess(exit), String(exit));
+            assert.deepStrictEqual(
+              Exit.isSuccess(exit) ? exit.value?.map((repository) => repository.path) : null,
+              repositories,
+            );
+            // A layout command chooses its own checkouts from an empty selection.
+            yield* fs.writeFileString(
+              path.join(umbrella, "t3.json"),
+              JSON.stringify({ worktreeLayout: { create: "true" } }),
+            );
+            assert.isUndefined(
+              yield* launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
+            );
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "a worktree child of a root thread with more than 8 discovered repositories skips a broken one",
+  () =>
+    withGitRepo("launch-child-broken-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const count = 9;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = Array.from({ length: count }, (_, index) =>
+          path.join(umbrella, `repo${index + 1}`),
+        );
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        // Make one auto-discovered nested repository unable to create a worktree.
+        yield* fs.writeFileString(path.join(repositories.at(-1)!, ".git", "worktrees"), "");
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-broken-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const childRepositories = yield* launches.childWorktreeRepositories({
+              projectId,
+              parentWorktreePath: null,
+            });
+            const launched = yield* launches.launch({
+              ...launchInput({
+                command: "launch:child-broken",
+                thread: "thread:child-broken",
+                message: "Start",
+                workspace: {
+                  type: "worktree",
+                  baseRef: "HEAD",
+                  // As delegate_task passes them for a parent at the project root.
+                  ...(childRepositories === undefined
+                    ? {}
+                    : { repositories: childRepositories, discoveredOptional: true }),
+                },
+              }),
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            const settled = yield* preparationSettled(launched.threadId);
+            assert.equal(settled.runs[0]?.status, "starting");
+            const worktreePath = settled.thread.worktreePath;
+            assert(worktreePath !== null);
+            const createdFolder = yield* taskFolders.find(worktreePath);
+            assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+const stepBranch = "loop/gen-1-abc";
+const stepOf = (runId: string) => ({
+  environmentId: EnvironmentId.make("launch-test"),
+  runId,
+  workflow: "ticket",
+  step: "build",
+});
+
+/** A workflow step's try, as `WorkflowAgentThreads` launches one: in a worktree on the step's branch. */
+const stepTry = (
+  thread: string,
+  workflowRun: ReturnType<typeof stepOf> | undefined,
+  startFromOrigin = false,
+): ThreadLaunch.ThreadLaunchInput => ({
+  ...launchInput({
+    command: `command:${thread}`,
+    thread,
+    message: "Build it",
+    workspace: { type: "worktree", baseRef: "main", branch: stepBranch, startFromOrigin },
   }),
+  createdBy: "system",
+  creationSource: "server",
+  ...(workflowRun === undefined ? {} : { workflowRun }),
+});
+
+const failureOf = (projection: OrchestrationV2ThreadProjection) =>
+  projection.turnItems.flatMap((item) => (item.type === "error" ? [item.failure.message] : []));
+const noticeOf = (projection: OrchestrationV2ThreadProjection) =>
+  projection.turnItems.flatMap((item) =>
+    item.type === "system_notice" && item.title === "Earlier try's branch" ? [item.message] : [],
+  );
+
+type RunGit = (cwd: string, args: ReadonlyArray<string>) => Effect.Effect<string, GitCommandError>;
+
+const worktreesOf = (repo: string, run: RunGit) =>
+  Effect.map(run(repo, ["worktree", "list", "--porcelain"]), (listed) =>
+    listed.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [line.slice(9)] : [])),
+  );
+
+/**
+ * A step's first try, whose setup fails once its worktree is made and recorded, as a turn that
+ * fails for another reason leaves it; then `leave` changes what it left, and a second try runs.
+ */
+const stepRetried = <LeaveError = never, CheckError = never>(
+  prefix: string,
+  options: {
+    readonly withOrigin?: boolean;
+    /** The second try's failure, when it is to stop. */
+    readonly stops?: string;
+    readonly before?: LaunchFixtureOptions["before"];
+    readonly after?: LaunchFixtureOptions["after"];
+    readonly refuse?: LaunchFixtureOptions["refuse"];
+    readonly leave?: (ctx: {
+      readonly worktree: string;
+      readonly run: RunGit;
+    }) => Effect.Effect<
+      unknown,
+      LeaveError,
+      FileSystem.FileSystem | ThreadManagement.ThreadManagementService
+    >;
+  },
+  check: (ctx: {
+    readonly repo: string;
+    readonly first: OrchestrationV2ThreadProjection;
+    readonly firstWorktree: string;
+    readonly second: OrchestrationV2ThreadProjection;
+    readonly run: RunGit;
+  }) => Effect.Effect<void, CheckError, FileSystem.FileSystem>,
+) =>
+  withGitRepo(prefix, ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (cwd: string, args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      if (options.withOrigin === true) {
+        yield* run(tmp, ["init", "--bare", "-b", "main", `${tmp}/origin.git`]);
+        yield* run(repo, ["remote", "add", "origin", `${tmp}/origin.git`]);
+        yield* run(repo, ["push", "--quiet", "origin", "main"]);
+      }
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "the first try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+        ...(options.before === undefined ? {} : { before: options.before }),
+        ...(options.after === undefined ? {} : { after: options.after }),
+        ...(options.refuse === undefined ? {} : { refuse: options.refuse }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin, options.withOrigin));
+        const firstSettled = yield* preparationSettled(first.threadId);
+        assert.equal(firstSettled.runs[0]?.status, "failed");
+        const firstWorktree = firstSettled.thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        yield* options.leave?.({ worktree: firstWorktree!, run }) ?? Effect.void;
+        const second = yield* launches.launch(stepTry("thread:try-2", origin, options.withOrigin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        if (options.stops === undefined) {
+          assert.deepEqual(failureOf(secondSettled), []);
+          assert.equal(secondSettled.runs[0]?.status, "starting");
+          assert.equal(secondSettled.thread.branch, stepBranch);
+        } else {
+          assert.equal(secondSettled.runs[0]?.status, "failed");
+          assert.deepEqual(failureOf(secondSettled), [
+            `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and ${options.stops}`,
+          ]);
+        }
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        yield* check({
+          repo,
+          first: yield* threads.getThreadProjection(first.threadId),
+          firstWorktree: firstWorktree!,
+          second: secondSettled,
+          run,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+it.live("a step's second try replaces the empty checkout its first try left", () =>
+  stepRetried("launch-step-empty-", {}, ({ repo, first, second, run }) =>
+    Effect.gen(function* () {
+      // The first try's checkout is gone, and its path is free for the second's.
+      assert.deepEqual(yield* worktreesOf(repo, run), [repo, second.thread.worktreePath]);
+      assert.isNull(first.thread.worktreePath);
+      assert.equal(
+        yield* run(second.thread.worktreePath!, ["rev-parse", "HEAD"]),
+        yield* run(repo, ["rev-parse", "main"]),
+      );
+      assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+      assert.deepEqual(noticeOf(second), [
+        `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+      ]);
+    }),
+  ),
+);
+
+it.live("a run whose later tries failed on the branch under the old code goes on", () =>
+  stepRetried(
+    "launch-step-old-tries-",
+    {
+      // Each try the old code started failed on the existing branch before making anything,
+      // and its thread still names the branch.
+      leave: () =>
+        Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
+          threads.dispatch({
+            type: "thread.create",
+            createdBy: "system",
+            creationSource: "server",
+            commandId: CommandId.make("command:old-try"),
+            threadId: ThreadId.make("thread:old-try"),
+            projectId,
+            title: "ticket: build",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: stepBranch,
+            worktreePath: null,
+            workflowRun: stepOf("run-1"),
+          }),
+        ),
+    },
+    ({ repo, second, run }) =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* worktreesOf(repo, run), [repo, second.thread.worktreePath]);
+        assert.deepEqual(noticeOf(second), [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }),
+  ),
+);
+
+it.live("a step stops when an earlier try's thread binds the checkout as the step clears it", () =>
+  stepRetried(
+    "launch-step-late-bind-",
+    {
+      stops: `thread thread:old-try took up a checkout on it while the step cleared it. The step did not start.`,
+      leave: () =>
+        Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
+          threads.dispatch({
+            type: "thread.create",
+            createdBy: "system",
+            creationSource: "server",
+            commandId: CommandId.make("command:old-try"),
+            threadId: ThreadId.make("thread:old-try"),
+            projectId,
+            title: "ticket: build",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: stepBranch,
+            worktreePath: null,
+            workflowRun: stepOf("run-1"),
+          }),
+        ),
+      // The earlier try with no checkout takes up the first try's just as that one lets go.
+      before: (command) =>
+        command.type === "thread.metadata.update" &&
+        command.threadId === "thread:try-1" &&
+        command.worktreePath === null &&
+        typeof command.expectedWorktreePath === "string"
+          ? {
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:old-try-binds"),
+              threadId: ThreadId.make("thread:old-try"),
+              worktreePath: command.expectedWorktreePath,
+            }
+          : null,
+    },
+    ({ first, firstWorktree, run }) =>
+      Effect.gen(function* () {
+        // The checkout and branch stay, and the first try has its checkout back.
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+        assert.equal(first.thread.worktreePath, firstWorktree);
+      }),
+  ),
+);
+
+it.live("a step stops when its last try takes its checkout back as the step clears it", () =>
+  stepRetried(
+    "launch-step-late-rebind-",
+    {
+      stops: `thread thread:try-1 took up a checkout on it while the step cleared it. The step did not start.`,
+      // The first try binds its checkout again just after it let go of it.
+      after: (command) =>
+        command.type === "thread.metadata.update" &&
+        command.threadId === "thread:try-1" &&
+        command.worktreePath === null &&
+        typeof command.expectedWorktreePath === "string"
+          ? {
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:try-1-rebinds"),
+              threadId: ThreadId.make("thread:try-1"),
+              worktreePath: command.expectedWorktreePath,
+              branch: stepBranch,
+            }
+          : null,
+    },
+    ({ first, firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+        assert.equal(first.thread.worktreePath, firstWorktree);
+      }),
+  ),
+);
+
+it.live("a commit made as the step clears its last try's branch keeps the branch", () =>
+  stepRetried(
+    "launch-step-late-commit-",
+    {
+      stops: `it moved while the step cleared it, so it was left as it is. The step did not start: rename or delete the branch to run it again.`,
+      // A commit lands in the first try's checkout just as that try lets go of it.
+      refuse: (command) => {
+        if (
+          command.type === "thread.metadata.update" &&
+          command.threadId === "thread:try-1" &&
+          command.worktreePath === null &&
+          typeof command.expectedWorktreePath === "string"
+        ) {
+          NodeChildProcess.execFileSync("git", [
+            "-C",
+            command.expectedWorktreePath,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "late commit",
+          ]);
+        }
+        return false;
+      },
+    },
+    ({ repo, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(repo, ["log", "-1", "--format=%s", stepBranch]), "late commit");
+      }),
+  ),
+);
+
+it.live("a step's second try knows its first try's checkout by a path through a link", () =>
+  stepRetried(
+    "launch-step-linked-",
+    {
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const alias = `${worktree}-alias`;
+          yield* fs.symlink(worktree, alias);
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:linked-path"),
+            threadId: ThreadId.make("thread:try-1"),
+            worktreePath: alias,
+          });
+        }),
+    },
+    ({ repo, first, second, run }) =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* worktreesOf(repo, run), [repo, second.thread.worktreePath]);
+        assert.isNull(first.thread.worktreePath);
+      }),
+  ),
+);
+
+it.live("a step's second try keeps the commits its first try left under another name", () =>
+  stepRetried(
+    "launch-step-commits-",
+    {
+      leave: ({ worktree, run }) =>
+        run(worktree, ["commit", "--allow-empty", "-m", "the first try's work"]),
+    },
+    ({ repo, first, second, run }) =>
+      Effect.gen(function* () {
+        // The commits are on the kept branch, so its clean checkout can go.
+        assert.deepEqual(yield* worktreesOf(repo, run), [repo, second.thread.worktreePath]);
+        assert.isNull(first.thread.worktreePath);
+        assert.equal(
+          yield* run(repo, ["log", "-1", "--format=%s", `${stepBranch}-kept`]),
+          "the first try's work",
+        );
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["rev-parse", "HEAD"]),
+          yield* run(repo, ["rev-parse", "main"]),
+        );
+        assert.deepEqual(noticeOf(second), [
+          `The last try of this step left 1 commit on branch ${stepBranch}. They are kept on branch ${stepBranch}-kept. This try starts from the base.`,
+        ]);
+      }),
+  ),
+);
+
+it.live("a step's second try leaves the untracked files its first try left where they are", () =>
+  stepRetried(
+    "launch-step-untracked-",
+    {
+      leave: ({ worktree }) =>
+        Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          fs.writeFileString(`${worktree}/notes.txt`, "unsaved work"),
+        ),
+    },
+    ({ first, firstWorktree, second, run }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        assert.equal(yield* fs.readFileString(`${firstWorktree}/notes.txt`), "unsaved work");
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), `${stepBranch}-kept`);
+        assert.equal(first.thread.worktreePath, firstWorktree);
+        assert.equal(first.thread.branch, `${stepBranch}-kept`);
+        assert.notEqual(second.thread.worktreePath, firstWorktree);
+        assert.deepEqual(noticeOf(second), [
+          `The last try of this step left changes or untracked files in ${firstWorktree} on branch ${stepBranch}. They are kept on branch ${stepBranch}-kept. This try starts from the base.`,
+        ]);
+      }),
+  ),
+);
+
+it.live("a step's second try starts from what its first try pushed", () =>
+  stepRetried(
+    "launch-step-pushed-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.andThen(
+          run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]),
+          run(worktree, ["push", "--quiet", "origin", stepBranch]),
+        ),
+    },
+    ({ repo, second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "pushed work",
+        );
+        // Everything it had is on the remote, so nothing is kept.
+        assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+        assert.deepEqual(noticeOf(second), [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from what the last try pushed to origin/${stepBranch}.`,
+        ]);
+      }),
+  ),
+);
+
+it.live("a step stops on its last try's checkout when another thread names it by a link", () =>
+  stepRetried(
+    "launch-step-linked-",
+    {
+      stops: `thread thread:linked uses it, which is not an earlier try of step "build". The step did not start.`,
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.symlink(worktree, `${worktree}-link`);
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:linked"),
+            threadId: ThreadId.make("thread:linked"),
+            projectId,
+            title: "Linked",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "elsewhere",
+            worktreePath: `${worktree}-link`,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step stops on its last try's checkout when another thread works in a folder of it", () =>
+  stepRetried(
+    "launch-step-nested-",
+    {
+      stops: `thread thread:nested uses it, which is not an earlier try of step "build". The step did not start.`,
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(`${worktree}/packages/app`, { recursive: true });
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:nested"),
+            threadId: ThreadId.make("thread:nested"),
+            projectId,
+            title: "Nested",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "elsewhere",
+            worktreePath: `${worktree}/packages/app`,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch when its leftover has moved off what it pushed", () =>
+  stepRetried(
+    "launch-step-moved-off-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          // The try pushes a commit, then its branch goes back to before it.
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed then dropped"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          yield* run(worktree, ["reset", "--quiet", "--hard", "HEAD~1"]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step's second try starts from the base when its push holds nothing past it", () =>
+  stepRetried(
+    "launch-step-pushed-empty-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          // The try pushes its branch before committing anything, and the base moves on.
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          const { other, commit } = yield* elsewhere(worktree, run);
+          yield* commit("the base moves on");
+          yield* run(other, ["push", "--quiet", "origin", "main"]);
+        }),
+    },
+    ({ repo, second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "the base moves on",
+        );
+        assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+        assert.deepEqual(noticeOf(second), [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }),
+  ),
+);
+
+/** A clone of the test repository's origin beside `worktree`, as someone else's checkout. */
+const elsewhere = (worktree: string, run: RunGit) =>
+  Effect.gen(function* () {
+    const common = yield* run(worktree, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]);
+    const root = common.replace(/\/\.git$/, "");
+    const other = `${worktree}-elsewhere`;
+    yield* run(root, [
+      "clone",
+      "--quiet",
+      yield* run(root, ["remote", "get-url", "origin"]),
+      other,
+    ]);
+    const commit = (message: string) =>
+      run(other, [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message,
+      ]);
+    return { root, other, commit };
+  });
+
+it.live("a step stops on a pushed branch the leftover holds when no try here pushed it", () =>
+  stepRetried(
+    "launch-step-pushed-copy-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "unpushed work"]);
+          // Another clone pushes the step's branch with what the leftover has, not this one.
+          const { root, other } = yield* elsewhere(worktree, run);
+          yield* run(other, ["fetch", "--quiet", root, `refs/heads/${stepBranch}`]);
+          yield* run(other, ["push", "--quiet", "origin", `FETCH_HEAD:refs/heads/${stepBranch}`]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step's second try starts from its push when the remote has more on top", () =>
+  stepRetried(
+    "launch-step-pushed-on-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          // Someone adds to the pushed branch, and the base moves on meanwhile.
+          const { root, other, commit } = yield* elsewhere(worktree, run);
+          yield* run(other, ["checkout", "--quiet", stepBranch]);
+          yield* commit("added on the remote");
+          yield* run(other, ["push", "--quiet", "origin", stepBranch]);
+          yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "the base moves on"]);
+          yield* run(root, ["push", "--quiet", "origin", "main"]);
+        }),
+    },
+    ({ repo, second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "added on the remote",
+        );
+        assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+      }),
+  ),
+);
+
+it.live("a step's try on a branch made again from its push still starts from that push", () =>
+  stepRetried(
+    "launch-step-remade-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          // As a later try leaves it: the branch made again at what was pushed.
+          yield* run(worktree, ["checkout", "--quiet", "--detach"]);
+          yield* run(worktree, ["branch", "-D", stepBranch]);
+          yield* run(worktree, ["checkout", "--quiet", "-b", stepBranch]);
+          const { other, commit } = yield* elsewhere(worktree, run);
+          yield* run(other, ["checkout", "--quiet", stepBranch]);
+          yield* commit("added on the remote");
+          yield* run(other, ["push", "--quiet", "origin", stepBranch]);
+        }),
+    },
+    ({ second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "added on the remote",
+        );
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch built on a base its leftover caught up with", () =>
+  stepRetried(
+    "launch-step-caught-up-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          const { root, other, commit } = yield* elsewhere(worktree, run);
+          // The base moves on, and the leftover catches up with it, making nothing of its own.
+          yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "the base moves on"]);
+          yield* run(root, ["push", "--quiet", "origin", "main"]);
+          yield* run(worktree, ["merge", "--quiet", "--ff-only", "main"]);
+          // Someone else pushes a branch of the step's name on that base.
+          yield* run(other, ["pull", "--quiet", "origin", "main"]);
+          yield* commit("theirs");
+          yield* run(other, ["push", "--quiet", "origin", `HEAD:${stepBranch}`]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch of its name that no earlier try made", () =>
+  withGitRepo("launch-step-pushed-by-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* run(["init", "--bare", "-b", "main", `${tmp}/origin.git`]);
+      yield* run(["remote", "add", "origin", `${tmp}/origin.git`]);
+      yield* run(["push", "--quiet", "origin", "main"]);
+      // Someone else's branch of the step's name, on the remote only.
+      yield* run(["branch", stepBranch]);
+      yield* run(["push", "--quiet", "origin", stepBranch]);
+      yield* run(["branch", "-D", stepBranch]);
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.fail(
+            new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+              threadId: input.threadId,
+              worktreePath: input.worktreePath,
+              operation: "openTerminal",
+              cause: "that try fails",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const origin = stepOf("run-1");
+        // It gets a commit of its own once the step's first try has made the branch here.
+        const other = `${tmp}/other`;
+        yield* run(["clone", "--quiet", `${tmp}/origin.git`, other]);
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: other,
+          args: [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "theirs",
+          ],
+        });
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: other,
+          args: ["push", "--quiet", "origin", `HEAD:${stepBranch}`],
+        });
+        const first = yield* launches.launch(stepTry("thread:try-1", origin, true));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin, true));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(failureOf(secondSettled), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+        ]);
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a try that prepares again while it holds its own checkout takes it over", () =>
+  withGitRepo("launch-step-own-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.fail(
+            new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+              threadId: input.threadId,
+              worktreePath: input.worktreePath,
+              operation: "openTerminal",
+              cause: "the first try fails",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const worktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(worktree);
+        // As the try's preparation does when it runs again with the checkout still its own.
+        const notices: Array<string> = [];
+        const steps = yield* WorkflowStepBranch.make;
+        const reclaimed = yield* steps.reclaim({
+          commandId: CommandId.make("again"),
+          cwd: repo,
+          projectId,
+          threadId: first.threadId,
+          origin,
+          branch: stepBranch,
+          start: "main",
+          remoteName: null,
+          say: (notice) => Effect.sync(() => void notices.push(notice)),
+        });
+        assert.deepEqual(reclaimed, { start: "main" });
+        assert.deepEqual(
+          yield* worktreesOf(repo, (cwd, args) =>
+            git
+              .execute({ operation: "launch-test", cwd, args })
+              .pipe(Effect.map((result) => result.stdout.trim())),
+          ),
+          [repo],
+        );
+        assert.equal(yield* run(["branch", "--list", stepBranch]), "");
+        assert.isNull((yield* threads.getThreadProjection(first.threadId)).thread.worktreePath);
+        assert.deepEqual(notices, [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a step whose last try's checkout can't be removed keeps it the last try's", () =>
+  withGitRepo("launch-step-locked-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-3"
+            ? Effect.succeed({ status: "no-script" as const })
+            : Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "that try fails",
+                }),
+              ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        // Git won't remove a locked checkout without being told twice.
+        yield* run(["worktree", "lock", firstWorktree!]);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(noticeOf(secondSettled), []);
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, stepBranch);
+
+        // Still the last try's, it is replaced once it can go.
+        yield* run(["worktree", "unlock", firstWorktree!]);
+        const third = yield* launches.launch(stepTry("thread:try-3", origin));
+        const thirdSettled = yield* preparationSettled(third.threadId);
+        assert.deepEqual(failureOf(thirdSettled), []);
+        assert.equal(thirdSettled.runs[0]?.status, "starting");
+        assert.deepEqual(noticeOf(thirdSettled), [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a checkout its last try won't let go of stays where it is, on the kept branch", () =>
+  withGitRepo("launch-step-held-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "the first try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+        refuse: (command) =>
+          command.type === "thread.metadata.update" &&
+          command.threadId === "thread:try-1" &&
+          command.worktreePath === null,
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.deepEqual(failureOf(secondSettled), []);
+        assert.equal(secondSettled.runs[0]?.status, "starting");
+        assert.equal(secondSettled.thread.branch, stepBranch);
+        assert.notEqual(secondSettled.thread.worktreePath, firstWorktree);
+        // The first try's checkout is where it was, on the kept branch, and its thread follows.
+        const kept = `${stepBranch}-kept`;
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), kept);
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, kept);
+        assert.deepEqual(noticeOf(secondSettled), [
+          `The last try of this step left the checkout ${firstWorktree}, which its try still holds on branch ${stepBranch}. They are kept on branch ${kept}. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a file written to the last try's checkout as the step clears it stops the step", () =>
+  withGitRepo("launch-step-late-write-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "the first try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+        // Something writes to the checkout just as its try lets go of it.
+        refuse: (command) => {
+          if (
+            command.type === "thread.metadata.update" &&
+            command.threadId === "thread:try-1" &&
+            command.worktreePath === null &&
+            typeof command.expectedWorktreePath === "string"
+          ) {
+            NodeFS.writeFileSync(`${command.expectedWorktreePath}/late.txt`, "late\n");
+          }
+          return false;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(failureOf(secondSettled), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and changes or untracked files were written to ${firstWorktree} while the step cleared it. The step did not start.`,
+        ]);
+        // The checkout, what was written and the branch are as they were, and the try has it back.
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+        assert.equal(yield* run(["-C", firstWorktree!, "status", "--porcelain"]), "?? late.txt");
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, stepBranch);
+
+        // The next try finds what was written and keeps it.
+        const third = yield* launches.launch(stepTry("thread:try-3", origin));
+        const thirdSettled = yield* preparationSettled(third.threadId);
+        assert.deepEqual(failureOf(thirdSettled), []);
+        assert.equal(thirdSettled.thread.branch, stepBranch);
+        assert.equal(
+          yield* run(["-C", firstWorktree!, "branch", "--show-current"]),
+          `${stepBranch}-kept`,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a step stops on a branch the run didn't make, and other threads keep today's error", () =>
+  withGitRepo("launch-step-stranger-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:other-run" || input.threadId === "thread:replaced-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "that try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const failureAt = (input: ThreadLaunch.ThreadLaunchInput) =>
+          launches.launch(input).pipe(
+            Effect.flatMap((launched) => preparationSettled(launched.threadId)),
+            Effect.map((settled) => {
+              assert.equal(settled.runs[0]?.status, "failed");
+              return failureOf(settled);
+            }),
+          );
+
+        yield* run(["branch", stepBranch]);
+        const madeBy = yield* run(["rev-parse", stepBranch]);
+        // The first try's thread names the branch it asked for, but made none: the next try,
+        // as the step's retry after a failed turn starts it, still leaves the branch alone.
+        for (const thread of ["thread:stranger-1", "thread:stranger-2"]) {
+          assert.deepEqual(yield* failureAt(stepTry(thread, stepOf("run-1"))), [
+            `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
+          ]);
+        }
+        assert.equal(yield* run(["rev-parse", stepBranch]), madeBy);
+
+        // Made again by someone once the first try's checkout and branch were gone, it is theirs.
+        yield* run(["branch", "-D", stepBranch]);
+        const replaced = yield* launches.launch(stepTry("thread:replaced-1", stepOf("run-1")));
+        const replacedWorktree = (yield* preparationSettled(replaced.threadId)).thread.worktreePath;
+        assert.isNotNull(replacedWorktree);
+        yield* run(["worktree", "remove", "--force", replacedWorktree!]);
+        yield* run(["branch", "-D", stepBranch]);
+        yield* run(["branch", stepBranch]);
+        const remade = yield* run(["rev-parse", stepBranch]);
+        assert.deepEqual(yield* failureAt(stepTry("thread:replaced-2", stepOf("run-1"))), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
+        ]);
+        assert.equal(yield* run(["rev-parse", stepBranch]), remade);
+
+        // A checkout on it that no earlier try has as its own is not the step's either.
+        const byHand = `${tmp}/by-hand`;
+        yield* run(["worktree", "add", "--quiet", byHand, stepBranch]);
+        assert.deepEqual(yield* failureAt(stepTry("thread:replaced-3", stepOf("run-1"))), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and it is checked out at ${byHand}, which no earlier try of step "build" has as its checkout, so whose it is can't be told. The step did not start: remove that checkout and rename or delete the branch to run it again.`,
+        ]);
+        assert.equal(yield* run(["-C", byHand, "branch", "--show-current"]), stepBranch);
+        yield* run(["worktree", "remove", "--force", byHand]);
+
+        // Another run's leftover is that run's.
+        yield* run(["branch", "-D", stepBranch]);
+        const other = yield* launches.launch(stepTry("thread:other-run", stepOf("run-0")));
+        const otherWorktree = (yield* preparationSettled(other.threadId)).thread.worktreePath;
+        assert.isNotNull(otherWorktree);
+        assert.deepEqual(yield* failureAt(stepTry("thread:this-run", stepOf("run-1"))), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and thread thread:other-run uses it, which is not an earlier try of step "build". The step did not start.`,
+        ]);
+        assert.equal(yield* run(["-C", otherWorktree!, "branch", "--show-current"]), stepBranch);
+
+        // A thread that is no step's still gets the branch's own error.
+        const [plain] = yield* failureAt(stepTry("thread:plain", undefined));
+        assert.include(plain, "provision worktree");
+        assert.notInclude(plain, "earlier try");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );

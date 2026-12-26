@@ -11,10 +11,12 @@ import {
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
+  type PreviewStreamLoginRequest,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
 import {
+  useEffect,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
@@ -22,7 +24,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { type M, getMessages, msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
@@ -32,7 +34,6 @@ import { AppText } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { PdfPreview } from "../../components/PdfPreview";
-import { m } from "../../i18n/messages";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
@@ -43,11 +44,16 @@ import { previewPromptText } from "./previewPromptText";
 import {
   previewStreamDocument,
   previewStreamMessage,
+  scriptLiteral,
   type PreviewStreamConfiguration,
+  type PreviewStreamPlaceTap,
+  type PreviewStreamViewerLoginResult,
 } from "./preview-stream-document";
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
+  /** Sends a sign-in request on this view's stream; the answer never holds a value. */
+  readonly login: (request: PreviewStreamLoginRequest) => Promise<PreviewStreamViewerLoginResult>;
   readonly paste: () => void;
   readonly togglePictureInPicture: () => void;
 }
@@ -70,6 +76,8 @@ type NativeStreamBridge = {
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
+  /** While set, a tap on the page comes here as a sign-in place and is never sent as a click. */
+  readonly onPlaceTap?: ((tap: PreviewStreamPlaceTap) => void) | null;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
@@ -101,13 +109,16 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
       body,
       credentials: chooser.credentials ? "include" : "omit",
     });
-    if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
+    if (!response.ok)
+      throw new Error(
+        (await response.text()) || (await getMessages())(msg("The upload was refused.")),
+      );
   } finally {
     await removeDocumentPickerCacheFiles(stagedUris);
   }
 }
 
-function offerDownload(download: PreviewStreamDownload) {
+function offerDownload(download: PreviewStreamDownload, m: M) {
   Dialog.alert(m(msg`Downloaded ${{ fileName: download.fileName }}`), undefined, [
     { text: m(msg("Not now")), style: "cancel" },
     {
@@ -133,6 +144,7 @@ function HeadlessBrowserDownloadButton(props: {
   readonly onInstalled: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canInstall = useAtomValue(
     previewEnvironment.installBrowser.permissionAtom(props.environmentId),
   );
@@ -167,6 +179,26 @@ function HeadlessBrowserDownloadButton(props: {
 }
 
 const MAX_REFUSALS = 3;
+
+// The server bounds its own sign-in work well within this; a server too old to know sign-in
+// never answers at all.
+const LOGIN_ANSWER_MS = 20_000;
+
+/**
+ * Answers a sign-in request that got none in time. Built outside the component, so the timer
+ * holds the request's id and no value it carried.
+ */
+function expireLogin(
+  pending: Map<string, (result: PreviewStreamViewerLoginResult) => void>,
+  requestId: string,
+  resolve: (result: PreviewStreamViewerLoginResult) => void,
+) {
+  setTimeout(() => {
+    if (pending.get(requestId) !== resolve) return;
+    pending.delete(requestId);
+    resolve({ outcome: "failed" });
+  }, LOGIN_ANSWER_MS);
+}
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
@@ -291,6 +323,7 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onPlaceTap,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -331,8 +364,10 @@ function PreviewStreamDocumentView({
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
           Dialog.alert(
-            m(msg("Could not send the files to the page")),
-            cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+            messages(msg("Could not send the files to the page")),
+            cause instanceof Error
+              ? (errorDisplayMessage(cause, messages) ?? cause.message)
+              : undefined,
           ),
       )
       .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
@@ -340,8 +375,40 @@ function PreviewStreamDocumentView({
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
-      `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
+      `window.T3PreviewStream?.command(${scriptLiteral(input)}); true;`,
     );
+  // The document is told again whenever it may have started afresh, so a tap never clicks the
+  // page while the sheet waits for one.
+  const placing = useRef(false);
+  const tellPlacing = () =>
+    webView.current?.injectJavaScript(
+      `window.T3PreviewStream?.placeMode(${placing.current ? "true" : "false"}); true;`,
+    );
+  const placingNow = onPlaceTap != null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the WebView's document whether a tap places a sign-in value instead of clicking
+  useEffect(() => {
+    placing.current = placingNow;
+    webView.current?.injectJavaScript(
+      `window.T3PreviewStream?.placeMode(${placingNow ? "true" : "false"}); true;`,
+    );
+  }, [placingNow]);
+  const pendingLogins = useRef(new Map<string, (result: PreviewStreamViewerLoginResult) => void>());
+  const settleLogins = (result: PreviewStreamViewerLoginResult) => {
+    const pending = [...pendingLogins.current.values()];
+    pendingLogins.current.clear();
+    for (const resolve of pending) resolve(result);
+  };
+  const login = (request: PreviewStreamLoginRequest) =>
+    new Promise<PreviewStreamViewerLoginResult>((resolve) => {
+      const view = webView.current;
+      if (!view || !active.current || failed.current) {
+        resolve({ outcome: "notSent" });
+        return;
+      }
+      pendingLogins.current.set(request.requestId, resolve);
+      expireLogin(pendingLogins.current, request.requestId, resolve);
+      view.injectJavaScript(`window.T3PreviewStream?.login(${scriptLiteral(request)}); true;`);
+    });
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
   const paste = () =>
@@ -349,7 +416,7 @@ function PreviewStreamDocumentView({
       (text) => {
         if (text) command({ type: "text", text });
       },
-      () => Dialog.alert(m(msg("Could not read the clipboard"))),
+      () => Dialog.alert(messages(msg("Could not read the clipboard"))),
     );
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
@@ -361,6 +428,7 @@ function PreviewStreamDocumentView({
     failed.current = true;
     clearBootstrapTimer();
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
+    settleLogins({ outcome: "connectionLost" });
     onStreamingChange?.(false);
     setControl(null);
     setFileChooser(null);
@@ -370,9 +438,10 @@ function PreviewStreamDocumentView({
     setStatus("error");
   };
   const bootstrapTimedOut = useEffectEvent(() =>
-    fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
+    fail(messages(msg("Browser viewer could not start. Reconnect to try again."))),
   );
   const streamEnded = useEffectEvent(() => {
+    settleLogins({ outcome: "connectionLost" });
     onStreamingChange?.(false);
     onControl?.(null);
   });
@@ -400,13 +469,14 @@ function PreviewStreamDocumentView({
   };
   useImperativeHandle(ref, () => ({
     command,
+    login,
     paste,
     togglePictureInPicture: () =>
       webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
-    if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
+    if (!onRecoverProcess()) fail(messages(msg("Browser viewer stopped. Reconnect to try again.")));
   };
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
@@ -444,8 +514,13 @@ function PreviewStreamDocumentView({
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
-          onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
-          onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
+          onLoadEnd={tellPlacing}
+          onError={() =>
+            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+          }
+          onHttpError={() =>
+            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+          }
           onContentProcessDidTerminate={processTerminated}
           onRenderProcessGone={processTerminated}
           onShouldStartLoadWithRequest={(request) =>
@@ -469,18 +544,20 @@ function PreviewStreamDocumentView({
               case "unauthorized":
                 if (!onUnauthorized()) {
                   fail(
-                    m(msg("This session can't open the browser stream. Reconnect to try again.")),
+                    messages(
+                      msg("This session can't open the browser stream. Reconnect to try again."),
+                    ),
                   );
                 }
                 return;
               case "gone":
                 setGone(true);
-                fail(m(msg("This tab was closed.")));
+                fail(messages(msg("This tab was closed.")));
                 onGone?.();
                 return;
               case "hostSetup":
                 setHostSetup({ need: message.need, command: message.command });
-                fail(previewStreamHostSetupMessage(message, m));
+                fail(previewStreamHostSetupMessage(message, messages));
                 return;
               case "viewport":
                 onViewport?.(message);
@@ -492,7 +569,7 @@ function PreviewStreamDocumentView({
                 void Clipboard.setStringAsync(message.text).catch(() => undefined);
                 return;
               case "download":
-                offerDownload(message);
+                offerDownload(message, messages);
                 return;
               case "fileChooser":
                 setFileChooser(message.chooser);
@@ -500,13 +577,23 @@ function PreviewStreamDocumentView({
               case "selectMenu":
                 setSelectMenu(message.menu);
                 return;
+              case "login": {
+                const resolve = pendingLogins.current.get(message.requestId);
+                pendingLogins.current.delete(message.requestId);
+                resolve?.(message.result);
+                return;
+              }
+              case "placeTap":
+                onPlaceTap?.({ x: message.x, y: message.y, frame: message.frame });
+                return;
               case "pictureInPicture":
                 onPictureInPicture?.(message, message.detail);
                 return;
               case "status":
+                if (placing.current) tellPlacing();
                 if (message.status !== "connecting") clearBootstrapTimer();
                 if (message.status === "error") {
-                  fail(message.detail ?? m(msg("Browser stream failed.")));
+                  fail(message.detail ?? messages(msg("Browser stream failed.")));
                   return;
                 }
                 setStatus(message.status);

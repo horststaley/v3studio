@@ -2,39 +2,43 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   withWorkflowRun,
-  workflowResultLines,
+  workflowBeatText,
+  workflowFeedBeats,
+  workflowRunNowMs,
+  workflowShownResult,
+  workflowStepDetails,
+  workflowStepText,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, readableWorkflowStepName } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useNowMinuteMs } from "../../lib/clock";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
-import {
-  BeatCard,
-  Card,
-  Facts,
-  useWorkflowThreadOpener,
-  workflowRunFeedOf,
-} from "./WorkflowStepCard";
+import { BeatCard, Card, Details, workflowRunFeedOf } from "./WorkflowStepCard";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 export type WorkflowStepParams = {
   readonly environmentId: string;
   readonly runId: string;
   readonly step: string;
+  /** Opened from all the steps, bookkeeping too. */
+  readonly all?: boolean;
 };
 
-/** One step of a run, opened from its node in the flow: what it said, its facts, its thread. */
+/** One step of a run, opened from its node in the flow: what it came to, what it said, its links. */
 export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const m = useMessages();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -48,16 +52,25 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
       : allWorkflowRunNodes(
           groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === route.params.runId);
-  const feed =
-    node === undefined || detail.data === null ? [] : workflowRunFeedOf(node, detail.data);
-  const beat = feed
-    .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
-    .find((candidate) => candidate.name === route.params.step);
+  const all = route.params.all === true;
+  // Ticks while the run goes on, as its run screen does, so both leave out the same steps.
+  const clockMs = useNowMinuteMs(node !== undefined && node.run.endedAt === null);
+  const nowMs = node === undefined ? clockMs : workflowRunNowMs(node.run, clockMs);
+  const feedOf = (every: boolean) =>
+    node === undefined || detail.data === null
+      ? []
+      : workflowRunFeedOf(node, detail.data, every, nowMs).rows;
+  const beatIn = (rows: ReturnType<typeof feedOf>) =>
+    workflowFeedBeats(rows).find((candidate) => candidate.name === route.params.step);
+  const feed = feedOf(all);
   // A pill of quick steps is opened by its first one, and a step can join a pill once it ends.
   const quick = feed.find(
     (row) => row.kind === "quick" && row.steps.some((step) => step.name === route.params.step),
   );
   const quickSteps = quick?.kind === "quick" ? quick.steps : [];
+  // A step can drop out of the shown ones while its sheet is open, as a stuck bookkeeping step
+  // does once it ends: it is still the step, read among all of them.
+  const beat = beatIn(feed) ?? (all || quickSteps.length > 0 ? undefined : beatIn(feedOf(true)));
   // A thread or a run replaces the leaf sheet so workspace back navigation still works.
   const threadOpener = useWorkflowThreadOpener(
     environmentId,
@@ -70,9 +83,11 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={
-          quickSteps.length > 1
-            ? quickSteps.map((step) => step.name).join(" · ")
-            : route.params.step
+          quickSteps.length > 0
+            ? quickSteps.map(workflowStepText).join(" · ")
+            : beat === undefined
+              ? readableWorkflowStepName(route.params.step)
+              : workflowBeatText(beat)
         }
         onClose={() => navigation.goBack()}
       />
@@ -87,22 +102,19 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           {quickSteps.length > 0 ? (
             <Card>
               {quickSteps.map((step) => {
-                const lines = workflowResultLines(step.result);
+                // A result shows when it is words; its fields only behind "Show details".
+                const lines = workflowShownResult(step.result);
                 return (
                   <View key={step.name} className="gap-1">
-                    <Text className="font-t3-medium text-sm text-foreground">{step.name}</Text>
-                    <Facts
-                      facts={lines.flatMap((line) =>
-                        line.label === null ? [] : [{ label: line.label, value: line.value }],
-                      )}
-                    />
-                    {lines
-                      .filter((line) => line.label === null)
-                      .map((line) => (
-                        <Text key={line.value} className="text-sm text-foreground-secondary">
-                          {line.value}
-                        </Text>
-                      ))}
+                    <Text className="font-t3-medium text-sm text-foreground">
+                      {workflowStepText(step)}
+                    </Text>
+                    {lines.map((line) => (
+                      <Text key={line.value} className="text-sm text-foreground-secondary">
+                        {line.value}
+                      </Text>
+                    ))}
+                    <Details lines={workflowStepDetails(step, m)} />
                   </View>
                 );
               })}
@@ -114,6 +126,8 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           ) : (
             <BeatCard
               beat={beat}
+              environmentId={environmentId}
+              references={detail.data?.references ?? []}
               sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}
               onOpenRun={openRun}

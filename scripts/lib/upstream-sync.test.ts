@@ -172,6 +172,18 @@ describe("keptOut", () => {
     );
   });
 
+  it("finds upstream's state-key stack, and not the task cache it seals", () => {
+    assert.deepStrictEqual(
+      keptOut([
+        "infra/state-key/package.json",
+        "infra/state-key",
+        "infra/state-key-old/x.ts",
+        "infra/task-cache/alchemy.run.ts",
+      ]),
+      ["infra/state-key/package.json", "infra/state-key"],
+    );
+  });
+
   it("finds the Nitro app, its TestFlight workflow and its build-number script, and not the Expo app", () => {
     assert.deepStrictEqual(
       keptOut([
@@ -313,6 +325,16 @@ describe("mentionsKeptOut", () => {
       counts(text);
   });
 
+  it("finds upstream's state-key stack by path and package", () => {
+    for (const text of [
+      "  infra/state-key:",
+      '    "infra/state-key": {',
+      "cd infra/state-key",
+      "vp run --filter @t3tools/state-key deploy",
+    ])
+      counts(text);
+  });
+
   it("finds the marketing package and path, and the AUR workflow and packaging", () => {
     for (const text of [
       "          install-args: --filter=@t3tools/marketing...",
@@ -441,6 +463,9 @@ describe("mentionsKeptOut", () => {
       "apps/server/src/relay/HeldHooksWaker.ts",
       "infra/relay-old/x.ts",
       "../../infra/relay/src/hooks/HookForwarder.ts",
+      "infra/state-key-old/x.ts",
+      "upstream's state-key stack",
+      'kmsKeyId: "alias/t3code-alchemy-state"',
       "relay_client_tracing: false",
       '"react-native-nitro-modules": "0.37.2",',
       '"generate:nitro": "cd modules/t3-highlights && nitrogen",',

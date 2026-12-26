@@ -70,6 +70,15 @@ pub enum Mode {
     JwtAsToken,
     /// A token for two repos that also holds the start of the App's JWT.
     TwoReposWithJwtPart,
+    /// A good answer whose token is GitHub's stateless shape, `ghs_<app>_<JWT>`, its JWT
+    /// GitHub's own but with the App's JWT's header.
+    Stateless,
+    /// A good answer whose token is the App's whole JWT in that shape.
+    JwtInToken,
+    /// The same with the JWT's claims and signature, which the public header rebuilds.
+    JwtClaimsInToken,
+    /// The same with the JWT's signature alone.
+    JwtSignatureInToken,
     /// HTTP 401 that gives the App's JWT back as a token.
     RefuseEchoingJwt,
     /// A good answer whose token is `RUN_AS_TOKEN`, text a request can hold too.
@@ -78,6 +87,9 @@ pub enum Mode {
     GenesisToken,
     /// A good answer whose token is `PUNCTUATION_TOKEN`, which no field holds but the line does.
     PunctuationToken,
+    /// A good answer whose token is `State::chain`, as a test sets it: the chain digest the next
+    /// record carries as its `prev`.
+    Chain,
 }
 
 /// One request the fake saw.
@@ -96,6 +108,10 @@ pub struct State {
     pub revoked: Vec<String>,
     pub jwts: Vec<String>,
     pub bad_jwts: usize,
+    /// The token `Mode::Chain` gives.
+    pub chain: String,
+    /// Whether a revoke is answered HTTP 500, the token left live.
+    pub refuse_revokes: bool,
 }
 
 pub struct FakeGitHub {
@@ -240,6 +256,31 @@ fn github(
                     }),
                 );
             }
+            let shaped = match mode {
+                Mode::Stateless => Some(stateless_token(&bearer, state.minted.len() + 1)),
+                Mode::JwtInToken => Some(format!("ghs_42_{bearer}")),
+                Mode::JwtClaimsInToken => bearer
+                    .split_once('.')
+                    .map(|(_, rest)| format!("ghs_42_{rest}")),
+                Mode::JwtSignatureInToken => bearer
+                    .rsplit_once('.')
+                    .map(|(_, signature)| format!("ghs_42_{signature}")),
+                _ => None,
+            };
+            if let Some(token) = shaped {
+                state.minted.push(token.clone());
+                let now = loop_warden::server::unix_now();
+                return (
+                    201,
+                    json!({
+                        "token": token,
+                        "expires_at": format_utc(now + 3600),
+                        "permissions": asked.body["permissions"].clone(),
+                        "repository_selection": "selected",
+                        "repositories": [{"full_name": "o/r"}],
+                    }),
+                );
+            }
             if mode == Mode::JwtAsToken {
                 let now = loop_warden::server::unix_now();
                 return (
@@ -256,10 +297,12 @@ fn github(
             if mode == Mode::RefuseEchoingJwt {
                 return (401, json!({"message": "Bad credentials", "token": bearer}));
             }
+            let chain = state.chain.clone();
             let fixed = match mode {
                 Mode::RunAsToken => Some(RUN_AS_TOKEN),
                 Mode::GenesisToken => Some(GENESIS_TOKEN),
                 Mode::PunctuationToken => Some(PUNCTUATION_TOKEN),
+                Mode::Chain => Some(chain.as_str()),
                 _ => None,
             };
             if let Some(token) = fixed {
@@ -319,6 +362,9 @@ fn github(
                     "repositories": repos,
                 }),
             )
+        }
+        ("DELETE", "/installation/token") if state.refuse_revokes => {
+            (500, json!({"message": "Server Error"}))
         }
         ("DELETE", "/installation/token") => {
             state.revoked.push(bearer);
@@ -391,6 +437,14 @@ pub fn studio_answer() -> Value {
             {"provider": "github", "host": "github.com", "owner": "o", "name": "r",
              "remote": "origin"}},
     })
+}
+
+/// A made-up token in GitHub's stateless shape: `ghs_42_`, then a JWT with `jwt`'s header and a
+/// payload and signature of its own, about as long as GitHub's.
+pub fn stateless_token(jwt: &str, n: usize) -> String {
+    let header = jwt.split('.').next().unwrap_or("");
+    let signature = "c2lnbmVkLWJ5LWdpdGh1Yg-_".repeat(19);
+    format!("ghs_42_{header}.eyJmYWtlIjp7Im4iOnt9fX0{n:04}.{signature}")
 }
 
 /// An RS256 JWT signed by the App's key, issued as `id`, good for at most ten minutes.

@@ -10,15 +10,21 @@ import {
   type WorkflowRunsUpdate,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { WebhookRequest } from "./triggers.ts";
 import type * as WorkflowStore from "./WorkflowStore.ts";
+
+/** The run a start names, and whether the start began it rather than finding it there. */
+export interface StartedRun {
+  readonly runId: string;
+  readonly created: boolean;
+}
 
 /** Hook ids of workflows start with this; a scheduled task's hook id never does. */
 export const HOOK_PREFIX = "wf-";
@@ -91,8 +97,10 @@ export class Workflows extends Context.Service<
         readonly version?: number;
         /** What a new run is about. A start that finds its run already there leaves it be. */
         readonly subject?: WorkflowStore.ReferenceInput;
+        /** What a new run shows until it names itself. Without it, its workflow and key. */
+        readonly title?: string;
       },
-    ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+    ) => Effect.Effect<StartedRun, WorkflowError>;
     /**
      * Say that something a run waits on happened. `delivered` woke a wait; `buffered` is kept for
      * a wait that has not opened yet, for `ttl` (seven days by default); `already_delivered` is a
@@ -210,6 +218,12 @@ export class Workflows extends Context.Service<
     /** How much is going on, now and again whenever a count changes. */
     readonly counts: Stream.Stream<WorkflowCounts>;
     /**
+     * Every open question, of every run and not only the listed ones: now, and again whenever
+     * which askings are open changes. A read that fails is skipped, and with workflows off it
+     * stays silent.
+     */
+    readonly openQuestions: Stream.Stream<ReadonlyArray<WorkflowQuestion>>;
+    /**
      * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
      * whose rest is over. Runs by itself every few seconds.
      */
@@ -257,9 +271,10 @@ export const disabled = Workflows.of({
   storeDelete: refuse,
   watch: Stream.concat(Stream.make({ workflows: [], runs: [], questions: [] }), Stream.never),
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
+  // Workflows off answers none of their questions: it says nothing, rather than that none is open.
+  openQuestions: Stream.never,
   sweep: Effect.void,
 });
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
@@ -272,6 +287,28 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       },
     ),
   );
+
+/**
+ * A run a person starts by hand from a client, on the same start as any other. Its key is the
+ * client's, kept apart from trigger and workflow keys so a client can't take over their runs, and
+ * it's named for how it started until the workflow names it.
+ */
+export const startByHand = Effect.fn("Workflows.startByHand")(function* (
+  workflows: Workflows["Service"],
+  input: {
+    readonly workflow: string;
+    readonly payload?: Schema.Json;
+    readonly idempotencyKey: string;
+  },
+) {
+  const at = DateTime.formatIso(yield* DateTime.now)
+    .slice(0, 16)
+    .replace("T", " ");
+  return yield* workflows.start(input.workflow, input.payload === undefined ? {} : input.payload, {
+    idempotencyKey: `client:${input.idempotencyKey}`,
+    title: `${input.workflow}, started by hand at ${at} UTC`,
+  });
+});
 
 export const OFF = `Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or without a desktop, set "workflowsEnabled": true in userdata/settings.json in its T3 home (~/${HOME_DIRECTORY_NAME} by default).`;
 

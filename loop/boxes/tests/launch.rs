@@ -77,8 +77,12 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     );
     assert_eq!(bed.provider_env("LOOP_BOX_BRANCH").as_deref(), Some(BRANCH));
     assert_eq!(bed.provider_env("LOOP_BOX_REPO").as_deref(), Some("o/r"));
-    // The grant reaches the box under its own names, and never podman's arguments.
-    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    // The box's names for its session, and a placeholder for the token the proxy adds, never in
+    // podman's arguments.
+    assert_eq!(
+        bed.provider_env("GH_TOKEN").as_deref(),
+        Some(GH_PLACEHOLDER)
+    );
     assert_eq!(
         bed.provider_env("T3CODE_WORKFLOW_RUN_ID").as_deref(),
         Some(RUN)
@@ -95,7 +99,7 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     assert!(
         !podman
             .iter()
-            .any(|a| a.contains(TOKEN) || a.contains(TICKET))
+            .any(|a| a.contains(GH_PLACEHOLDER) || a.contains(TICKET))
     );
 }
 
@@ -267,7 +271,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         ),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree])
@@ -325,7 +328,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         ),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(&args)
@@ -333,12 +335,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .unwrap();
         refused(&out, why);
     }
-    let out = bed
-        .inner_run(&[])
-        .env_remove("LOOP_BOX_GITHUB_TOKEN")
-        .output()
-        .unwrap();
-    refused(&out, "LOOP_BOX_GITHUB_TOKEN isn't set");
     let out = bed
         .inner_run(&[])
         .env("LOOP_BOX_PROXY_TICKET", "a b")
@@ -593,7 +589,6 @@ fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
         ("root", "\"root\" isn't a role"),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "claude", RUN, STEP, role, wt])
@@ -726,8 +721,11 @@ fn the_ticket_never_enters_the_box() {
             .iter()
             .any(|a| a.contains(TICKET) || a.contains("TICKET"))
     );
-    // The token the box does need is there, by its own name.
-    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    // gh and git's credential helper get a placeholder; the proxy adds the session's token.
+    assert_eq!(
+        bed.provider_env("GH_TOKEN").as_deref(),
+        Some(GH_PLACEHOLDER)
+    );
 }
 
 #[test]
@@ -746,6 +744,82 @@ fn an_image_podman_can_t_get_spends_no_ticket() {
             proxy.tickets.lock().unwrap().is_empty(),
             "the ticket was spent"
         );
+    }
+}
+
+#[test]
+fn a_box_starts_from_a_folder_the_agents_user_can_t_enter() {
+    let bed = Bed::new("shut");
+    let shut = Shut::new(&bed.root);
+    // The stand-in, like rootless podman, can't work in the shut folder.
+    let mut exists = Command::new(bed.root.join("fakes/podman"));
+    exists.args(["image", "exists", IMAGE]);
+    let out = run_with(shut.start_in(&mut exists), b"");
+    assert_eq!(out.status.code(), Some(1), "{}", show(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot chdir to"),
+        "{}",
+        show(&out)
+    );
+    let worked_in_root = |command: &str| {
+        let cwd = bed.recorded_text(&format!("podman-{command}.cwd"));
+        assert_eq!(cwd.as_deref(), Some("/\n"), "podman {command}");
+    };
+    // As sudo leaves it, the inner half works in the caller's folder; every podman it starts
+    // works in `/`. Clean's and stale's first.
+    let uid = me_uid();
+    bed.set(
+        "podman-ps.json",
+        &format!(
+            r#"[{{"Id":"aa11","Created":1,"Labels":{{"loop-box.run":"{RUN}","loop-box.caller":"{uid}"}}}}]"#
+        ),
+    );
+    for args in [&["inner", "clean", RUN][..], &["inner", "stale"]] {
+        let out = run_with(
+            shut.start_in(bed.admin(args).env("SUDO_UID", uid.to_string())),
+            b"",
+        );
+        assert!(out.status.success(), "{args:?}: {}", show(&out));
+    }
+    worked_in_root("ps");
+    worked_in_root("rm");
+    // Then a box, with the image podman has.
+    if bed.proxy().is_none() {
+        return;
+    }
+    let out = run_with(shut.start_in(&mut bed.inner_run(&[])), b"in");
+    assert_eq!(out.status.code(), Some(0), "{}", show(&out));
+    assert_eq!(out.stdout, b"in");
+    assert!(bed.recorded("podman-pull.args").is_none(), "podman pulled");
+    worked_in_root("image");
+    worked_in_root("run");
+}
+
+#[test]
+fn a_podman_that_fails_isn_t_taken_for_a_missing_image() {
+    for code in ["1", "125"] {
+        let bed = Bed::new("podman-fails");
+        bed.set("podman-fails", code);
+        let out = bed.inner_run(&[]).output().unwrap();
+        refused(
+            &out,
+            &format!(
+                "can't tell whether podman has the image {IMAGE}: podman image exists failed: \
+                 exit status: {code}: fake podman: storage is broken"
+            ),
+        );
+        assert_eq!(
+            bed.recorded("podman-image.args").unwrap(),
+            ["--log-level=error", "image", "exists", IMAGE]
+        );
+        assert!(bed.recorded("podman-pull.args").is_none(), "podman pulled");
+        assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+        if let Some(proxy) = &bed.proxy {
+            assert!(
+                proxy.tickets.lock().unwrap().is_empty(),
+                "the ticket was spent"
+            );
+        }
     }
 }
 

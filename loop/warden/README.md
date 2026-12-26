@@ -2,8 +2,9 @@
 
 The loop's warden decides what the loop may do, by Cedar policy, and records why. It's a small
 service on a Unix socket, run as its own user, `loop-warden`, whose files only that user can read.
-It also hands each agent session a GitHub token for one repo, good for an hour, and decides what
-each project may spend in a day.
+It also mints each boxed agent session's GitHub tokens for one repo, an hour each, for the egress
+proxy to add on the box's behalf and renew while the box may run, and decides what each project
+may spend in a day.
 
 It holds the loop's merge gate too: it posts the `loop/gate` commit status on a PR's head only
 when everything it reads for itself allows it, through a GitHub App whose key only it can read,
@@ -43,26 +44,31 @@ One JSON object per line, answered by one JSON object per line:
 - `gate` posts `loop/gate` on a PR's head: `{"op":"gate","run":"run-41","pr":"owner/repo#7","head":"<40 hex>"}`.
   See "The gate" below.
 - `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
+- `settings` shows what the config holds that is safe to show, for V3 Studio's workflow settings
+  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`, the
+  `builders_change_ci` projects (both null without a config), the gate's `reviewers`, its
+  `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
+  (`gate` is null without one), and the policy files' names in `policies`. It never shows a key,
+  a token, the App's or an installation's id, or a session id, and reads neither GitHub nor V3
+  Studio. What it shows changes only as the config does: edit the config as root, then restart
+  the warden.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
   a long log can't make it slow, and sets `truncated` once there is older log it didn't search.
 
 - `credentials` is the box launcher's, as an agent session starts; see "Credentials" below.
-- `spend` asks whether a session may spend an amount; see "Spending" below.
-- `ticket` is the egress proxy's, as it opens a box's socket: `{"op":"ticket","ticket":"wpt_…"}`
-  answers with the session the ticket was issued for, `"session":{"run","step","repo","expires_at"}`
-  (Unix seconds). Only a uid in the config's `proxies` may ask. The answer takes the ticket: each
-  ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The
-  policies are asked again first, as for the credentials, so a forbid for the run since stops
-  the box's way out too. The record names the run and step, never the ticket.
+- `spend` asks whether a session may spend an amount, and `usage` settles what the egress proxy
+  reserved for a model request; see "Spending" below.
+- `ticket`, `renew`, `revoke` and `end` are the egress proxy's, for a box's session; see "A box's
+  session" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
 or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
 decision gives at most 20 policy reasons, each cut to 500 characters, then how many more there
-were. A `credentials` reply may add the warden's own lines after those: the grant, or a token it
-couldn't revoke.
+were. A `credentials`, `ticket` or `renew` reply may add the warden's own lines after those: the
+grant, or a token it couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
 all connections share one rate for them: 10 at once, then one every 9 seconds. A gate makes at
@@ -87,17 +93,22 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 ## Credentials
 
 ```json
-{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo","role":"builder"}
-{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","builder token and proxy ticket for owner/repo until 2026-12-14T13:00:00Z"],"policy_version":"9f2c…","seq":13,
- "credentials":{"repo":"owner/repo","token":"ghs_…","expires_at":"2026-12-14T13:00:00Z","permissions":{"contents":"write",…},"proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z"}}
+{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo","role":"builder","time_limit_secs":14400}
+{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","builder proxy ticket for owner/repo until 2026-12-14T13:00:00Z, its session until 2026-12-14T16:00:00Z at the latest"],"policy_version":"9f2c…","seq":13,
+ "credentials":{"repo":"owner/repo","proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z","deadline":"2026-12-14T16:00:00Z"}}
 ```
 
-`role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`): `builder`,
-`reviewer` or `dispatch`. A request naming no role, or another, is refused as it's read. The
-warden hands them out only when every one of these holds, in this order, and asks GitHub for
-nothing until the first five do:
+The launcher gets a proxy ticket and no token: the egress proxy trades the ticket for the
+session's first token, adds it on GitHub's routes, and renews it while the box may run (see "A
+box's session"). `role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`):
+`builder`, `reviewer`, `dispatch` or `dispatcher`. A request naming no role, or another, is refused
+as it's read. `time_limit_secs` is the box's time limit, at least 1: the session ends then, or four hours
+after the request, whichever is sooner (its `deadline`), and no renewal starts past that.
+The warden issues the ticket only when the first five of these hold, in this order, and mints
+the token, when the ticket is claimed and at each renewal, only when every one holds again:
 
-1. The caller's uid, from the socket, is one of the config's `callers`: the box launcher's.
+1. The caller's uid, from the socket, is one of the config's `callers`, the box launcher's, for
+   `credentials`; one of its `proxies`, the egress proxy's, for a mint at `ticket` or `renew`.
 2. The policies permit `Loop::Agent::"<step>"` the action `credentials` on `Loop::Repo::"<repo>"`
    in the run. The repo is named in lowercase, so write it so in policies. Default deny applies,
    so each repo needs a permit, and a forbid for the run stops its credentials too.
@@ -125,28 +136,37 @@ nothing until the first five do:
      can write: a review can't change what it reviews. Its verdict goes to V3 Studio as the
      step's result, where the gate reads it, never to GitHub.
    - **dispatch:** `contents: read`, to read the code it judges a ticket against.
+   - **dispatcher:** a reviewer's, for a project's dispatcher to read the code, the PRs and their
+     CI results it advises on. Its tickets and runs go through V3 Studio, never this token.
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
-   session can't push a change to CI, nor `statuses` (the gate's), `administration` (branch
-   rules), `issues` (labels) or `secrets`. Holds live in the warden, out of any token's reach. The
-   table is a constant in the code, not config, so config can't widen it. GitHub's answer
-   is checked against the role's permissions: a token that isn't limited to that one repo, lacks
+   session can't push a change to CI, unless it's a builder in a project `builders_change_ci`
+   names, which gets `workflows: write` beside the builder's list; nor `statuses` (the gate's),
+   `administration` (branch rules), `issues` (labels) or `secrets`, which no session gets. Holds
+   live in the warden, out of any token's reach. Both builder lists and the table are constants
+   in the code: config only picks a project's builders' list, and can't widen any other role's
+   token or add any other permission. GitHub's answer
+   is checked against the permissions asked for: a token that isn't limited to that one repo, lacks
    a permission asked for or has one not asked for, or doesn't expire within the hour is revoked
    and refused, and so is a token in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds anyway (the run, step or repo asked for, or the chain digest the line carries): handed out, it would be a live token the log spells out. The refusal's record still holds that text, as every record must, so such a token is only refused and revoked; it was never secret. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
-   again, and a run stopped, or a step's role changed, while GitHub answered gets nothing: its
-   token is revoked. A reason
+   again, and a run stopped, or a step's role, or its project's builders' list, changed while
+   GitHub answered gets nothing: its token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
    can't put anything else, a secret included, in the record.
 
-7. The warden issues a proxy ticket for the session, which the egress proxy claims once (the
-   `ticket` request above). It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
-   so a restart ends them; at most 10,000 live at once.
-8. The grant is recorded, with the role the token was minted for. The policies are checked again first, and held until the record is
+7. The grant is recorded, with the role the token was minted for. The policies are checked again first, and held until the record is
    written, so a forbid that landed while GitHub was asked still wins. If the record can't be
-   written, the token is revoked and the ticket withdrawn.
+   written, the token is revoked.
 
-The token and the ticket are in that one reply alone, to the caller that asked, over the socket.
+For `credentials`, steps 1 to 5 hold, then the warden issues a proxy ticket for the session,
+which the egress proxy claims once. It lasts an hour, or to the deadline if that is sooner. The
+warden keeps only each live ticket's SHA-256, in memory, so a restart ends them; at most 10,000
+live at once. Its record is written as step 7's is, the policies held, and if it can't be, the
+ticket is withdrawn.
+
+The ticket is in that one reply alone, to the caller that asked, and a token only in the
+`ticket` or `renew` reply to the proxy, over the socket.
 Neither, nor the App's key, nor the JWT signed with it, is ever written to the audit log, a reply's
 reasons, an error, or stderr: the record keeps the repo, the role and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
@@ -156,6 +176,55 @@ moved out of the parsed answer, not copied; the `Authorization` header the warde
 the same way. (The HTTP client keeps its own copies of each request's
 `Authorization` header and of what it reads, which the warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
 config error names the field, not a refused URL.
+
+## A box's session
+
+The egress proxy holds a box's GitHub token, and the box never does. These requests are the
+proxy's alone (a uid in `proxies`), and each is recorded under its op, with the run and step
+once its ticket or key names a session, never a ticket, key or token.
+
+- `ticket` claims a ticket as the proxy opens the box's socket: `{"op":"ticket","ticket":"wpt_…"}`.
+  Each ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The
+  warden mints the session's first token as "Credentials" says, every check made again, and
+  answers with `"session":{"run","step","repo","expires_at","deadline","key","token"}` (Unix
+  seconds): `expires_at` is when the token stops serving the box (its hour, or the deadline if
+  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. The warden keeps the
+  key's SHA-256 alone, and each live token of the session, so that ending it revokes them all,
+  in memory alone and wiped as it's dropped. A refusal spends the ticket; one whose record
+  couldn't be written leaves it as it was, to expire. A minted token that isn't handed out is
+  revoked.
+- `renew`, `{"op":"renew","session":"wps_…"}`, mints the session's next token for the same run,
+  step, repo and role, every check made again as for the first: a step that has ended, a run
+  forbidden since, a step whose role or repo V3 Studio now names otherwise, or GitHub's token
+  not as asked gets none, with its reason. The answer is `"session":{…,"expires_at","token"}`,
+  never past the deadline. No renewal starts once the deadline has passed; a token GitHub
+  answers with after it serves nothing, as the proxy's session ends at the deadline, and is
+  revoked with the session's end. A session the
+  warden doesn't know (one it didn't open since it started, one ended, or one past its
+  deadline) is refused: a restarted warden renews nothing, and the proxy ends the box's access.
+- `revoke`, `{"op":"revoke","session":"wps_…","token":"ghs_…"}`, revokes a token the proxy
+  renewed past, once the requests that carried it are done. Only a live token of that session is
+  revoked, once; it can only take access away.
+- `end`, `{"op":"end","session":"wps_…","token":"ghs_…"}`, ends the session as the box's access
+  ends (its process exits, its time is up, a renewal is refused or never came): every live token
+  of the session is revoked, the last one the proxy held, named in the request, among them, and
+  the session renews nothing more. It is allowed only once all are revoked; a token named that
+  isn't the session's, or a revoke GitHub refuses, ends the session with a deny, which the proxy
+  logs as a token left to live out its hour. A session is kept for GitHub's longest token life
+  (an hour and five minutes) past its deadline so it can still be ended; at most 10,000 at once.
+
+A session lasts at most four hours, and never past the box's time limit; each token is GitHub's
+hour, and none ever has more than the first grant's repo and role. A `ticket` or `renew` reply
+that can't be sent (the proxy gave up waiting, or went away) reaches no one: its token is
+revoked and taken from the session, a claim's session is ended too, since no one has its key,
+and the record says so under the op `undelivered`. A token GitHub answers with that a live
+session holds already is refused and not revoked, as it is that session's, unless it is text the
+refusal's record holds anyway (its run, step or repo), which would spell out a live token: that is
+revoked, and taken from the session that held it; if GitHub won't revoke it, it stays that
+session's, to be revoked at its end. A token taken from a session to be revoked still counts as
+held until GitHub has revoked it, so no other session is handed it meanwhile; one GitHub won't
+revoke goes back to its session, or, that session ended, counts as held until its hour is surely
+over.
 
 ## Spending
 
@@ -173,8 +242,38 @@ warden adds up the day's allowed spends from it, so a restart forgets nothing. A
 before UTC midnight and answered after the ledger has moved to the new day is refused, to be asked
 again, so each allowed spend is recorded on the day it's counted against.
 
-Nothing asks `spend` yet: neither the box launcher nor the egress proxy does, so `daily_floors`
-doesn't yet limit what a box's model traffic costs. A later ticket has the proxy ask it.
+The egress proxy asks before each request on a model route (`loop/boxes/README.md`, "Model
+routes and spending"), in two steps:
+
+```json
+{"op":"spend","run":"run-41","step":"build","usd_micros":2000000,"reserve":true}
+{"decision":"allow","reasons":["project \"p1\" has spent 2451500 of its 20000000 today, this reservation included"],…,"seq":57,"spend":{…}}
+{"op":"usage","run":"run-41","step":"build","reservation":57,"usd_micros":1500,"basis":"usage","model":"example-model"}
+{"decision":"allow","reasons":["reservation 57 of 2000000 for project \"p1\" settled: 1500 charged, by the answer's usage, model example-model"],…}
+```
+
+- A **reservation** is a spend only a uid in `proxies` may ask, of the most the request may cost.
+  It's allowed as any spend is, against the project's total with every open reservation in it, so
+  requests sent at once can't pass the floor together, and its record (`spend.reserve`) counts
+  until it's settled. The reply's `seq` names it. At most 10,000 are open at once; one left open
+  five hours, past the end of any box's session and its last token, is forgotten and stays
+  charged in full.
+- **`usage`**, from a uid in `proxies` alone, settles an open reservation of the same run and step,
+  once: its record (`spend.settles`) charges `usd_micros` to the reservation's project in its
+  place, past the floor if need be, as the cost has happened, on the day the reservation was
+  made. A request reserved before UTC midnight is that day's however late it ends, so it never
+  adds to the next day's total on top of what that day reserves. A report for a reservation that
+  isn't open (unknown, settled, past its five hours, or another step's) is refused, and the
+  reservation stays as it was. It asks V3 Studio nothing,
+  so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
+  (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
+  digits, `.`, `_`, `:` and `-` alone (the proxy writes a `/` in a table's name, as in Fireworks'
+  `accounts/fireworks/models/NAME`, as `:`); both go in the record's reason, and nothing else of the
+  request does.
+
+At start the warden adds up the day from the log: allowed spends and reservations made that day,
+each settled reservation's `usage` counted in its place, and opens again the reservations of the
+last five hours, so a report after a restart still settles.
 
 ## The config
 
@@ -200,6 +299,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
     "token": "/var/lib/loop-warden/studio-token"
   },
   "daily_floors": { "<V3 Studio project id>": 20000000 },
+  "builders_change_ci": [],
   "gate": {
     "confirmed_sessions": ["<the phone's session id>"],
     "reviewers": ["glm", "kimi"],
@@ -211,8 +311,8 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
-- `proxies`: the uids that may claim a proxy ticket, the egress proxy's (`loop-proxy`). Neither
-  root nor a caller; empty unless given, so no one may.
+- `proxies`: the uids that may claim a proxy ticket, renew, revoke and end a box's session, reserve spending and report usage, the egress
+  proxy's (`loop-proxy`). Neither root nor a caller; empty unless given, so no one may.
 - `github.api`: GitHub's REST API, `https://api.github.com` unless given; for GHE.com,
   `https://api.NAME.ghe.com`, and for a GitHub Enterprise Server, `https://HOST/api/v3`. The
   host its repos are on is read from it (`github.com`, `NAME.ghe.com` or `HOST`), never set
@@ -229,7 +329,17 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 - `studio.token`: a V3 Studio access token, 16 to 4096 characters, with only `orchestration:read`, such as
   `v3studio auth session issue --scope orchestration:read --label loop-warden --token-only`
   prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
-- `daily_floors`: the most each project may spend in a UTC day.
+- `daily_floors`: the most each project may spend in a UTC day, its model requests' usage
+  included. Floors stay in the config on the machine.
+- `builders_change_ci`: the projects, by the same V3 Studio project ids as `daily_floors`, whose
+  builders' tokens also get `workflows: write`, so their pushes may add or change the repo's CI
+  files (`.github/workflows`). Empty unless given, and a config without it works as before.
+  Reviewers, dispatchers and the gate never get `workflows`, whatever it names. A project
+  `daily_floors` doesn't name, or a value that isn't a list of ids, stops the warden at start.
+  The risk: a builder that can change CI can also weaken the checks its own PR must pass, by
+  editing or removing a workflow in its branch, so CI going green on such a PR says less. The
+  owner still answers every merge; read a chosen project's CI changes before saying yes. It
+  needs the App to have the Workflows permission (below).
 - `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
 - `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
@@ -256,6 +366,11 @@ session's token has `statuses`, so a session can't post `loop/gate` itself. Make
 required from this App alone (see "The gate"), so no other status writer can stand in for it.
 To check a rule that does, the warden reads the App's own id once, with the App's JWT
 (`GET /app`).
+
+For a project `builders_change_ci` names, the App needs Workflows: read and write too, granted
+on GitHub in the App's settings and accepted on each installation. Until it has it, GitHub
+refuses those builders' tokens (HTTP 422), and the warden refuses the grant with GitHub's words
+and a note that the App needs the Workflows permission; every other token is as before.
 
 **V3 Studio's token** is the one credentials use, with only `orchestration:read`. The gate
 reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs
@@ -527,8 +642,9 @@ explanation in the question's title or its choices' descriptions, not the body.
 
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject` (a gate's head, a
-forbid's or permit's policy id, a release's hold), a credentials or spend request's `step` (a
-hold or release question's name), a hold or release's `hold` (see "Holds"), the SHA-256 of each
+forbid's or permit's policy id, a release's hold, a usage report's reservation), a credentials,
+spend or usage request's `step` (a hold or release question's name), a hold or release's `hold`
+(see "Holds"), an allowed spend or usage's `spend` (see "Spending"), the SHA-256 of each
 input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
 `decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
 record is written and synced (with the log's folder, when the log is new) before its reply is sent,

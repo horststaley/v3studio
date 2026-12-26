@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -15,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
 import { checkOptions, durationOf } from "./options.ts";
+import { checkLabel, END_LABEL, labelEnd, labelStart, type StepLabel } from "./stepLabel.ts";
 import {
   EngineLink,
   forStep,
@@ -31,6 +33,7 @@ import {
   type WebhookTrigger,
 } from "./triggers.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
+import { WorkflowPictures } from "./WorkflowPictures.ts";
 import {
   type SubjectInput,
   subjectReference,
@@ -40,6 +43,7 @@ import {
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
+import { plainLine } from "@t3tools/shared/String";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
 export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
@@ -236,6 +240,17 @@ export const journaled = <A, I, E>(
   });
 };
 
+/** Keeps what a labelled step came to. A label's own code failing never fails the step. */
+export const labelled = <A>(
+  run: RunContext["Service"],
+  name: string,
+  label: StepLabel<A> | undefined,
+  value: A,
+) =>
+  Effect.flatMap(labelEnd(label, value), (end) =>
+    end === undefined ? Effect.void : run.store.stepOutcome(run.runId, name, end),
+  );
+
 /** How an invoked run ended, as its parent's wait receives it. */
 export const ChildEnd = Schema.Struct({
   outcome: Schema.Literals(["completed", "stopped", "skipped", "cancelled"]),
@@ -251,9 +266,13 @@ export interface StepRetry {
 // Once, unless asked: a step that posts or merges must not do it again after a lost reply.
 const DEFAULT_RETRY: StepRetry = { times: 0 };
 
-const checkStepOptions = (what: string, options: { readonly retry?: StepRetry | undefined }) => {
-  checkOptions(what, options, ["returns", "retry"]);
+const checkStepOptions = (
+  what: string,
+  options: { readonly retry?: StepRetry | undefined; readonly label?: unknown },
+) => {
+  checkOptions(what, options, ["returns", "retry", "label"]);
   checkOptions(`${what}'s retry`, options?.retry, ["times", "schedule"]);
+  checkLabel(what, options?.label);
 };
 
 /** How `step.try` ended: its value, or why it failed once its retries were used up. */
@@ -277,7 +296,12 @@ const attemptOf = <A, I>(returns: Schema.Codec<A, I>) =>
 export const step = Object.assign(
   <A, I, E>(
     name: string,
-    options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry },
+    options: {
+      readonly returns: Schema.Codec<A, I>;
+      readonly retry?: StepRetry;
+      /** How the step reads to a person; its name stays what a replay finds it by. */
+      readonly label?: StepLabel<A>;
+    },
     code: Effect.Effect<A, E, InStep>,
   ): Effect.Effect<A, never, InRun> => {
     checkStepOptions(`step("${name}")`, options);
@@ -287,7 +311,11 @@ export const step = Object.assign(
     /** As `step`, but a failure left after the retries comes back as `failed` with the reason. */
     try: <A, I, E>(
       name: string,
-      options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry },
+      options: {
+        readonly returns: Schema.Codec<A, I>;
+        readonly retry?: StepRetry;
+        readonly label?: StepLabel<StepAttempt<A>>;
+      },
       code: Effect.Effect<A, E, InStep>,
     ): Effect.Effect<StepAttempt<A>, never, InRun> => {
       checkStepOptions(`step.try("${name}")`, options);
@@ -295,7 +323,7 @@ export const step = Object.assign(
         stepAs(
           claim(name),
           name,
-          { returns: attemptOf(options.returns), retry: options.retry },
+          { returns: attemptOf(options.returns), retry: options.retry, label: options.label },
           code,
           (tried) =>
             tried.pipe(
@@ -318,7 +346,11 @@ export const step = Object.assign(
 const stepAs = <A, I, X, E>(
   claimed: Effect.Effect<RunContext["Service"], never, InRun>,
   name: string,
-  options: { readonly returns: Schema.Codec<A, I>; readonly retry?: StepRetry | undefined },
+  options: {
+    readonly returns: Schema.Codec<A, I>;
+    readonly retry?: StepRetry | undefined;
+    readonly label?: StepLabel<A> | undefined;
+  },
   code: Effect.Effect<X, E, InStep>,
   // What the step makes of its tries: by default their value, or their failure.
   settle: (tried: Effect.Effect<X, E>) => Effect.Effect<A, E> = (tried) =>
@@ -331,7 +363,7 @@ const stepAs = <A, I, X, E>(
     // Made per try, so a retry numbers its signals from the start again and counts as an attempt.
     // A step that dies is a failed try like any other, so `retry` runs it again.
     const execute = Effect.andThen(
-      run.store.stepStarted(run.runId, name, "step"),
+      run.store.stepStarted(run.runId, name, "step", labelStart(options.label)),
       Effect.suspend(() => Effect.provideContext(code, run.forStep(name))),
     ).pipe(
       Effect.catchCause((cause) =>
@@ -364,7 +396,10 @@ const stepAs = <A, I, X, E>(
               Effect.andThen(
                 run.store.stepEnded(run.runId, name, "completed", null),
                 // For a person reading the run.
-                Effect.ignore(run.store.stepResult(run.runId, name, json as Schema.Json)),
+                Effect.andThen(
+                  Effect.ignore(run.store.stepResult(run.runId, name, json as Schema.Json)),
+                  labelled(run, name, options.label, value),
+                ),
               ),
           ),
         ),
@@ -376,7 +411,10 @@ const stepAs = <A, I, X, E>(
 export const sleep = Effect.fn("workflow.sleep")(function* (
   name: string,
   duration: Duration.Input,
+  options?: { readonly label?: StepLabel<void> },
 ): Effect.fn.Return<void, never, InRun> {
+  checkOptions(`sleep("${name}")`, options, ["label"]);
+  checkLabel(`sleep("${name}")`, options?.label);
   const length = durationOf(`sleep("${name}")`, duration);
   if (!Duration.isFinite(length)) {
     throw new Error(
@@ -389,7 +427,7 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     name: `sleep/${name}/open`,
     execute: Effect.gen(function* () {
       const wakes = DateTime.addDuration(yield* DateTime.now, length);
-      yield* run.store.stepStarted(run.runId, name, "sleep");
+      yield* run.store.stepStarted(run.runId, name, "sleep", labelStart(options?.label));
       yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
       yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
     }),
@@ -404,7 +442,10 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     name: `sleep/${name}/close`,
     execute: Effect.andThen(
       run.store.stepEnded(run.runId, name, "completed", null),
-      run.store.runResumed(run.runId),
+      Effect.andThen(
+        labelled(run, name, options?.label, undefined),
+        run.store.runResumed(run.runId),
+      ),
     ),
   });
 });
@@ -491,6 +532,186 @@ export const jsonSchemaOf = (schema: Schema.Top, closed = false): Record<string,
   return { ...document.schema, $defs: document.definitions } as Record<string, Schema.Json>;
 };
 
+const SHAPE_LENGTH = 300;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+const JSON_VALUE = Schema.Json.ast;
+
+// `Schema.Json`, annotated or not: an annotation makes a new node but keeps its check.
+const isJsonValue = (ast: SchemaAST.AST) =>
+  SchemaAST.isDeclaration(ast) && SchemaAST.isDeclaration(JSON_VALUE) && ast.run === JSON_VALUE.run;
+
+// A field with a decoding default is optional only on its encoded side, and a start takes it left out.
+const optional = (ast: SchemaAST.AST) =>
+  SchemaAST.isOptional(ast) ||
+  (ast.encoding !== undefined && SchemaAST.isOptional(SchemaAST.toEncoded(ast)));
+
+/**
+ * Whether a start surely needs no payload: `Void`, which drops what it's given, or an object with
+ * no fields or keys. Anything else gets the payload field, where blank still sends `{}`: a field
+ * shown that wasn't needed costs nothing, one hidden that was would leave the run unstartable.
+ */
+const needsNothing = (ast: SchemaAST.AST) =>
+  SchemaAST.isVoid(ast) ||
+  (SchemaAST.isObjects(ast) &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0);
+
+/**
+ * A shape being read: the recursions it's inside, and what's left of the nodes it may read. A
+ * payload whose fields share a schema would otherwise read it once per path, twice per level.
+ */
+interface Walk {
+  readonly inside: ReadonlySet<SchemaAST.AST>;
+  readonly budget: { left: number };
+}
+
+const enter = (walk: Walk, ast: SchemaAST.AST): Walk => ({
+  inside: new Set(walk.inside).add(ast),
+  budget: walk.budget,
+});
+
+/** Spends one of the nodes the walk may read: false once they're gone, past what the hint shows. */
+const spend = (walk: Walk) => {
+  if (walk.budget.left <= 0) return false;
+  walk.budget.left--;
+  return true;
+};
+
+/**
+ * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
+ * and nothing is a `never`.
+ */
+const alternatives = (ast: SchemaAST.AST, walk: Walk): Array<string> => {
+  // Unions sharing members would otherwise be read once per path, as fields sharing a schema.
+  if ((SchemaAST.isUnion(ast) || SchemaAST.isSuspend(ast)) && !spend(walk)) return ["…"];
+  if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, walk));
+  if (SchemaAST.isSuspend(ast) && !walk.inside.has(ast)) {
+    return alternatives(ast.thunk(), enter(walk, ast));
+  }
+  // A literal `undefined` the types forbid, in a definition loaded without them, is as unsendable.
+  const unsendable =
+    SchemaAST.isUndefined(ast) ||
+    SchemaAST.isNever(ast) ||
+    (SchemaAST.isLiteral(ast) && ast.literal === undefined);
+  return unsendable ? [] : [shapeOf(ast, walk)];
+};
+
+/**
+ * `ast` read as its alternatives, each once; undefined when JSON can give it none. Read once per
+ * member, since reading a member reads all it holds.
+ */
+const readAs = (ast: SchemaAST.AST, walk: Walk): string | undefined => {
+  const shown = [...new Set(alternatives(ast, walk))];
+  return shown.length === 0 ? undefined : shown.join(" | ");
+};
+
+/** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
+const choice = (ast: SchemaAST.AST, walk: Walk): boolean =>
+  SchemaAST.isUnion(ast) ||
+  (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
+  (SchemaAST.isSuspend(ast) && !walk.inside.has(ast) && choice(ast.thunk(), enter(walk, ast)));
+
+const grouped = (ast: SchemaAST.AST, walk: Walk) => {
+  const shown = shapeOf(ast, walk);
+  return choice(ast, walk) && shown.includes(" | ") ? `(${shown})` : shown;
+};
+
+/** A literal or enum value as written; one the types forbid, in an unchecked definition, by its kind. */
+const valueText = (value: unknown): string =>
+  typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? typeof value);
+
+/**
+ * A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. A hint for the
+ * person typing it, best effort: what a start takes is the workflow's own check of it.
+ */
+const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
+  if (!spend(walk)) return "…";
+  switch (ast._tag) {
+    case "Union":
+      return readAs(ast, walk) ?? "undefined";
+    // A recursive payload shows its first level, then "…" where it repeats.
+    case "Suspend":
+      return walk.inside.has(ast) ? "…" : shapeOf(ast.thunk(), enter(walk, ast));
+    case "Objects": {
+      // A member only `undefined` or `never` could fill is one JSON can't give.
+      const fields = ast.propertySignatures.flatMap((field) => {
+        if (typeof field.name === "symbol") return [];
+        const shown = readAs(field.type, walk);
+        if (shown === undefined) return [];
+        const key = String(field.name);
+        const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
+        return [`${name}${optional(field.type) ? "?" : ""}: ${shown}`];
+      });
+      const keys = ast.indexSignatures.flatMap((index) => {
+        const shown = readAs(index.type, walk);
+        return shown === undefined ? [] : [`[key: string]: ${shown}`];
+      });
+      const members = [...fields, ...keys];
+      return members.length === 0 ? "{}" : `{ ${members.join("; ")} }`;
+    }
+    case "Arrays": {
+      const [rest, ...after] = ast.rest;
+      if (ast.elements.length === 0 && rest !== undefined && after.length === 0) {
+        return `${grouped(rest, walk)}[]`;
+      }
+      const shown = [
+        ...ast.elements.map(
+          (element) => `${shapeOf(element, walk)}${optional(element) ? "?" : ""}`,
+        ),
+        ...(rest === undefined ? [] : [`...${grouped(rest, walk)}[]`]),
+        ...after.map((element) => shapeOf(element, walk)),
+      ];
+      return `[${shown.join(", ")}]`;
+    }
+    case "Literal":
+      return valueText(ast.literal);
+    case "Enum":
+      return ast.enums.length === 0
+        ? "never"
+        : ast.enums.map(([, value]) => valueText(value)).join(" | ");
+    case "TemplateLiteral":
+      return "string";
+    case "Declaration":
+      // Named for what it is: a date, a URL or a class isn't something JSON can carry.
+      return isJsonValue(ast)
+        ? "JSON"
+        : String(ast.annotations?.["identifier"] ?? ast.annotations?.["expected"] ?? "unknown");
+    // `Void` takes any value and drops it.
+    case "Unknown":
+    case "Any":
+    case "Void":
+      return "JSON";
+    case "Undefined":
+      return "undefined";
+    case "UniqueSymbol":
+      return "symbol";
+    case "ObjectKeyword":
+      return "object";
+    default:
+      return ast._tag.toLowerCase();
+  }
+};
+
+/**
+ * What a person starting a run by hand gives, in short; undefined only when a start surely needs
+ * nothing.
+ */
+export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
+  try {
+    // A node reads as the workflow reads it, the side a start checks; its encoded side hangs off
+    // it, and says whether a field with a decoding default may be left out.
+    const ast = payload.ast;
+    // Once per definition, as its list entry is made: what a start sends without a payload.
+    const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
+    if (needsNothing(ast) && Exit.isSuccess(encode({}))) return undefined;
+    const shape = shapeOf(ast, { inside: new Set(), budget: { left: SHAPE_LENGTH } });
+    return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
+  } catch {
+    // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
+    return "JSON";
+  }
+};
+
 /** `wait`, also as the question a person answers: `request` is what an inbox shows them. */
 export const waitAs = Effect.fn("workflow.wait")(function* <A, I>(
   kind: "wait" | "ask" | "queue",
@@ -509,6 +730,8 @@ interface WaitOptions<A, I> {
   readonly watch?: Schema.Json | undefined;
   /** The pool a `queue` waits for a place in. */
   readonly pool?: { readonly name: string; readonly size: number } | undefined;
+  /** How the step reads to a person. Its outcome is given what the wait returns. */
+  readonly label?: StepLabel<Option.Option<A>> | undefined;
 }
 
 /** The asking of a question an answer names, if it names one. */
@@ -634,7 +857,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         timeout === undefined || !Duration.isFinite(timeout)
           ? null
           : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
-      yield* run.store.stepStarted(run.runId, name, kind);
+      yield* run.store.stepStarted(run.runId, name, kind, labelStart(options.label));
       yield* run.store.waitOpened({
         runId: run.runId,
         name,
@@ -680,11 +903,13 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
       });
       continue;
     }
+    const returned = value === undefined ? Option.none<A>() : Option.some(value.success);
     yield* Activity.make({
       name: `wait/${name}/close`,
       execute: Effect.gen(function* () {
         yield* run.store.waitClosed(run.runId, name);
         yield* run.store.stepEnded(run.runId, name, "completed", closedDetail(woke));
+        yield* labelled(run, name, options.label, returned);
         if (!woke.expired) yield* run.store.stepResult(run.runId, name, woke.value);
         // Kept as data, so the history can say who withdrew the question and why.
         else if (woke.withdrawn !== undefined) {
@@ -693,7 +918,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         yield* run.store.runResumed(run.runId);
       }),
     });
-    return value === undefined ? Option.none() : Option.some(value.success);
+    return returned;
   }
 });
 
@@ -708,9 +933,11 @@ export const wait = <A, I>(
     readonly returns: Schema.Codec<A, I>;
     readonly timeout?: Duration.Input;
     readonly channel?: string;
+    readonly label?: StepLabel<Option.Option<A>>;
   },
 ): Effect.Effect<Option.Option<A>, never, InRun> => {
-  checkOptions(`wait("${name}")`, options, ["returns", "timeout", "channel"]);
+  checkOptions(`wait("${name}")`, options, ["returns", "timeout", "channel", "label"]);
+  checkLabel(`wait("${name}")`, options.label);
   return Effect.orDie(waitAs("wait", name, options));
 };
 
@@ -911,6 +1138,12 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly "~types"?: { readonly payload: (payload: P) => void; readonly returns: A };
   readonly name: string;
   readonly version: number;
+  /** Its name in plain words, for the lists. */
+  readonly title: string | undefined;
+  /** What it does, in a sentence the lists show beside its name. */
+  readonly description: string | undefined;
+  /** What a completed run came to, in words, from its result. */
+  readonly outcome: ((value: unknown) => string | undefined) | undefined;
   readonly payload: Schema.Codec<unknown, unknown>;
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
@@ -1009,6 +1242,9 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
 const PLACE_PREFIX = "@pool:";
 /** The step `onEnd` runs as. */
 export const END_STEP = "onEnd";
+// A workflow's title and a run's outcome are its own text, shown in lists: one line, kept short.
+const TITLE_KEPT = 80;
+const OUTCOME_KEPT = 200;
 const END_RETRY: StepRetry = { times: 3, schedule: Schedule.exponential("2 seconds") };
 
 const DEFAULT_RESUME_AFTER: ReadonlyArray<Duration.Input> = [
@@ -1028,6 +1264,15 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   name: string,
   options: {
     readonly version: number;
+    /** Its name in plain words, as the lists show it: "Work on a ticket". */
+    readonly title?: string;
+    /** What it does, in a plain sentence the lists show beside its name. */
+    readonly description?: string;
+    /**
+     * What a completed run came to, in words, from what the body returned: "Merged #12". Never
+     * journaled, so changing it disturbs no run.
+     */
+    readonly outcome?: (value: A) => string | undefined;
     readonly payload: Schema.Codec<P, PI>;
     readonly returns?: Schema.Codec<A, AI>;
     readonly resumeAfter?: ReadonlyArray<Duration.Input>;
@@ -1055,6 +1300,9 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
 ): WorkflowDefinition<P, A> => {
   checkOptions(`workflow("${name}")`, options, [
     "version",
+    "title",
+    "description",
+    "outcome",
     "payload",
     "returns",
     "resumeAfter",
@@ -1068,6 +1316,15 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     throw new Error(
       `workflow("${name}") needs a \`payload\` schema, as in { payload: Schema.Struct({}) }.`,
     );
+  }
+  if (options.description !== undefined && typeof options.description !== "string") {
+    throw new Error(`workflow("${name}")'s \`description\` must be a string.`);
+  }
+  if (options.title !== undefined && typeof options.title !== "string") {
+    throw new Error(`workflow("${name}")'s \`title\` must be a string.`);
+  }
+  if (options.outcome !== undefined && typeof options.outcome !== "function") {
+    throw new Error(`workflow("${name}")'s \`outcome\` must be a function of the run's result.`);
   }
   if (options.returns !== undefined && !Schema.isSchema(options.returns)) {
     throw new Error(`workflow("${name}")'s \`returns\` must be a schema.`);
@@ -1090,6 +1347,10 @@ const definitionOf = <P, PI, A, AI, EndError>(
 ): WorkflowDefinition<P, A> => ({
   name,
   version: options.version,
+  title:
+    options.title === undefined ? undefined : plainLine(options.title, TITLE_KEPT) || undefined,
+  description: options.description?.trim() || undefined,
+  outcome: options.outcome as ((value: unknown) => string | undefined) | undefined,
   // Erased here, once: the registry holds workflows of every payload and result type.
   payload: options.payload as Schema.Codec<unknown, unknown>,
   // Without a schema the result is whatever JSON the body returned: dropping it would be a
@@ -1105,6 +1366,17 @@ const definitionOf = <P, PI, A, AI, EndError>(
       : (payload, end) => options.onEnd!(payload, end).pipe(Effect.asVoid, Effect.mapError(text)),
   body,
 });
+
+/** What a completed run came to in its workflow's words, or null; its code failing gives null. */
+const runOutcome = (definition: WorkflowDefinition, value: unknown): string | null => {
+  if (definition.outcome === undefined) return null;
+  try {
+    const said = definition.outcome(value);
+    return typeof said === "string" && said.trim() !== "" ? plainLine(said, OUTCOME_KEPT) : null;
+  } catch {
+    return null;
+  }
+};
 
 export const engineTag = (definition: Pick<WorkflowDefinition, "name" | "version">) =>
   `${definition.name}@${definition.version}`;
@@ -1136,6 +1408,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
       const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      const pictures = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowPictures));
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1153,6 +1426,8 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
       const body = definition.body(input, { id: runId });
+      // Worked out from the body's value, never journaled: the run's end keeps it as its detail.
+      let outcomeText: string | null = null;
       const outcome = yield* (
         definition.concurrency === undefined
           ? body
@@ -1164,6 +1439,11 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
               true,
             )
       ).pipe(
+        Effect.tap((value) =>
+          Effect.sync(() => {
+            outcomeText = runOutcome(definition, value);
+          }),
+        ),
         Effect.flatMap((value) =>
           definition.returns === ANY_JSON
             ? untypedResult(value)
@@ -1197,7 +1477,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
                 claim(END_STEP, true),
                 END_STEP,
                 // A cleanup is safe to run again, and has nobody else to try it.
-                { returns: Schema.Void, retry: END_RETRY },
+                { returns: Schema.Void, retry: END_RETRY, label: END_LABEL },
                 definition.onEnd(input, {
                   id: runId,
                   outcome: ended.outcome,
@@ -1212,7 +1492,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             workflow: definition.name,
             store,
             names: new Set(),
-            forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
+            forStep: (name) => forStep(store, keyValues, link, forge, pictures, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);
@@ -1232,7 +1512,12 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       yield* Activity.make({
         name: "run/end",
         execute: Effect.andThen(
-          store.runEnded(runId, outcome.outcome, outcome.reason ?? null, outcome.value),
+          store.runEnded(
+            runId,
+            outcome.outcome,
+            outcome.reason ?? (outcome.outcome === "completed" ? outcomeText : null),
+            outcome.value,
+          ),
           // What it still held, as a run that stops inside `within` does, goes to the next.
           Effect.suspend(() => link.current?.placesFreed ?? Effect.void),
         ),

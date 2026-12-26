@@ -1,5 +1,6 @@
 // The ticket run's decisions, as plain functions of what its steps read.
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 
 import type { Ci, Finding, Pull, Verdict } from "./schemas.ts";
 
@@ -27,6 +28,27 @@ export const branchOf = (ticket: {
     .digest("hex")
     .slice(0, 8);
   return `loop/${readable}-${digest}`;
+};
+
+/**
+ * Whether a picked-up ticket moves to `started`: only forward, so not from that state, the done
+ * state, a closed one, one the tracker's workflow lists after it, or one it doesn't list. Never
+ * to a closed state. A `started` the list lacks is the tracker's to refuse.
+ */
+export const movesToStarted = (
+  ticket: {
+    readonly state: { readonly category: string; readonly name: string };
+    readonly states: ReadonlyArray<{ readonly category: string; readonly name: string }>;
+  },
+  started: string,
+  done: string,
+) => {
+  const { state, states } = ticket;
+  if (state.category === "closed" || state.name === started || state.name === done) return false;
+  const from = states.findIndex((listed) => listed.name === state.name);
+  const to = states.findIndex((listed) => listed.name === started);
+  if (from === -1 || states[to]?.category === "closed") return false;
+  return to === -1 || from < to;
 };
 
 /** `owner/repo#n`, as the warden names a PR. */
@@ -171,4 +193,76 @@ export const gateStatusProblem = (
     return `the head's newest ${GATE_CONTEXT} says "${newest.description ?? ""}", not "${want}"`;
   }
   return undefined;
+};
+
+/** Why a change's screens weren't seen, as one line the merge question carries. */
+export const PHONE_LINE =
+  "This changes the phone app, which no box can run: no one has seen it on a phone.";
+export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
+export const NOT_LOOKED_LINE =
+  "It changes a screen, and no reviewer who can read images looked at its pictures.";
+
+const matches = (file: string, globs: ReadonlyArray<string>) =>
+  globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
+
+/**
+ * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
+ * phone app's path, or a screen's path and the run has no pictures or no reviewer of this round
+ * whose model reads images was shown them. A list of files GitHub cut short counts as changing a
+ * screen. Each reviewer gets a line saying whether it looked.
+ */
+export const picturesHold = (input: {
+  readonly files: ReadonlyArray<string>;
+  readonly complete: boolean;
+  readonly paths: ReadonlyArray<string>;
+  readonly phone: ReadonlyArray<string>;
+  readonly pictures: number;
+  readonly viewed: ReadonlyArray<string>;
+  readonly reviewers: ReadonlyArray<string>;
+  /** The reviewers whose models read images. */
+  readonly seeing: ReadonlyArray<string>;
+  readonly round: number;
+  readonly who: (reviewer: string) => string;
+}): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
+  const phone = input.files.some((file) => matches(file, input.phone));
+  const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
+  if (!phone && !screens) return { hold: null, points: [] };
+  const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
+  const points = input.reviewers.map((reviewer) => {
+    const who = input.who(reviewer);
+    if (!input.seeing.includes(reviewer)) {
+      return `${who}'s model can't read images: it didn't look at the screens`;
+    }
+    return looked(reviewer)
+      ? `${who} looked at the pictures`
+      : `${who} didn't look at the pictures`;
+  });
+  const seen = input.reviewers.some(
+    (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
+  );
+  const lines = [
+    ...(phone ? [PHONE_LINE] : []),
+    ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
+  ];
+  return { hold: lines.length === 0 ? null : lines.join(" "), points };
+};
+
+/** The round from which a run whose points don't fall asks the owner, and how many to wait after. */
+export const ASK_FROM = 5;
+export const ASK_AGAIN = 5;
+
+/**
+ * Whether round `round`, whose reviews just asked for changes, asks the owner whether to go on:
+ * from `ASK_FROM` on, when the last three rounds that asked for changes didn't each raise fewer
+ * points than the one before, and `ASK_AGAIN` rounds after the run last asked, in `asked`, if it did.
+ */
+export const asksSooner = (
+  round: number,
+  tally: ReadonlyArray<{ readonly points: number }>,
+  asked: number | undefined,
+) => {
+  if (round < ASK_FROM || (asked !== undefined && round < asked + ASK_AGAIN)) return false;
+  if (tally.length < 3) return false;
+  const [first, second, third] = tally.slice(-3).map((one) => one.points);
+  return !(first! > second! && second! > third!);
 };

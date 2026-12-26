@@ -1,0 +1,737 @@
+// Where workflow settings are kept and changed: every version in a table of the server's own, the
+// declarations the loaded files made, and the service a client saves through. A save is checked
+// whole before it is kept, so a failed one leaves the last good version in force.
+import {
+  ProjectId,
+  type VcsRemote,
+  type WorkflowSettingsChoices,
+  type WorkflowSettingsChoicesInput,
+  WorkflowSettingsError,
+  type WorkflowSettingsField,
+  type WorkflowSettingsGroup,
+  type WorkflowSettingsList,
+  WorkflowSettingsOutside,
+  type WorkflowSettingsProblem,
+  type WorkflowSettingsSaveInput,
+  type WorkflowSettingsSaveResult,
+  type WorkflowSettingsUndoInput,
+  type WorkflowSettingsValues,
+  WorkflowSettingsValues as WorkflowSettingsValuesSchema,
+  type WorkflowSettingsVersion,
+} from "@t3tools/contracts";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { definition as gitHub } from "@t3tools/source-control-github/shared/definition";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type { IssueService } from "../issue/IssueService.ts";
+import {
+  changes,
+  compared,
+  type Declared,
+  entriesFromFiles,
+  entryOf,
+  filled,
+  problems,
+  problemText,
+  same,
+  type SettingsSource,
+  slotNames,
+  type Stored,
+  undone,
+  waitingIn,
+} from "./settings.ts";
+
+const decodeOutside = Schema.decodeUnknownEffect(WorkflowSettingsOutside);
+// The page waits this long for what is set outside the app before showing why it couldn't.
+const OUTSIDE_WAIT = "10 seconds";
+const outsideFailure = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** A version as the table keeps it. */
+export interface SettingsRow extends Stored {
+  readonly savedAt: string;
+  readonly savedBy: string;
+  readonly note: string | null;
+}
+
+/** Who saves: the device as its sign-in names it, and its session when it is a signed-in app. */
+export interface SavedBy {
+  readonly label: string;
+  readonly sessionId?: string | undefined;
+}
+
+export interface SettingsStore {
+  /** The newest version of each settings' values. */
+  readonly latest: Effect.Effect<ReadonlyMap<string, Stored>>;
+  /** Up to `limit` versions, newest first. */
+  readonly versions: (name: string, limit: number) => Effect.Effect<ReadonlyArray<SettingsRow>>;
+  readonly version: (name: string, version: number) => Effect.Effect<SettingsRow | undefined>;
+  /** Keeps `values` as the version after `expected`; "stale" when another came first. */
+  readonly insert: (
+    name: string,
+    expected: number,
+    values: WorkflowSettingsValues,
+    by: SavedBy,
+    note: string | null,
+  ) => Effect.Effect<number | "stale">;
+}
+
+const ValuesJson = Schema.fromJsonString(WorkflowSettingsValuesSchema);
+const decodeValues = Schema.decodeUnknownSync(ValuesJson);
+const encodeValues = Schema.encodeEffect(ValuesJson);
+
+interface Row {
+  readonly version: number;
+  readonly values_json: string;
+  readonly saved_at: string;
+  readonly saved_by: string;
+  readonly note: string | null;
+}
+const rowOf = (row: Row): SettingsRow => ({
+  version: row.version,
+  values: decodeValues(row.values_json),
+  savedAt: row.saved_at,
+  savedBy: row.saved_by,
+  note: row.note,
+});
+
+/** The store in the server's database. */
+export const makeStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_settings_versions (
+      name TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      values_json TEXT NOT NULL,
+      saved_at TEXT NOT NULL,
+      saved_by TEXT NOT NULL,
+      saved_by_session TEXT,
+      note TEXT,
+      PRIMARY KEY (name, version)
+    )
+  `.pipe(Effect.orDie);
+  return {
+    latest: sql<{ readonly name: string; readonly version: number; readonly values_json: string }>`
+      SELECT name, version, values_json FROM workflow_settings_versions AS outer_row
+      WHERE version = (
+        SELECT MAX(version) FROM workflow_settings_versions WHERE name = outer_row.name
+      )
+    `.pipe(
+      Effect.map(
+        (rows) =>
+          new Map(
+            rows.map((row) => [
+              row.name,
+              { version: row.version, values: decodeValues(row.values_json) },
+            ]),
+          ),
+      ),
+      Effect.orDie,
+    ),
+    versions: (name, limit) =>
+      sql<Row>`
+        SELECT version, values_json, saved_at, saved_by, note FROM workflow_settings_versions
+        WHERE name = ${name} ORDER BY version DESC LIMIT ${limit}
+      `.pipe(
+        Effect.map((rows) => rows.map(rowOf)),
+        Effect.orDie,
+      ),
+    version: (name, version) =>
+      sql<Row>`
+        SELECT version, values_json, saved_at, saved_by, note FROM workflow_settings_versions
+        WHERE name = ${name} AND version = ${version}
+      `.pipe(
+        Effect.map((rows) => (rows[0] === undefined ? undefined : rowOf(rows[0]))),
+        Effect.orDie,
+      ),
+    insert: Effect.fn("WorkflowSettings.insert")(
+      function* (name, expected, values, by, note) {
+        const [top] = yield* sql<{ readonly version: number | null }>`
+          SELECT MAX(version) AS version FROM workflow_settings_versions WHERE name = ${name}
+        `;
+        if ((top?.version ?? 0) !== expected) return "stale" as const;
+        const at = DateTime.formatIso(yield* DateTime.now);
+        const json = yield* encodeValues(values);
+        yield* sql`
+          INSERT INTO workflow_settings_versions
+            (name, version, values_json, saved_at, saved_by, saved_by_session, note)
+          VALUES (${name}, ${expected + 1}, ${json}, ${at}, ${by.label},
+            ${by.sessionId ?? null}, ${note})
+        `;
+        return expected + 1;
+      },
+      sql.withTransaction,
+      Effect.orDie,
+    ),
+  } satisfies SettingsStore;
+});
+
+/** The settings clients read and change, over the declarations the loaded files made. */
+export class WorkflowSettings extends Context.Service<
+  WorkflowSettings,
+  {
+    readonly list: Effect.Effect<WorkflowSettingsList>;
+    readonly save: (
+      input: WorkflowSettingsSaveInput,
+      by: SavedBy,
+    ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
+    readonly undo: (
+      input: WorkflowSettingsUndoInput,
+      by: SavedBy,
+    ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
+  }
+>()("t3/workflows/WorkflowSettings") {}
+
+const HISTORY_SHOWN = 50;
+
+const refusal = (message: string, found: ReadonlyArray<WorkflowSettingsProblem> = []) =>
+  new WorkflowSettingsError({ message, problems: found });
+
+/**
+ * The declarations of the files that loaded and the values saved now, which each load reads as
+ * its `SettingsSource`. One per runtime: its files' code reads values through it while it runs.
+ */
+export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function* (
+  store: SettingsStore,
+) {
+  const live = new Map(yield* store.latest);
+  const declared = new Map<string, { readonly file: string; readonly declared: Declared }>();
+  const source: SettingsSource = { get: (name) => live.get(name) };
+
+  /**
+   * Why `file` cannot declare these, when another file declares one of them already. What files
+   * in `reloading` declared is left out: they load again now, so it may be about to go.
+   */
+  const clash = (
+    file: string,
+    made: ReadonlyArray<Declared>,
+    reloading: ReadonlySet<string> = new Set(),
+  ): string | undefined => {
+    for (const one of made) {
+      const name = one.declaration.name;
+      if (made.filter((other) => other.declaration.name === name).length > 1) {
+        return `It declares settings("${name}") twice.`;
+      }
+      const other = declared.get(name);
+      if (other !== undefined && other.file !== file && !reloading.has(other.file)) {
+        return `settings("${name}") are declared in ${other.file} already.`;
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * Takes `file`'s declarations, and imports what a seed holds where nothing is saved yet. An
+   * entry the files bring in once values are saved gets a version of its own, so a later save
+   * changes it from the values it came in with.
+   */
+  const accept = Effect.fn("WorkflowSettings.accept")(function* (
+    file: string,
+    made: ReadonlyArray<Declared>,
+  ) {
+    for (const [name, at] of declared) {
+      if (at.file === file) declared.delete(name);
+    }
+    for (const one of made) {
+      const name = one.declaration.name;
+      declared.set(name, { file, declared: one });
+      if (one.seed === undefined) continue;
+      const saved = live.get(name);
+      if (saved !== undefined) {
+        const brought = Object.entries(entriesFromFiles(one) ?? {})
+          .filter(([entry]) => entryOf(saved.values, entry) === undefined)
+          .toSorted(([a], [b]) => a.localeCompare(b));
+        if (brought.length === 0) continue;
+        const values = {
+          ...saved.values,
+          entries: { ...saved.values.entries, ...Object.fromEntries(brought) },
+        };
+        const version = yield* store.insert(
+          name,
+          saved.version,
+          values,
+          { label: one.seed.from },
+          `Brought in ${brought.map(([entry]) => entry).join(", ")} from ${one.seed.from}`,
+        );
+        if (version !== "stale") live.set(name, { version, values });
+        continue;
+      }
+      const version = yield* store.insert(
+        name,
+        0,
+        one.seed.values,
+        { label: one.seed.from },
+        `Imported from ${one.seed.from}`,
+      );
+      if (version !== "stale") live.set(name, { version, values: one.seed.values });
+    }
+  });
+
+  const forget = (file: string) => {
+    for (const [name, at] of declared) {
+      if (at.file === file) declared.delete(name);
+    }
+  };
+
+  const fileOf = (name: string) => declared.get(name)?.file;
+
+  /**
+   * The service, given how many unfinished runs a file's workflows have and how to load a file
+   * again once its settings change, so the triggers it makes from them follow.
+   */
+  const service = (deps: {
+    readonly runsUnderWay: (file: string) => Effect.Effect<number>;
+    readonly changed: (file: string) => Effect.Effect<void>;
+    /** Why `file` would not load with `values` as `name`'s settings; undefined when it would. */
+    readonly verify: (
+      file: string,
+      name: string,
+      values: WorkflowSettingsValues,
+    ) => Effect.Effect<string | undefined>;
+  }) => {
+    /** What a version changed from the one before it, leaving out what the files changed. */
+    const changedBy = (
+      one: Declared,
+      before: WorkflowSettingsValues,
+      after: WorkflowSettingsValues,
+    ) => {
+      const read = compared(one, before, after, []);
+      return changes(one.declaration, read.before, read.after);
+    };
+
+    /** What the workflow says is set outside the app, or why it couldn't say. */
+    const outsideOf = (one: Declared, values: WorkflowSettingsValues) => {
+      const read = one.outside;
+      if (read === undefined) return Effect.undefined;
+      return Effect.tryPromise({
+        try: async () => read(values),
+        catch: outsideFailure,
+      }).pipe(
+        Effect.flatMap((given) => decodeOutside(given)),
+        Effect.timeout(OUTSIDE_WAIT),
+        Effect.catch((error) =>
+          Effect.succeed<WorkflowSettingsOutside>({
+            title: "Set outside the app",
+            change: "",
+            problem: `The workflow couldn't say what is set outside the app: ${outsideFailure(error)}`,
+            shared: [],
+            entries: {},
+          }),
+        ),
+      );
+    };
+
+    const group = Effect.fn("WorkflowSettings.group")(function* (
+      file: string,
+      one: Declared,
+    ): Effect.fn.Return<WorkflowSettingsGroup> {
+      const name = one.declaration.name;
+      const rows = yield* store.versions(name, HISTORY_SHOWN + 1);
+      const history: Array<WorkflowSettingsVersion> = rows
+        .slice(0, HISTORY_SHOWN)
+        .map((row, at) => {
+          const before = rows[at + 1];
+          return {
+            version: row.version,
+            savedAt: row.savedAt,
+            savedBy: row.savedBy,
+            note: row.note,
+            changes: before === undefined ? [] : changedBy(one, before.values, row.values),
+          };
+        });
+      const now = one.handle.now();
+      const values = { shared: now.shared, entries: now.entries };
+      const waiting = waitingIn(one, values);
+      const outside = yield* outsideOf(one, values);
+      return {
+        declaration: one.declaration,
+        version: now.version,
+        values,
+        history,
+        runsUnderWay: yield* deps.runsUnderWay(file),
+        ...(outside === undefined ? {} : { outside }),
+        ...(entriesFromFiles(one) === undefined || one.seed === undefined
+          ? {}
+          : { waiting: { from: one.seed.from, entries: [...waiting].toSorted() } }),
+      };
+    });
+
+    const keep = Effect.fn("WorkflowSettings.keep")(function* (
+      name: string,
+      baseVersion: number,
+      given: WorkflowSettingsValues,
+      by: SavedBy,
+      note: string | null,
+    ) {
+      if (by.sessionId === undefined) {
+        return yield* refusal(
+          "Only a signed-in app can change workflow settings: not an MCP client, a thread, a workflow run or a token issued from the command line.",
+        );
+      }
+      const at = declared.get(name);
+      if (at === undefined)
+        return yield* refusal(`No loaded workflow declares settings("${name}").`);
+      const { declaration, seed, handle } = at.declared;
+      const now = handle.now();
+      if (now.version !== baseVersion) {
+        return yield* refusal(
+          "These settings were changed on another device since you opened them. Look at them again, then save.",
+        );
+      }
+      const values = filled(declaration, given);
+      // Until the app can ask for the owner's confirmation at the warden, a confirm field stays as
+      // the files give it, or where they give nothing, as it is now (which `now` reads with the
+      // files' values over the saved ones). An entry added or removed counts too: it sets or drops
+      // what its confirm fields hold.
+      const current = { shared: now.shared, entries: now.entries };
+      const fromFiles = (entry: string) =>
+        (seed === undefined ? undefined : entryOf(seed.values, entry)) ?? entryOf(current, entry);
+      const unconfirmed = [
+        ...declaration.shared
+          .filter(
+            (field) => field.confirm && !same(values.shared[field.key], current.shared[field.key]),
+          )
+          .map((field) => ({ entry: null, field: field.key })),
+        ...[...new Set([...Object.keys(values.entries), ...Object.keys(current.entries)])]
+          .toSorted()
+          .flatMap((entry) =>
+            declaration.fields
+              .filter(
+                (field) =>
+                  field.confirm &&
+                  !same(
+                    entryOf(values, entry)?.values[field.key],
+                    fromFiles(entry)?.values[field.key],
+                  ),
+              )
+              .map((field) => ({ entry, field: field.key })),
+          ),
+      ].map((place) => ({
+        ...place,
+        message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
+      }));
+      // Slots whose names the files give keep those names, and so their number; only their
+      // models change here.
+      const renamedIn = (
+        fields: ReadonlyArray<WorkflowSettingsField>,
+        entry: string | null,
+        given: Readonly<Record<string, unknown>> | undefined,
+        files: Readonly<Record<string, unknown>> | undefined,
+      ) =>
+        fields
+          .filter(
+            (field) =>
+              field.fixedNames === true &&
+              !same(slotNames(given?.[field.key]), slotNames(files?.[field.key])),
+          )
+          .map((field) => ({
+            entry,
+            field: field.key,
+            message: `The names and number of ${field.title.toLowerCase()} come from ${seed?.from ?? "the workflow's files"} on the server: change them there.`,
+          }));
+      const renamed = [
+        ...renamedIn(declaration.shared, null, values.shared, current.shared),
+        ...[...new Set([...Object.keys(values.entries), ...Object.keys(current.entries)])]
+          .toSorted()
+          .flatMap((entry) =>
+            renamedIn(
+              declaration.fields,
+              entry,
+              entryOf(values, entry)?.values,
+              fromFiles(entry)?.values,
+            ),
+          ),
+      ];
+      // Where entries have confirm fields, the files list their entries (`now` reads them so):
+      // one they list, taken out here, would come back. One added here waits, off, until they
+      // list it and give its confirm fields.
+      const fromSeed = entriesFromFiles(at.declared);
+      const waiting = waitingIn(at.declared, values);
+      const from = seed?.from ?? "the workflow's files";
+      const unlisted =
+        fromSeed === undefined
+          ? []
+          : [
+              ...Object.keys(fromSeed)
+                .filter((entry) => entryOf(values, entry) === undefined)
+                .map((entry) => ({
+                  entry,
+                  field: null,
+                  message: `${entry} comes from ${from}: take it out there.`,
+                })),
+              ...[...waiting]
+                .filter((entry) => entryOf(values, entry)?.on === true)
+                .map((entry) => ({
+                  entry,
+                  field: null,
+                  message: `${entry} stays off until ${from} on the server lists it.`,
+                })),
+            ].toSorted((a, b) => a.entry.localeCompare(b.entry));
+      const found = [
+        ...unlisted,
+        ...unconfirmed,
+        ...renamed,
+        ...problems(at.declared, values, waiting),
+      ];
+      if (found.length > 0) {
+        return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
+      }
+      if (same(values, current)) return { version: now.version };
+      // An entry the files took out while it was on is hidden, not gone: its saved values go on
+      // into the new version, so they come back with it. One shown here and left out is taken out.
+      const hidden =
+        fromSeed === undefined
+          ? {}
+          : Object.fromEntries(
+              Object.entries(live.get(name)?.values.entries ?? {}).filter(
+                ([entry]) =>
+                  entryOf(values, entry) === undefined && entryOf(current, entry) === undefined,
+              ),
+            );
+      const kept = { ...values, entries: { ...hidden, ...values.entries } };
+      const unloadable = yield* deps.verify(at.file, name, kept);
+      if (unloadable !== undefined) {
+        return yield* refusal(
+          `Nothing was saved: ${at.file} would not load with these settings: ${unloadable}`,
+          [{ entry: null, field: null, message: unloadable }],
+        );
+      }
+      const version = yield* store.insert(name, baseVersion, kept, by, note);
+      if (version === "stale") {
+        return yield* refusal(
+          "These settings were changed on another device since you opened them. Look at them again, then save.",
+        );
+      }
+      live.set(name, { version, values: kept });
+      yield* deps.changed(at.file);
+      return { version };
+    });
+
+    return WorkflowSettings.of({
+      list: Effect.gen(function* () {
+        const groups = yield* Effect.forEach(
+          [...declared.values()].toSorted((a, b) =>
+            a.declared.declaration.title.localeCompare(b.declared.declaration.title),
+          ),
+          ({ file, declared: one }) => group(file, one),
+        );
+        return { groups };
+      }),
+      save: Effect.fn("WorkflowSettings.save")(function* (input, by) {
+        return yield* keep(input.name, input.baseVersion, input.values, by, null);
+      }),
+      undo: Effect.fn("WorkflowSettings.undo")(function* (input, by) {
+        const at = declared.get(input.name);
+        if (at === undefined) {
+          return yield* refusal(`No loaded workflow declares settings("${input.name}").`);
+        }
+        const after = yield* store.version(input.name, input.version);
+        const before = yield* store.version(input.name, input.version - 1);
+        if (after === undefined || before === undefined) {
+          return yield* refusal(
+            input.version === 1
+              ? "The first version is where the history starts: there is nothing before it to go back to."
+              : `There is no version ${input.version} to undo.`,
+          );
+        }
+        const now = at.declared.handle.now();
+        const later = yield* Effect.forEach(
+          Array.from(
+            { length: Math.max(0, now.version - input.version) },
+            (_, offset) => input.version + 1 + offset,
+          ),
+          (version) => store.version(input.name, version),
+        );
+        // What the files did between versions (an entry they brought in or took out, a confirm
+        // field) is not taken for the version's change.
+        const read = compared(
+          at.declared,
+          before.values,
+          after.values,
+          later.flatMap((row) => (row === undefined ? [] : [row.values])),
+        );
+        const back = undone(
+          at.declared.declaration,
+          read.before,
+          read.after,
+          { shared: now.shared, entries: now.entries },
+          read.later,
+        );
+        if (back.missing.length > 0) {
+          return yield* refusal(
+            `Version ${input.version} changed ${back.missing.join(", ")}, which ${back.missing.length === 1 ? "is" : "are"} no longer there.`,
+          );
+        }
+        return yield* keep(
+          input.name,
+          input.baseVersion,
+          back.values,
+          by,
+          `Undid version ${input.version}`,
+        );
+      }),
+    });
+  };
+
+  return { source, clash, accept, forget, fileOf, service };
+});
+export type SettingsRegistry = Effect.Success<ReturnType<typeof makeRegistry>>;
+
+/** A store that keeps versions in memory, for a runtime with no database behind it. */
+export const memoryStore = (): SettingsStore => {
+  const rows = new Map<string, Array<SettingsRow>>();
+  return {
+    latest: Effect.sync(
+      () =>
+        new Map(
+          [...rows].flatMap(([name, kept]) => {
+            const top = kept.at(-1);
+            return top === undefined ? [] : [[name, { version: top.version, values: top.values }]];
+          }),
+        ),
+    ),
+    versions: (name, limit) =>
+      Effect.sync(() => (rows.get(name) ?? []).toReversed().slice(0, limit)),
+    version: (name, version) =>
+      Effect.sync(() => rows.get(name)?.find((row) => row.version === version)),
+    insert: Effect.fn("WorkflowSettings.insert")(function* (name, expected, values, by, note) {
+      const kept = rows.get(name) ?? [];
+      if ((kept.at(-1)?.version ?? 0) !== expected) return "stale" as const;
+      kept.push({
+        version: expected + 1,
+        values,
+        savedAt: DateTime.formatIso(yield* DateTime.now),
+        savedBy: by.label,
+        note,
+      });
+      rows.set(name, kept);
+      return expected + 1;
+    }),
+  };
+};
+
+/**
+ * The GitHub repositories `remotes` name, as `owner/name` in lower case, the primary remote's
+ * first. A remote is GitHub's when the GitHub source control definition recognises its host; one
+ * through an SSH alias it can't place names none.
+ */
+export const githubRepos = (remotes: ReadonlyArray<VcsRemote>): ReadonlyArray<string> => [
+  ...new Set(
+    remotes
+      .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+      .flatMap((remote) => {
+        const host = parseGitRemoteHost(remote.url);
+        const repository = parseGitRemoteRepository(remote.url);
+        if (host === null || repository === null || gitHub.recognizeRemote(host) === null) {
+          return [];
+        }
+        return repository.path.split("/").length === 2 ? [repository.path] : [];
+      }),
+  ),
+];
+
+/** The repositories a project's git remotes name on GitHub, read from its checkout. */
+export const projectRepos = Effect.fn("WorkflowSettings.projectRepos")(function* <E1, E2>(
+  deps: {
+    readonly workspaceRoot: (projectId: ProjectId) => Effect.Effect<Option.Option<string>, E1>;
+    readonly remotes: (cwd: string) => Effect.Effect<ReadonlyArray<VcsRemote>, E2>;
+  },
+  project: string,
+): Effect.fn.Return<WorkflowSettingsChoices> {
+  const root = yield* deps
+    .workspaceRoot(ProjectId.make(project))
+    .pipe(Effect.orElseSucceed(() => Option.none<string>()));
+  if (Option.isNone(root)) {
+    return {
+      choices: [],
+      problem: "The project isn't on this server, so its remotes can't be read.",
+    };
+  }
+  return yield* deps.remotes(root.value).pipe(
+    Effect.map((remotes) => {
+      const repos = githubRepos(remotes);
+      return repos.length === 0
+        ? {
+            choices: [],
+            problem: "The project's checkout has no GitHub remote, so type the repository.",
+            typed: true,
+          }
+        : { choices: repos.map((repo) => ({ value: repo, label: repo })), problem: null };
+    }),
+    Effect.catch((error) =>
+      Effect.succeed({
+        choices: [],
+        problem: `The project's remotes could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+    ),
+  );
+});
+
+/**
+ * The labels or states a project's tracker offers. Labels are the tracker's own; states are read
+ * from one of the project's tickets, since most trackers give them only with a ticket, or from the
+ * tracker itself when it names them without one.
+ */
+export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(function* (
+  issues: IssueService["Service"],
+  input: WorkflowSettingsChoicesInput & { readonly from: "tracker-labels" | "tracker-states" },
+): Effect.fn.Return<WorkflowSettingsChoices> {
+  const projectId = ProjectId.make(input.project);
+  const why = (error: unknown) => ({
+    choices: [],
+    problem: `The project's tracker could not be read: ${error instanceof Error ? error.message : String(error)}`,
+  });
+  if (input.from === "tracker-labels") {
+    return yield* issues.projectScope(projectId).pipe(
+      Effect.flatMap((scope) => issues.candidates(scope)),
+      Effect.map((candidates) => ({
+        choices: candidates.labels.map((label) => ({ value: label.name, label: label.name })),
+        problem: candidates.truncated
+          ? "The tracker has more labels than were read, so one may be missing here."
+          : null,
+      })),
+      Effect.catch((error) => Effect.succeed(why(error))),
+    );
+  }
+  const offer = (states: ReadonlyArray<{ readonly name: string }>) => ({
+    choices: states.map((state) => ({ value: state.name, label: state.name })),
+    problem: states.length === 0 ? "The tracker gives no states for this project." : null,
+  });
+  return yield* Effect.gen(function* () {
+    const own = yield* issues.projectScope(projectId);
+    // A project bound to a tracker also lists its git host's issues, whose states are not the
+    // ones the loop moves its tickets through; read them from the project's own tracker.
+    const listed = yield* issues.list({ state: "all", projectId, host: own.host, limit: 1 });
+    const first = listed.entries.find(
+      (entry) => entry.tracker === own.tracker && entry.scope === own.scope,
+    );
+    if (first !== undefined) {
+      const detail = yield* issues.detail({
+        projectId: first.projectId,
+        tracker: first.tracker,
+        host: first.host,
+        scope: first.scope,
+        key: first.key,
+      });
+      return offer(detail.states);
+    }
+    // No ticket yet: a tracker that keeps its states apart from its tickets still names them.
+    const states = yield* issues.candidates(own).pipe(
+      Effect.map((candidates) => candidates.states),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return states === undefined
+      ? {
+          choices: [],
+          problem: "The project has no tickets yet to read its tracker's states from.",
+        }
+      : offer(states);
+  }).pipe(Effect.catch((error) => Effect.succeed(why(error))));
+});

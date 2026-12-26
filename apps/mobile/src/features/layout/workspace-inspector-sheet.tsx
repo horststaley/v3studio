@@ -52,8 +52,6 @@ export function WorkspaceInspectorSheet(props: {
       key={presented.session}
       isOpen={props.open}
       detents={formSheetDetents(0.6, 0.95)}
-      // The inspector's bar holds its actions, so the Duo needs no rail inside this sheet.
-      prefersHorizontalBars
       onDismiss={closed}
       onNativeDismiss={() => {
         props.onClose();

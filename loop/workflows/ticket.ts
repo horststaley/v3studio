@@ -9,24 +9,55 @@ import * as NodeUtil from "node:util";
 import {
   builderBrief,
   dispatchBrief,
+  type Earlier,
   fixBrief,
+  type Instruction,
+  point,
   reviewerBrief,
   type SendBack,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
-import { afterReviews, branchOf, notOurs, prName } from "./lib/decide.ts";
+import {
+  afterReviews,
+  asksSooner,
+  branchOf,
+  movesToStarted,
+  notOurs,
+  picturesHold,
+  prName,
+} from "./lib/decide.ts";
+import { dispatcherWorkflow } from "./lib/dispatcher.ts";
+import { approvedNow, dispatcherActions } from "./lib/dispatcherActions.ts";
+import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import * as proving from "./lib/proving.ts";
 import {
-  loadSettings,
+  LOOP,
+  loadMachine,
   type Project,
   Project as ProjectSchema,
+  dispatchersOf,
+  loopStarts,
+  projectsOn,
   readProject,
-  type Settings,
   span,
 } from "./lib/projects.ts";
-import { Built, Ci, Dispatch, Gate, Landed, Pull, TicketFacts, Verdict } from "./lib/schemas.ts";
+import {
+  Built,
+  Ci,
+  Dispatch,
+  Fixed,
+  Gate,
+  Landed,
+  PicturesCheck,
+  Pull,
+  Reviewed,
+  TicketFacts,
+  Verdict,
+} from "./lib/schemas.ts";
 import * as warden from "./lib/warden.ts";
+import * as words from "./lib/words.ts";
 
 const {
   workflow,
@@ -38,17 +69,21 @@ const {
   stop,
   skip,
   start,
+  runs,
   store,
   issues,
+  pictures,
   every,
   Issue,
   Tick,
 } = T3;
 
+const { kept, saved } = words;
+
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
-const settings = loadSettings();
-const entries = Object.entries(settings?.projects ?? {});
+const loop = T3.settings("loop", LOOP);
+const entries = Object.entries(projectsOn(loop));
 
 const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
 
@@ -56,7 +91,7 @@ const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
  * The one project entry a ticket is for: the first whose V3 Studio project and labels it has.
  * Intake and the sweep both pick by it, so no ticket gets a run under two entries.
  */
-const entryFor = (projects: Settings["projects"], issue: Issue) => {
+const entryFor = (projects: ReturnType<typeof projectsOn>, issue: Issue) => {
   const labels = new Set(issue.labels.map((label) => label.name));
   return Object.entries(projects).find(
     ([, entry]) =>
@@ -125,9 +160,10 @@ const cleanup = Effect.fn("cleanup")(function* (
   end: { readonly id: string },
 ) {
   yield* commentedOf(end.id).delete;
+  yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
-  const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
+  const read = yield* Effect.result(Effect.try({ try: loadMachine, catch: failure }));
   const settings = read._tag === "Success" ? read.success : undefined;
   const project = settings?.projects[payload.project];
   // Settings that can't be read keep the record, for a cleanup by hand.
@@ -196,6 +232,9 @@ export const ticket = workflow(
   WORKFLOW,
   {
     version: 1,
+    title: "Ticket",
+    description: "Builds one ticket's change, has it reviewed, and merges its pull request.",
+    outcome: (ended: { readonly pr: string }) => `Merged ${ended.pr}`,
     payload: TicketRun,
     asks: cards.ASKS,
     onEnd: cleanup,
@@ -203,8 +242,19 @@ export const ticket = workflow(
   Effect.fn(function* ({ project: name, issue }, run) {
     yield* title(`${issue.displayKey} ${issue.title}`);
     yield* subject(issue);
-    const p = yield* step("project", { returns: ProjectSchema }, readProject(name));
-    const facts = yield* step("ticket", { returns: TicketFacts }, ticketFacts(issue));
+    const p = yield* step(
+      "project",
+      { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
+      readProject(loop, name),
+    );
+    const facts = yield* step(
+      "ticket",
+      { returns: TicketFacts, label: { title: "Reading the ticket", ...kept } },
+      ticketFacts(issue),
+    );
+    const builder = words.agentWord(p.builder, "The builder");
+    const dispatcher = words.agentWord(p.dispatch, "The dispatcher");
+    const reviewerWord = words.reviewerWords(p.reviewers);
     if (facts.closed) return yield* skip(`${facts.displayKey} is closed`);
     const at = { repo: p.repo, base: p.base };
     const ticketText = {
@@ -223,12 +273,27 @@ export const ticket = workflow(
       brief: dispatchBrief(p.templates, ticketText, at),
       returns: Dispatch,
       timeout: span(p.timeouts.dispatch),
+      label: {
+        title: `${dispatcher} is reading the ticket`,
+        task: words.planTask(ticketText),
+        outcome: (read) =>
+          read.decision === "build"
+            ? `${dispatcher} planned the work`
+            : `${dispatcher} declined it: ${read.reason}`,
+      },
     });
-    yield* step("dispatch/kept", { returns: Schema.Void }, remember(run.id, dispatch.thread));
+    yield* step(
+      "dispatch/kept",
+      { returns: Schema.Void, label: saved },
+      remember(run.id, dispatch.thread),
+    );
     if (dispatch.value.decision === "decline") {
       yield* step(
         "declined",
-        { returns: Schema.Void },
+        {
+          returns: Schema.Void,
+          label: { title: "Saying why on the ticket", outcome: () => "Said why on the ticket" },
+        },
         commentOnce(
           issue,
           run.id,
@@ -239,36 +304,74 @@ export const ticket = workflow(
       return yield* stop(`declined: ${dispatch.value.reason}`);
     }
 
-    // A permit for the workflow on the repo picks the ticket up; without one, the owner does.
+    // Your Yes to the ticket as it reads, given to its dispatcher's proposal while that dispatcher
+    // is on, or a permit for the workflow on the repo picks the ticket up; without either, you do.
+    // With the dispatcher off, the loop asks as it did before it had one.
     const permitted = yield* step(
       "pickup/check",
-      { returns: Schema.Boolean },
-      warden.allows(p.warden, {
-        run: run.id,
-        principal: WORKFLOW,
-        action: "run_workflow",
-        repo: p.repo,
-      }),
+      {
+        returns: Schema.Boolean,
+        label: {
+          title: "Looking for your Yes or a permit to pick it up",
+          outcome: (allowed) =>
+            allowed ? "Your Yes or a permit lets the loop pick it up" : "No permit, so it asks you",
+          ...kept,
+        },
+      },
+      // Settings that can't be read now count as off: the loop asks, as it would without one.
+      Effect.sync(() => {
+        try {
+          return dispatchersOf(loop)[name]?.on === true;
+        } catch {
+          return false;
+        }
+      }).pipe(
+        Effect.flatMap((on) => (on ? approvedNow(name, issue) : Effect.succeed(false))),
+        Effect.flatMap((approved) =>
+          approved
+            ? Effect.succeed(true)
+            : warden.allows(p.warden, {
+                run: run.id,
+                principal: WORKFLOW,
+                action: "run_workflow",
+                repo: p.repo,
+              }),
+        ),
+      ),
     );
     if (!permitted) {
-      const pickup = yield* cards.pickup("pickup", {
-        ticket: facts.displayKey,
-        title: facts.title,
-        repo: p.repo,
-        plan: dispatch.value.plan,
-        timeout: span(p.timeouts.question),
-      });
+      const pickup = yield* cards.pickup(
+        "pickup",
+        {
+          ticket: facts.displayKey,
+          title: facts.title,
+          repo: p.repo,
+          plan: dispatch.value.plan,
+          timeout: span(p.timeouts.question),
+        },
+        { title: "Asks you whether to pick it up" },
+      );
       if (pickup === "decline") return yield* stop("the owner didn't pick it up");
       if (pickup === "always") {
-        const permit = yield* cards.permit("permit/pickup", {
-          title: `Let the loop pick up every ticket of ${p.repo} without asking?`,
-          policy: cards.pickupPolicy(WORKFLOW, p.repo),
-          timeout: span(p.timeouts.question),
-        });
+        const permit = yield* cards.permit(
+          "permit/pickup",
+          {
+            title: `Let the loop pick up every ticket of ${p.repo} without asking?`,
+            policy: cards.pickupPolicy(WORKFLOW, p.repo),
+            timeout: span(p.timeouts.question),
+          },
+          { title: "Asks you for a standing permit" },
+        );
         if (permit === "unaskable") {
           yield* step(
             "permit/pickup/unaskable",
-            { returns: Schema.Void },
+            {
+              returns: Schema.Void,
+              label: {
+                title: "Saying on the ticket why no permit can be asked",
+                outcome: () => "Said on the ticket why no permit can be asked",
+              },
+            },
             commentOnce(
               issue,
               run.id,
@@ -286,6 +389,13 @@ export const ticket = workflow(
                 reasons: Schema.Array(Schema.String),
               }),
               retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+              label: {
+                title: "Adding the permit",
+                outcome: (added) =>
+                  added.added
+                    ? "The warden added the permit"
+                    : { text: "The warden didn't add the permit", points: added.reasons },
+              },
             },
             warden.permit(p.warden, { run: run.id, question: "permit/pickup" }),
           );
@@ -293,18 +403,58 @@ export const ticket = workflow(
       }
     }
 
+    // Picked up: moved once, before the build. A tracker that still refuses after the retries
+    // leaves its reason in the step's result, and the build goes on.
+    const started = p.started;
+    if (started !== undefined) {
+      yield* step.try(
+        "started",
+        {
+          returns: Schema.Void,
+          retry: { times: 3, schedule: Schedule.exponential("1 second") },
+          // Only a tracker that refused is worth a row: the build goes on either way.
+          label: {
+            title: `Marking the ticket ${started}`,
+            outcome: (moved) =>
+              moved.outcome === "failed"
+                ? `Couldn't mark the ticket ${started}: ${moved.reason}`
+                : undefined,
+            bookkeeping: (moved) => moved.outcome === "done",
+          },
+        },
+        Effect.flatMap(issues.read(issue), (detail) =>
+          movesToStarted(detail, started, p.done) ? issues.setState(issue, started) : Effect.void,
+        ),
+      );
+    }
+
     const branch = branchOf(issue);
-    const build = { ...at, branch, plan: dispatch.value.plan };
+    const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
       brief: builderBrief(p.templates, ticketText, build),
       returns: Built,
+      label: {
+        title: `${builder} is building it`,
+        task: words.buildTask(ticketText),
+        outcome: () => `${builder} built it`,
+      },
     });
-    yield* step("build/kept", { returns: Schema.Void }, remember(run.id, built.thread));
+    yield* step(
+      "build/kept",
+      { returns: Schema.Void, label: saved },
+      remember(run.id, built.thread),
+    );
     const opened = yield* step(
       "pr",
-      { returns: Pull },
+      {
+        returns: Pull,
+        label: {
+          title: "Reading the pull request",
+          outcome: (pull) => `Opened pull request #${pull.number}`,
+        },
+      },
       github.readPull(p.github, p.repo, built.value.pr),
     );
     const stranger = notOurs(opened, { ...at, branch });
@@ -313,7 +463,7 @@ export const ticket = workflow(
     const pr = prName(p.repo, number);
     yield* step(
       "ticket/pr",
-      { returns: Schema.Void },
+      { returns: Schema.Void, label: { title: "Linking the pull request on the ticket", ...kept } },
       commentOnce(issue, run.id, "ticket/pr", `The loop opened ${opened.url} for this.`),
     );
 
@@ -322,7 +472,10 @@ export const ticket = workflow(
       Effect.andThen(
         step(
           `said/${at}`,
-          { returns: Schema.Void },
+          {
+            returns: Schema.Void,
+            label: { title: "Saying on the pull request why the loop stopped", ...kept },
+          },
           github.comment(
             p.github,
             p.repo,
@@ -334,51 +487,212 @@ export const ticket = workflow(
         stop(reason),
       );
 
-    /**
-     * Sends work back to the builder, in a new builder thread on the PR's branch: a continued
-     * thread would keep no role, and a step on a linked machine may continue none.
-     */
-    const sendBack = Effect.fn("sendBack")(function* (name: string, why: SendBack) {
+    // The owner's instructions, from their answers to the run's questions: every later agent gets
+    // them. A replay rebuilds them from the journaled answers.
+    const instructions: Array<Instruction> = [];
+
+    /** Sends work back from `head` to the builder, in a new builder thread on the PR's branch. */
+    const sendBack = Effect.fn("sendBack")(function* (
+      name: string,
+      why: SendBack,
+      group: string,
+      head: string,
+    ) {
+      const who = (reviewer: string) => reviewerWord.get(reviewer) ?? reviewer;
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
-        returns: Built,
+        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions),
+        returns: Fixed,
+        label: {
+          title: words.fixTitle(builder, why),
+          task: words.fixTask(why, who),
+          group,
+          outcome: words.fixOutcome(builder, why, head, who),
+        },
       });
-      yield* step(`${name}/kept`, { returns: Schema.Void }, remember(run.id, fixed.thread));
+      yield* step(
+        `${name}/kept`,
+        { returns: Schema.Void, label: saved },
+        remember(run.id, fixed.thread),
+      );
+      return fixed.value;
     });
 
-    const ciOf = Effect.fn(function* (round: number) {
+    /** Polls CI on the PR's head, in steps `<name>/<poll>`, until it's no longer pending. */
+    const ciOf = Effect.fn(function* (name: string, round: number) {
       for (let poll = 1; ; poll++) {
         const ci = yield* step(
-          `ci/${round}/${poll}`,
-          { returns: Ci },
+          `${name}/${poll}`,
+          {
+            returns: Ci,
+            label: {
+              title: "Checking CI",
+              group: words.round(round),
+              outcome: words.ciOutcome(p.base),
+              bookkeeping: (read) => read.state === "pending",
+            },
+          },
           github.ciOn(p.github, p.repo, number),
         );
         if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
-        yield* sleep(`ci/${round}/${poll}/wait`, span(p.ci.poll));
+        yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll), {
+          label: { title: "Waiting for CI", group: words.round(round), ...kept },
+        });
       }
+    });
+
+    const proofs = proving.proofsOf(p, {
+      runId: run.id,
+      number,
+      pr,
+      ticket: ticketText,
+      branch,
+      instructions,
+      builder,
+      remember: (thread) => remember(run.id, thread),
     });
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
+    /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
+    const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
+      askedHeads.add(head);
+      const answer = yield* cards.merge(
+        {
+          pr,
+          base: p.base,
+          head,
+          ticket: facts.displayKey,
+          why,
+          note: words.smallPoints(small),
+          links: proving.mergeLinks(proofs, head),
+          timeout: span(p.timeouts.question),
+        },
+        { title: "Asks you whether to merge", group: words.round(round) },
+      );
+      if (answer === "unaskable") {
+        return yield* stopWith(
+          `${pr} can't be named in a merge question the apps show as written`,
+          `merge/${round}`,
+        );
+      }
+      if (answer === "hold") return yield* stopWith("the owner held the merge", `merge/${round}`);
+    });
+    /**
+     * Whether the head's screens were seen, for a project that names its screens: why the owner
+     * is asked before the gate, or null. `moved` when the PR's head is no longer `head`.
+     */
+    const screensSeen = Effect.fn(function* (round: number, head: string) {
+      const screens = p.pictures;
+      if (screens === undefined) return null;
+      const checked = yield* step(
+        `pictures/${round}`,
+        {
+          returns: PicturesCheck,
+          label: {
+            title: "Checking who saw the screens",
+            group: words.round(round),
+            outcome: words.picturesOutcome,
+            bookkeeping: (read) => !read.moved && read.hold === null && read.points.length === 0,
+          },
+        },
+        Effect.gen(function* () {
+          const changed = yield* github.changedFiles(p.github, p.repo, number, head);
+          const seen = yield* pictures;
+          return {
+            moved: changed.moved,
+            ...picturesHold({
+              files: changed.changed,
+              complete: !changed.cut,
+              paths: screens.paths,
+              phone: screens.phone ?? [],
+              pictures: seen.pictures.length,
+              viewed: seen.viewed,
+              reviewers: p.reviewers.map((reviewer) => reviewer.name),
+              seeing: screens.seeing ?? [],
+              round,
+              who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
+            }),
+          };
+        }),
+      );
+      return checked.moved ? ("moved" as const) : checked.hold;
+    });
+    // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
+    const waitedHeads = new Set<string>();
+    /**
+     * The PR read again before the owner is asked or the gate again: a closed or retargeted PR
+     * stops the run, and `moved` when its head is no longer `head`.
+     */
+    const recheck = Effect.fn(function* (name: string, round: number, head: string) {
+      const now = yield* step(
+        name,
+        {
+          returns: Pull,
+          label: {
+            title: "Reading the pull request again",
+            group: words.round(round),
+            outcome: words.headOutcome(head),
+            bookkeeping: (read) => read.head === head,
+          },
+        },
+        github.readPull(p.github, p.repo, number),
+      );
+      if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
+      if (now.head !== head) return "moved" as const;
+      if (now.base !== p.base) {
+        return yield* stopWith(`${pr} now merges into ${now.base}, not ${p.base}`, name);
+      }
+      return null;
+    });
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head) or `conflict` (the builder updates the branch), or stops.
+     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
+     * stops.
      */
-    const gateAndLand = Effect.fn(function* (round: number, head: string) {
+    const gateAndLand = Effect.fn(function* (
+      round: number,
+      head: string,
+      held: string | null,
+      small: number,
+    ) {
+      // Screens no one who can see looked at: the owner decides before the gate is asked.
+      if (held !== null && !askedHeads.has(head)) {
+        if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
+          return "moved" as const;
+        }
+        yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
+      }
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
           `gate/${round}/${attempt}`,
-          { returns: Gate, retry: { times: 5, schedule: Schedule.exponential("10 seconds") } },
+          {
+            returns: Gate,
+            retry: { times: 5, schedule: Schedule.exponential("10 seconds") },
+            label: {
+              title: "Asking the warden's gate",
+              group: words.round(round),
+              outcome: words.gateOutcome(askedHeads.has(head), p.reviewers.length),
+            },
+          },
           warden.gate(p.warden, { run: run.id, pr, head }),
         );
-        let why = gated.reasons.join("; ");
+        // The warden's own lines stay in the step's result, behind "Show details".
+        let why = words.gateRefusal(gated);
         if (gated.allow && gated.seq !== null) {
           const seq = gated.seq;
           const landed = yield* step(
             `land/${round}/${attempt}`,
-            { returns: Landed, retry: { times: 3, schedule: Schedule.exponential("10 seconds") } },
+            {
+              returns: Landed,
+              retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+              label: {
+                title: "Merging",
+                group: words.round(round),
+                outcome: words.landedOutcome(number, p.base),
+              },
+            },
             github.land(
               p.github,
               {
@@ -397,72 +711,114 @@ export const ticket = workflow(
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;
           if (landed.outcome === "closed") return yield* stop(`${pr} was closed`);
-          why = landed.why;
+          if (landed.outcome === "checks" && !waitedHeads.has(head)) {
+            // Checks still run on the head, as leaving draft can start: wait for them, not the owner.
+            waitedHeads.add(head);
+            yield* sleep(`checks/${round}/${attempt}/wait`, span(p.ci.poll), {
+              label: { title: "Waiting for checks before the merge", group: words.round(round) },
+            });
+            const ci = yield* ciOf(`checks/${round}/${attempt}`, round);
+            if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+            if (ci.head !== head) return "moved" as const;
+            if (ci.state === "failing") return { failing: ci.failing };
+            if (ci.state === "conflict") {
+              // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+              return (
+                (yield* recheck(`recheck/${round}/${attempt}`, round, head)) ??
+                ("conflict" as const)
+              );
+            }
+            if (ci.state === "passing") continue;
+            // Still running after the wait: the owner hears GitHub's reason.
+            why = `${landed.why} CI on the head was still running after the wait.`;
+          } else {
+            why = landed.why;
+          }
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
         // round's to take up, and no answer or gate again can pass it.
-        const now = yield* step(
-          `recheck/${round}/${attempt}`,
-          { returns: Pull },
-          github.readPull(p.github, p.repo, number),
-        );
-        if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
-        if (now.head !== head) return "moved" as const;
-        if (now.base !== p.base) {
-          return yield* stopWith(
-            `${pr} now merges into ${now.base}, not ${p.base}`,
-            `recheck/${round}/${attempt}`,
-          );
+        if ((yield* recheck(`recheck/${round}/${attempt}`, round, head)) === "moved") {
+          return "moved" as const;
         }
         if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
-          askedHeads.add(head);
-          const answer = yield* cards.merge({
-            pr,
-            base: p.base,
+          yield* askMerge(
+            round,
             head,
-            ticket: facts.displayKey,
-            why: "The gate needs your answer.",
-            timeout: span(p.timeouts.question),
-          });
-          if (answer === "unaskable") {
-            return yield* stopWith(
-              `${pr} can't be named in a merge question the apps show as written`,
-              `merge/${round}`,
-            );
-          }
-          if (answer === "hold")
-            return yield* stopWith("the owner held the merge", `merge/${round}`);
+            proving.mergeWhy(proofs, head, "The gate needs your answer."),
+            small,
+          );
           continue;
         }
-        const again = yield* cards.refused(`refused/${round}/${attempt}`, {
-          ticket: facts.displayKey,
-          why,
-          timeout: span(p.timeouts.question),
-        });
+        const again = yield* cards.refused(
+          `refused/${round}/${attempt}`,
+          { ticket: facts.displayKey, why, timeout: span(p.timeouts.question) },
+          { title: "Asks you whether to gate it again", group: words.round(round) },
+        );
         if (!again) return yield* stopWith(`not merged: ${why}`, `refused/${round}/${attempt}`);
       }
     });
 
     let budget = p.rounds;
     let last = "";
+    // Each round's findings the builder was sent and its answers, which later reviewers read.
+    const earlier: Array<Earlier> = [];
+    // What the round before left for this one to review, which the rounds' question says.
+    let pending: "fix" | "moved" | undefined;
+    // How many points each round that asked for changes raised, and the round the run last asked
+    // to go on in.
+    const tally: Array<{ round: number; points: number }> = [];
+    let asked: number | undefined;
     for (let round = 1; ; round++) {
       if (round > budget) {
-        const more = yield* cards.stuck(`stuck/${round}`, {
-          ticket: facts.displayKey,
-          rounds: p.rounds,
-          last,
-          timeout: span(p.timeouts.question),
-        });
-        if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
+        asked = round;
+        const said = yield* cards.stuck(
+          `stuck/${round}`,
+          {
+            title: `${facts.displayKey} hasn't passed review in ${p.rounds} rounds. Go on?`,
+            go: "More rounds",
+            goes: `Give it ${p.rounds} more rounds.`,
+            body: words.stuckBody(pending, last),
+            timeout: span(p.timeouts.question),
+          },
+          { title: words.stuckTitle(pending) },
+        );
+        if (said.kind === "stop") {
+          return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
+        }
+        if (said.instruction !== undefined) {
+          instructions.push({ round: round - 1, text: said.instruction });
+        }
         budget += p.rounds;
       }
-      const ci = yield* ciOf(round);
+      const ci = yield* ciOf(`ci/${round}`, round);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
       if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
       if (ci.state === "failing") {
         last = `CI failed: ${ci.failing.join("; ")}`;
-        yield* sendBack(`fix/${round}`, { kind: "ci", failing: ci.failing });
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: ci.failing },
+          words.round(round),
+          ci.head,
+        );
+        pending = "fix";
+        continue;
+      }
+      if (ci.state === "conflict") {
+        // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+        if ((yield* recheck(`recheck/${round}/ci`, round, ci.head)) === "moved") {
+          pending = "moved";
+          continue;
+        }
+        last = `${pr} conflicts with ${p.base}`;
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "conflict", base: p.base },
+          words.round(round),
+          ci.head,
+        );
+        pending = "fix";
         continue;
       }
       const head = ci.head;
@@ -470,27 +826,43 @@ export const ticket = workflow(
         p.reviewers,
         (reviewer) =>
           Effect.gen(function* () {
+            const who = reviewerWord.get(reviewer.name) ?? reviewer.name;
             const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
               role: "reviewer",
               project: p.project,
               ...(p.environment === undefined ? {} : { environment: p.environment }),
               model: reviewer.model,
               workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-              brief: reviewerBrief(p.templates, ticketText, {
-                ...at,
-                branch,
-                pr: number,
-                head,
-                round,
-              }),
+              brief: reviewerBrief(
+                p.templates,
+                ticketText,
+                {
+                  ...at,
+                  branch,
+                  pr: number,
+                  head,
+                  round,
+                  screens: p.pictures?.paths,
+                  seesImages: p.pictures?.seeing?.includes(reviewer.name),
+                },
+                earlier,
+                instructions,
+              ),
               returns: Verdict,
               timeout: span(p.timeouts.review),
+              label: {
+                title: `${who} is reviewing`,
+                task: words.reviewTask(number, head, round),
+                together: words.reviewsTogether(p.reviewers.length),
+                group: words.round(round),
+                outcome: words.verdictOutcome(who, head),
+              },
             });
             // Kept as each review returns, so a sibling that fails can't lose it. Not under
             // `review/`: the warden reads every step there as a review.
             yield* step(
               `kept/review/${round}/${reviewer.name}`,
-              { returns: Schema.Void },
+              { returns: Schema.Void, label: saved },
               remember(run.id, reviewed.thread),
             );
             return { reviewer: reviewer.name, verdict: reviewed.value };
@@ -499,22 +871,149 @@ export const ticket = workflow(
       );
       const now = yield* step(
         `head/${round}`,
-        { returns: Pull },
-        github.readPull(p.github, p.repo, number),
+        {
+          returns: Reviewed,
+          label: {
+            title: "Reading the pull request again",
+            group: words.round(round),
+            outcome: words.headOutcome(head),
+            bookkeeping: (read) => read.head === head,
+          },
+        },
+        Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
+          ...pull,
+          sooner: true as const,
+        })),
       );
       const next = afterReviews(head, now, verdicts);
       if (next.kind === "closed") return yield* stop(`${pr} was closed`);
-      if (next.kind === "moved") continue;
-      if (next.kind === "changes") {
-        last = next.findings.map((finding) => `${finding.reviewer}: ${finding.summary}`).join("\n");
-        yield* sendBack(`fix/${round}`, { kind: "review", findings: next.findings });
+      if (next.kind === "moved") {
+        pending = "moved";
         continue;
       }
-      const landed = yield* gateAndLand(round, head);
-      if (landed === "moved") continue;
+      if (next.kind === "changes") {
+        // Only rounds that asked for changes count: an approval the run went on past isn't one.
+        tally.push({ round, points: next.findings.length });
+        last = next.findings
+          .map(
+            (finding) =>
+              `${reviewerWord.get(finding.reviewer) ?? finding.reviewer}: ${finding.summary}`,
+          )
+          .join("\n");
+        if (now.sooner === true && asksSooner(round, tally, asked)) {
+          asked = round;
+          const said = yield* cards.stuck(
+            `unsettled/${round}`,
+            {
+              title: `${facts.displayKey}'s reviews aren't settling after ${round} rounds. Go on?`,
+              go: "Go on",
+              goes: "Send these points to the builder and review again.",
+              body: words.unsettledBody(tally, last),
+              timeout: span(p.timeouts.question),
+            },
+            { title: "Reviews aren't settling", group: words.round(round) },
+          );
+          if (said.kind === "stop") {
+            return yield* stopWith(
+              said.unanswered === true
+                ? `no answer after ${round} rounds whose points didn't fall`
+                : `the owner stopped it after ${round} rounds`,
+              `unsettled/${round}`,
+            );
+          }
+          if (said.instruction !== undefined) {
+            instructions.push({ round, text: said.instruction });
+          }
+        }
+        const fixed = yield* sendBack(
+          `fix/${round}`,
+          { kind: "review", findings: next.findings },
+          words.round(round),
+          head,
+        );
+        earlier.push({ round, findings: next.findings, answers: fixed.answers });
+        // A builder that pushed nothing leaves the head the round just reviewed.
+        pending = fixed.head === head ? undefined : "fix";
+        continue;
+      }
+      // Points an approval named don't hold the merge: they go to the PR's Known limits.
+      const small = verdicts.flatMap(({ reviewer, verdict }) =>
+        verdict.findings.map(
+          (finding) => `${reviewerWord.get(reviewer) ?? reviewer}: ${point(finding)}`,
+        ),
+      );
+      if (small.length > 0) {
+        yield* step.try(
+          `limits/${round}`,
+          {
+            returns: Schema.Void,
+            retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+            label: {
+              title: "Adding the small points to the PR's Known limits",
+              group: words.round(round),
+              outcome: (added) =>
+                added.outcome === "failed"
+                  ? `Couldn't add the small points to the PR: ${added.reason}`
+                  : "Added the small points to the PR's Known limits",
+            },
+          },
+          github.setKnownLimits(p.github, p.repo, number, words.knownLimits(head, small), {
+            start: keys.commentMarker(run.id, "limits"),
+            end: keys.commentMarker(run.id, "limits/end"),
+          }),
+        );
+      }
+      if (proofs !== undefined) {
+        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
+        if (proven.kind === "moved") {
+          pending = "moved";
+          continue;
+        }
+        if (proven.kind === "refuted") {
+          last = proven.findings
+            .map((finding) => `${finding.reviewer}: ${finding.summary}`)
+            .join("\n");
+          const fixed = yield* sendBack(
+            `fix/${round}`,
+            { kind: "review", findings: proven.findings },
+            words.round(round),
+            head,
+          );
+          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
+          pending = fixed.head === head ? undefined : "fix";
+          continue;
+        }
+      }
+      const held = yield* screensSeen(round, head);
+      if (held === "moved") {
+        pending = "moved";
+        continue;
+      }
+      const landed = yield* gateAndLand(round, head, held, small.length);
+      if (landed === "moved") {
+        pending = "moved";
+        continue;
+      }
+      if (typeof landed === "object") {
+        last = `CI failed: ${landed.failing.join("; ")}`;
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: landed.failing },
+          words.round(round),
+          head,
+        );
+        pending = "fix";
+        continue;
+      }
       if (landed === "conflict") {
         last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base });
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "conflict", base: p.base },
+          words.round(round),
+          head,
+        );
+        pending = "fix";
         continue;
       }
       break;
@@ -523,7 +1022,13 @@ export const ticket = workflow(
     // Moved once: a step run again after a crash finds the ticket already there.
     yield* step(
       "done",
-      { returns: Schema.Void },
+      {
+        returns: Schema.Void,
+        label: {
+          title: `Moving the ticket to ${p.done}`,
+          outcome: () => `Moved the ticket to ${p.done}`,
+        },
+      },
       Effect.flatMap(issues.read(issue), (detail) =>
         detail.state.name === p.done ? Effect.void : issues.setState(issue, p.done),
       ),
@@ -537,6 +1042,9 @@ workflow(
   "loop-intake",
   {
     version: 1,
+    title: "New ticket",
+    description: "Starts a loop-ticket run for each new ticket opened with the loop's labels.",
+    outcome: () => "Started the ticket's run",
     payload: Issue,
     // One trigger for each project and labels, however many entries share them.
     triggers: [
@@ -551,10 +1059,23 @@ workflow(
   Effect.fn(function* (issue) {
     const started = yield* step(
       "start",
-      { returns: Schema.NullOr(Schema.String) },
+      {
+        returns: Schema.NullOr(Schema.String),
+        label: {
+          title: "Starting the ticket's run",
+          outcome: (runId) =>
+            runId === null
+              ? undefined
+              : runId === "dispatcher"
+                ? "Left it to the project's dispatcher"
+                : "Started the ticket's run",
+        },
+      },
       Effect.gen(function* () {
-        const name = entryFor(loadSettings()?.projects ?? {}, issue);
+        const name = entryFor(projectsOn(loop), issue);
         if (name === undefined) return null;
+        // With its dispatcher on, only the dispatcher starts the project's runs.
+        if (!loopStarts(loop, name)) return "dispatcher";
         const { runId } = yield* start(
           ticket,
           { project: name, issue },
@@ -564,23 +1085,71 @@ workflow(
       }),
     );
     if (started === null) return yield* skip(`${issue.displayKey} is no project's loop ticket`);
+    if (started === "dispatcher") {
+      return yield* skip(`${issue.displayKey}'s project has a dispatcher, which picks its tickets`);
+    }
+    yield* title(`Picked up ${issue.displayKey}`);
     return started;
   }),
 );
 
+const sweep = String(loop.now().shared["sweep"] ?? "15 minutes");
+
+const Swept = Schema.Struct({
+  started: Schema.Number,
+  refused: Schema.Array(Schema.String),
+  /** The tickets whose run this sweep began; absent from a sweep made before it said. */
+  began: Schema.optional(Schema.Array(Schema.String)),
+});
+type Swept = typeof Swept.Type;
+
+const tickets = (keys: ReadonlyArray<string>) =>
+  keys.length <= 3 ? keys.join(", ") : `${keys.slice(0, 2).join(", ")} and ${keys.length - 2} more`;
+
+/** What a sweep came to: the runs it began, and the tickets the engine wouldn't start. */
+const sweptText = (swept: Swept) => {
+  const began = swept.began ?? [];
+  const opened =
+    began.length === 0
+      ? swept.began === undefined
+        ? `Saw to the runs of ${words.count(swept.started, "open ticket", "open tickets")}`
+        : "Started no run"
+      : `Started ${began.length === 1 ? `${began[0]}'s run` : `runs for ${tickets(began)}`}`;
+  return swept.refused.length === 0
+    ? opened
+    : `${opened}, and ${swept.refused.length} wouldn't start`;
+};
+
 /** Starts the ticket run for every open loop ticket, so one intake missed still runs. */
 workflow(
   "loop-sweep",
-  { version: 1, payload: Tick, triggers: [every(span(settings?.sweep ?? "15 minutes"))] },
-  Effect.fn(function* () {
-    return yield* step(
+  {
+    version: 1,
+    title: "Ticket sweep",
+    description: `Every ${sweep}, starts a loop-ticket run for any open loop ticket that has none.`,
+    outcome: sweptText,
+    payload: Tick,
+    triggers: [every(span(sweep))],
+  },
+  Effect.fn(function* (tick) {
+    const swept = yield* step(
       "start",
-      { returns: Schema.Struct({ started: Schema.Number, refused: Schema.Array(Schema.String) }) },
+      {
+        returns: Swept,
+        label: {
+          title: "Looking for open tickets with no run",
+          outcome: (swept) => ({ text: sweptText(swept), points: swept.refused }),
+        },
+      },
       Effect.gen(function* () {
         let started = 0;
+        const began: Array<string> = [];
         const refused: Array<string> = [];
-        const projects = loadSettings()?.projects ?? {};
+        // Tickets whose run was already there, by the run's key.
+        const found = new Map<string, string>();
+        const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
+          if (!loopStarts(loop, name)) continue;
           const open = yield* issues.list({
             project: entry.project,
             labels: entry.labels,
@@ -598,12 +1167,44 @@ workflow(
                 { key: keys.ticketRun(name, issue), subject: issue },
               ),
             );
-            if (result._tag === "Success") started++;
-            else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
+            if (result._tag === "Success") {
+              started++;
+              if (result.success.created) began.push(issue.displayKey);
+              else found.set(keys.ticketRun(name, issue), issue.displayKey);
+            } else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
           }
         }
-        return { started, refused };
+        // A step tried again finds the runs its first try began already there: a run that
+        // started once this sweep was due counts as begun, so the sweep that began it stays listed.
+        if (found.size > 0) {
+          // Newest first, a page at a time, back to when this sweep was due.
+          const since = new Set<string>();
+          let before: string | undefined;
+          for (;;) {
+            const page = yield* runs({ workflow: ticket, before, limit: 500 });
+            for (const one of page) if (one.startedAt >= tick.scheduledAt) since.add(one.key);
+            const last = page.at(-1);
+            if (page.length < 500 || last === undefined || last.startedAt < tick.scheduledAt) break;
+            before = last.id;
+          }
+          for (const [key, displayKey] of found) if (since.has(key)) began.push(displayKey);
+        }
+        return { started, refused, began };
       }),
     );
+    // Nothing begun and nothing refused is a sweep with nothing to do, which lists leave out.
+    if (swept.began !== undefined && swept.began.length === 0 && swept.refused.length === 0) {
+      return yield* skip("No open ticket needed a run");
+    }
+    yield* title("Checked for open tickets");
+    return swept;
   }),
 );
+
+// The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
+experimentWorkflow(loop);
+
+// A project's dispatcher reads its ticket runs, so it is registered where they are, beside what
+// it proposes and starts.
+dispatcherWorkflow(loop, WORKFLOW);
+dispatcherActions(loop, ticket);

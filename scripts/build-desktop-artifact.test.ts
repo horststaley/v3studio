@@ -25,6 +25,7 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
+  renderMacEntitlements,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
@@ -411,6 +412,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "signs a signed macOS DMG and leaves it out of the feed, which notarizing changes",
+    () =>
+      Effect.gen(function* () {
+        const build = (signed: boolean) =>
+          createBuildConfig("mac", "dmg", "1.2.3", signed, false, undefined, undefined);
+
+        const unsigned = yield* build(false);
+        assert.notProperty(unsigned.dmg, "sign");
+        assert.notProperty(unsigned.dmg, "writeUpdateInfo");
+        const signed = yield* build(true);
+        assert.propertyVal(signed.dmg, "sign", true);
+        assert.propertyVal(signed.dmg, "writeUpdateInfo", false);
+      }),
+  );
+
+  it.effect("passes the provisioning profile to electron-builder only when there is one", () =>
+    Effect.gen(function* () {
+      const mac = (provisioningProfilePath: string | undefined) =>
+        createBuildConfig("mac", "dmg", "1.2.3", true, false, undefined, {
+          entitlementsPath: "/stage/entitlements.mac.plist",
+          provisioningProfilePath,
+        }).pipe(Effect.map((config) => config.mac));
+
+      const withoutProfile = yield* mac(undefined);
+      assert.propertyVal(withoutProfile, "entitlements", "/stage/entitlements.mac.plist");
+      assert.notProperty(withoutProfile, "provisioningProfile");
+      const withProfile = yield* mac("/stage/t3code.provisionprofile");
+      assert.propertyVal(withProfile, "provisioningProfile", "/stage/t3code.provisionprofile");
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -989,6 +1022,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
   });
 
+  it("signs without a provisioning profile claiming only the hardened runtime's exceptions", () => {
+    const entitlements = renderMacEntitlements();
+
+    assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
+    assert.match(entitlements, /<key>com\.apple\.security\.device\.camera<\/key>\s*<true\/>/u);
+    // Restricted entitlements without a profile that grants them stop the app from opening.
+    assert.notInclude(entitlements, "com.apple.application-identifier");
+    assert.notInclude(entitlements, "com.apple.developer.");
+    assert.notInclude(entitlements, "keychain-access-groups");
+  });
+
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
     const configuration = { appId: "com.t3tools.t3code", teamId: "ABC1234567" };
     const profile = (entitlements: string, outside = "") =>
@@ -1189,6 +1233,35 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isFalse(
           yield* fs.exists(path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6/darwin")),
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps only the ONNX dylib the macOS binding loads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stageDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-onnx-dylib-" });
+        const machineDir = path.join(
+          stageDir,
+          "node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64",
+        );
+        yield* fs.makeDirectory(machineDir, { recursive: true });
+        for (const file of [
+          "onnxruntime_binding.node",
+          "libonnxruntime.1.dylib",
+          "libonnxruntime.1.31.1.dylib",
+        ]) {
+          yield* fs.writeFileString(path.join(machineDir, file), file);
+        }
+
+        yield* pruneOnnxBindings(stageDir, "mac", "arm64");
+
+        assert.deepStrictEqual((yield* fs.readDirectory(machineDir)).toSorted(), [
+          "libonnxruntime.1.dylib",
+          "onnxruntime_binding.node",
+        ]);
       }),
     ),
   );

@@ -75,8 +75,15 @@ export function workflowInboxRows(snapshot: WorkflowRunsSnapshot): ReadonlyArray
   });
 }
 
-const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
-  node.questions[0] ?? node.children.map(firstQuestion).find((question) => question !== undefined);
+const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined => {
+  const own = node.questions[0];
+  if (own !== undefined) return own;
+  for (const child of node.children) {
+    const question = firstQuestion(child);
+    if (question !== undefined) return question;
+  }
+  return undefined;
+};
 
 /** All runs as rows: one per piece of work, with the first question open in it, if any. */
 export function workflowInboxRunRows(
@@ -94,12 +101,17 @@ export function workflowInboxRunRows(
   });
 }
 
-const matchesText = (row: WorkflowInboxRow, text: string) => {
+/** What a run is called where it is listed; its stored title unless the list names it otherwise. */
+type RunTitle = (run: WorkflowRun) => string;
+
+const matchesText = (row: WorkflowInboxRow, text: string, runTitle?: RunTitle) => {
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const haystack = [
     row.ask?.view.title ?? "",
     row.run?.title ?? "",
+    // The name the list shows, so a run is found by what it reads as.
+    row.run === null || runTitle === undefined ? "" : runTitle(row.run),
     row.run?.workflow ?? "",
     ...(row.run?.tags ?? []),
   ]
@@ -112,8 +124,9 @@ const matchesText = (row: WorkflowInboxRow, text: string) => {
 export function workflowInboxRunList(
   rows: ReadonlyArray<WorkflowInboxRow>,
   text: string,
+  runTitle?: RunTitle,
 ): ReadonlyArray<WorkflowInboxRow> {
-  return rows.filter((row) => matchesText(row, text));
+  return rows.filter((row) => matchesText(row, text, runTitle));
 }
 
 /**
@@ -124,11 +137,13 @@ export function workflowInboxQueue(
   open: ReadonlyArray<WorkflowInboxRow>,
   answered: ReadonlyArray<WorkflowInboxRow>,
   filter: WorkflowInboxFilter,
+  runTitle?: RunTitle,
 ): ReadonlyArray<WorkflowInboxRow> {
   const openKeys = new Set(open.map((row) => row.key));
   const rows = [...open, ...answered.filter((row) => !openKeys.has(row.key))];
   const matches = (row: WorkflowInboxRow) =>
-    (filter.kind === null || row.ask?.kind === filter.kind) && matchesText(row, filter.text);
+    (filter.kind === null || row.ask?.kind === filter.kind) &&
+    matchesText(row, filter.text, runTitle);
   const direction = filter.sort === "oldest" ? 1 : -1;
   return rows
     .filter(matches)

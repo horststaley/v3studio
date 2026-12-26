@@ -26,7 +26,7 @@ const DOWNLOADS = NodeURL.fileURLToPath(
 const SOURCE_REPO = "https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries";
 const SOURCE_COMMIT = "cccf64a8acc951afe3f47fee023908e55699bc58";
 // The archive those sources build; another one means pinning them again at its Chromium's commit.
-const SOURCE_OF = "bdf5993ff464f9134f95804005785dc97b7abcb8cabdcdd172d747731ceb60d5";
+const SOURCE_OF = "c143d1f450cc903d7409d2cf566db0f976462ac28b6cd129c7e0bf04e87e2318";
 const SOURCES = {
   "README.chromium": "3e587730d7616545a9517532b4a356f5e0e28394d2515a27ac217ce7de66dec4",
   "de_DE_neu.aff": "18734086dd466fdd45cc70bebc1503b923fae107e75c5fc14b929809fe855486",

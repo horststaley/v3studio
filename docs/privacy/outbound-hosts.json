@@ -70,6 +70,12 @@
     "api.openai.com": {
       "audit": ["C4", "C8"]
     },
+    "api.push.apple.com": {
+      "audit": ["C21"]
+    },
+    "api.sandbox.push.apple.com": {
+      "audit": ["C21"]
+    },
     "api.securityscorecards.dev": {
       "audit": ["O2"]
     },
@@ -343,6 +349,9 @@
     },
     "media.githubusercontent.com": {
       "audit": ["C7", "O2"]
+    },
+    "modelcontextprotocol.io": {
+      "notContacted": "a source comment or generated doc string"
     },
     "moonbase.tail9f3a.ts.net": {
       "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
@@ -628,6 +637,9 @@
     },
     "www.renouvo.org": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "www.unicode.org": {
+      "notContacted": "a source comment or generated doc string"
     },
     "www.w3.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"

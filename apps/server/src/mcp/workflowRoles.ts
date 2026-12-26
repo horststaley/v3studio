@@ -20,6 +20,9 @@ import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
  */
 export const ROLE_TOOLS: ReadonlySet<string> = new Set([
   "t3_submit_output",
+  // Pictures from the step's loop box, and the run's other steps' pictures.
+  "t3_picture_slots",
+  "t3_pictures_view",
   "orchestrator_capabilities",
   "t3_background_wait",
   TOOL_SEARCH,
@@ -39,10 +42,29 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_wait",
 ]);
 
+/**
+ * What a project's dispatcher may call besides: reads of its own project's tickets and runs, its
+ * project file, and its proposals, starts and retries, which the loop holds to the owner's Yes and
+ * number (the handlers hold it to its thread's project). Nothing that merges, answers or messages.
+ */
+export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
+  ...ROLE_TOOLS,
+  "list_issues",
+  "read_issue",
+  "t3_dispatch",
+]);
+
+const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {
+  builder: BUILDER_TOOLS,
+  reviewer: ROLE_TOOLS,
+  dispatch: ROLE_TOOLS,
+  dispatcher: DISPATCHER_TOOLS,
+};
+
 /** Whether a thread with `role` may list and call `tool`. No role is every tool. */
 export const roleAllows = (role: WorkflowAgentRole | undefined, tool: string): boolean => {
   if (role === undefined) return true;
-  return (role === "builder" ? BUILDER_TOOLS : ROLE_TOOLS).has(tool);
+  return TOOLS_OF[role].has(tool);
 };
 
 /** `roleAllows` for the thread calling now, read from the request fiber as `EnabledWhen` is. */
@@ -51,6 +73,14 @@ export const callerRoleAllows = (tool: string): boolean => {
   const scope =
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
   return roleAllows(scope?.thread?.workflowRole, tool);
+};
+
+/** `McpSchema.EnabledWhen` for a project dispatcher's own tool: no other thread or client sees it. */
+export const callerIsDispatcher = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return scope?.thread?.workflowRole === "dispatcher";
 };
 
 /** How much a role may do: none is everything, a builder less, a reviewer or dispatcher least. */

@@ -1,5 +1,6 @@
 //! Answers one request line: decide, record, reply.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
@@ -11,23 +12,26 @@ use serde::Serialize;
 use crate::answer::{
     HOLD, MAX_PERMIT, PERMIT, RELEASE, owner_answer, permit_body, shows_as_written,
 };
-use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
+use crate::audit::{self, AuditLog, Grant, Peer, Record, Reservation, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{
-    Credentials, Granted, ProxySession, SpendState, push_random_hex, scrub, utc_day,
+    Credentials, Granted, MAX_RESERVATIONS, MAX_SESSION, NotAdded, ProxySession, RESERVATION_LIFE,
+    SessionOf, SpendState, push_random_hex, scrub, utc_day,
 };
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
-use crate::github::{RepoName, format_utc};
+use crate::github::{Minted, RepoName, format_utc};
 use crate::holds::{CODE_BYTES, Hold, HoldChange, Holds, hold_body, hold_key, release_body};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
-    Check, CredentialsRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef, ReleaseRequest,
-    Request, Resource, ResourceKind, SpendRequest, TicketRequest, clip, parse_request,
+    Check, CredentialsRequest, EndRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef,
+    ReleaseRequest, RenewRequest, Request, Resource, ResourceKind, RevokeRequest, SpendRequest,
+    TicketRequest, UsageRequest, clip, parse_request,
 };
 use crate::runs::{Runs, Step, read_run};
+use crate::secret::Secret;
 
 const OVER_RATE: &str = "over the connection's request rate";
 const NOT_CONFIGURED: &str = "credentials and spending aren't configured on this warden";
@@ -77,6 +81,37 @@ pub struct Reply {
     /// The session a claimed proxy ticket was issued for, to the proxy that claimed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ProxySession>,
+    /// What the config holds that is safe to show, for a `settings` request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Shown>,
+}
+
+/// The config's parts a `settings` request shows. Never a key, a token, an App or installation
+/// id, or a session id: confirmed sessions are only counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    /// Each V3 Studio project's daily spending limit, in millionths of a US dollar. Null when
+    /// credentials and spending aren't configured.
+    pub daily_floors: Option<BTreeMap<String, u64>>,
+    /// The projects whose builders may change CI files; null as `daily_floors` is.
+    pub builders_change_ci: Option<BTreeSet<String>>,
+    /// The gate's part; null when the gate isn't configured.
+    pub gate: Option<ShownGate>,
+    /// The policy files' names.
+    pub policies: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownGate {
+    pub reviewers: BTreeSet<String>,
+    pub repos: BTreeMap<String, ShownRepo>,
+    /// How many of the owner's devices the gate takes answers from.
+    pub confirmed_sessions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownRepo {
+    pub required_checks: BTreeSet<String>,
 }
 
 impl Reply {
@@ -92,6 +127,7 @@ impl Reply {
             spend: None,
             holds: None,
             session: None,
+            settings: None,
         }
     }
 }
@@ -142,19 +178,45 @@ impl Warden {
     /// Hands out credentials and decides spending, with the ledger restored from the log.
     pub fn with_credentials(mut self, credentials: Credentials, now: u64) -> Result<Self, String> {
         let day = utc_day(now);
-        let spent = audit::spent_on(&self.audit_path, day)?;
-        credentials.ledger().restore(day, spent);
+        let (spent, reserved) =
+            audit::spent_on(&self.audit_path, day, now.saturating_sub(RESERVATION_LIFE))?;
+        credentials.ledger().restore(day, spent, reserved);
         self.credentials = Some(credentials);
         Ok(self)
     }
 
-    /// The session a live proxy ticket was issued for.
-    pub fn proxy_session(&self, ticket: &str, now: u64) -> Option<ProxySession> {
-        self.credentials.as_ref()?.proxy_session(ticket, now)
+    /// The step a live proxy ticket was issued for.
+    pub fn ticket_for(&self, ticket: &str, now: u64) -> Option<SessionOf> {
+        self.credentials.as_ref()?.ticket_for(ticket, now)
     }
 
     pub fn policy_version(&self) -> String {
         self.read_policies().version().to_owned()
+    }
+
+    /// What the config holds that is safe to show (see `Shown`).
+    fn shown(&self) -> Shown {
+        Shown {
+            daily_floors: self.credentials.as_ref().map(|c| c.floors().clone()),
+            builders_change_ci: self
+                .credentials
+                .as_ref()
+                .map(|c| c.builders_changing_ci().clone()),
+            gate: self.outside.as_ref().map(|outside| ShownGate {
+                reviewers: outside.config.reviewers.clone(),
+                repos: outside
+                    .config
+                    .repos
+                    .iter()
+                    .map(|(repo, config)| {
+                        let required_checks = config.required_checks.clone();
+                        (repo.clone(), ShownRepo { required_checks })
+                    })
+                    .collect(),
+                confirmed_sessions: outside.config.confirmed_sessions.len(),
+            }),
+            policies: self.read_policies().file_names(),
+        }
     }
 
     /// Handles one request line, its newline removed. Nothing is allowed unless its audit
@@ -211,7 +273,11 @@ impl Warden {
             }
             Request::Credentials(asked) => return self.credentials(record, asked, peer, now),
             Request::Spend(asked) => return self.spend(record, asked, peer, now),
+            Request::Usage(asked) => return self.usage(record, asked, peer, now),
             Request::Ticket(asked) => return self.ticket(record, asked, peer, now),
+            Request::Renew(asked) => return self.renew(record, asked, peer, now),
+            Request::End(asked) => return self.end(record, asked, peer),
+            Request::Revoke(asked) => return self.revoke(record, asked, peer),
             Request::Permit(permit) => return self.permit(record, permit),
             Request::Gate(gate) => return self.gate(record, gate),
             Request::Hold(asked) => return self.hold(record, asked, peer),
@@ -233,6 +299,17 @@ impl Warden {
                 let mut reply = self.record(record);
                 if reply.decision == Verdict::Allow {
                     reply.holds = Some(shown);
+                }
+                return reply;
+            }
+            Request::Settings(_) => {
+                record.policy_version = self.policy_version();
+                let shown = self.shown();
+                record.decision = Verdict::Allow;
+                record.reasons = vec!["the config's parts that are safe to show".to_owned()];
+                let mut reply = self.record(record);
+                if reply.decision == Verdict::Allow {
+                    reply.settings = Some(shown);
                 }
                 return reply;
             }
@@ -773,9 +850,9 @@ impl Warden {
         reply
     }
 
-    /// Checks the caller, the policies and V3 Studio, mints a token for the one repo, issues a
-    /// proxy ticket, and records the grant before handing either out. A token whose grant isn't
-    /// recorded is revoked, and its ticket withdrawn.
+    /// Checks the caller, the policies and V3 Studio, issues a proxy ticket for the step, and
+    /// records it before handing it out. No token is minted: the egress proxy gets the session's
+    /// as it claims the ticket. A ticket whose record isn't written is withdrawn.
     fn credentials(
         &self,
         mut record: Record,
@@ -809,55 +886,228 @@ impl Warden {
             record.reasons = outcome.reasons;
             return self.record(record);
         }
-        let view = match service.live_step(&asked.run, &asked.step) {
-            Ok(view) => view,
-            Err(why) => {
-                record.reasons = vec![clip(&why, MAX_REASON)];
-                return self.record(record);
-            }
-        };
-        let permissions = match Credentials::project_repo(&view, &repo)
-            .and_then(|()| Credentials::step_role(&view, &asked.role))
-        {
-            Ok(permissions) => permissions,
-            Err(why) => {
-                record.reasons = vec![clip(&why, MAX_REASON)];
-                return self.record(record);
-            }
-        };
-        let minted = match service.github().mint(&repo, permissions, now) {
-            Ok(minted) => minted,
-            Err(why) => {
-                record.reasons = vec![clip(&why, MAX_REASON)];
-                return self.record(record);
-            }
-        };
-        // Asked again, so a run stopped, or a role changed, while GitHub answered gets nothing.
-        let still = service.live_step(&asked.run, &asked.step).and_then(|view| {
+        let live = service.live_step(&asked.run, &asked.step).and_then(|view| {
             Credentials::project_repo(&view, &repo)?;
-            Credentials::step_role(&view, &asked.role).map(|_| ())
+            service.step_role(&view, &asked.role).map(|_| ())
         });
-        if let Err(why) = still {
+        if let Err(why) = live {
             record.reasons = vec![clip(&why, MAX_REASON)];
-            revoke_into(service, &minted.token, &mut record.reasons);
-            // V3 Studio's words, after the token exists: checked against it like any grant's.
-            scrub(&mut record.reasons, &[&minted.token]);
             return self.record(record);
         }
-        let session = ProxySession {
+        let of = SessionOf {
             run: asked.run.clone(),
             step: asked.step.clone(),
             repo: repo.full(),
-            expires_at: minted.expires_at,
+            role: asked.role.clone(),
+            deadline: now.saturating_add(asked.time_limit_secs.min(MAX_SESSION)),
         };
-        let ticket = match service.issue_ticket(session, now) {
-            Ok(ticket) => ticket,
+        let deadline = of.deadline;
+        let (ticket, ticket_expires_at) = match service.issue_ticket(of, now) {
+            Ok(issued) => issued,
             Err(why) => {
                 record.reasons = vec![why];
-                revoke_into(service, &minted.token, &mut record.reasons);
+                return self.record(record);
+            }
+        };
+        // Decided again, holding the policies until the ticket is recorded, so a forbid recorded
+        // meanwhile wins.
+        let policies = self.read_policies();
+        let outcome = policies.check(&check);
+        record.policy_version = policies.version().to_owned();
+        record.reasons = outcome.reasons;
+        if outcome.allow {
+            record.decision = Verdict::Allow;
+            record.reasons.push(format!(
+                "{} proxy ticket for {} until {}, its session until {} at the latest",
+                asked.role,
+                repo.full(),
+                format_utc(ticket_expires_at),
+                format_utc(deadline)
+            ));
+        }
+        scrub(&mut record.reasons, &[&ticket]);
+        let mut reply = self.record(record);
+        drop(policies);
+        if reply.decision == Verdict::Allow {
+            reply.credentials = Some(Granted {
+                repo: repo.full(),
+                proxy_ticket: ticket,
+                proxy_ticket_expires_at: format_utc(ticket_expires_at),
+                deadline: format_utc(deadline),
+            });
+        } else {
+            service.withdraw_ticket(&ticket);
+            scrub(&mut reply.reasons, &[&ticket]);
+        }
+        reply
+    }
+
+    /// Hands the egress proxy the session a live ticket was issued for, once, with the session's
+    /// first GitHub token and the key it renews the session by: the claim takes the ticket, so
+    /// it opens one box's socket. The policies and V3 Studio are asked again, as for the
+    /// credentials, so a forbid for the run, or a step that ended, since stops the box's way out
+    /// too. A claim whose record isn't written leaves the ticket as it was.
+    fn ticket(
+        &self,
+        mut record: Record,
+        asked: &TicketRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_the_proxy(peer, "claim proxy tickets")];
+            return self.record(record);
+        }
+        let Some((of, ticket_expires_at)) = service.take_ticket(&asked.ticket, now) else {
+            record.reasons = vec![
+                "no live proxy ticket matches: unknown, expired or claimed already".to_owned(),
+            ];
+            return self.record(record);
+        };
+        let ticket = Secret::from_string(asked.ticket.clone());
+        let mut reply = self.mint_session(service, record, &of, None, now);
+        if reply.decision != Verdict::Allow && reply.seq.is_none() {
+            service.restore_ticket(&asked.ticket, of, ticket_expires_at);
+        }
+        scrub(&mut reply.reasons, &[&ticket]);
+        reply
+    }
+
+    /// A new token for a box's session, for the same run, step, repo and role as its first: the
+    /// egress proxy's, by the session's key, before the deadline. The policies and V3 Studio are
+    /// asked again, as for the first.
+    fn renew(
+        &self,
+        mut record: Record,
+        asked: &RenewRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_the_proxy(peer, "renew box sessions")];
+            return self.record(record);
+        }
+        let Some(of) = service.session(&asked.session, now) else {
+            record.reasons = vec![
+                "no live box session matches: unknown, ended, past its deadline, or opened before \
+                 the warden started"
+                    .to_owned(),
+            ];
+            return self.record(record);
+        };
+        let key = Secret::from_string(asked.session.clone());
+        let mut reply = self.mint_session(service, record, &of, Some(&asked.session), now);
+        scrub(&mut reply.reasons, &[&key]);
+        reply
+    }
+
+    /// Asks the policies and V3 Studio, mints the step's token for `of`, and records it, holding
+    /// the policies until the record is written: at a claim (`key` None), opening the session;
+    /// at a renewal, for the session `key`. Every token not handed out is revoked.
+    fn mint_session(
+        &self,
+        service: &Credentials,
+        mut record: Record,
+        of: &SessionOf,
+        key: Option<&str>,
+        now: u64,
+    ) -> Reply {
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        let check = match RepoName::parse(&of.repo) {
+            Ok(repo) => credentials_check(&of.run, &of.step, &repo),
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        record.subject = Some(subject(&check));
+        let outcome = {
+            let policies = self.read_policies();
+            record.policy_version = policies.version().to_owned();
+            policies.check(&check)
+        };
+        if !outcome.allow {
+            record.reasons = outcome.reasons;
+            return self.record(record);
+        }
+        let minted = match mint_for(service, of, now) {
+            Ok(minted) => minted,
+            Err(reasons) => {
+                record.reasons = reasons;
+                return self.record(record);
+            }
+        };
+        let opened = match key {
+            None => service
+                .open_session(of.clone(), &minted.token, now)
+                .map(Some),
+            Some(key) => service.add_token(key, &minted.token).map(|()| None),
+        };
+        let opened = match opened {
+            Ok(opened) => opened,
+            // A token a session holds already is that session's: refused, and not revoked, so
+            // revoking one session's token never takes another's. Unless it's text the refusal's
+            // record holds anyway (its run, its step, its repo): written with it, it would be a
+            // live token the log spells out, so it's revoked, the other session's though it is.
+            Err(NotAdded::Held) => {
+                record.reasons =
+                    vec!["GitHub's token is one a box session holds already".to_owned()];
+                // A record that doesn't hold it is checked and written under one hold of the
+                // log, so the line checked is the line written, its chain digest included.
+                let mut audit = lock(&self.audit);
+                audit.stamp(&mut record);
+                if !holds(&record, &minted.token) {
+                    return append_to(&mut audit, record).0;
+                }
+                drop(audit);
+                // Revoked before it's written, so the line spells out no live token. The record
+                // is written all the same, as every decision is: its text is the run's, step's or
+                // repo's, which the run's records held before this one. It's taken from the
+                // session that held it, and held still till GitHub answers; if GitHub refused, it
+                // goes back to that session, and its end tries again.
+                let taken = service.forget_token(&minted.token, false).is_some();
+                if revoke_into(service, &minted.token, taken, &mut record.reasons, now) {
+                    record
+                        .reasons
+                        .push("and is text the record holds, so it was revoked".to_owned());
+                }
                 scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
+            Err(NotAdded::Refused(why)) => {
+                record.reasons = vec![why];
+                revoke_into(service, &minted.token, false, &mut record.reasons, now);
+                scrub(&mut record.reasons, &[&minted.token]);
+                return self.record(record);
+            }
+        };
+        let expires_at = minted.expires_at.min(of.deadline);
+        let said = match key {
+            None => format!(
+                "proxy ticket for {} claimed: a {} token until {}, the session until {} at the latest",
+                of.repo,
+                of.role,
+                format_utc(expires_at),
+                format_utc(of.deadline)
+            ),
+            Some(_) => format!(
+                "the box session for {} renewed: a {} token until {}, the session until {} at the latest",
+                of.repo,
+                of.role,
+                format_utc(expires_at),
+                format_utc(of.deadline)
+            ),
         };
         // Decided again, holding the policies until the grant is recorded, so a forbid recorded
         // while the token was minted wins.
@@ -868,18 +1118,15 @@ impl Warden {
         if outcome.allow {
             record.decision = Verdict::Allow;
             record.grant = Some(Grant {
-                repo: repo.full(),
-                role: asked.role.clone(),
+                repo: of.repo.clone(),
+                role: of.role.clone(),
                 expires_at: minted.expires_at,
             });
-            record.reasons.push(format!(
-                "{} token and proxy ticket for {} until {}",
-                asked.role,
-                repo.full(),
-                format_utc(minted.expires_at)
-            ));
+            record.reasons.push(said);
         }
-        scrub(&mut record.reasons, &[&minted.token, &ticket]);
+        let mut secrets = vec![&minted.token];
+        secrets.extend(opened.as_ref());
+        scrub(&mut record.reasons, &secrets);
         // A token that is text the record holds anyway (the run, the step, the repo, the chain's
         // digest) would be written with it: refused, and so revoked below, like any other bad
         // answer. The log is held from the check to the write, so the line checked is the line
@@ -896,90 +1143,175 @@ impl Warden {
         drop(audit);
         drop(policies);
         if reply.decision == Verdict::Allow {
-            reply.credentials = Some(Granted {
-                repo: repo.full(),
+            reply.session = Some(ProxySession {
+                run: of.run.clone(),
+                step: of.step.clone(),
+                repo: of.repo.clone(),
+                expires_at,
+                deadline: of.deadline,
+                key: opened,
                 token: minted.token,
-                expires_at: format_utc(minted.expires_at),
-                permissions: minted.permissions,
-                proxy_ticket: ticket,
-                proxy_ticket_expires_at: format_utc(minted.expires_at),
             });
-        } else {
-            service.withdraw_ticket(&ticket);
-            revoke_into(service, &minted.token, &mut reply.reasons);
-            scrub(&mut reply.reasons, &[&minted.token, &ticket]);
+            return reply;
         }
+        // The session opened here holds no token but this one, as no one has its key.
+        let taken = match (&opened, key) {
+            (Some(opened), _) => opened
+                .expose_str()
+                .is_some_and(|opened| service.close_session(opened).is_some()),
+            (None, Some(key)) => minted
+                .token
+                .expose_str()
+                .is_some_and(|token| service.take_token(key, token)),
+            (None, None) => false,
+        };
+        revoke_into(service, &minted.token, taken, &mut reply.reasons, now);
+        scrub(&mut reply.reasons, &secrets);
         reply
     }
 
-    /// Hands the egress proxy the session a live ticket was issued for, once: the claim takes
-    /// the ticket, so it opens one box's socket. The policies are asked again, as for the
-    /// credentials, so a forbid for the run since stops the box's way out too.
-    fn ticket(
-        &self,
-        mut record: Record,
-        asked: &TicketRequest,
-        peer: Option<Peer>,
-        now: u64,
-    ) -> Reply {
+    /// Revokes a token of a box's session, one the egress proxy has renewed past, once the
+    /// requests that carried it are done. Only a token minted for that session, and not revoked
+    /// yet, is revoked.
+    fn revoke(&self, mut record: Record, asked: &RevokeRequest, peer: Option<Peer>) -> Reply {
         record.policy_version = self.policy_version();
         let Some(service) = &self.credentials else {
             record.reasons = vec![NOT_CONFIGURED.to_owned()];
             return self.record(record);
         };
         if !service.is_proxy(peer.map(|p| p.uid)) {
-            record.reasons = vec![match peer {
-                Some(peer) => format!("uid {} may not claim proxy tickets", peer.uid),
-                None => "a caller the socket can't name may not claim proxy tickets".into(),
-            }];
+            record.reasons = vec![not_the_proxy(peer, "revoke box sessions' tokens")];
             return self.record(record);
         }
-        let mut reply = None;
-        let claimed = service.claim_ticket(&asked.ticket, now, |found| {
-            let Some(session) = found else {
-                record.reasons = vec![
-                    "no live proxy ticket matches: unknown, expired or claimed already".to_owned(),
-                ];
-                reply = Some(self.record(record));
-                return false;
-            };
-            record.run = Some(session.run.clone());
-            record.step = Some(session.step.clone());
-            let check = match RepoName::parse(&session.repo) {
-                Ok(repo) => credentials_check(&session.run, &session.step, &repo),
-                Err(why) => {
-                    record.reasons = vec![clip(&why, MAX_REASON)];
-                    reply = Some(self.record(record));
-                    return false;
-                }
-            };
-            record.subject = Some(subject(&check));
-            // Held until the claim is recorded, so a forbid can't land between the two.
-            let policies = self.read_policies();
-            let outcome = policies.check(&check);
-            record.policy_version = policies.version().to_owned();
-            record.reasons = outcome.reasons;
-            if outcome.allow {
-                record.decision = Verdict::Allow;
-                record.reasons.push(format!(
-                    "proxy ticket for {} claimed, until {}",
-                    session.repo,
-                    format_utc(session.expires_at)
-                ));
+        let Some(of) = service.session_any(&asked.session) else {
+            record.reasons = vec!["no box session matches".to_owned()];
+            return self.record(record);
+        };
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        record.subject = Some(format!("a {} token for {}", of.role, of.repo));
+        let token = Secret::from_string(asked.token.clone());
+        let key = Secret::from_string(asked.session.clone());
+        if !service.take_token(&asked.session, &asked.token) {
+            record.reasons = vec!["the token isn't one of the session's live tokens".to_owned()];
+            return self.record(record);
+        }
+        record.reasons = vec!["a token the session renewed past".to_owned()];
+        match service.revoke(&token, true, record.time) {
+            Ok(()) => record.decision = Verdict::Allow,
+            Err(why) => record
+                .reasons
+                .push(clip(&format!("revoking it failed: {why}"), MAX_REASON)),
+        }
+        scrub(&mut record.reasons, &[&token, &key]);
+        self.record(record)
+    }
+
+    /// Ends a box's session, as the egress proxy does when the box's process exits, its time is
+    /// up, or its access ended: every live token of the session is revoked, `token`, the one the
+    /// proxy last held, among them, and the session forgotten, so it renews nothing more.
+    fn end(&self, mut record: Record, asked: &EndRequest, peer: Option<Peer>) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_the_proxy(peer, "end box sessions")];
+            return self.record(record);
+        }
+        let token = Secret::from_string(asked.token.clone());
+        let key = Secret::from_string(asked.session.clone());
+        let (ours, ended) = service.end_session(&asked.session, &asked.token);
+        let Some((of, rest)) = ended else {
+            record.reasons = vec!["no box session matches".to_owned()];
+            return self.record(record);
+        };
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        record.subject = Some(format!("the box session for {}", of.repo));
+        record.reasons = vec!["the box session ended".to_owned()];
+        let mut revoking = Vec::new();
+        if ours {
+            revoking.push(token.clone());
+        }
+        revoking.extend(rest);
+        if !ours {
+            record
+                .reasons
+                .push("the token named isn't one of the session's live tokens".into());
+        }
+        let mut failed = 0;
+        for live in &revoking {
+            if let Err(why) = service.revoke(live, true, record.time) {
+                failed += 1;
+                record
+                    .reasons
+                    .push(clip(&format!("revoking a token failed: {why}"), MAX_REASON));
             }
-            let written = self.record(record);
-            drop(policies);
-            let allowed = written.decision == Verdict::Allow;
-            reply = Some(written);
-            allowed
+        }
+        // Allowed only once the token named is revoked, and every other the session held:
+        // anything less, the proxy logs as a token left to live out its hour.
+        if ours && failed == 0 {
+            record.decision = Verdict::Allow;
+        }
+        record.reasons.push(match revoking.len() - failed {
+            1 => "its token revoked".to_owned(),
+            n => format!("{n} of its tokens revoked"),
         });
-        let mut reply = reply.expect("the claim records its answer");
-        reply.session = claimed;
-        reply
+        let mut secrets: Vec<&Secret> = vec![&token, &key];
+        secrets.extend(&revoking);
+        scrub(&mut record.reasons, &secrets);
+        self.record(record)
+    }
+
+    /// A `ticket` or `renew` reply that couldn't be sent: no one got its token, so it's revoked
+    /// and taken from its session. A claim's session, whose key no one got either, is ended.
+    pub fn undelivered(&self, reply: &Reply, peer: Option<Peer>, now: u64) {
+        let (Some(service), Some(session)) = (&self.credentials, &reply.session) else {
+            return;
+        };
+        let claim = session.key.is_some();
+        let Some((of, rest)) = service.forget_token(&session.token, claim) else {
+            return;
+        };
+        let mut record = Record::new(now, peer, "undelivered");
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        record.subject = Some(format!("a {} token for {}", of.role, of.repo));
+        record.policy_version = self.policy_version();
+        record.reasons = vec![match reply.seq {
+            Some(seq) => format!("the reply to record {seq} wasn't delivered"),
+            None => "a reply wasn't delivered".to_owned(),
+        }];
+        // A claim's session holds no other token, as no one had its key to renew it; any it
+        // did hold would be revoked with it.
+        let mut failed = false;
+        for live in std::iter::once(&session.token).chain(&rest) {
+            if let Err(why) = service.revoke(live, true, now) {
+                failed = true;
+                record
+                    .reasons
+                    .push(clip(&format!("revoking a token failed: {why}"), MAX_REASON));
+            }
+        }
+        if !failed {
+            record.decision = Verdict::Allow;
+            record.reasons.push("its token revoked".into());
+        }
+        if claim {
+            record.reasons.push("its session ended".into());
+        }
+        let mut secrets = vec![&session.token];
+        secrets.extend(session.key.as_ref());
+        secrets.extend(&rest);
+        scrub(&mut record.reasons, &secrets);
+        let _ = self.record(record);
     }
 
     /// Allows a spend that keeps the step's project within its daily floor, and counts it once
-    /// its record is written.
+    /// its record is written. A reservation, the egress proxy's alone, counts until a `usage`
+    /// settles it; the reply's `seq` names it.
     fn spend(
         &self,
         mut record: Record,
@@ -992,7 +1324,15 @@ impl Warden {
             record.reasons = vec![NOT_CONFIGURED.to_owned()];
             return self.record(record);
         };
-        if !service.may_ask(peer.map(|p| p.uid)) {
+        let uid = peer.map(|p| p.uid);
+        if asked.reserve && !service.is_proxy(uid) {
+            record.reasons = vec![match peer {
+                Some(peer) => format!("uid {} may not reserve spending", peer.uid),
+                None => "a caller the socket can't name may not reserve spending".into(),
+            }];
+            return self.record(record);
+        }
+        if !asked.reserve && !service.may_ask(uid) {
             record.reasons = vec![not_a_caller(peer)];
             return self.record(record);
         }
@@ -1018,6 +1358,10 @@ impl Warden {
                 vec!["the UTC day turned while this spend was asked; ask again".to_owned()];
             return self.record(record);
         }
+        if asked.reserve && !ledger.room_to_reserve(now) {
+            record.reasons = vec![format!("{MAX_RESERVATIONS} reservations are open already")];
+            return self.record(record);
+        }
         let spent = ledger.spent(&project, now);
         // Checked, not saturating: a sum stuck at u64::MAX would never pass a floor that high.
         let within = spent
@@ -1028,9 +1372,18 @@ impl Warden {
             record.spend = Some(Spent {
                 project: project.clone(),
                 usd_micros: asked.usd_micros,
+                reserve: asked.reserve,
+                settles: None,
             });
             record.reasons = vec![clip(
-                &format!("project {project:?} has spent {total} of its {floor} today"),
+                &format!(
+                    "project {project:?} has spent {total} of its {floor} today{}",
+                    if asked.reserve {
+                        ", this reservation included"
+                    } else {
+                        ""
+                    }
+                ),
                 MAX_REASON,
             )];
         } else {
@@ -1045,6 +1398,20 @@ impl Warden {
         let mut reply = self.record(record);
         let spent_today = if reply.decision == Verdict::Allow {
             ledger.add(&project, asked.usd_micros, now);
+            if asked.reserve
+                && let Some(seq) = reply.seq
+            {
+                ledger.reserve(
+                    seq,
+                    Reservation {
+                        project: project.clone(),
+                        run: asked.run.clone(),
+                        step: asked.step.clone(),
+                        usd_micros: asked.usd_micros,
+                        time: now,
+                    },
+                );
+            }
             spent + asked.usd_micros
         } else {
             spent
@@ -1054,6 +1421,74 @@ impl Warden {
             spent_today,
             daily_floor: floor,
         });
+        reply
+    }
+
+    /// Settles a reservation the egress proxy made, charging what the request cost in its place,
+    /// to the reservation's project, past its floor if need be: the cost has happened. Each
+    /// reservation is settled once, by a report for its own run and step.
+    fn usage(
+        &self,
+        mut record: Record,
+        asked: &UsageRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![match peer {
+                Some(peer) => format!("uid {} may not report usage", peer.uid),
+                None => "a caller the socket can't name may not report usage".into(),
+            }];
+            return self.record(record);
+        }
+        let mut ledger = service.ledger();
+        let Some(reserved) = ledger
+            .reservation(asked.reservation, &asked.run, &asked.step, now)
+            .cloned()
+        else {
+            record.reasons = vec![format!(
+                "no open reservation {} for this step: unknown, settled already or past its \
+                 life, so it stays charged as it is",
+                asked.reservation
+            )];
+            return self.record(record);
+        };
+        let project = reserved.project;
+        record.decision = Verdict::Allow;
+        record.spend = Some(Spent {
+            project: project.clone(),
+            usd_micros: asked.usd_micros,
+            reserve: false,
+            settles: Some(asked.reservation),
+        });
+        record.reasons = vec![clip(
+            &format!(
+                "reservation {} of {} for project {project:?} settled: {} charged, {}{}",
+                asked.reservation,
+                reserved.usd_micros,
+                asked.usd_micros,
+                asked.basis.describe(),
+                match &asked.model {
+                    Some(model) => format!(", model {model}"),
+                    None => String::new(),
+                }
+            ),
+            MAX_REASON,
+        )];
+        let mut reply = self.record(record);
+        if reply.decision == Verdict::Allow {
+            ledger.settle(asked.reservation, asked.usd_micros);
+            reply.spend = Some(SpendState {
+                spent_today: ledger.spent(&project, now),
+                daily_floor: service.daily_floor(&project).unwrap_or(0),
+                project,
+            });
+        }
         reply
     }
 
@@ -1347,6 +1782,11 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
         }
+        Request::Usage(asked) => {
+            record.run = Some(asked.run.clone());
+            record.step = Some(asked.step.clone());
+            record.subject = Some(format!("reservation {}", asked.reservation));
+        }
         Request::Hold(HoldRequest {
             run,
             question,
@@ -1374,8 +1814,10 @@ fn describe(request: &Request, record: &mut Record) {
             record.subject = hold.map(|hold| format!("hold {hold}"));
         }
         Request::Holds(asked) => record.pr = asked.pr.clone(),
-        // Named once the ticket is found: the request holds only the ticket itself.
-        Request::Ticket(_) => {}
+        Request::Settings(_) => {}
+        // Named once the ticket or session is found: the request holds only its key, and a
+        // token.
+        Request::Ticket(_) | Request::Renew(_) | Request::End(_) | Request::Revoke(_) => {}
     }
 }
 
@@ -1432,13 +1874,64 @@ fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
     }
 }
 
-/// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
-fn revoke_into(service: &Credentials, token: &crate::secret::Secret, reasons: &mut Vec<String>) {
-    if let Err(why) = service.github().revoke(token) {
-        reasons.push(clip(
-            &format!("revoking the unused token failed: {why}"),
-            MAX_REASON,
-        ));
+/// Asks V3 Studio whether `of`'s step is live, in its repo and with its role, mints that role's
+/// token for the repo, and asks V3 Studio again, so a run stopped, or a role, repo or project
+/// changed, while GitHub answered gets nothing: the token, or why not, any token minted revoked.
+fn mint_for(service: &Credentials, of: &SessionOf, now: u64) -> Result<Minted, Vec<String>> {
+    let repo = RepoName::parse(&of.repo).map_err(|why| vec![clip(&why, MAX_REASON)])?;
+    let live = |service: &Credentials| {
+        let view = service.live_step(&of.run, &of.step)?;
+        Credentials::project_repo(&view, &repo)?;
+        service.step_role(&view, &of.role)
+    };
+    let permissions = live(service).map_err(|why| vec![clip(&why, MAX_REASON)])?;
+    let minted = service
+        .github()
+        .mint(&repo, permissions, now)
+        .map_err(|why| vec![clip(&why, MAX_REASON)])?;
+    // A step moved to a project whose builders' tokens differ gets nothing either.
+    let again = live(service).and_then(|now_permitted| {
+        if now_permitted == permissions {
+            Ok(())
+        } else {
+            Err("the step's project in V3 Studio changed while GitHub answered".to_owned())
+        }
+    });
+    if let Err(why) = again {
+        let mut reasons = vec![clip(&why, MAX_REASON)];
+        revoke_into(service, &minted.token, false, &mut reasons, now);
+        // V3 Studio's words, after the token exists: checked against it like any grant's.
+        scrub(&mut reasons, &[&minted.token]);
+        return Err(reasons);
+    }
+    Ok(minted)
+}
+
+fn not_the_proxy(peer: Option<Peer>, what: &str) -> String {
+    match peer {
+        Some(peer) => format!("uid {} may not {what}", peer.uid),
+        None => format!("a caller the socket can't name may not {what}"),
+    }
+}
+
+/// Revokes a token that won't be handed out, `taken` if the caller took it from a session, saying
+/// so in `reasons` if it fails: whether it was revoked.
+fn revoke_into(
+    service: &Credentials,
+    token: &crate::secret::Secret,
+    taken: bool,
+    reasons: &mut Vec<String>,
+    now: u64,
+) -> bool {
+    match service.revoke(token, taken, now) {
+        Ok(()) => true,
+        Err(why) => {
+            reasons.push(clip(
+                &format!("revoking the unused token failed: {why}"),
+                MAX_REASON,
+            ));
+            false
+        }
     }
 }
 
@@ -1451,10 +1944,15 @@ fn op_name(request: &Request) -> &'static str {
         Request::Explain(_) => "explain",
         Request::Credentials(_) => "credentials",
         Request::Spend(_) => "spend",
+        Request::Usage(_) => "usage",
         Request::Hold(_) => "hold",
         Request::Release(_) => "release",
         Request::Holds(_) => "holds",
+        Request::Settings(_) => "settings",
         Request::Ticket(_) => "ticket",
+        Request::Renew(_) => "renew",
+        Request::End(_) => "end",
+        Request::Revoke(_) => "revoke",
     }
 }
 
@@ -1503,8 +2001,9 @@ mod tests {
             _: crate::github::Permissions,
             now: u64,
         ) -> Result<crate::github::Minted, String> {
+            // A token of its own for each second, as GitHub's are each their own.
             Ok(crate::github::Minted {
-                token: crate::secret::Secret::from_string("ghs_unit".into()),
+                token: crate::secret::Secret::from_string(format!("ghs_unit_{now}")),
                 expires_at: now + 3600,
                 permissions: Default::default(),
             })
@@ -1534,9 +2033,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_grant_that_isnt_recorded_is_revoked_and_its_ticket_withdrawn() {
-        let (dir, warden) = warden("unrecorded-grant");
+    /// A warden that allows everything, with uid 7 its launcher and uid 8 its proxy, and the
+    /// tokens it revokes.
+    fn granting(name: &str) -> (Warden, Arc<Mutex<Vec<Vec<u8>>>>) {
+        let (dir, warden) = warden(name);
         drop(warden);
         std::fs::write(
             dir.join("policies/base.cedar"),
@@ -1555,23 +2055,95 @@ mod tests {
             Box::new(Live),
             [7].into(),
             Default::default(),
-        );
-        let warden = warden.with_credentials(service, 1).unwrap();
-        lock(&warden.audit).fail_next_after_writing();
-        let peer = Some(Peer {
-            uid: 7,
-            gid: 7,
+        )
+        .with_proxies([8].into());
+        (warden.with_credentials(service, 1).unwrap(), revoked)
+    }
+
+    fn peer(uid: u32) -> Option<Peer> {
+        Some(Peer {
+            uid,
+            gid: uid,
             pid: 1,
-        });
-        let reply = warden.handle(
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder"}"#,
-            peer,
-            1,
-        );
+        })
+    }
+
+    const CREDENTIALS: &[u8] = br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","time_limit_secs":600}"#;
+
+    #[test]
+    fn a_ticket_that_isnt_recorded_is_withdrawn() {
+        let (warden, revoked) = granting("unrecorded-ticket");
+        lock(&warden.audit).fail_next_after_writing();
+        let reply = warden.handle(CREDENTIALS, peer(7), 1);
         assert_eq!(reply.decision, Verdict::Deny);
         assert!(reply.credentials.is_none());
-        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit".to_vec()]);
+        assert!(revoked.lock().unwrap().is_empty());
         assert_eq!(warden.credentials.as_ref().unwrap().live_tickets(), 0);
+    }
+
+    #[test]
+    fn a_claim_that_isnt_recorded_is_revoked_and_leaves_the_ticket_as_it_was() {
+        let (warden, revoked) = granting("unrecorded-claim");
+        let granted = warden.handle(CREDENTIALS, peer(7), 1).credentials.unwrap();
+        let claim = format!(
+            r#"{{"op":"ticket","ticket":"{}"}}"#,
+            granted.proxy_ticket.expose_str().unwrap()
+        );
+        lock(&warden.audit).fail_next_after_writing();
+        let reply = warden.handle(claim.as_bytes(), peer(8), 2);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.session.is_none());
+        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit_2".to_vec()]);
+        let service = warden.credentials.as_ref().unwrap();
+        assert_eq!(service.live_sessions(), 0);
+        assert!(
+            service
+                .ticket_for(granted.proxy_ticket.expose_str().unwrap(), 2)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_claim_opens_a_session_until_the_box_s_time_limit() {
+        let (warden, _) = granting("claim");
+        let granted = warden.handle(CREDENTIALS, peer(7), 1).credentials.unwrap();
+        let claim = format!(
+            r#"{{"op":"ticket","ticket":"{}"}}"#,
+            granted.proxy_ticket.expose_str().unwrap()
+        );
+        let reply = warden.handle(claim.as_bytes(), peer(8), 3);
+        assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+        let session = reply.session.unwrap();
+        assert_eq!(session.token.expose(), b"ghs_unit_3");
+        assert!(session.key.is_some());
+        // The launcher's 600 s from the grant, before the token's hour.
+        assert_eq!(session.deadline, 601);
+        assert_eq!(session.expires_at, 601);
+        let service = warden.credentials.as_ref().unwrap();
+        assert_eq!(service.live_tickets(), 0);
+        assert_eq!(service.live_sessions(), 1);
+    }
+
+    #[test]
+    fn a_renewal_that_isnt_recorded_is_revoked_and_counts_for_nothing() {
+        let (warden, revoked) = granting("unrecorded-renewal");
+        let granted = warden.handle(CREDENTIALS, peer(7), 1).credentials.unwrap();
+        let claim = format!(
+            r#"{{"op":"ticket","ticket":"{}"}}"#,
+            granted.proxy_ticket.expose_str().unwrap()
+        );
+        let session = warden.handle(claim.as_bytes(), peer(8), 2).session.unwrap();
+        let key = session.key.unwrap();
+        let key = key.expose_str().unwrap();
+        lock(&warden.audit).fail_next_after_writing();
+        let renew = format!(r#"{{"op":"renew","session":"{key}"}}"#);
+        let reply = warden.handle(renew.as_bytes(), peer(8), 3);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.session.is_none());
+        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit_3".to_vec()]);
+        // The session stays, to be renewed again or ended.
+        let service = warden.credentials.as_ref().unwrap();
+        assert!(service.session(key, 3).is_some());
     }
 
     #[test]

@@ -101,6 +101,8 @@ export interface SelectableMarkdownTextProps {
    */
   readonly serverFetchesImage?: (href: string) => boolean;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
+  /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
+  readonly windowsDrivePaths?: boolean;
   readonly resolveImageSource?: MarkdownImageSourceResolver;
   readonly onImagePress?: (href: string) => void;
   /**

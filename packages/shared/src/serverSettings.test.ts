@@ -13,7 +13,7 @@ import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
-import { createModelSelection } from "./model.ts";
+import { createModelSelection, isModelHidden } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -57,6 +57,14 @@ describe("fallbackTextGenerationModelSelection", () => {
         { defaultModelSelection: threadDefault },
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
+  });
+  it("replaces the sidebar row layout whole, so an empty one restores the stock layout", () => {
+    const custom = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultSidebarRowLayout: { top: ["title"], keep: ["middle"] },
+    });
+    expect(
+      applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
+    ).toEqual({});
   });
   it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
@@ -619,6 +627,49 @@ describe("synchronized model preferences", () => {
     ).toEqual({ hiddenModels: ["luna", "sol"], modelOrder: [] });
   });
 
+  it("remembers a superseded model shown by hand until it is hidden again", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const older = { slug: "claude-opus-5-5", isCustom: false, isSuperseded: true };
+    const change = (settings: typeof DEFAULT_SERVER_SETTINGS, model: string, hidden: boolean) =>
+      applyServerSettingsPatch(settings, {
+        setModelsHidden: [
+          {
+            provider: claude,
+            model,
+            hidden,
+            ...(model === older.slug ? { superseded: true } : {}),
+          },
+        ],
+      });
+    const preferences = (settings: typeof DEFAULT_SERVER_SETTINGS) =>
+      settings.providerModelPreferences?.[claude];
+
+    expect(isModelHidden(older, undefined)).toBe(true);
+    expect(isModelHidden(older, undefined, older.slug)).toBe(false);
+
+    const hidden = change(DEFAULT_SERVER_SETTINGS, older.slug, true);
+    expect(isModelHidden(older, preferences(hidden), older.slug)).toBe(true);
+    const shown = change(hidden, older.slug, false);
+    expect(preferences(shown)).toEqual({
+      hiddenModels: [],
+      shownModels: [older.slug],
+      modelOrder: [],
+    });
+    expect(isModelHidden(older, preferences(shown))).toBe(false);
+    expect(preferences(change(shown, older.slug, true))).toEqual({
+      hiddenModels: [older.slug],
+      modelOrder: [],
+    });
+
+    // Turning the newest off and on again must not keep it listed once a newer one supersedes it.
+    const toggled = change(
+      change(DEFAULT_SERVER_SETTINGS, "claude-opus-5-6", true),
+      "claude-opus-5-6",
+      false,
+    );
+    expect(preferences(toggled)).toEqual({ hiddenModels: [], modelOrder: [] });
+  });
+
   it("migrates saved lists independently without claiming empty legacy lists", () => {
     expect(modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, {})).toBeNull();
     const patch = modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, legacy)!;
@@ -732,5 +783,67 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("resolveReviewGuideModelSelection", () => {
+  it("falls back when the saved review guide provider cannot investigate a checkout", () => {
+    const writer = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const openCode = createModelSelection(ProviderInstanceId.make("opencode"), "gpt-5");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWriterModelSelection: writer,
+      reviewGuideModelSelection: openCode,
+      providerInstances: {
+        [writer.instanceId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {},
+        },
+        [openCode.instanceId]: {
+          driver: ProviderDriverKind.make("opencode"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const codexSnapshot = {
+      instanceId: writer.instanceId,
+      enabled: true,
+      installed: true,
+      investigatesCheckout: true,
+    };
+
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+            investigatesCheckout: false,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(writer);
+
+    // Legacy servers omit investigatesCheckout; keep the saved selection until reported.
+    expect(
+      resolveReviewGuideModelSelection(
+        settings,
+        [
+          codexSnapshot,
+          {
+            instanceId: openCode.instanceId,
+            enabled: true,
+            installed: true,
+          },
+        ] as never,
+        null,
+      ),
+    ).toBe(openCode);
   });
 });

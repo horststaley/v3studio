@@ -116,6 +116,12 @@ back. Take each out with what it's in: the workspace's `apps/mobile-nitro/Module
 map and script tests, Knip's, Vite's, the release smoke test's and the i18n scripts' entries, the mobile catalog's
 source globs (`apps/mobile/gt.config.json`), and `scripts/mobile-native-client.ts`'s `--app nitro`.
 
+The owner also left out upstream's Alchemy state key (GEN-129), `infra/state-key`: an AWS stack, deployed by hand
+into upstream's account, that holds the KMS key sealing the deploy state of upstream's relay and task cache, the
+GitHub Actions OIDC provider and the relay's deploy roles. `merge` deletes it again, and lists any line that names the
+`infra/state-key` path from the repository root or its package (`@t3tools/state-key`); `report` fails while either is
+back. Take each out with what it's in: Knip's entry and the lockfile's importer.
+
 ## Resolving conflicts
 
 Most conflicts are upstream changing what the fork removed, renamed or switched off. Resolve each so that:

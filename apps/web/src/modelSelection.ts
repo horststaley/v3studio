@@ -12,6 +12,7 @@ import {
 import {
   type CustomModelDefinition,
   createModelSelection,
+  isModelHidden,
   normalizeCustomModelSlug,
   readCustomModelEntries,
   resolveSelectableModel,
@@ -71,6 +72,7 @@ export interface AppModelOption {
   isCustom: boolean;
   isDefault?: boolean;
   isLegacy?: boolean;
+  isSuperseded?: boolean;
   isUnavailable?: boolean;
 }
 
@@ -109,29 +111,37 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.isSuperseded) option.isSuperseded = true;
   return option;
+}
+
+interface InstanceModelPreferences {
+  readonly hiddenModels: ReadonlyArray<string>;
+  readonly shownModels?: ReadonlyArray<string>;
+  readonly modelOrder: ReadonlyArray<string>;
 }
 
 function readInstanceModelPreferences(
   settings: UnifiedSettings,
   instanceId: ProviderInstanceId,
-): { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> } {
+): InstanceModelPreferences {
   const preferences = settings.providerModelPreferences?.[instanceId];
   return preferences?.hiddenModels ? preferences : { hiddenModels: [], modelOrder: [] };
 }
 
 function applyInstanceModelPreferences(
   options: ReadonlyArray<AppModelOption>,
-  preferences: {
-    readonly hiddenModels: ReadonlyArray<string>;
-    readonly modelOrder: ReadonlyArray<string>;
-  },
-  keptSlug?: string | null,
+  preferences: InstanceModelPreferences,
+  driverKind: ProviderDriverKind,
+  selectedModel: string | null | undefined,
+  keepHiddenSelection = false,
 ): AppModelOption[] {
-  const hiddenModels = new Set(preferences.hiddenModels);
+  const selectedSlug = resolveSelectableModel(driverKind, selectedModel, options);
   return sortModelsForProviderInstance(
     options.filter(
-      (option) => option.isCustom || !hiddenModels.has(option.slug) || option.slug === keptSlug,
+      (option) =>
+        !isModelHidden(option, preferences, selectedSlug) ||
+        (keepHiddenSelection && option.slug === selectedModel),
     ),
     { modelOrder: preferences.modelOrder },
   );
@@ -197,7 +207,7 @@ function getAppModelOptions(
 
   const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(options, preferences),
+    applyInstanceModelPreferences(options, preferences, provider, selectedModel),
     rawModels,
     provider,
     selectedModel,
@@ -243,7 +253,9 @@ export function getAppModelOptionsForInstance(
     applyInstanceModelPreferences(
       options,
       preferences,
-      listOptions?.keepHiddenSelection ? selectedModel : null,
+      entry.driverKind,
+      selectedModel,
+      listOptions?.keepHiddenSelection,
     ),
     entry.models,
     entry.driverKind,
@@ -292,9 +304,17 @@ export function resolveAppModelSelectionForInstance(
   if (resolvedSelection) {
     return resolvedSelection;
   }
+  const { hiddenModels } = readInstanceModelPreferences(settings, entry.instanceId);
+  const supersededSelection = resolveSelectableModel(
+    entry.driverKind,
+    selectedModel,
+    entry.models.filter((model) => model.isSuperseded && !hiddenModels.includes(model.slug)),
+  );
+  if (supersededSelection) {
+    return supersededSelection;
+  }
   if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
     const unavailableSelection = normalizeCustomModelSlug(selectedModel);
-    const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
       !hiddenModels.includes(unavailableSelection) &&
@@ -441,7 +461,9 @@ export function resolveAppModelSelectionState(
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
-    const options = getTextGenerationModelOptionsForInstance(settings, entry);
+    const options = getTextGenerationModelOptionsForInstance(settings, entry, selectedModel).filter(
+      (option) => !option.isUnavailable,
+    );
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(

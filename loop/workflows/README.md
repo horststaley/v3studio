@@ -12,6 +12,11 @@ head the warden gated.
   store key and comment marker, `decide.ts` has the pure decisions, `warden.ts` talks to the
   warden's socket, `github.ts` talks to GitHub as the loop's App, `cards.ts` asks every
   question, `projects.ts` reads a project's entry and `briefs.ts` fills the role briefs.
+  `proving.ts` has the proof steps, `proof.ts` what may go to Aristotle and how a proof reads,
+  and `aristotle.ts` runs Aristotle's CLI.
+- `lib/experiment.ts` holds `archimedes-experiment`, which `ticket.ts` registers beside its own,
+  as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
+  reads their files.
 
 ## A ticket's run
 
@@ -23,25 +28,67 @@ head the warden gated.
    or decline. "Build always" then asks the permit question, with the policy in a cedar block
    as its whole body. If no permit question can show the policy, the run says so on the
    ticket and builds.
+
+   Once the ticket is picked up, the run moves it to the project's `started` state, if the entry
+   names one. It moves the ticket only forward, in the order the tracker lists its states: one
+   already in that state, the done state, a closed state, a state listed after it or one not
+   listed at all stays where it is, and it never moves to a closed state. If the tracker still
+   refuses after three retries, the step's result says why and the build goes on.
+
 4. A builder agent builds in a worktree from the base, on the branch `loop/<key>-<digest>`, and
    opens the PR. The digest is of the whole ticket (tracker, host, scope and key), since two scopes
-   of one project can share a key. A PR from any other branch, fork or base stops the run.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
-   reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
-   different model. A verdict on any other head counts as asking for changes. Changes go back
-   to the builder. A push during review starts a new round. When the rounds run out, the
-   owner is asked whether to give it more rounds or stop.
-6. When every reviewer approves the head, the run asks the warden to gate that PR at that
-   head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
+   of one project can share a key. A PR from any other branch, fork or base stops the run. A
+   build run again takes over the branch its last try left, starting from what that try pushed;
+   what it held that the new start lacks stays on `<branch>-kept`.
+5. Each round waits for CI on the PR's head. A failure goes back to the builder, and so does a
+   conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
+   head, each in its own agent step `review/<round>/<name>` on a different model. A verdict on any
+   other head counts as asking for changes. Changes go back to the builder, which answers each
+   finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
+   later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
+   limit that keeps the newest rounds whole and says what it left out. An answer approves nothing:
+   a reviewer who still disagrees asks for changes again, in a round that counts. A push during
+   review starts a new round. When the rounds run out, the owner is asked whether to give it more
+   rounds or stop. From round 5 on, a round whose reviews leave the last three reviewed rounds'
+   points not each fewer than the round's before asks the owner sooner (`unsettled/<round>`), at
+   most once in five rounds. Both questions offer to go on, to go on with an instruction, or to
+   stop. An instruction counts only from an app the owner signed in to, and the builder, its proof
+   steps and every reviewer get it in every later round, quoted as the owner's own words. An
+   approval may name small points: it stays an approval, and they go to the round's page, the
+   merge question's Merge choice and the PR description's own "Known limits from review" section.
+6. When every reviewer approves the head of a project that proves, the run may have Aristotle
+   prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
+   gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
-   then the run gates again. After a refused merge, the owner decides whether to gate again.
+   then the run gates again. After a refused merge, the owner decides whether to gate again,
+   unless GitHub is still waiting for checks on the head (step 7).
+
+   A project that names its screens (`pictures`) checks the head first, in the step
+   `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
+   has no pictures or no reviewer of the round whose model reads images (`pictures.seeing`)
+   was shown them, the owner gets the merge question before the gate, with that line in its
+   title. The step says of each reviewer whether it looked. The merge question shows the run's
+   pictures, each marked when taken at a commit other than the head.
+
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
    record. It reads the holds and the PR once more, then merges with GitHub's `sha` set to
    that head. A conflict with the base goes back to the builder. Anything else gates again, or
    asks the owner.
+
+   A PR still a draft leaves draft only then, after every one of those checks, as the loop's
+   App, with GraphQL's `markPullRequestReadyForReview` (GitHub's REST API can't do it). The
+   step then reads the holds and the PR again before the merge: a new head, a changed base or
+   a hold still stops it, and the PR stays out of draft. A step run again after a crash finds the
+   PR ready already and goes on. If GitHub won't take it out of draft, the owner is asked whether
+   to gate again, with GitHub's reason and what to do about it. If GitHub refuses the merge
+   naming a required check, or while checks run on a head the step just took out of draft, the
+   run waits for CI on that head once, then gates again. Checks that fail go back to the builder
+   in that round, and checks still running after the wait go to the owner with GitHub's reason. The
+   builder never marks its PR ready.
+
 8. The ticket moves to the project's done state. When the run ends, however it ends, its
    boxes are cleaned and the worktrees the server made for its agents are removed.
 
@@ -54,13 +101,313 @@ branch. Only branch rules close the gap: the owner sets them as the warden's REA
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
 
+## Proving with Aristotle
+
+A project that turns it on gets proof steps, under `proof/<round>/` (never `review/`, which the
+warden counts as reviews), each time every reviewer approves a head whose PR changes C, C++, Rust
+or Verilog: the builder's model, read-only, says whether part of it is worth proving, and the
+owner says "Prove it" or "Skip" before anything is sent. `lib/proving.ts` has the steps,
+`lib/proof.ts` what may be sent and how results read, and `lib/aristotle.ts` the CLI calls. What a
+maintainer could get wrong:
+
+- The proof agents run the builder's model in the `dispatch` role: the planner's, whose GitHub token
+  only reads the code. A box's model route is built into its role's image, so a role's image
+  decides which provider its models come from, whatever model a step names. In the `reviewer` role
+  the builder's model would be asked for at the reviewers' provider, so a project that proves
+  needs a `dispatch` image whose route serves the builder's model too.
+- The key never reaches the workflow. The CLI reads it from its own login folder, which the run
+  passes as `XDG_CONFIG_HOME` with an environment built from nothing, so neither the key nor the
+  server's environment reaches the CLI's arguments, a step's result or a box.
+- Files and text shaped like a secret or a credential are refused by name before anything goes
+  out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
+- The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
+  owner's yes; going on past the wait leaves the run going.
+- A later proof continues the last proof's project, as the owner chose, only when that proof
+  ended with its files confirmed and this one sends every path again: Aristotle never deletes a
+  project's file. A project's properties are the whole project's, earlier proofs' included, with
+  nothing that ties one to a run, so the run stores them before it sends and splits the result:
+  what is new or reads otherwise is this proof's, and what reads as before is shown as maybe on an
+  earlier version of the code, never as proved at this head, and never sent back as a new
+  refutation.
+- A proof counts as one of the head only once Aristotle surely has its files (`files_applied`, or
+  `download --artifact` reading them back). One taken without them is reported, not watched.
+- A restart never sends twice: the run notes a send before it goes, and a send run again looks
+  for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
+  owner when it can't tell. A conversation project keeps one task id, so its result counts only
+  once `last_updated_at` moves past the last proof's.
+- From the owner's yes on, a proof's steps carry one `section`, so the apps fold them into one row.
+  The step that ends a proof must be the last shown with it, with an `outcome`: that's what the
+  folded row says. Reading the pull request again afterwards is left outside for that reason.
+- A run proves only if its project proved when the run started, as the run keeps its project's
+  entry from its first step: runs in flight when proving lands or is turned on go on without it.
+
+To set it up for a project:
+
+1. Install Aristotle's CLI on the server's machine, outside every box:
+   `uv tool install "aristotlelib>=3"`.
+2. Make an Aristotle key for the loop on Aristotle's API keys page, and store it with the CLI's
+   own login, in a folder of its own that only you can read:
+
+   ```sh
+   install -d -m 700 ~/.config/loop/aristotle
+   printf '%s\n' "$KEY" | XDG_CONFIG_HOME=~/.config/loop/aristotle aristotle login
+   ```
+
+   The settings name that folder, never the key. The run gives the CLI the folder as its
+   `XDG_CONFIG_HOME` and an environment with nothing else of the server's, its proxy settings
+   among them, so the CLI alone reads the key. No box mounts the folder.
+
+3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
+   turn on "Prove with Aristotle" for the project in the app, with its proof wait (how long the
+   run waits for a result before it asks) and, if you like, how long one watch lasts (5 minutes
+   unless set). The app refuses to turn it on while `projects.json` names no `aristotle`. Before
+   the first import, a project's `prove` entry in `projects.json` (as below) does the same.
+
+   ```json
+   {
+     "aristotle": {
+       "cli": "/home/OWNER/.local/bin/aristotle",
+       "config": "/home/OWNER/.config/loop/aristotle"
+     },
+     "projects": { "example": { "prove": { "wait": "6 hours" } } }
+   }
+   ```
+
+4. After editing `projects.json`, touch `ticket.ts` so the server reads it again.
+
+## An Archimedes experiment
+
+`archimedes-experiment` runs one budgeted experiment with Archimedes' controller, evaluator and
+stand-in trainer. Start it from the Workflows page with a payload like this:
+
+```json
+{
+  "project": "archimedes",
+  "objective": "Raise success on the dev split",
+  "change": "decision",
+  "candidates": ["baseline", "bad"],
+  "step_cost_micros": 250,
+  "poll_seconds": 10,
+  "limits": {
+    "time_seconds": 3600,
+    "rounds": 3,
+    "money_micros": 50000,
+    "patience_rounds": 2,
+    "max_evidence_age_seconds": 3600
+  }
+}
+```
+
+**The trainer is a stand-in, and the scores are of built-in example policies.** The trainer
+trains nothing and charges a pretend price. Each candidate is one of the evaluator's built-in
+policies, named in `candidates`. A report says whether one policy beat another on Archimedes'
+synthetic tasks. It never shows a model improving. The only real money is the hypothesis agent's
+model use, which the egress proxy meters against the project's daily floor at the warden.
+
+Each round, an agent in a box (the project's `dispatch` role and model) proposes one to three
+experiments. The workflow accepts only candidates from the payload's list, and never one an earlier
+round tried with the same change. The controller picks one or says stop. The run records the job
+before it submits it, so a restart or a lost reply submits that same request again, which the
+trainer answers with the same job: one job, one charge. Then the job runs, its checkpoint is checked
+against its checksum and its request, the evaluator scores the candidate on the dev split, and the
+controller decides whether to go on. A missing, failed or damaged result is never evaluated. A
+refused, missing or damaged evaluation gives the controller no evidence. The run ends with a report,
+written by the workflow, not an agent, both as the run's result and as `report.md` in the run's
+folder. Each limit in the payload is required, and a run has at most 10 rounds, the dev split's
+looks. The controller decides on them; the run also stops at the rounds limit itself, cancels a
+job at the time limit or its own deadline whether or not the trainer can read the job then, and
+gives each job the money left as its cost limit. From a job's submit until it is shown ended, no
+trainer answer fails a step: one the trainer doesn't give (a hang, a crash, an exit it has no
+meaning for) is an unreadable one, so the run always reaches its limits. When the trainer can't
+read a job's state three times in a row, the owner is asked "Try again" or "Stop", until the time
+limit or the job's deadline; when it gives no answer to a submit after three tries, or can't
+cancel a job, the run stops there, and its cleanup, the one place that ends jobs, ends it. A limit
+is acted on at the run's next check, each judged by the clock when the check is made, so a job can
+end up to about a minute past its limit: a read can hang up to the trainer's one-minute timeout,
+and an unanswered question closes at the engine's next sweep, up to 15 seconds late. Money is held
+to each job's cost limit by the trainer; only a real provider's own cost cap (GEN-116) bounds it
+exactly. When the run ends, however it ends, its
+jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees removed. A job the
+trainer won't show ended keeps its record, and the cleanup fails: a stopped run pauses for the
+owner, and a cancelled one stays cancelled while the server retries its cleanup a few times. As
+with a ticket's run, a hypothesis step that fails keeps no record of its worktree, so that worktree
+is left for the owner. The jobs' files, the evaluator's reports and the
+report stay in the run's folder.
+
+What a maintainer could get wrong:
+
+- Archimedes' programs run in steps on this machine, outside every box, with an environment built
+  from nothing. The evaluator holds the task keys, so nothing it prints is kept, not even its first
+  line of errors. Only the fields the workflow reads from its report reach the run: its status,
+  split and verdict's name, never the verdict's reason, which is the evaluator's own words. A
+  report without its header line, or with a status, split or verdict twice, is refused.
+- `projects.json` names the checkout, the commit a run requires, and the folder for the runs'
+  files. A run refuses a checkout at any other commit, or with changes, and builds it with `make`.
+  No box may mount either folder.
+- The agent's box checks out the payload project's repo. For now that is Archimedes' own project,
+  whose code can rebuild the dev and confirmation keys. That can't change a score while the agent
+  only picks from a fixed list of built-in policies. Before agents write their own candidates
+  (GEN-168), the project must become one whose repo holds no Archimedes code.
+- The box needs the owner's setup: the project's entry, an image for its `dispatch` role, a daily
+  floor at the warden, and a permit for the `hypothesis/*` steps' credentials on its repo.
+- A real provider (GEN-116) replaces the trainer behind the same five commands. Boxed candidates,
+  the one-look record and the confirmation and final splits (GEN-168) change where the evaluated
+  candidate comes from and which split it reads. The controller's candidate record already carries
+  the run kind.
+
+```json
+{
+  "archimedes": {
+    "checkout": "/home/OWNER/src/archimedes",
+    "commit": "<the 40-hex commit to run>",
+    "data": "/home/OWNER/.local/share/loop/archimedes"
+  }
+}
+```
+
+## A project's dispatcher
+
+A project that turns on "Project dispatcher" in the app gets one thread its runs wake: a run of
+`loop-dispatcher` makes it in its first agent step, in a loop box under the `dispatcher` role, and
+each wake is a later step that continues it, naming that role again. It is listed in the sidebar.
+Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_dispatch`, which reads
+the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
+store. Each new thread starts from that file.
+
+You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
+role, box, repo and daily limit: while it runs, the step the warden reads (`GET
+/api/workflows/runs/<run>/steps/<step>`) reads as running, so the box keeps its access; the run's
+page still shows the step as it ended. It counts only while that dispatcher's run is live and the
+loop has its dispatcher on (its saved settings say so, and the watcher looked at it within the last
+three minutes), for its thread's latest step, and only for a turn a message from an app you signed in to started, with no
+other message added to it: a message from a command-line token, an agent's thread tools, a schedule
+or a guest, or one stored before messages said where they came from, starts no turn of yours, and
+an agent's steer into your turn ends it as yours, as another sender's edit of your queued message
+does. A read that fails counts as no turn of yours.
+What you write lets it answer and act within what it may already do: it is never a Yes to start a
+ticket, which stays on the card.
+
+With the dispatcher on, only it starts the project's ticket runs: `loop-intake` and `loop-sweep`
+leave the project's tickets to it. Through `t3_dispatch` it:
+
+- proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
+  run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
+  changes it, with the project's labels; a change is made only if the ticket is still the
+  project's and open when the owner answers, and still reads as it did when the card asked, so
+  an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
+  filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
+  and its exact title and body, and only if the tracker keeps exactly the text the owner saw.
+  The watcher tells the dispatcher when a proposal ends or pauses (they run under
+  `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
+  and every one still going, however many or old, and one that was going is looked up by its
+  key once it ends).
+- starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
+  start that pauses gives its place back, and checks again when it resumes), checking in the same
+  step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
+  its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
+  and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
+  loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
+  time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
+  by when each started, so a run resumed or paused while they are read is still counted). A
+  ticket's run starts once: one that ended isn't started again. A run started so skips the
+  pickup question only while the ticket still reads as approved when the run reaches it, read
+  afresh then, and while the project's dispatcher is on; an edit after the Yes asks again, and
+  with the dispatcher off the loop asks as it did before it had one.
+- runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
+  again counts, reviewers side by side included), one retry at a time (counted under
+  `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
+  for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
+  the warden's own words in `warden.rs`, which a test pins.
+
+Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
+with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved
+otherwise before that rule, only the first entry by name with a dispatcher has it on, and no entry
+in that project starts runs through intake or sweep. A proposal files or changes, and a start
+starts, for the dispatcher as it is when it acts, read again then: one turned off or moved since
+acts for no one.
+
+`loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
+timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
+runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
+pauses on a failed step (each pause again is another event), asks the owner a question, or its
+review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
+are going and no open ticket of the project's labels is left without a run. While fewer are going
+and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
+only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
+same store key). The tracker is read for that at most every five minutes, and at once after a run
+ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
+neither. Its first look at a project only notes the runs as they are, telling none of their events,
+though it tells whether ready tickets wait or none is left.
+What a maintainer could get wrong:
+
+- Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
+  in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
+  batch took which events, so a batch run again after a restart sends the same ones, and journals
+  the message. Never move that bookkeeping into memory.
+- One message a batch, at most "Messages an hour" in any hour: past it the run sleeps until the
+  oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
+  kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
+  or background work is tried again each minute, for a day; a thread that took no wake by then ends
+  the run after an hour's rest, and the next run tells the same events in that thread or a new one.
+  A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
+  turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
+- Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
+- A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
+  next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
+  loop's settings are next saved or the server starts again (turning the dispatcher off and on
+  saves them); then the next run takes over the thread and what waited. Turning it off cancels the
+  run; with no project's dispatcher on, the run ends itself at its next hourly look instead.
+- Before each message a run checks that its dispatcher is still on and its entry still in the same
+  V3 Studio project, and ends if not. Moved, the watcher starts afresh in the new project, telling
+  nothing of the old one's runs, and the next run starts a thread there. Threads are kept per
+  project, and the settings can name an earlier thread only if a dispatcher run made it in that
+  project.
+
+Before a project turns it on, the server's machine needs:
+
+1. The warden and `loop-box` built from this version, which know the `dispatcher` role. The
+   warden gives its sessions a reviewer's token: the code, the PRs and their checks, read-only.
+2. An image for the `dispatcher` role in the project's `images` in the box config (the `dispatch`
+   image will do), so its steps start a box.
+3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
+   the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
+4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
+   one named, it is Opus 5.6 on the builder's instance.
+
+A project whose agents run in a linked `environment` can't turn it on.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
-Settings live in `projects.json` next to `ticket.ts`, or in the file `LOOP_PROJECTS` names.
-`projects.example.json` shows every field. Copy it and fill it in. Keep the real file, the
+The loop's settings are changed in the app: Workflows, then Settings, or Settings, then
+Workflows. `ticket.ts` declares them with `T3.settings("loop", …)` (in `lib/projects.ts`), and
+the server keeps every version in its own database, with who saved it, a history and undo. Only
+a signed-in app can save them; an MCP client, a thread, a run or a token issued from the command
+line can't. A save is checked whole first, so a refused one changes nothing, and a run keeps the
+settings it started with. A brief's page there lists its blanks, such as `{{ticket.body}}`:
+`BLANKS` in `lib/briefs.ts` names them, beside the code that fills them in.
+
+`projects.json` next to `ticket.ts`, or the file `LOOP_PROJECTS` names, still holds what
+belongs to the machine (the warden, the GitHub App, the box command, each project's
+`environment`, `checkout`, `worktrees`, `briefs` folder and `pictures`). The first time the
+file loads with nothing saved, the server imports the per-project fields from it, and each
+brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
+
+Two things still come from the files each time `ticket.ts` loads: which reviewers a project
+has, and its reviewer brief (`reviewer.md`). In the app, each reviewer's model and its options
+change like any other setting, with history and undo, and a run keeps the models it started
+with. The reviewers' names and how many there are come from `projects.json` (and must be the
+ones the warden's gate config lists), and the reviewer brief is read only in the app: change
+those in `projects.json` and the briefs folder, then touch `ticket.ts`. A reviewer `projects.json`
+names that the app has no model for yet runs on the model the file gives it.
+
+Proving with Aristotle is turned on per project in the app too (its "Proving" fields), off
+unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
+with Aristotle").
+
+`projects.example.json` shows every field but proving's. Copy it and fill it in. Keep the real file, the
 briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.json` and
 `briefs/`.
 
@@ -68,9 +415,15 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   its private key's file and its installation. Each call mints a token for that one repo.
 - `github.gate_app` is the login the warden's App posts `loop/gate` statuses as.
 - Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
-  `done` state, its `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
+  `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
+  `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
   `rounds`, `merge_method`, `timeouts` and CI polling.
+- `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
+  show, and `phone` for a phone app's, which no box can run. `seeing` names the reviewers whose
+  models read images; one it doesn't name can't look. Change it with the `reviewers` it names.
+  Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
   keeps its record of worktrees, in the store under `loop/server-worktrees/<run>/`. Its
@@ -89,8 +442,9 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.
 
-Triggers come from the settings when the file loads. After editing `projects.json`, touch
-`ticket.ts` so the server loads it again.
+Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`
+again, so intake follows it. After editing `projects.json`, touch `ticket.ts` so the server
+loads it again.
 
 ## Not yet
 
@@ -100,12 +454,28 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 
 ## Tests
 
-`vp run test` from this folder runs the unit tests (briefs, decisions, question bodies, the
+`vp run test` from this folder runs the unit tests (briefs, decisions, a fix step's outcome, question bodies, the
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
-the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
-review, rounds running out, a refused gate, the merge question, the owner's hold, a gate
-status for another PR on the same commit, the pickup and permit questions, a linked machine,
+the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
+answers reaching the next round (and with nothing pushed), a push during review, rounds running out,
+points that don't fall (the owner's instruction reaching every later agent, also after a restart,
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a draft taken out of draft
+(and the checks that starts, and GitHub refusing it), the owner's hold, a gate
+status for another PR on the same commit, the pickup and permit questions, the move to the
+started state (and when it moves nothing), a run in flight when that step lands or when builders
+began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
 and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
+
+The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the
+real one.
+
+The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
+(`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,
+and hold none of Archimedes' code, tasks or results. They cover two rounds to a report, a restart
+between a job's submission and its result, a lost reply, each limit but the evidence age (which the stand-in controller doesn't apply), a
+cancelled run's cleanup,
+missing, failed and damaged results and evaluations, the trainer question, and the agent held to
+the owner's candidates.

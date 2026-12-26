@@ -37,6 +37,16 @@ pub const BUILDER: Permissions = &[
     ("pull_requests", "write"),
 ];
 
+/// A builder's in a project the config's `builders_change_ci` names: `BUILDER` and
+/// `workflows: write`, so its pushes may change the repo's CI files.
+pub const BUILDER_CHANGING_CI: Permissions = &[
+    ("actions", "read"),
+    ("checks", "read"),
+    ("contents", "write"),
+    ("pull_requests", "write"),
+    ("workflows", "write"),
+];
+
 /// A reviewer's: it reads the code, the PR and its checks, and writes nothing. Its verdict goes
 /// to V3 Studio as the step's result, never to GitHub.
 pub const REVIEWER: Permissions = &[
@@ -48,16 +58,25 @@ pub const REVIEWER: Permissions = &[
 /// A dispatcher's: it reads the code to judge a ticket, and writes nothing.
 pub const DISPATCH: Permissions = &[("contents", "read")];
 
+/// A project dispatcher's: it reads the code, the PRs and their checks to advise on a merge, and
+/// writes nothing. Its tickets and runs go through V3 Studio, never this token.
+pub const DISPATCHER: Permissions = REVIEWER;
+
 /// Each role a workflow step may have, and its token's permissions. A role not named here, or
 /// no role, gets no token.
 pub const ROLES: &[(&str, Permissions)] = &[
     ("builder", BUILDER),
     ("dispatch", DISPATCH),
+    ("dispatcher", DISPATCHER),
     ("reviewer", REVIEWER),
 ];
 
-/// The permissions of `role`'s token, if the warden mints one for it.
-pub fn permissions_for(role: &str) -> Option<Permissions> {
+/// The permissions of `role`'s token, if the warden mints one for it; `changes_ci` if the step's
+/// project is one whose builders may change CI files, which no other role's token heeds.
+pub fn permissions_for(role: &str, changes_ci: bool) -> Option<Permissions> {
+    if role == "builder" && changes_ci {
+        return Some(BUILDER_CHANGING_CI);
+    }
     ROLES
         .iter()
         .find(|(name, _)| *name == role)
@@ -280,7 +299,13 @@ impl HttpGitHub {
                 message = ": its message quoted a credential and is withheld".into();
             }
             drop(jwt);
-            let why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
+            let mut why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
+            if answer.status == 422 && permissions.contains(&("workflows", "write")) {
+                why.push_str(
+                    "; a builder that may change CI needs the App to have GitHub's Workflows \
+                     permission, which the owner grants on GitHub",
+                );
+            }
             return Err(match stray {
                 None => why,
                 Some(token) => match self.revoke(&token) {
@@ -290,9 +315,10 @@ impl HttpGitHub {
             });
         }
         let checked = check_token_for(answer.body.expose(), repo, permissions, now);
-        // The App's own JWT handed back as the token would let the caller act as the App: it is
-        // refused. The JWT itself isn't sent back to be revoked; a token that merely holds part
-        // of it is another token, and is.
+        // The App's own JWT handed back as the token, alone or inside it, would let the caller act
+        // as the App: it is refused. The test is its signature, the one part no one could rebuild:
+        // GitHub's tokens hold a JWT of their own whose header is the App's. The JWT itself isn't
+        // sent back to be revoked; a token that holds it is another token, and is.
         let returned = match &checked {
             Ok(minted) => Some(minted.token.clone()),
             Err((_, Some(token))) => Some(token.clone()),
@@ -300,7 +326,7 @@ impl HttpGitHub {
         };
         let echoed = returned
             .as_ref()
-            .is_some_and(|token| jwt.appears_in(token.expose()));
+            .is_some_and(|token| holds_signature(token.expose(), jwt.expose()));
         let other = returned.filter(|token| *token != jwt);
         drop(jwt);
         if echoed {
@@ -557,8 +583,15 @@ fn bearer(token: &Secret) -> Result<Secret, String> {
     }
 }
 
+/// Whether `text` holds the signature of `jwt`, its part after the last `.`: the whole JWT, or
+/// enough of it to rebuild the rest, as its header is fixed and its claims are guessable.
+fn holds_signature(text: &[u8], jwt: &[u8]) -> bool {
+    let signature = jwt.rsplit(|b| *b == b'.').next().unwrap_or_default();
+    !signature.is_empty() && text.windows(signature.len()).any(|w| w == signature)
+}
+
 /// 16 to 4096 printable ASCII characters without spaces, so a token can go in a header and
-/// nothing else. GitHub's are 40.
+/// nothing else. GitHub's were 40; its stateless ones, `ghs_<app>_<JWT>`, are about 520.
 fn is_token_text(text: &str) -> bool {
     (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
 }
@@ -796,9 +829,10 @@ mod tests {
     #[test]
     fn the_request_names_one_repo_and_the_fewest_permissions() {
         let repo = RepoName::parse("o/r").unwrap();
-        let asked = |role| token_request_for(&repo, permissions_for(role).unwrap());
+        let asked =
+            |role, changes_ci| token_request_for(&repo, permissions_for(role, changes_ci).unwrap());
         assert_eq!(
-            asked("builder"),
+            asked("builder", false),
             json!({
                 "repositories": ["r"],
                 "permissions": {
@@ -810,40 +844,81 @@ mod tests {
             })
         );
         assert_eq!(
-            asked("reviewer"),
+            asked("reviewer", false),
             json!({
                 "repositories": ["r"],
                 "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
             })
         );
         assert_eq!(
-            asked("dispatch"),
+            asked("dispatch", false),
             json!({"repositories": ["r"], "permissions": {"contents": "read"}})
+        );
+        assert_eq!(
+            asked("dispatcher", false),
+            json!({
+                "repositories": ["r"],
+                "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
+            })
+        );
+        // A builder in a project whose builders may change CI asks for `workflows` too.
+        assert_eq!(
+            asked("builder", true),
+            json!({
+                "repositories": ["r"],
+                "permissions": {
+                    "actions": "read",
+                    "checks": "read",
+                    "contents": "write",
+                    "pull_requests": "write",
+                    "workflows": "write",
+                },
+            })
         );
     }
 
     #[test]
     fn only_a_builder_writes_and_no_role_touches_what_the_owner_keeps() {
-        for (role, permissions) in ROLES {
+        let lists = ROLES.iter().chain([
+            &("builder", BUILDER_CHANGING_CI),
+            &("gate", GATE_PERMISSIONS),
+        ]);
+        for (role, permissions) in lists {
             for (name, level) in *permissions {
                 assert!(matches!(*level, "read" | "write"), "{role}: {name}");
                 assert!(
-                    *level == "read" || *role == "builder",
+                    *level == "read" || matches!(*role, "builder" | "gate"),
                     "{role} may write {name}"
                 );
-                // Commit statuses (the gate's), the repo's settings and rules, issues and labels,
-                // CI files and secrets are no session's.
+                // The repo's settings and rules, issues and labels, and secrets are no one's.
                 assert!(
-                    !matches!(
-                        *name,
-                        "statuses" | "administration" | "issues" | "workflows" | "secrets"
-                    ),
+                    !matches!(*name, "administration" | "issues" | "secrets"),
+                    "{role}: {name}"
+                );
+                // Commit statuses are the gate's alone, and CI files the chosen builders'.
+                assert!(*name != "statuses" || *role == "gate", "{role}: {name}");
+                assert!(
+                    *name != "workflows" || *permissions == BUILDER_CHANGING_CI,
                     "{role}: {name}"
                 );
             }
         }
-        for role in ["", "Builder", "owner", "admin", "reviewer "] {
-            assert_eq!(permissions_for(role), None, "{role:?}");
+        // The chosen builder's list is the builder's and `workflows: write`, and nothing else.
+        let mut chosen = BUILDER.to_vec();
+        chosen.push(("workflows", "write"));
+        assert_eq!(BUILDER_CHANGING_CI, chosen.as_slice());
+        // No other role's token changes with the setting.
+        for (role, permissions) in ROLES {
+            assert_eq!(permissions_for(role, false), Some(*permissions), "{role}");
+            if *role != "builder" {
+                assert_eq!(permissions_for(role, true), Some(*permissions), "{role}");
+            }
+        }
+        assert_eq!(permissions_for("builder", true), Some(BUILDER_CHANGING_CI));
+        for role in ["", "Builder", "owner", "admin", "reviewer ", "gate"] {
+            for changes_ci in [false, true] {
+                assert_eq!(permissions_for(role, changes_ci), None, "{role:?}");
+            }
         }
     }
 
@@ -878,6 +953,10 @@ mod tests {
             json!({"repositories": []}),
             json!({"permissions": {"administration": "write"}}),
             json!({"permissions": {"checks": "write"}}),
+            // `workflows` that wasn't asked for, as for a builder whose project isn't chosen.
+            json!({"permissions": {"actions": "read", "checks": "read", "contents": "write",
+                                   "metadata": "read", "pull_requests": "write",
+                                   "workflows": "write"}}),
             json!({"permissions": {"contents": "write", "metadata": "read"}}),
             json!({"permissions": {}}),
             json!({"permissions": null}),
@@ -903,6 +982,36 @@ mod tests {
             assert!(token.is_none());
             assert!(!why.contains("ghs_test"));
         }
+    }
+
+    #[test]
+    fn a_chosen_builders_token_is_the_grant_asked_for() {
+        let repo = RepoName::parse("o/r").unwrap();
+        let now = parse_utc("2026-12-14T12:00:00Z").unwrap();
+        let chosen = |permissions: Value| {
+            check_token_for(
+                &answer(json!({ "permissions": permissions })),
+                &repo,
+                BUILDER_CHANGING_CI,
+                now,
+            )
+        };
+        let minted = chosen(json!({
+            "actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+            "pull_requests": "write", "workflows": "write",
+        }))
+        .unwrap();
+        assert_eq!(
+            minted.permissions.get("workflows").map(String::as_str),
+            Some("write")
+        );
+        // Without `workflows`, it isn't the grant asked for.
+        let (_, token) = chosen(json!({
+            "actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+            "pull_requests": "write",
+        }))
+        .unwrap_err();
+        assert!(token.is_some());
     }
 
     #[test]
@@ -939,6 +1048,52 @@ mod tests {
                 "{wider}: the token should come back to revoke"
             );
         }
+    }
+
+    #[test]
+    fn an_echo_is_a_token_holding_the_jwts_signature() {
+        // Two throwaway keys: the App's, and one standing in for GitHub's.
+        let jwt = || {
+            let made = std::process::Command::new("openssl")
+                .args(["genrsa", "-traditional", "2048"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|made| made.status.success())?;
+            let app = HttpGitHub::new(
+                Base::parse("https://api.github.com").unwrap(),
+                "Iv1.test".into(),
+                BTreeMap::new(),
+                &Secret::new(made.stdout),
+            )
+            .unwrap();
+            Some(app.jwt(1_800_000_000).unwrap())
+        };
+        let (Some(ours), Some(githubs)) = (jwt(), jwt()) else {
+            eprintln!("skipped: no openssl here");
+            return;
+        };
+        let ours = ours.expose_str().unwrap();
+        let (header, rest) = ours.split_once('.').unwrap();
+        let (_, signature) = rest.split_once('.').unwrap();
+        for echo in [
+            ours.to_owned(),
+            format!("ghs_42_{ours}"),
+            format!("ghs_42_{rest}"),
+            format!("ghs_42_{signature}"),
+        ] {
+            assert!(holds_signature(echo.as_bytes(), ours.as_bytes()), "{echo}");
+        }
+        // GitHub's own token, signed with another key, shares the header and the claims' shape.
+        let githubs = format!("ghs_42_{}", githubs.expose_str().unwrap());
+        assert!(githubs.starts_with(&format!("ghs_42_{header}.")));
+        assert!(!holds_signature(githubs.as_bytes(), ours.as_bytes()));
+        assert!(!holds_signature(
+            format!("ghs_42_{header}.{}", &signature[1..]).as_bytes(),
+            ours.as_bytes()
+        ));
+        assert!(!holds_signature(b"anything", b""));
+        assert!(!holds_signature(b"", ours.as_bytes()));
     }
 
     #[test]

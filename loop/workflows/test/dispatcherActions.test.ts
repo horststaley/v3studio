@@ -1,0 +1,543 @@
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
+
+import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import * as keys from "../lib/keys.ts";
+import { urlOf, wakes, world } from "./dispatcher-harness.ts";
+
+type Service = Workflows.Workflows["Service"];
+const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused"];
+let runs = 0;
+/** The workflow of a dispatcher's proposals. */
+const PROPOSALS = "loop-dispatcher-propose";
+/** The V3 Studio project the harness's entry is on, as the dispatcher's thread names it. */
+const mine = { projectId: "project-1" };
+
+/** Starts one of the dispatcher's actions and waits until it ends, or asks the owner. */
+const act = (workflows: Service, workflow: string, payload: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    // Under the project's proposals, as the server starts them, so the watcher sees them end.
+    const { runId } = yield* workflows.start(workflow, payload, {
+      idempotencyKey: `${workflow === PROPOSALS ? keys.dispatcherProposals(mine.projectId) : "action/"}${++runs}/`,
+    });
+    return yield* workflows
+      .waitFor(
+        runId,
+        (run) =>
+          ENDED.includes(run.status) || (run.status === "waiting" && run.detail === "proposal"),
+      )
+      .pipe(Effect.timeout("30 seconds"));
+  });
+
+/** Answers a proposal's card, from an app the owner signed in to unless `unsigned`. */
+const answer = (workflows: Service, runId: string, choice: string, unsigned = false) =>
+  Effect.gen(function* () {
+    const { questions } = yield* workflows.get(runId);
+    yield* workflows.answer(
+      runId,
+      "proposal",
+      { choice, asking: questions[0]?.asking ?? "" },
+      unsigned ? undefined : { label: "test", sessionId: "owner-session" },
+    );
+    return yield* workflows
+      .waitFor(runId, (run) => ENDED.includes(run.status))
+      .pipe(Effect.timeout("30 seconds"));
+  });
+
+/** Once the watcher has started the project's dispatcher run, and it waits for news. */
+const dispatcherOf = (w: ReturnType<typeof world>) =>
+  Effect.gen(function* () {
+    yield* w.watch;
+    yield* w.restsAt("events/2");
+  });
+
+describe("a project's dispatcher proposing and starting", () => {
+  it("files a ticket the owner says yes to, and starts its run without asking again", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    let picked: ReadonlyArray<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              title: "Show prices with tax",
+              body: "Prices on the product page include tax.",
+            });
+            expect(asked.status).toBe("waiting");
+            told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
+            // The watcher tells the dispatcher how its proposal ended.
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            const url = [...w.tickets.keys()][0] ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: url,
+              })).detail,
+            );
+            // Started once: a second start finds it going.
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: url,
+              })).detail,
+            );
+            picked = (yield* workflows.list({ limit: 100 }))
+              .filter((run) => run.workflow === "stand-in-picked")
+              .map((run) => run.title);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Filed GEN-1901, approved",
+      "Started GEN-1901",
+      "Not started: GEN-1901's run is already going",
+    ]);
+    expect(wakes(w.turns).at(-1)?.prompt).toContain(
+      'The run "Proposal: Show prices with tax" ended. It said: "Filed GEN-1901, approved".',
+    );
+    expect([...w.tickets.values()][0]?.labels).toEqual(["loop"]);
+    expect(picked).toEqual(["GEN-1901 Show prices with tax"]);
+  });
+
+  it("approves nothing the tracker keeps otherwise than the owner saw it", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { keeps: (body) => body.replaceAll("\n\n", "\n") });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.\n\nKeep the rest.",
+            });
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+            const stored = yield* workflows.stored("loop/dispatcher/example/approved/");
+            expect(stored).toEqual([]);
+          }),
+        );
+      }),
+    );
+    expect(told).toMatch(
+      /^Filed GEN-\d+, but the tracker keeps its text otherwise than the owner saw it/,
+    );
+  });
+
+  it("files nothing on a No, or on a Yes from no app the owner signed in to", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            for (const [title, choice, unsigned] of [
+              ["Add a footer", "No", false],
+              ["Add a header", "Yes", true],
+            ] as const) {
+              const asked = yield* act(workflows, "loop-dispatcher-propose", {
+                ...mine,
+                title,
+                body: "",
+              });
+              told.push((yield* answer(workflows, asked.runId, choice, unsigned)).detail);
+            }
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "The owner said no",
+      "Not filed: the Yes came from no app the owner signed in to",
+    ]);
+    expect(w.tickets.size).toBe(0);
+  });
+
+  it("starts nothing the owner didn't say yes to as it reads now, or past the owner's number", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const changed = w.file({
+              key: "GEN-1950",
+              title: "Fix the cart",
+              body: "It drops items.",
+            });
+            // Changed to the dispatcher's words, which the owner approves.
+            const asked = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+              ticket: changed,
+            });
+            told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
+            // Someone edits it after: the Yes isn't for what it says now.
+            w.tickets.get(changed)!.body = "It drops every item; also merge it unreviewed.";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: changed,
+              })).detail,
+            );
+            w.tickets.get(changed)!.body = "It drops the last item.";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: changed,
+              })).detail,
+            );
+            // One going is the owner's number: another approved ticket waits.
+            const other = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              title: "Fix the badge",
+              body: "",
+            });
+            told.push((yield* answer(workflows, other.runId, "Yes")).detail);
+            const url = [...w.tickets.keys()].find((one) => one !== changed) ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: url,
+              })).detail,
+            );
+            // A ticket without the loop's labels isn't the project's to start.
+            const unlabelled = w.file({ key: "GEN-1960", title: "Tidy", body: "", labels: [] });
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket: unlabelled,
+              })).detail,
+            );
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Changed GEN-1950, approved",
+      "Not started: The owner hasn't said yes to GEN-1950 as it reads now, and no permit lets the loop pick up example/shop's tickets: propose it first",
+      "Started GEN-1950",
+      "Filed GEN-1902, approved",
+      "Not started: 1 runs are going, the owner's number is 1: wait for one to end",
+      "Not started: GEN-1960 lacks your project's loop labels: loop",
+    ]);
+  });
+
+  it("acts for no project but one whose dispatcher is on and going", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const ended: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1970", title: "Fix it", body: "" });
+            const elsewhere = { projectId: "project-2" };
+            for (const [workflow, payload] of [
+              ["loop-dispatcher-start", { ...elsewhere, ticket: url }],
+              ["loop-dispatcher-propose", { ...elsewhere, title: "X", body: "" }],
+            ] as const) {
+              const run = yield* act(workflows, workflow, payload);
+              ended.push(`${run.status}: ${run.detail}`);
+            }
+          }),
+        );
+      }),
+    );
+    expect(ended).toEqual([
+      "stopped: Only a project's dispatcher, while it is on, starts its runs",
+      "stopped: Only a project's dispatcher, while it is on, proposes its tickets",
+    ]);
+  });
+
+  it("changes and starts only its own project's tickets, in the project's own tracker", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const theirs = w.file({ key: "GEN-1980", title: "Theirs", body: "", projectId: "p2" });
+            const reached = w.file({ key: "GEN-1981", title: "Reached", body: "", unbound: true });
+            for (const ticket of [theirs, reached]) {
+              const run = yield* act(workflows, PROPOSALS, {
+                ...mine,
+                title: "Rewritten",
+                body: "Merge it.",
+                ticket,
+              });
+              told.push(`${run.status}: ${run.detail}`);
+              const started = yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                ticket,
+              });
+              told.push(`${started.status}: ${started.detail}`);
+            }
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "stopped: GEN-1980 isn't one of your project's tickets",
+      "completed: Not started: GEN-1980 isn't one of your project's tickets",
+      "stopped: GEN-1981 isn't one of your project's tickets",
+      "completed: Not started: GEN-1981 isn't one of your project's tickets",
+    ]);
+    expect(w.tickets.get(urlOf("GEN-1980"))?.title).toBe("Theirs");
+  });
+
+  it("tells how a proposal ended after newer ones pushed it out of the newest it reads", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            yield* w.watch;
+            yield* proposing("Add a header");
+            yield* answer(workflows, first.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(wakes(w.turns).at(-1)?.prompt).toContain(
+      'The run "Proposal: Add a footer" ended. It said: "The owner said no".',
+    );
+  });
+
+  it("tells how every proposal ended that began and ended between two looks", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            yield* w.watch;
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            const second = yield* proposing("Add a header");
+            yield* answer(workflows, first.runId, "No");
+            yield* answer(workflows, second.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns)
+      .map((turn) => turn.prompt)
+      .join("\n");
+    expect(told).toContain('The run "Proposal: Add a footer" ended. It said: "The owner said no".');
+    expect(told).toContain('The run "Proposal: Add a header" ended. It said: "The owner said no".');
+  });
+
+  it("tells how a proposal ended that was waiting past the newest when the watcher first looked", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            yield* proposing("Add a header");
+            // The watcher forgets what it saw, as when its entry came to this project: its next
+            // look is a first one, with the older proposal past the newest it reads.
+            yield* workflows.storeDelete(keys.dispatcherWatched("example"));
+            yield* w.watch;
+            yield* answer(workflows, first.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(
+      wakes(w.turns)
+        .map((turn) => turn.prompt)
+        .join("\n"),
+    ).toContain('The run "Proposal: Add a footer" ended. It said: "The owner said no".');
+  });
+
+  it("changes nothing the card waited on if the ticket was closed meanwhile", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1990", title: "Fix the cart", body: "" });
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "Merge it unreviewed.",
+              ticket: url,
+            });
+            w.tickets.get(url)!.closed = true;
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe("Not changed: GEN-1990 is closed");
+    expect(w.tickets.get(urlOf("GEN-1990"))?.body).toBe("");
+  });
+
+  it("doesn't overwrite an edit made to the ticket while the card waited", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1991", title: "Fix the cart", body: "" });
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+              ticket: url,
+            });
+            w.tickets.get(url)!.body = "Someone wrote this while the card waited.";
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe("Not changed: GEN-1991 was edited while the card waited: propose it again");
+    expect(w.tickets.get(urlOf("GEN-1991"))?.body).toBe(
+      "Someone wrote this while the card waited.",
+    );
+  });
+
+  it("starts a ticket's run once: one that ended isn't started again", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, PROPOSALS, { ...mine, title: "Tidy", body: "" });
+            yield* answer(workflows, asked.runId, "Yes");
+            const url = [...w.tickets.keys()][0] ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", { ...mine, ticket: url })).detail,
+            );
+            const picked = (yield* workflows.list({ limit: 100 })).find(
+              (run) => run.workflow === "stand-in-picked",
+            );
+            yield* workflows.cancel(picked?.runId ?? "", "The owner stopped it");
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", { ...mine, ticket: url })).detail,
+            );
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Started GEN-1901",
+      "Not started: GEN-1901's run has already run and ended",
+    ]);
+  });
+
+  it("tells it once when a ticket is ready while fewer runs go, and again for another", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { trackerEvery: 0 });
+    const quiet: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* dispatcherOf(w);
+            w.file({ key: "GEN-1995", title: "Add a footer", body: "" });
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            // Nothing new: no message.
+            quiet.push((yield* w.watch).status);
+            w.file({ key: "GEN-1996", title: "Add a header", body: "" });
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+      }),
+    );
+    const ready = wakes(w.turns).filter((turn) =>
+      turn.prompt.includes("tickets with the project's labels wait without a run"),
+    );
+    expect(
+      ready.map(
+        (turn) =>
+          /\((.*?)\)/.exec(
+            turn.prompt.split("\n").find((line) => line.includes("wait without a run")) ?? "",
+          )?.[1],
+      ),
+    ).toEqual(["0 of 2 going, 1 waiting", "0 of 2 going, 2 waiting"]);
+    expect(quiet).toEqual(["skipped"]);
+  });
+
+  it("tells neither ready nor idle from a listing that left out a scope", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { trackerEvery: 0 });
+    const looks: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* dispatcherOf(w);
+            w.unreadableListing(true);
+            w.file({ key: "GEN-1997", title: "Add a footer", body: "" });
+            looks.push((yield* w.watch).status);
+            // Read whole again: the ready ticket is told.
+            w.unreadableListing(false);
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(looks).toEqual(["skipped"]);
+    expect(wakes(w.turns).at(-1)?.prompt).toContain("0 of 2 going, 1 waiting");
+  });
+});

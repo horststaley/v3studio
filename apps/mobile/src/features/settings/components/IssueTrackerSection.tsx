@@ -1,9 +1,14 @@
 import {
   boundIssueTrackerScopes,
+  issueTrackerAccounts,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerNoScopeChoice,
+  issueTrackerProjectChange,
+  issueTrackerProjectValue,
+  issueTrackerScopeChoice,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -26,6 +31,7 @@ import { withUniwind } from "uniwind";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
@@ -38,7 +44,7 @@ import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
-const UNBOUND = "";
+const NO_SCOPE = "";
 const ThemedSvg = withUniwind(Svg);
 const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
 
@@ -90,11 +96,7 @@ function EnvironmentTrackers(props: {
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
-  const firstAccounts = query.data?.trackers ?? [];
-  const trackers = firstAccounts.flatMap((tracker) => [
-    tracker,
-    ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
-  ]);
+  const trackers = issueTrackerAccounts(query.data);
   if (trackers.length === 0) {
     return query.error ? (
       <SettingsSection title={props.title} footer={query.error}>
@@ -143,7 +145,7 @@ export function IssueTrackerMark(props: { readonly tracker: string }) {
       <Path fill="currentColor" d={mark.path} />
     </ThemedSvg>
   ) : (
-    <SymbolView name="circle.dashed" size={ICON_SIZE} tintColorClassName="accent-icon" />
+    <SymbolView name="ticket" size={ICON_SIZE} tintColorClassName="accent-icon" />
   );
 }
 
@@ -268,11 +270,14 @@ export function IssueTrackerProjectRows(props: {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
+  /** Every tracker account, to name the one a project uses instead of this one. */
+  readonly accounts: ReadonlyArray<IssueTrackerConnection>;
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, tracker } = props;
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
@@ -285,9 +290,7 @@ export function IssueTrackerProjectRows(props: {
   const busy = saving || (held && props.refreshing);
   const bound = (projectId: ProjectId) =>
     picks[projectId] ?? boundIssueTrackerScopes(tracker, props.bindings[projectId]);
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
-    if (props.disabled || busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+  const save = async (projectId: ProjectId, binding: ReturnType<typeof issueTrackerBindingFor>) => {
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
@@ -301,12 +304,40 @@ export function IssueTrackerProjectRows(props: {
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
+  // A change that takes a project from another tracker asks first.
+  const change = (
+    project: { readonly id: ProjectId; readonly title: string },
+    scopes: ReadonlyArray<string>,
+  ) => {
+    if (props.disabled || busy) return;
+    const next = issueTrackerProjectChange({
+      tracker,
+      project: project.title,
+      picked: bound(project.id),
+      scopes,
+      binding: props.bindings[project.id],
+      accounts: props.accounts,
+      resolve: messages,
+    });
+    if (next === null) return;
+    if (next.ask === null) {
+      void save(project.id, next.binding);
+      return;
+    }
+    Dialog.confirm({
+      title: next.ask.title,
+      message: next.ask.message,
+      confirmText: gt({ context: "verb, moves a project to another issue tracker" })`Move`,
+      onConfirm: () => void save(project.id, next.binding),
+    });
+  };
   return projects.map((project) => {
-    // A project bound to another tracker or account keeps that binding; this row shows it unbound.
+    // A project linked to another tracker or account keeps that link until a pick here moves it.
     const value = bound(project.id);
+    const binding = props.bindings[project.id];
     const options = issueTrackerScopeOptions(tracker, value);
     const toggle = (key: string) =>
-      key === UNBOUND
+      key === NO_SCOPE
         ? []
         : value.includes(key)
           ? value.filter((scope) => scope !== key)
@@ -318,31 +349,25 @@ export function IssueTrackerProjectRows(props: {
         title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
         actions={[
           {
-            id: UNBOUND,
-            title: gt`Not bound`,
+            id: NO_SCOPE,
+            title: issueTrackerNoScopeChoice(tracker, binding, props.accounts, messages),
             state: value.length === 0 ? "on" : "off",
             attributes: { disabled: locked },
           },
           ...options.map((scope) => ({
             id: scope.key,
-            title: `${scope.name} (${scope.key})`,
+            title: issueTrackerScopeChoice(tracker, scope, messages),
             state: value.includes(scope.key) ? ("on" as const) : ("off" as const),
             attributes: { disabled: locked || !scope.addable },
           })),
         ]}
-        onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
+        onPressAction={({ nativeEvent }) => change(project, toggle(nativeEvent.event))}
       >
         <SettingsRow
           icon="folder"
           label={project.title}
           valuePosition="trailing"
-          value={
-            value.length === 0
-              ? gt`Not bound`
-              : value
-                  .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                  .join(", ")
-          }
+          value={issueTrackerProjectValue(tracker, value, binding, props.accounts, messages)}
           disabled={locked}
         />
       </Menu>

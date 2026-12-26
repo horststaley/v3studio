@@ -2,12 +2,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   afterReviews,
+  asksSooner,
   branchOf,
   ciOf,
   gateDescription,
   gateStatusProblem,
+  movesToStarted,
+  NO_PICTURES_LINE,
+  NOT_LOOKED_LINE,
   notOurs,
+  PHONE_LINE,
+  picturesHold,
 } from "../lib/decide.ts";
+import { verdictOutcome } from "../lib/words.ts";
 import type { Pull, Verdict } from "../lib/schemas.ts";
 
 const A = "a".repeat(40);
@@ -209,5 +216,152 @@ describe("gateStatusProblem", () => {
     expect(want.length).toBeGreaterThan(120);
     expect([...want].length).toBeLessThanOrEqual(120);
     expect(gateStatusProblem([status({ description: want })], wide)).toBeUndefined();
+  });
+});
+
+describe("movesToStarted", () => {
+  const states = [
+    { category: "open", name: "Backlog" },
+    { category: "open", name: "Todo" },
+    { category: "open", name: "In Progress" },
+    { category: "open", name: "In Review" },
+    { category: "closed", name: "Done" },
+    { category: "closed", name: "Canceled" },
+  ];
+  const at = (name: string) => ({
+    state: states.find((state) => state.name === name) ?? { category: "open", name },
+    states,
+  });
+  it("moves forward from a state before it", () => {
+    expect(movesToStarted(at("Backlog"), "In Progress", "Done")).toBe(true);
+    expect(movesToStarted(at("Todo"), "In Progress", "Done")).toBe(true);
+  });
+  it("never moves back, nor from the state itself, done or a closed state", () => {
+    for (const name of ["In Progress", "In Review", "Done", "Canceled"]) {
+      expect(movesToStarted(at(name), "In Progress", "Done")).toBe(false);
+    }
+    // Done by name, wherever the tracker lists it.
+    expect(movesToStarted(at("Todo"), "In Progress", "Todo")).toBe(false);
+  });
+  it("leaves a state the list doesn't place, and never moves to a closed state", () => {
+    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Blocked"), "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Todo"), "Canceled", "Done")).toBe(false);
+  });
+  it("leaves a started state the list lacks to the tracker to refuse", () => {
+    expect(movesToStarted(at("Todo"), "Doing", "Done")).toBe(true);
+  });
+});
+
+describe("a review's outcome", () => {
+  it("says what the round takes from a verdict, as afterReviews does", () => {
+    const outcome = verdictOutcome("GPT", A);
+    expect(outcome(verdict())).toBe("GPT approved");
+    // A verdict on another commit counts as changes, whatever it says, and its points are not this
+    // commit's.
+    expect(outcome(verdict({ head: B }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", head: B, findings: [{ summary: "x" }] }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", findings: [] }))).toBe(
+      "GPT asked for changes without naming any",
+    );
+    expect(
+      outcome(
+        verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
+      ),
+    ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+    // An approval's small points are shown, and it stays an approval.
+    expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
+      text: "GPT approved, with 1 small point that doesn't hold the merge",
+      points: ["naming"],
+    });
+  });
+});
+
+describe("afterReviews with small points", () => {
+  it("approves when every approval names points that don't hold the merge", () => {
+    const small = verdict({ findings: [{ summary: "naming" }] });
+    expect(afterReviews(A, pull(), [{ reviewer: "glm", verdict: small }])).toEqual({
+      kind: "approved",
+    });
+  });
+});
+
+describe("asksSooner", () => {
+  const tally = (...points: ReadonlyArray<number>) => points.map((count) => ({ points: count }));
+  it("asks from round 5 when the last three rounds' points aren't each fewer", () => {
+    expect(asksSooner(4, tally(3, 3, 3, 3), undefined)).toBe(false);
+    expect(asksSooner(5, tally(3, 3, 3, 3, 3), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 6, 5), undefined)).toBe(false);
+    // Points that come back, or stall, haven't fallen.
+    expect(asksSooner(5, tally(6, 5, 4, 3, 5), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 5, 5), undefined)).toBe(true);
+    // Rounds that weren't reviewed, such as CI's, aren't counted.
+    expect(asksSooner(6, tally(4, 4), undefined)).toBe(false);
+  });
+
+  it("asks again only five rounds after it last asked", () => {
+    expect(asksSooner(9, tally(3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(false);
+    expect(asksSooner(10, tally(3, 3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(true);
+  });
+});
+
+describe("picturesHold", () => {
+  const held = (over: Partial<Parameters<typeof picturesHold>[0]> = {}) =>
+    picturesHold({
+      files: ["apps/web/src/page.tsx"],
+      complete: true,
+      paths: ["apps/web/**"],
+      phone: ["apps/mobile/**"],
+      pictures: 2,
+      viewed: ["review/1/kimi"],
+      reviewers: ["kimi", "glm"],
+      seeing: ["kimi"],
+      round: 1,
+      who: (name) => name.toUpperCase(),
+      ...over,
+    });
+
+  it("lets a screen change pass once a reviewer whose model reads images was shown its pictures", () => {
+    expect(held()).toEqual({
+      hold: null,
+      points: [
+        "KIMI looked at the pictures",
+        "GLM's model can't read images: it didn't look at the screens",
+      ],
+    });
+  });
+
+  it("holds a screen change with no pictures, or none a reviewer who can see was shown", () => {
+    expect(held({ pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
+    expect(held({ viewed: [] }).hold).toBe(NOT_LOOKED_LINE);
+    // Shown in an earlier round, or to a reviewer that can't read images, doesn't count.
+    expect(held({ viewed: ["review/0/kimi", "review/1/glm", "build"] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ seeing: [] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ viewed: [] }).points).toEqual([
+      "KIMI didn't look at the pictures",
+      "GLM's model can't read images: it didn't look at the screens",
+    ]);
+  });
+
+  it("always holds a phone app's change, with the screens' line too when they weren't seen", () => {
+    expect(held({ files: ["apps/mobile/App.tsx"] }).hold).toBe(PHONE_LINE);
+    expect(held({ files: ["apps/mobile/App.tsx", "apps/web/x.tsx"], pictures: 0 }).hold).toBe(
+      `${PHONE_LINE} ${NO_PICTURES_LINE}`,
+    );
+  });
+
+  it("passes a change that touches no screen, by its globs, and says nothing of the reviewers", () => {
+    expect(held({ files: ["apps/website/page.tsx", "apps/server/web.ts"], pictures: 0 })).toEqual({
+      hold: null,
+      points: [],
+    });
+  });
+
+  it("counts a list of files GitHub cut short as changing a screen", () => {
+    expect(held({ files: ["lib/a.ts"], complete: false, pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
   });
 });

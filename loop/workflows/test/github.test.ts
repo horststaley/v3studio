@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { comment, land } from "../lib/github.ts";
+import { ciOn, comment, land, withKnownLimits } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -44,6 +44,48 @@ const landed = (
   github: { readonly config: Parameters<typeof land>[0] },
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
 ) => land(github.config, { ...at, method: "squash" }, holds);
+
+describe("ciOn", () => {
+  it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        head: HEAD,
+        state: "conflict",
+        failing: [],
+      });
+    }),
+  );
+
+  it.live("reads it as pending while GitHub hasn't worked the conflict out yet", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      github.state.unknown.set(7, 1);
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("pending");
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("conflict");
+    }),
+  );
+
+  it.live("never puts a conflict over checks that finished", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      github.state.status(HEAD, {
+        context: "ci/build",
+        state: "failure",
+        description: null,
+        creator: { login: "ci[bot]" },
+      });
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        head: HEAD,
+        state: "failing",
+        failing: ["ci/build: failure"],
+      });
+    }),
+  );
+});
 
 describe("land", () => {
   it.live("merges the gated head, naming that head to GitHub", () =>
@@ -161,6 +203,140 @@ describe("land", () => {
   );
 });
 
+describe("land, on a draft", () => {
+  /** The gated PR, opened as a draft. */
+  const drafted = Effect.fn("drafted")(function* () {
+    const github = yield* gated();
+    github.state.pulls.get(7)!.draft = true;
+    return github;
+  });
+
+  it.live("takes it out of draft as the App, then merges the gated head", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      expect(yield* landed(github)).toEqual({ outcome: "merged", sha: sha(`merged ${HEAD}`) });
+      expect(github.state.readies).toEqual([7]);
+      expect(github.state.merges).toEqual([{ number: 7, sha: HEAD, method: "squash" }]);
+      // Out of draft only just before the merge, after every other check.
+      const calls = github.state.calls;
+      expect(calls.indexOf("POST /graphql")).toBeGreaterThan(
+        calls.indexOf(`GET /repos/${REPO}/commits/${HEAD}/statuses`),
+      );
+      expect(calls.indexOf("POST /graphql")).toBeLessThan(
+        calls.indexOf(`PUT /repos/${REPO}/pulls/7/merge`),
+      );
+    }),
+  );
+
+  it.live("leaves a PR that is ready already as it is, and merges it as before", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      expect((yield* landed(github)).outcome).toBe("merged");
+      expect(github.state.calls).not.toContain("POST /graphql");
+    }),
+  );
+
+  it.live("leaves a held draft a draft", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      expect((yield* landed(github, () => Effect.succeed(1))).outcome).toBe("refused");
+      expect(github.state.readies).toEqual([]);
+      expect(github.state.pulls.get(7)!.draft).toBe(true);
+    }),
+  );
+
+  it.live("doesn't merge a head pushed once it left draft", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.afterReady = (number) => github.state.push(number, sha("later"));
+      expect(yield* landed(github)).toEqual({ outcome: "moved", head: sha("later") });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("reads the holds again once it left draft, and doesn't merge one set meanwhile", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      let held = 0;
+      github.state.afterReady = () => void (held = 1);
+      const result = yield* landed(github, () => Effect.sync(() => held));
+      expect(result).toEqual({
+        outcome: "refused",
+        why: `${REPO}#7 has 1 of the owner's holds on it`,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("says, when GitHub won't take it out of draft, why and what the owner can do", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.refuseReady = "Resource not accessible by integration";
+      const result = yield* landed(github);
+      expect(result).toEqual({
+        outcome: "refused",
+        why: `GitHub wouldn't take ${REPO}#7 out of draft, so it can't be merged: Resource not accessible by integration. Mark it ready for review on GitHub, or give the loop's GitHub App write access to pull requests, then gate again.`,
+      });
+      expect(github.state.pulls.get(7)!.draft).toBe(true);
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("run again after a crash once it left draft, finds it ready and merges", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      let reads = 0;
+      // The first try dies between leaving draft and the merge.
+      const crashing = () =>
+        ++reads === 2 ? Effect.fail(new Error("the warden went away")) : Effect.succeed(0);
+      yield* Effect.flip(landed(github, crashing));
+      expect(github.state.pulls.get(7)!.draft).toBe(false);
+      expect(github.state.merges).toEqual([]);
+      expect(yield* landed(github, crashing)).toEqual({
+        outcome: "merged",
+        sha: sha(`merged ${HEAD}`),
+      });
+      expect(github.state.readies).toEqual([7]);
+    }),
+  );
+
+  it.live("hands back checks that leaving draft started, rather than a refusal", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.afterReady = () => void github.state.running.set(HEAD, 1);
+      expect(yield* landed(github)).toEqual({
+        outcome: "checks",
+        why: `GitHub answered PUT /pulls/7/merge with HTTP 405: Required status check "Test" is in progress.`,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+});
+
+describe("land, refused while checks run", () => {
+  it.live("waits on a draft it took out of draft, whatever GitHub's reason", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.draft = true;
+      github.state.refuseMerge = "Pull Request is not mergeable";
+      github.state.afterReady = () => void github.state.running.set(HEAD, 5);
+      expect((yield* landed(github)).outcome).toBe("checks");
+    }),
+  );
+
+  it.live("hands a ready PR refused for another reason to the owner at once", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.running.set(HEAD, 5);
+      github.state.refuseMerge = "Pull Request is not mergeable";
+      expect(yield* landed(github)).toEqual({
+        outcome: "refused",
+        why: "GitHub answered PUT /pulls/7/merge with HTTP 405: Pull Request is not mergeable",
+      });
+    }),
+  );
+});
+
 describe("comment", () => {
   it.live("posts once, however often its step runs", () =>
     Effect.gen(function* () {
@@ -182,4 +358,54 @@ describe("comment", () => {
       expect(failed.message).toContain("github.api must be an https:// address");
     }),
   );
+});
+
+describe("withKnownLimits", () => {
+  const [start, end] = ["<!-- s -->", "<!-- e -->"];
+  const own = (lines: string) => `<!-- s -->\n## Known limits from review\n\n${lines}\n<!-- e -->`;
+
+  it("adds its own section at the end, beside the author's, and later replaces only that", () => {
+    expect(withKnownLimits("", "- a", start, end)).toBe(`${own("- a")}\n`);
+    const first = withKnownLimits("Adds it.\n\n## Known limits\n\n- Slow.\n", "- a", start, end);
+    expect(first).toBe(`Adds it.\n\n## Known limits\n\n- Slow.\n\n${own("- a")}\n`);
+    const again = withKnownLimits(`${first}\nMore.`, "- b", start, end);
+    expect(again).toBe(`Adds it.\n\n## Known limits\n\n- Slow.\n\n${own("- b")}\n\nMore.`);
+    expect(withKnownLimits(again, "- b", start, end)).toBe(again);
+  });
+
+  it("finds its marks in a description saved with CRLF line ends", () => {
+    const saved = `Intro\r\n\r\n${own("- a")}\r\n\r\nAfter`.replaceAll(/\r?\n/g, "\r\n");
+    expect(withKnownLimits(saved, "- b", start, end)).toBe(
+      `Intro\r\n\r\n${own("- b")}\r\n\r\nAfter`,
+    );
+  });
+
+  it("drops a start mark whose end was removed, and keeps the text after it", () => {
+    const first = withKnownLimits("Intro\n\n<!-- s -->\n- old\n\nOwner note", "- a", start, end);
+    expect(first).toBe(`Intro\n\n- old\n\nOwner note\n\n${own("- a")}\n`);
+    expect(withKnownLimits(first, "- b", start, end)).toBe(first.replace("- a", "- b"));
+  });
+
+  it("closes a fence or comment left open before adding its section", () => {
+    expect(withKnownLimits("Intro\n\n```ts\nconst x = 1\n", "- a", start, end)).toBe(
+      `Intro\n\n\`\`\`ts\nconst x = 1\n\`\`\`\n\n${own("- a")}\n`,
+    );
+    expect(withKnownLimits("Intro\n\n<!-- draft\nnot yet", "- a", start, end)).toBe(
+      `Intro\n\n<!-- draft\nnot yet\n-->\n\n${own("- a")}\n`,
+    );
+    // Saved with CRLF line ends, as GitHub's editor saves a description.
+    expect(withKnownLimits("Intro\r\n\r\n```ts\r\nconst x = 1\r\n", "- a", start, end)).toBe(
+      `Intro\r\n\r\n\`\`\`ts\r\nconst x = 1\n\`\`\`\n\n${own("- a")}\n`,
+    );
+    const closed = "Intro\r\n```ts\r\nconst x = 1\r\n```\r\n";
+    expect(withKnownLimits(closed, "- a", start, end)).toBe(
+      `${closed.trimEnd()}\n\n${own("- a")}\n`,
+    );
+    // A shorter or other fence inside a longer one is its text, and the longer one closes it.
+    const nested = "Adds it.\n\n````md\n```\n~~~~\n````";
+    expect(withKnownLimits(nested, "- a", start, end)).toBe(`${nested}\n\n${own("- a")}\n`);
+    // Backticks with a backtick after them are inline code, which opens no fence.
+    const inline = "Run:\n```vp`check```";
+    expect(withKnownLimits(inline, "- a", start, end)).toBe(`${inline}\n\n${own("- a")}\n`);
+  });
 });

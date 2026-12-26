@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { mergeBody, mergeQuestion, permitBody, pickupPolicy } from "../lib/cards.ts";
+import { mergeBody, mergeQuestion, mergeWords, permitBody, pickupPolicy } from "../lib/cards.ts";
+import { NOT_LOOKED_LINE, PHONE_LINE } from "../lib/decide.ts";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 
@@ -19,6 +20,18 @@ describe("the merge question", () => {
     expect(mergeBody("owner/repo#7", "a__b", HEAD)).toBeUndefined();
     expect(mergeBody("owner/repo#7", "**main**", HEAD)).toBeUndefined();
     expect(mergeBody("owner/repo#7", "ma in\n", HEAD)).toBeUndefined();
+  });
+  it("gives why it asks whole, in what its yes approves when the title has no room", () => {
+    const approves =
+      "CI passed and both reviewers approved this head. Merge it once the gate passes.";
+    const proof = "Aristotle: 1 refuted earlier, 12 proved, 3 not checked again.";
+    const short = { ticket: "GEN-7", why: `The gate needs your answer. ${proof}`, note: "" };
+    expect(mergeWords(short)).toEqual({ title: `Merge GEN-7's PR? ${short.why}`, approves });
+    const why = `${PHONE_LINE} ${NOT_LOOKED_LINE} ${proof}`;
+    const long = mergeWords({ ticket: "GEN-12345", why, note: "2 small points." });
+    expect(long.title).toHaveLength(200);
+    expect(long.title).not.toContain("12 proved");
+    expect(long.approves).toBe(`${approves} 2 small points. ${why}`);
   });
   it("names a full commit id", () => {
     expect(mergeBody("owner/repo#7", "main", HEAD.slice(0, 7))).toBeUndefined();
