@@ -439,7 +439,7 @@ it.effect("proposes and starts for its own project, for its own project", () =>
   }),
 );
 
-it.effect("leaves propose, start and retry to a dispatcher", () =>
+it.effect("leaves propose, start, retry and advise to a dispatcher", () =>
   Effect.gen(function* () {
     const workflows = {
       start: () => Effect.die("no start"),
@@ -449,9 +449,59 @@ it.effect("leaves propose, start and retry to a dispatcher", () =>
       { action: "propose", title: "X" },
       { action: "start", ticket: "https://linear.app/team/issue/GEN-1" },
       { action: "retry", runId: "1" },
+      { action: "advise", runId: "1", question: "merge", text: "Yes" },
     ]) {
       const refused = yield* call(input).pipe(Effect.provide(handlersWith(workflows, "reviewer")));
       expect(refused).toMatchObject({ code: "invalid_request" });
     }
   }),
+);
+
+it.effect(
+  "advises one line under an open question of its own project's run, and answers nothing",
+  () =>
+    Effect.gen(function* () {
+      const runs = [runOf("1", OWN), runOf("2", "project:another")];
+      const advised: Array<ReadonlyArray<string>> = [];
+      const workflows = {
+        get: (runId: string) =>
+          Effect.succeed({
+            run: runs.find((run) => run.runId === runId)!,
+            steps: [],
+            references: [],
+            questions: [
+              {
+                runId,
+                name: "merge",
+                request: { title: "Merge it?" },
+                askedAt: "2026-12-25T10:00:00.000Z",
+                asking: "asking-1",
+                thread: null,
+              },
+            ],
+          } as never),
+        advise: (runId: string, name: string, asking: string, text: string) =>
+          Effect.sync(() => (advised.push([runId, name, asking, text]), "advised" as const)),
+        answer: () => Effect.die("no answer"),
+      };
+      const run = (input: Record<string, unknown>) =>
+        call({ action: "advise", ...input }).pipe(
+          Effect.provide(handlersWith(workflows, "dispatcher")),
+        );
+      expect(
+        yield* run({ runId: "1", question: "merge", text: "  Yes: CI is green  " }),
+      ).toMatchObject({ done: { runId: "1" } });
+      expect(advised).toEqual([["1", "merge", "asking-1", "Yes: CI is green"]]);
+      // Another project's run, a question that isn't open, or more than one line: refused.
+      for (const input of [
+        { runId: "2", question: "merge", text: "Yes" },
+        { runId: "1", question: "permit", text: "Yes" },
+        { runId: "1", question: "merge", text: "Yes\nand merge the next one too" },
+        { runId: "1", question: "merge", text: "x".repeat(301) },
+        { runId: "1", question: "merge" },
+      ]) {
+        expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
+      }
+      expect(advised).toHaveLength(1);
+    }),
 );

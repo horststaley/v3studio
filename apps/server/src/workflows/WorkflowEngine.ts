@@ -128,6 +128,15 @@ const HOOK_RUNS_PER_MINUTE = 60;
 const CANCEL_WAITS = Duration.seconds(30);
 const decodeTurnWatch = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnWatch));
 const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
+/** Where the engine keeps the line a dispatcher put under a question, by its asking. */
+const ADVICE = "engine/question-advice/";
+const adviceKey = (runId: string, name: string, asking: string) =>
+  `${ADVICE}${JSON.stringify([runId, name, asking])}`;
+const isAdvice = (value: unknown): value is { readonly text: string; readonly at: string } =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { readonly text?: unknown }).text === "string" &&
+  typeof (value as { readonly at?: unknown }).at === "string";
 
 /** An open question as another run's step sees it: its name, kind, title and asking. */
 const questionSummary = (question: WorkflowQuestion | undefined) => {
@@ -1055,7 +1064,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
     const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
+    const advice = new Map(
+      waits.length === 0
+        ? []
+        : (yield* keyValues.list(ADVICE)).map((row) => [row.key, row.valueJson] as const),
+    );
     return waits.map((wait) => {
+      const advised =
+        wait.asking === null
+          ? undefined
+          : advice.get(adviceKey(wait.run_id, wait.name, wait.asking));
+      const given = advised === undefined ? null : WorkflowStore.jsonValue(advised);
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
       const kind =
         request !== null && typeof request === "object" && !Array.isArray(request)
@@ -1069,6 +1088,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         askedAt: wait.opened_at,
         ...(wait.asking === null ? {} : { asking: wait.asking }),
         thread: threads.get(wait.run_id) ?? null,
+        ...(isAdvice(given) ? { advice: given } : {}),
       };
     });
   });
@@ -1428,6 +1448,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return "withdrawn" as const;
     },
   );
+  const advise: Workflows["Service"]["advise"] = Effect.fn("Workflows.advise")(
+    function* (runId, name, asking, text) {
+      yield* requireRun(runId);
+      const wait = yield* store.waitAt({ runId, wait: name });
+      if (wait === undefined || wait.request_json === null || wait.asking !== asking) {
+        return "not_open" as const;
+      }
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* keyValues.set(adviceKey(runId, name, asking), WorkflowStore.jsonText({ text, at }));
+      // Lists hear of it as of a change to its run.
+      yield* PubSub.publish(store.changes, runId);
+      return "advised" as const;
+    },
+  );
   const signalAll = Effect.fn("WorkflowEngine.signalAll")(function* (
     address: { readonly channel: string; readonly workflow?: string | undefined },
     value: Schema.Json,
@@ -1643,6 +1677,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resume,
     cancel,
     withdraw,
+    advise,
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
