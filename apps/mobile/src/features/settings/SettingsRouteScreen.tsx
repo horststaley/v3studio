@@ -202,6 +202,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
         contentContainerClassName="gap-4 px-5 pt-4"

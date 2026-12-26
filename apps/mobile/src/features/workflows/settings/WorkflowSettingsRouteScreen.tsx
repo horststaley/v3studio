@@ -34,11 +34,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  ENVIRONMENT_MACHINE_SYMBOLS,
-  EnvironmentMachineSymbol,
-} from "../../../components/EnvironmentMachineSymbol";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
 import { RelativeTime } from "../../../components/RelativeTime";
+import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
@@ -51,6 +49,8 @@ import { useEnvironments } from "../../../state/environments";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { ListMenuPill } from "../../layout/workspace/ListFilterMenu";
+import { useWorkspaceMenusInPage } from "../../layout/workspace/useSystemWorkspaceTabBar";
 import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
@@ -115,45 +115,51 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
       navigation.setParams({ environmentId: next });
     });
   const canSwitch = servers.some((entry) => entry.environmentId !== environmentId);
+  const machineSymbol =
+    ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(server?.serverConfig ?? null)];
+  const serverMenu: AppBarMenu = {
+    title: gt`Environment`,
+    icon: "line.3.horizontal.decrease",
+    items: servers.map((entry) => ({
+      id: entry.environmentId,
+      title: entry.label,
+      icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
+      subtitle: entry.displayUrl ?? undefined,
+      selected: entry.environmentId === environmentId,
+      onPress: () => {
+        if (entry.environmentId !== environmentId) switchTo(entry.environmentId);
+      },
+    })),
+  };
+  const menusInPage = useWorkspaceMenusInPage();
   const serverName =
-    environments.length > 1 && server ? (
+    environments.length <= 1 || !server ? null : menusInPage && canSwitch ? (
+      <View className="flex-row">
+        <ListMenuPill
+          label={server.label}
+          accessibilityLabel={gt`${{ label: serverMenu.title }}, ${{ value: server.label }}`}
+          selectionIcon={machineSymbol}
+          items={serverMenu.items}
+        />
+      </View>
+    ) : (
       <View className="flex-row items-center gap-2 px-1">
-        <EnvironmentMachineSymbol
-          kind={resolveEnvironmentMachineKind(server.serverConfig)}
+        <SymbolView
+          name={machineSymbol}
           size={18}
           tintColorClassName="accent-foreground-muted"
+          type="monochrome"
         />
         <Text className="min-w-0 flex-1 text-base text-foreground-muted" numberOfLines={1}>
           {server.label}
         </Text>
       </View>
-    ) : null;
+    );
   return (
     <SettingsScreen
       title={gt`Workflow settings`}
       guardBack={leaving !== null}
-      menus={
-        canSwitch
-          ? [
-              {
-                title: gt`Environment`,
-                icon: "line.3.horizontal.decrease",
-                items: servers.map((entry) => ({
-                  id: entry.environmentId,
-                  title: entry.label,
-                  icon: ENVIRONMENT_MACHINE_SYMBOLS[
-                    resolveEnvironmentMachineKind(entry.serverConfig)
-                  ],
-                  subtitle: entry.displayUrl ?? undefined,
-                  selected: entry.environmentId === environmentId,
-                  onPress: () => {
-                    if (entry.environmentId !== environmentId) switchTo(entry.environmentId);
-                  },
-                })),
-              },
-            ]
-          : undefined
-      }
+      menus={canSwitch && !menusInPage ? [serverMenu] : undefined}
     >
       {serverName !== null && !groups?.length ? (
         <View className="px-5 pt-4">{serverName}</View>

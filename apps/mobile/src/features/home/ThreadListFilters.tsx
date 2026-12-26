@@ -128,8 +128,8 @@ export function ThreadListFilters(props: {
   );
 }
 
-/** The workspace toolbar fills its native field from the tab's query. */
-function RecentSearches() {
+/** The recent searches as a pill. The workspace toolbar fills its native field from the tab's query. */
+export function RecentSearches() {
   const workspace = useWorkspaceTabControls();
   const { menu } = useThreadSearchHistory(
     (query) => {
