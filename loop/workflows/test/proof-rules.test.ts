@@ -340,6 +340,23 @@ describe("how a proof reads in the Workflows tab", () => {
     // They share points from the first where even it has none to itself, and then nothing is before.
     const none = all(Array.from({ length: 3 }, () => long.slice(0, 2400).repeat(3)));
     expect([none.length <= 12, none[0]!.startsWith("every index")]).toEqual([true, true]);
+    // Nothing is cut in the middle of an emoji, in a point or on the row.
+    for (const before of [1_997, 1_998, 1_999]) {
+      const cut = all([`${"a".repeat(before)}😀tail`]);
+      expect(cut.map((point) => point.replace("…", "")).join("")).toContain("😀tail");
+      expect(cut.every((point) => point.isWellFormed())).toBe(true);
+    }
+    for (const before of [107, 108, 109]) {
+      const row = answerOutcome(
+        "Opus",
+        `${"a".repeat(before)}😀tail`,
+      )({
+        decision: "answer",
+        answer: "Yes.",
+        why: "",
+      });
+      expect(typeof row === "string" || row.text.isWellFormed()).toBe(true);
+    }
     // The one row cuts a long path, so its sheet has it whole.
     const path = `src/${"deep/".repeat(30)}ring.c`;
     expect(proveTask({ ...offered, files: [path], context: [] }).points).toEqual([

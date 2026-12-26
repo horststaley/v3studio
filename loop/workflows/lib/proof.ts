@@ -412,9 +412,12 @@ const POINT = 2_000;
 /** The most of a question or a file list a row's one line holds. */
 const LINE = 110;
 
+/** The first `max` characters of `text`, or one less than cut an emoji in two. */
+const startOf = (text: string, max: number) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+
 const clipped = (text: string, max: number) => {
   const line = text.replace(/\s+/g, " ").trim();
-  return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`;
+  return line.length <= max ? line : `${startOf(line, max - 1).trimEnd()}…`;
 };
 
 /** The first few of `files`, and how many more: "src/a.c, src/b.c and 3 more files". */
@@ -590,9 +593,9 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
     if (points.length === most - 1) return [...points, `${lead}${clipped(rest, POINT - 1)}`];
     // At the last space, unless that leaves the point near empty.
     const space = rest.lastIndexOf(" ", POINT - 1);
-    const end = space > POINT / 2 ? space : POINT - 1;
-    points.push(`${lead}${rest.slice(0, end)}`);
-    rest = rest.slice(end).trimStart();
+    const point = startOf(rest, space > POINT / 2 ? space : POINT - 1);
+    points.push(`${lead}${point}`);
+    rest = rest.slice(point.length).trimStart();
   }
   return points;
 };
