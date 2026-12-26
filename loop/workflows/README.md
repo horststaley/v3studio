@@ -135,6 +135,11 @@ maintainer could get wrong:
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
+- An answer to a question sets a finished proof of a conversation project going again, for more
+  credits, on a copy of the code that reaches no pull request. So a finished proof counts as
+  finished whatever it left unanswered, and each answer goes only after a look, in the same step,
+  that finds the proof still working. `standOf` in `lib/aristotle.ts` tells the two apart, as the CLI
+  also says COMPLETE of a proof that only stopped to wait for an answer.
 - From the owner's yes on, a proof's steps carry one `section`, so the apps fold them into one row.
   The step that ends a proof must be the last shown with it, with an `outcome`: that's what the
   folded row says. Reading the pull request again afterwards is left outside for that reason.

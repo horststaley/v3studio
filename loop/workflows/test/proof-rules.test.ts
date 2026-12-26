@@ -478,10 +478,11 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(longest.points.at(-1)).toBe("Why: The ticket says so.");
     expect(longest.points.at(-2)).toMatch(/a…$/);
     // An answer that didn't get there says so.
-    expect(["closed", "unsure", "unsent", "secret"].map(replyOutcome("Why?"))).toEqual([
+    expect(["closed", "unsure", "unsent", "ended", "secret"].map(replyOutcome("Why?"))).toEqual([
       "Aristotle had stopped waiting for the answer to “Why?”",
       "Aristotle may not have got the answer to “Why?”",
       "Aristotle couldn't be sent the answer to “Why?”",
+      "Not sent, as the proof had ended: the answer to “Why?”",
       "Not sent, as it held text shaped like a secret: the answer to “Why?”",
     ]);
   });
@@ -564,6 +565,38 @@ describe("how a proof reads in the Workflows tab", () => {
     const past = pointsOf({ properties: [...of("proved", 3_000), ...of("refuted", 30)] });
     expect(past.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(9);
     expect(past.at(-1)).toMatch(/ and \d+ more, on Aristotle$/);
+  });
+
+  it("says how many questions a proof left unanswered, and what they asked", () => {
+    const one = resultOutcome({ ...result, left: ["May I fix it?"] });
+    expect(one.text).toBe("Aristotle: 1 refuted, 1 unresolved, 1 proved, 1 question unanswered");
+    expect(one.points.slice(3)).toEqual([
+      "Not answered: May I fix it?",
+      expect.stringContaining("Aristotle's summary"),
+    ]);
+    expect(resultOutcome({ ...result, properties: [], left: ["a?", "b?"] }).text).toBe(
+      "Aristotle: no property has a result, 2 questions unanswered",
+    );
+    // The merge question's line and the pull request's comment stay as they were.
+    const left = { ...result, left: ["May I fix it?"] };
+    expect(mergeLine(left)).toBe(mergeLine(result));
+    // With no room to spare, each is still there, and so is what the first refuted one came to.
+    const full = resultOutcome({
+      ...left,
+      status: "FAILED",
+      summary: "It holds. ".repeat(590),
+      properties: Array.from({ length: 60 }, (_, n) => ({
+        ...result.properties[n % 3]!,
+        name: `p_${n}`,
+      })),
+      earlier: [result.properties[0]!],
+      left: Array.from({ length: 9 }, (_, n) => `question ${n}?`),
+    }).points;
+    expect(full.length).toBeLessThanOrEqual(12);
+    const said = full.join(" ");
+    for (let n = 0; n < 9; n++) expect(said).toContain(`question ${n}?`);
+    for (let n = 0; n < 60; n++) expect(said).toContain(`p_${n}`);
+    expect(said).toContain("Aristotle found: ");
   });
 
   it("says why each run that stopped early did, and that it may have used credits", () => {

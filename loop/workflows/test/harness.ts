@@ -250,6 +250,8 @@ export interface Scenario {
     readonly staleAlways?: boolean;
     /** `properties` is rate limited from this call of it on (exit 6). */
     readonly propertiesLimitedFrom?: number;
+    /** Every look at a task that waits for nothing is rate limited, or can't read its properties. */
+    readonly looks?: "limited" | "unread";
   };
 }
 
@@ -262,6 +264,10 @@ export interface FakeTask {
   }>;
   /** After this many watches it goes on without the answers it still waits for. */
   readonly goesOnAfter?: number;
+  /** Once watched this many times it ends, with `result`, whatever it still asks. */
+  readonly endsAsking?: number;
+  /** A conversation project's proof that stops halfway to wait for its answers. */
+  readonly stopsToWait?: boolean;
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
   /**
@@ -325,6 +331,8 @@ export interface FakeAristotle {
       readonly prompt: string;
       readonly answers: Readonly<Record<string, string>>;
       readonly watches: number;
+      /** An answer set it going again after it ended. */
+      readonly again?: boolean;
     }>;
   }>;
 }

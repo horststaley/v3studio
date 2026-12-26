@@ -53,6 +53,8 @@ export interface Result {
   readonly summary: string;
   readonly url: string | null;
   readonly properties: ReadonlyArray<Property>;
+  /** What it asked and got no answer to; absent when it left nothing open or the CLI didn't say. */
+  readonly left?: ReadonlyArray<string> | undefined;
 }
 
 /**
@@ -243,8 +245,13 @@ const marked = (declaration: unknown) => ({
     .join("|"),
 });
 
-const resultOf = (reply: Record<string, unknown>, listed: ReadonlyArray<unknown>): Result => {
+const resultOf = (
+  reply: Record<string, unknown>,
+  listed: ReadonlyArray<unknown>,
+  left: ReadonlyArray<string>,
+): Result => {
   return {
+    ...(left.length === 0 ? {} : { left }),
     status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
     updated: text(field(field(reply, "task"), "last_updated_at")) || null,
     summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
@@ -569,15 +576,80 @@ export const holds = (
     }
   });
 
+const taskArgs = (task: string | null) => (task === null ? [] : ["--task", task]);
+const questionText = (question: unknown) => cut(scrub(text(field(question, "content"))), 4000);
+
+/** The task as it stands, waiting for nothing; undefined when the CLI doesn't give it. */
+const look = async (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  signal: AbortSignal,
+) =>
+  json(
+    await exec(
+      config,
+      ["show", project, ...taskArgs(task), "--json", "--limit", "0"],
+      LOOK_MS,
+      signal,
+    ),
+  );
+
+/**
+ * Whether a task with a question open still works or has ended. The CLI says COMPLETE also of a
+ * conversation project (its task has the project's id) that stopped halfway for an answer, which
+ * hasn't closed with results. The status goes first: one set going again keeps its old results.
+ */
+const standOf = (reply: Record<string, unknown> | undefined) => {
+  const task = field(reply, "task");
+  const status = text(field(task, "status"));
+  if (status === "" || status === "UNKNOWN") return "unknown";
+  if (!ENDED.has(status)) return "working";
+  if (status !== "COMPLETE" || field(task, "agent_task_id") !== field(reply, "project_id")) {
+    return "ended";
+  }
+  const listed = field(reply, "properties");
+  if (!Array.isArray(listed)) return "unknown";
+  const outcomes = listed.map((each) => text(field(each, "outcome")));
+  const replied = text(field(task, "output_summary")).trim() !== "";
+  const decided = outcomes.every((outcome) => OUTCOMES.has(outcome));
+  return outcomes.length > 0 && !outcomes.includes("in_progress") && (replied || decided)
+    ? "ended"
+    : "working";
+};
+
+/** What an ended task asked since its prompt and got no answer to; none when the CLI doesn't say. */
+const leftOpen = async (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  signal: AbortSignal,
+): Promise<ReadonlyArray<string>> => {
+  const reply = json(
+    await exec(config, ["questions", project, ...taskArgs(task), "--json"], LOOK_MS, signal),
+  );
+  const asked = field(reply, "questions");
+  // A conversation project lists every prompt's questions, and its task starts at the latest one.
+  const began = Date.parse(text(field(field(reply, "task"), "created_at")));
+  return (Array.isArray(asked) ? asked : [])
+    .filter(
+      (question) =>
+        ["PENDING", "UNANSWERED"].includes(text(field(question, "state"))) &&
+        !(Date.parse(text(field(question, "created_at"))) < began),
+    )
+    .map(questionText);
+};
+
 /**
  * Follows the task for at most `ms`: it returns at once when Aristotle waits on questions or the
- * task ends, and otherwise says it's still running. It only reads, so running it again is safe.
+ * task ends, and otherwise says it's still running. A task that ended counts as ended whatever it
+ * left unanswered. It only reads, so running it again is safe.
  */
 export const watch = (config: AristotleConfig, project: string, task: string | null, ms: number) =>
   attempt(async (signal): Promise<Watched> => {
     const exit = await exec(
       config,
-      ["show", project, ...(task === null ? [] : ["--task", task]), "--non-interactive", "--json"],
+      ["show", project, ...taskArgs(task), "--non-interactive", "--json"],
       ms,
       signal,
     );
@@ -591,30 +663,44 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     const status = text(field(field(reply, "task"), "status"));
     const asked = field(reply, "questions");
     if (exit.code === 10 && Array.isArray(asked) && status !== "PAUSED") {
-      return {
-        state: "asked",
-        questions: asked
-          .filter((question) => {
-            const state = text(field(question, "state"));
-            return state === "" || state === "PENDING";
-          })
-          .map((question) => ({
-            id: text(field(question, "question_id")),
-            content: cut(scrub(text(field(question, "content"))), 4000),
-            suggestions: (Array.isArray(field(question, "suggestions"))
-              ? (field(question, "suggestions") as ReadonlyArray<unknown>)
-              : []
-            )
-              .filter((each): each is string => typeof each === "string")
-              .slice(0, 3)
-              .map((each) => cut(scrub(each), 500)),
-          }))
-          .filter((question) => question.id !== ""),
-      };
+      const questions = asked
+        .filter((question) => {
+          const state = text(field(question, "state"));
+          return state === "" || state === "PENDING";
+        })
+        .map((question) => ({
+          id: text(field(question, "question_id")),
+          content: questionText(question),
+          suggestions: (Array.isArray(field(question, "suggestions"))
+            ? (field(question, "suggestions") as ReadonlyArray<unknown>)
+            : []
+          )
+            .filter((each): each is string => typeof each === "string")
+            .slice(0, 3)
+            .map((each) => cut(scrub(each), 500)),
+        }))
+        .filter((question) => question.id !== "");
+      if (!ENDED.has(status)) return { state: "asked", questions };
+      // Its questions come without its properties, so those take a look of their own.
+      const now = await look(config, project, task, signal);
+      const stands = standOf(now);
+      if (stands === "working") return { state: "asked", questions };
+      const found = field(now, "properties");
+      return now !== undefined && stands === "ended" && Array.isArray(found)
+        ? {
+            state: "ended",
+            result: resultOf(
+              now,
+              found,
+              questions.map((question) => question.content),
+            ),
+          }
+        : { state: "running" };
     }
     const listed = field(reply, "properties");
     if (ENDED.has(status) && Array.isArray(listed)) {
-      return { state: "ended", result: resultOf(reply, listed) };
+      const left = await leftOpen(config, project, task, signal);
+      return { state: "ended", result: resultOf(reply, listed, left) };
     }
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
     // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
@@ -626,6 +712,25 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     }
     throw failure("show", exit);
   });
+
+/**
+ * Sends one answer, if a look right before it finds the task still working: `ended` when it isn't,
+ * and `unsent` when Aristotle doesn't say. Otherwise as `answer`.
+ */
+export const answerWorking = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  question: string,
+  reply: string,
+) =>
+  Effect.flatMap(
+    attempt(async (signal) => standOf(await look(config, project, task, signal))),
+    (stands) =>
+      stands === "working"
+        ? answer(config, project, question, reply)
+        : Effect.succeed(stands === "ended" ? ("ended" as const) : ("unsent" as const)),
+  );
 
 /**
  * Sends one answer: `closed` when Aristotle takes no answer to the question any more, `unsure`

@@ -103,7 +103,9 @@ const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
 const commands = (world: World) =>
   (world.aristotle()?.calls ?? [])
+    // Less two reads: the dry run, and the list of what an ended proof left unanswered.
     .filter((call) => !call.includes("--dry-run"))
+    .filter((call) => call[0] !== "questions" || call.includes("--answer"))
     .map((call) => call[0]);
 const prComments = (world: World) => (world.github.comments.get(7) ?? []).map((c) => c.body);
 const asked = (world: World, name: string) =>
@@ -321,11 +323,170 @@ describe("proving a PR with Aristotle", () => {
     const answer = ended.world.turns.find((turn) => turn.step === "proof/1/answer/1")!;
     expect(answer.prompt).toContain("May head start at 8?");
     expect(answer.role).toBe("dispatch");
+    expect(answer.prompt).toContain("Never ask Aristotle to fix or change the code");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["proof/1/ask"]);
     expect(ended.world.aristotle()!.projects[0]!.tasks[0]!.answers).toEqual({
       "q-1": "No: head starts at 0.",
     });
     expect(prComments(ended.world).some((body) => body.startsWith("Aristotle checked"))).toBe(true);
+  });
+
+  // Each kind of project ends its own way: only a conversation project's proof still gives its
+  // questions with its end, and would go on again for an answer.
+  const KINDS = [
+    ["a conversation project's", { conversation: "new" }],
+    ["a project with tasks'", {}],
+  ] as const;
+  const OPEN = [
+    { id: "q-1", content: "May I fix ring_push?", suggestions: ["Fix it"] },
+    { id: "q-2", content: "Is data ever freed?" },
+  ];
+  /** What a run did with a proof that ended with `OPEN` unanswered. */
+  const leftAlone = (ended: Awaited<ReturnType<typeof runTicket>>) => {
+    expect(ended.run.status).toBe("completed");
+    expect(commands(ended.world)).not.toContain("questions");
+    const task = ended.world.aristotle()!.projects[0]!.tasks[0]!;
+    expect([task.answers, task.again]).toEqual([{}, undefined]);
+    const result = ended.steps.find((step) => step.name === "proof/1/result")!;
+    expect(result.points).toEqual(
+      expect.arrayContaining([
+        "Not answered: May I fix ring_push?",
+        "Not answered: Is data ever freed?",
+      ]),
+    );
+    return result.outcome;
+  };
+
+  it.each(KINDS)(
+    "takes the result of %s proof that ended with questions open, and answers none",
+    async (_, kind) => {
+      const ended = await runTicket(
+        proving({
+          aristotle: {
+            ...kind,
+            script: [{ ...refuted, questions: OPEN, endsAsking: 0 }, proved()],
+          },
+          agent: fixing,
+        }),
+      );
+      expect(leftAlone(ended)).toBe("Aristotle: 1 refuted, 2 questions unanswered");
+      expect(ended.world.turns.map((turn) => turn.step)).not.toContain("proof/1/answer/1");
+      // What it refuted goes to the builder, and the questions stay in the first proof's row.
+      expect(ended.world.turns.find((turn) => turn.step === "fix/1")!.prompt).toContain(
+        "head = 8 writes data[8]",
+      );
+      expect(ended.steps.find((step) => step.name === "proof/2/result")!.outcome).toBe(
+        "Aristotle: 1 proved",
+      );
+    },
+  );
+
+  it.each(KINDS)(
+    "sends no answer to %s proof that ended while the answer was written",
+    async (_, kind) => {
+      const ended = await runTicket(
+        proving({
+          aristotle: { ...kind, script: [{ ...proved(), questions: OPEN, endsAsking: 1 }] },
+          agent: (turn) =>
+            turn.step.startsWith("proof/1/answer/")
+              ? { decision: "answer", answer: "Leave it.", why: "The ticket says so." }
+              : undefined,
+        }),
+      );
+      expect(leftAlone(ended)).toBe("Aristotle: 1 proved, 2 questions unanswered");
+      // The run says so once, and writes no answer to the other question.
+      const reply = ended.steps.find((step) => step.name === "proof/1/reply/1")!;
+      expect(reply.outcome).toBe(
+        "Not sent, as the proof had ended: the answer to “May I fix ring_push?”",
+      );
+      expect(reply.bookkeeping).not.toBe(true);
+      expect(steps(ended)).not.toContain("proof/1/answer/2");
+    },
+  );
+
+  it("answers a proof that only stopped halfway to wait for the answer", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: {
+          conversation: "new",
+          script: [
+            {
+              ...proved(),
+              questions: [{ id: "q-1", content: "May head start at 8?" }],
+              stopsToWait: true,
+              progress: [[{ name: "ring_push_in_bounds", outcome: "in_progress" }]],
+            },
+          ],
+        },
+        agent: (turn) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "answer", answer: "No.", why: "The ticket says so." }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.aristotle()!.projects[0]!.tasks[0]!.answers).toEqual({ "q-1": "No." });
+    expect(ended.steps.find((step) => step.name === "proof/1/result")!.outcome).toBe(
+      "Aristotle: 1 proved",
+    );
+  });
+
+  /** The workflow as it was before an ended proof counted as ended with a question open. */
+  const answeringEnded = () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+    const here = NodePath.join(import.meta.dirname, "..");
+    NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+    const path = NodePath.join(folder, "lib", "aristotle.ts");
+    const source = NodeFS.readFileSync(path, "utf8");
+    const now = 'if (!ENDED.has(status)) return { state: "asked", questions };';
+    if (!source.includes(now)) throw new Error(`aristotle.ts no longer has ${now}`);
+    NodeFS.writeFileSync(path, source.replace(now, 'return { state: "asked", questions };'));
+    return folder;
+  };
+
+  it.each([
+    ["ended while the owner is asked", 1, false],
+    ["had ended before an older version of the run asked the owner", 0, true],
+  ] as const)("sends no owner's answer to a proof that %s", async (_, endsAsking, older) => {
+    const before = answeringEnded();
+    try {
+      const ended = await runTicket(
+        proving({
+          ...(older
+            ? { upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/1/owner/1" } }
+            : {}),
+          aristotle: {
+            conversation: "new",
+            script: [{ ...proved(), questions: OPEN, endsAsking }],
+          },
+          agent: (turn) =>
+            turn.step.startsWith("proof/1/answer/")
+              ? { decision: "owner", answer: "Leave it.", why: "The ticket doesn't say." }
+              : undefined,
+          answer: (name) =>
+            name === "proof/1/ask"
+              ? "Prove it"
+              : name === "proof/1/owner/1"
+                ? "Choice 2"
+                : undefined,
+        }),
+      );
+      expect(leftAlone(ended)).toBe("Aristotle: 1 proved, 2 questions unanswered");
+      // The owner had chosen "Fix it".
+      const owner = ended.steps.find((step) => step.name === "proof/1/owner/1")!;
+      expect(owner.points).toContain("You, the owner, answered: Fix it");
+      expect(ended.steps.find((step) => step.name === "proof/1/reply/1")!.outcome).toMatch(
+        /^Not sent, as the proof had ended: /,
+      );
+      // No step that was done ran again.
+      expect(ended.world.agentStarts.filter((step) => step.startsWith("proof/"))).toEqual([
+        "proof/1/offer",
+        "proof/1/answer/1",
+      ]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 
   it("puts a design decision the ticket leaves open to the owner, and sends the owner's answer", async () => {
@@ -487,7 +648,7 @@ describe("proving a PR with Aristotle", () => {
     ]);
     expect(fake.projects).toHaveLength(1);
     expect(fake.projects[0]!.conversation).toBe(true);
-    expect(fake.calls.at(-2)).toEqual([
+    expect(fake.calls.findLast((call) => call.includes("--non-interactive"))).toEqual([
       "show",
       "p-1",
       "--task",
@@ -1454,6 +1615,8 @@ describe("what the Workflows tab shows of a proof", () => {
       "submit",
       "show",
       "properties",
+      // The look right before the answer, then the answer.
+      "show",
       "questions",
       "show",
       "properties",

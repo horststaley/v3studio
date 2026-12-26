@@ -166,8 +166,10 @@ export const counted = (stand: {
   readonly open?: number;
   readonly before?: number;
   readonly unchecked?: number;
+  /** Questions Aristotle asked and got no answer to. */
+  readonly left?: number;
 }) => {
-  const { refuted, unresolved, proved, open = 0, before = 0, unchecked = 0 } = stand;
+  const { refuted, unresolved, proved, open = 0, before = 0, unchecked = 0, left = 0 } = stand;
   return [
     [refuted, "refuted"],
     [before, "refuted earlier"],
@@ -175,21 +177,24 @@ export const counted = (stand: {
     [proved, "proved"],
     [open, "still open"],
     [unchecked, "not checked again"],
+    [left, left === 1 ? "question unanswered" : "questions unanswered"],
   ]
     .flatMap(([number, how]) => (number === 0 ? [] : [`${number} ${how}`]))
     .join(", ");
 };
 
-/** `counted` for how a run ended. */
-const countedResult = (result: View) => {
+/** `counted` for how a run ended, with the `left` questions where they're to be said. */
+const countedResult = (result: View, left = 0) => {
   const proved = ofOutcome(result, "proved").length;
   const refuted = ofOutcome(result, "refuted").length;
   const unresolved = result.properties.length - proved - refuted;
   const earlier = result.earlier ?? [];
   const before = earlier.filter((property) => property.outcome === "refuted").length;
   const unchecked = earlier.length - before;
-  const said = counted({ refuted, unresolved, proved, before, unchecked });
-  return said === "" ? "no property has a result" : said;
+  const said = counted({ refuted, unresolved, proved, before, unchecked, left });
+  return result.properties.length + earlier.length > 0
+    ? said
+    : ["no property has a result", said].filter((part) => part !== "").join(", ");
 };
 
 /**
@@ -705,6 +710,8 @@ export const replyOutcome = (question: string) => (sent: string) => {
       return `Aristotle may not have got the answer to ${about}`;
     case "unsent":
       return `Aristotle couldn't be sent the answer to ${about}`;
+    case "ended":
+      return `Not sent, as the proof had ended: the answer to ${about}`;
     default:
       return `Not sent, as it held text shaped like a secret: the answer to ${about}`;
   }
@@ -820,7 +827,8 @@ const propertyPoints = (result: Result, room: number): ReadonlyArray<string> => 
 
 /**
  * How a run ended, as its step reads: the counts, then why it stopped early and whether it may
- * have used credits, each property with its status, and Aristotle's own summary.
+ * have used credits, each property with its status, what it asked and got no answer to, and
+ * Aristotle's own summary.
  */
 export const resultOutcome = (result: View) => {
   const early = EARLY[result.status];
@@ -833,7 +841,10 @@ export const resultOutcome = (result: View) => {
           `Aristotle's summary, with the assumptions its proofs rest on: ${result.summary}`,
           4,
         );
-  const room = POINTS - before.length - summary.length;
+  const asked = (result.left ?? []).map((question) => `Not answered: ${question}`);
+  const all = POINTS - before.length - summary.length;
+  // Two points at least for the questions, and more where the properties leave them.
+  const room = all - Math.min(2, inFull(asked, 2).length);
   const own = propertyPoints(result, room - (earlier.length === 0 ? 0 : 1));
   const unchecked = named(
     "Not checked again, so maybe on an earlier version of the code",
@@ -844,7 +855,13 @@ export const resultOutcome = (result: View) => {
     room - own.length,
   );
   return {
-    text: `${early?.[0] ?? "Aristotle"}: ${countedResult(result)}${early?.[1] ?? ""}`,
-    points: [...before, ...own, ...unchecked, ...summary],
+    text: `${early?.[0] ?? "Aristotle"}: ${countedResult(result, asked.length)}${early?.[1] ?? ""}`,
+    points: [
+      ...before,
+      ...own,
+      ...unchecked,
+      ...inFull(asked, all - own.length - unchecked.length),
+      ...summary,
+    ],
   };
 };

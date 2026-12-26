@@ -137,6 +137,7 @@ const answerBrief = (
     "Change nothing, commit nothing, push nothing and comment nothing.",
     "Answer from the ticket and the code: submit `decision` `answer`, `answer` in plain English, and `why` in a sentence.",
     "When the question is a design decision the ticket leaves open, never guess it: submit `decision` `owner`, `answer` your recommendation, and `why`, what the ticket leaves open. The owner decides.",
+    "Never ask Aristotle to fix or change the code, in an answer or a recommendation: it has only a copy, so nothing it changes reaches the pull request. When it asks whether to, tell it to leave the code and check it as it is. A fix is the builder's, from the properties Aristotle refutes.",
     "Put no credential, or text shaped like one, in the answer: it goes to Aristotle's service, and the run refuses it.",
   ]);
 
@@ -885,20 +886,27 @@ const prove = Effect.fn("prove")(function* (
             );
         const reply = text === undefined ? "" : proof.sendable(text);
         if (reply.trim() === "") continue;
-        yield* step(
+        const went = yield* step(
           name(`reply/${n}`),
           {
-            returns: Schema.Literals(["answered", "closed", "unsure", "unsent", "refused"]),
+            returns: Schema.Literals([
+              "answered",
+              "closed",
+              "unsure",
+              "unsent",
+              "refused",
+              "ended",
+            ]),
             label: {
               title: "Sending the answer to Aristotle",
               ...inProof,
               outcome: proof.replyOutcome(open.content),
-              bookkeeping: (went) => went === "answered",
+              bookkeeping: (sentReply) => sentReply === "answered",
             },
           },
           proof.secretsIn(reply).length > 0
             ? Effect.succeed("refused" as const)
-            : aristotle.answer(ctx.config, sent.project, open.id, reply).pipe(
+            : aristotle.answerWorking(ctx.config, sent.project, sent.task, open.id, reply).pipe(
                 // Surely not sent, as when rate limited: sending it again can't send it twice.
                 Effect.repeat({
                   schedule: Schedule.spaced(RESEND),
@@ -907,6 +915,8 @@ const prove = Effect.fn("prove")(function* (
                 }),
               ),
         );
+        // No answer reaches it any more: the next watch takes its result.
+        if (went === "ended") break;
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.

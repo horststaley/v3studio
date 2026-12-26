@@ -170,6 +170,8 @@ export const ProofResult = Schema.Struct({
   summary: Schema.String,
   url: Schema.NullOr(Schema.String),
   properties: Schema.Array(Property),
+  /** What it asked and got no answer to; absent from a result before it was kept. */
+  left: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /** A continued project before the send: its tasks, and its properties as they stood. */
