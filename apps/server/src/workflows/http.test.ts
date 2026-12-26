@@ -405,6 +405,34 @@ describe("a dispatcher's step while the owner's turn runs", () => {
   );
 });
 
+describe("watchedIn", () => {
+  const project = ProjectId.make("project-1");
+  const now = 10 * 60_000;
+  const watched = (key: string, value: Record<string, unknown>) => [{ key, value }] as never;
+
+  it("is on only while the watcher looked at that project within the last few minutes", () => {
+    const at = "loop/dispatcher/shop/watched/";
+    expect(
+      WorkflowHttp.watchedIn(
+        watched(at, { project: "project-1", looked: now - 60_000 }),
+        project,
+        now,
+      ),
+    ).toBe(true);
+    for (const stored of [
+      // Not looked at lately: turned off, gone from the machine file, or no watcher runs.
+      watched(at, { project: "project-1", looked: now - 4 * 60_000 }),
+      // Moved to another project, or another key of the dispatcher's.
+      watched(at, { project: "project-2", looked: now }),
+      watched("loop/dispatcher/shop/runs/", { project: "project-1", looked: now }),
+      watched(at, { project: "project-1" }),
+    ]) {
+      expect(WorkflowHttp.watchedIn(stored, project, now)).toBe(false);
+    }
+    expect(WorkflowHttp.watchedIn([], project, now)).toBe(false);
+  });
+});
+
 describe("dispatcherOnIn", () => {
   const saved = (entries: Record<string, { on: boolean; values: Record<string, unknown> }>) =>
     new Map([["loop", { version: 1, values: { shared: {}, entries } }]]) as Parameters<

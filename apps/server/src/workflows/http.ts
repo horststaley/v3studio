@@ -10,6 +10,7 @@ import {
   type WorkflowRunStepRead,
   type WorkflowStepRepository,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -106,7 +107,7 @@ export interface WorkflowStepSources<E> {
    * started, with nothing added to it since but such messages.
    */
   readonly ownerTurn: (threadId: ThreadId) => Effect.Effect<boolean, E>;
-  /** Whether the loop's saved settings have the project's dispatcher on now. */
+  /** Whether the loop has the project's dispatcher on: its saved settings say so, and its watcher looked lately. */
   readonly dispatcherOn: (projectId: ProjectId) => Effect.Effect<boolean, E>;
   readonly projectRoot: (projectId: ProjectId) => Effect.Effect<string | null, E>;
   readonly repositoryIdentity: (
@@ -121,6 +122,11 @@ const DISPATCHER_WORKFLOW = "loop-dispatcher";
 /** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
 const LOOP_SETTINGS = "loop";
 
+/** Where the loop's watcher keeps, for each project entry, what it saw at its last look. */
+const WATCHED = /^loop\/dispatcher\/[^/]+\/watched\/$/;
+/** The watcher looks each minute at each dispatcher the loop has on, and at no other. */
+const WATCHED_WITHIN_MS = 3 * 60_000;
+
 /**
  * Whether an entry of the loop's saved settings is on with its dispatcher on for `projectId`.
  * Read here, not from the run: one turned off ends its run only when the watcher next looks.
@@ -129,6 +135,28 @@ export const dispatcherOnIn = (saved: ReadonlyMap<string, Stored>, projectId: Pr
   Object.values(saved.get(LOOP_SETTINGS)?.values.entries ?? {}).some(
     (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
   );
+
+/**
+ * Whether the loop's watcher looked at `projectId`'s dispatcher within the last few minutes: it
+ * looks only at those the loop has on by all its rules, the machine file's among them, and with
+ * none on it doesn't run at all.
+ */
+export const watchedIn = (
+  stored: ReadonlyArray<{ readonly key: string; readonly value: Schema.Json }>,
+  projectId: ProjectId,
+  now: number,
+) =>
+  stored.some(({ key, value }) => {
+    if (!WATCHED.test(key) || typeof value !== "object" || value === null || Array.isArray(value))
+      return false;
+    const { project, looked } = value as { readonly project?: unknown; readonly looked?: unknown };
+    return (
+      project === projectId &&
+      typeof looked === "number" &&
+      looked <= now &&
+      now - looked <= WATCHED_WITHIN_MS
+    );
+  });
 
 /** Reads one step of one run, with its thread's project and that project's push repo. */
 export const makeStepReader =
@@ -265,7 +293,16 @@ export const layerStepReader = Layer.effect(
           threads.getThreadShell(threadId).pipe(Effect.map((shell) => stepThread(shell, here))),
         ownerTurn: (threadId) => ownerTurnOf(threads, threadId),
         dispatcherOn: (projectId) =>
-          Effect.map(settings.latest, (saved) => dispatcherOnIn(saved, projectId)),
+          Effect.all([
+            settings.latest,
+            workflows.stored("loop/dispatcher/"),
+            Clock.currentTimeMillis,
+          ]).pipe(
+            Effect.map(
+              ([saved, stored, now]) =>
+                dispatcherOnIn(saved, projectId) && watchedIn(stored, projectId, now),
+            ),
+          ),
         projectRoot: (projectId) =>
           projects
             .getById(projectId)
