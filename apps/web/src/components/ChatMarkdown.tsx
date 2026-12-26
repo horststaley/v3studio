@@ -256,6 +256,7 @@ import {
   extractFenceLanguage,
   extractFenceTitle,
   extractPreCodeMeta,
+  hiddenUntilHighlighted,
   isClosedCodeFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
@@ -2244,9 +2245,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
+            hiddenUntilHighlighted(language, isStreaming) ? (
+              <pre {...props} className="invisible" aria-hidden>
+                {children}
+              </pre>
+            ) : (
+              <pre {...props}>{children}</pre>
+            )
           }
         >
           <SuspenseShikiCodeBlock

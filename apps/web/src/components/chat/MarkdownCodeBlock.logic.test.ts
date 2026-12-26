@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import {
+  extractFenceTitle,
+  hiddenUntilHighlighted,
+  isClosedCodeFence,
+} from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
@@ -69,5 +73,13 @@ describe("extractFenceTitle", () => {
     ["... metadata", null],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
+  });
+});
+
+describe("hiddenUntilHighlighted", () => {
+  it("shows a text block's words at once, and hides what the highlighter will color or fade in", () => {
+    expect(hiddenUntilHighlighted("text", false)).toBe(false);
+    expect(hiddenUntilHighlighted("ts", false)).toBe(true);
+    expect(hiddenUntilHighlighted("text", true)).toBe(true);
   });
 });
