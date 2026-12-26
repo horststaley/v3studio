@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { DispatcherQuestions } from "./DispatcherQuestions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -1926,6 +1927,10 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                    />
+                    <DispatcherQuestions
+                      thread={props.selectedThread}
+                      maxHeight={pendingUserInputMaxHeight}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

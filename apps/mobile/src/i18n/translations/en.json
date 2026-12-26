@@ -1,4 +1,17 @@
 {
+  "d25bd9212e0711c1": [
+    "This project's dispatcher is on but not running: its run paused",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Resume the run from its page, or turn the dispatcher off and on in the loop's settings to start a new one."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "This project's dispatcher is on but not running since",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Turning it off and on in the loop's settings starts a new run."
+  ],
+  "bc7fe2453e1828ba": "The project's dispatcher advises:",
   "20bcb51b72f81d18": "Load anyway",
   "ff043b6f11a3c75e": "This file is too large to preview.",
   "1cddd78588e82fc5": "Chats",

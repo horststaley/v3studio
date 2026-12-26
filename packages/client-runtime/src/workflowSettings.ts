@@ -6,6 +6,7 @@ import type {
   WorkflowSettingsGroup,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
+  WorkflowRun,
 } from "@t3tools/contracts";
 
 export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
@@ -354,3 +355,32 @@ export const startingValues = (
     entries,
   };
 };
+
+/** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
+const LOOP_SETTINGS = "loop";
+/** How long a dispatcher's ended run may go without a next one before it reads as stopped. */
+export const DISPATCHER_NEXT_RUN_WITHIN_MS = 3 * 60_000;
+
+/**
+ * Whether the loop's settings have `projectId`'s dispatcher on and its latest run, `run`, not
+ * going: since when, whether it paused, and from when (epoch ms) to say so. Null while it is off,
+ * runs, or waits for news; an ended run's next one starts at the watcher's next minute, so only
+ * one that doesn't is stopped.
+ */
+export function dispatcherStopped(
+  groups: ReadonlyArray<WorkflowSettingsGroup>,
+  projectId: string,
+  run: Pick<WorkflowRun, "status" | "endedAt" | "updatedAt">,
+): { readonly paused: boolean; readonly since: string; readonly fromMs: number } | null {
+  const loop = groups.find((group) => group.declaration.name === LOOP_SETTINGS);
+  const on = Object.values(loop?.values.entries ?? {}).some(
+    (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
+  );
+  if (!on || run.status === "running" || run.status === "waiting") return null;
+  const since = run.endedAt ?? run.updatedAt;
+  return {
+    paused: run.status === "paused",
+    since,
+    fromMs: run.status === "completed" ? Date.parse(since) + DISPATCHER_NEXT_RUN_WITHIN_MS : 0,
+  };
+}

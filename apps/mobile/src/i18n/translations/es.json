@@ -1,4 +1,15 @@
 {
+  "d25bd9212e0711c1": [
+    "El despachador de este proyecto está activado pero no se ejecuta: su ejecución se pausó ",
+    { "i": 1, "v": "v" },
+    ". Reanuda la ejecución desde su página, o desactiva y activa el despachador en los ajustes del loop para iniciar una nueva."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "El despachador de este proyecto está activado pero no se ejecuta desde ",
+    { "i": 1, "v": "v" },
+    ". Desactivarlo y activarlo en los ajustes del loop inicia una nueva ejecución."
+  ],
+  "bc7fe2453e1828ba": "El despachador del proyecto aconseja:",
   "20bcb51b72f81d18": "Cargar de todos modos",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para la vista previa.",
   "1cddd78588e82fc5": "Chats",

@@ -1,4 +1,15 @@
 {
+  "d25bd9212e0711c1": [
+    "Projektets dispatcher är på men körs inte: dess körning pausades ",
+    { "i": 1, "v": "v" },
+    ". Återuppta körningen från dess sida, eller slå av och på dispatchern i loopens inställningar för att starta en ny."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "Projektets dispatcher är på men har inte körts sedan ",
+    { "i": 1, "v": "v" },
+    ". Att slå av och på den i loopens inställningar startar en ny körning."
+  ],
+  "bc7fe2453e1828ba": "Projektets dispatcher råder:",
   "20bcb51b72f81d18": "Läs in ändå",
   "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",

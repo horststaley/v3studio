@@ -1,4 +1,15 @@
 {
+  "d25bd9212e0711c1": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg wstrzymano ",
+    { "i": 1, "v": "v" },
+    ". Wznów przebieg na jego stronie albo wyłącz i włącz dyspozytora w ustawieniach pętli, aby uruchomić nowy."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa od ",
+    { "i": 1, "v": "v" },
+    ". Wyłączenie i włączenie go w ustawieniach pętli uruchamia nowy przebieg."
+  ],
+  "bc7fe2453e1828ba": "Dyspozytor projektu radzi:",
   "20bcb51b72f81d18": "Wczytaj mimo to",
   "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
   "1cddd78588e82fc5": "Czaty",

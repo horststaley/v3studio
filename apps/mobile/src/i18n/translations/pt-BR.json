@@ -1,4 +1,15 @@
 {
+  "d25bd9212e0711c1": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução foi pausada ",
+    { "i": 1, "v": "v" },
+    ". Retome a execução na página dela, ou desative e ative o despachante nas configurações do loop para iniciar uma nova."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "O despachante deste projeto está ativado, mas não está em execução desde ",
+    { "i": 1, "v": "v" },
+    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
+  ],
+  "bc7fe2453e1828ba": "O despachante do projeto aconselha:",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",

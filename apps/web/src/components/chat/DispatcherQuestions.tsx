@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { NeedsYouQuestion } from "@t3tools/client-runtime/state/needs-you";
 import type { EnvironmentId, OrchestrationV2WorkflowOrigin, ProjectId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { dispatcherStopped } from "@t3tools/client-runtime/workflow-settings";
 import { T, useGT, Var } from "gt-react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -9,11 +10,6 @@ import { needsYou } from "../../state/needsYou";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { RelativeLabel, WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
-
-/** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
-const LOOP_SETTINGS = "loop";
-/** How long a dispatcher's ended run may go without a next one before it reads as stopped. */
-const NEXT_RUN_WITHIN_MS = 3 * 60_000;
 
 /**
  * One line in a dispatcher's thread while the loop's settings have it on and its run is not going:
@@ -35,27 +31,17 @@ function DispatcherStopped({
   const settings = useEnvironmentQuery(
     serverEnvironment.workflowSettings({ environmentId: origin.environmentId, input: {} }),
   );
-  const loop = settings.data?.groups.find((group) => group.declaration.name === LOOP_SETTINGS);
-  const on = Object.values(loop?.values.entries ?? {}).some(
-    (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
-  );
   const run = detail.data?.run.runId === origin.runId ? detail.data.run : undefined;
-  const since = run === undefined ? null : (run.endedAt ?? run.updatedAt);
-  // An ended run's next one starts at the watcher's next minute: only one that doesn't is stopped.
-  const overdue = useDeadlinePassed(
-    run?.status === "completed" && since !== null ? Date.parse(since) + NEXT_RUN_WITHIN_MS : null,
-  );
-  if (!on || run === undefined || since === null) return null;
-  if (
-    run.status === "running" ||
-    run.status === "waiting" ||
-    (run.status === "completed" && !overdue)
-  ) {
-    return null;
-  }
+  const stopped =
+    run === undefined || settings.data == null
+      ? null
+      : dispatcherStopped(settings.data.groups, projectId, run);
+  const shown = useDeadlinePassed(stopped?.fromMs ?? null);
+  if (stopped === null || !shown) return null;
+  const since = stopped.since;
   return (
     <p className="mb-2 rounded-md border border-warning/40 bg-warning/5 px-2.5 py-1.5 text-xs text-foreground">
-      {run.status === "paused" ? (
+      {stopped.paused ? (
         <T>
           This project's dispatcher is on but not running: its run paused{" "}
           <Var>

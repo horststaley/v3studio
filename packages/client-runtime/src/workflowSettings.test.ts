@@ -1,8 +1,13 @@
-import type { WorkflowSettingsDeclaration, WorkflowSettingsField } from "@t3tools/contracts";
+import type {
+  WorkflowSettingsDeclaration,
+  WorkflowSettingsField,
+  WorkflowSettingsGroup,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   changedCount,
+  dispatcherStopped,
   fieldGroups,
   firstLine,
   formKey,
@@ -335,5 +340,56 @@ describe("adding an entry", () => {
         { ...draft, entries: { ...draft.entries, old: saved.entries.old } },
       ),
     ]).toEqual(["web", "old"]);
+  });
+});
+
+describe("dispatcherStopped", () => {
+  const loop = (entries: WorkflowSettingsGroup["values"]["entries"]) =>
+    [
+      { declaration: { name: "loop" }, values: { shared: {}, entries } },
+    ] as never as ReadonlyArray<WorkflowSettingsGroup>;
+  const on = loop({ acme: { on: true, values: { project: "project-acme", dispatcher: true } } });
+  const ended = "2026-03-01T10:00:00.000Z";
+  const run = (status: "running" | "waiting" | "paused" | "completed" | "cancelled") => ({
+    status,
+    endedAt: status === "paused" || status === "waiting" || status === "running" ? null : ended,
+    updatedAt: "2026-03-01T09:00:00.000Z",
+  });
+
+  it("says nothing while the dispatcher runs or waits for news", () => {
+    expect(dispatcherStopped(on, "project-acme", run("running"))).toBeNull();
+    expect(dispatcherStopped(on, "project-acme", run("waiting"))).toBeNull();
+  });
+
+  it("says nothing for a dispatcher that is off, or another project's", () => {
+    const off = loop({
+      acme: { on: false, values: { project: "project-acme", dispatcher: true } },
+    });
+    const loopOnly = loop({ acme: { on: true, values: { project: "project-acme" } } });
+    expect(dispatcherStopped(off, "project-acme", run("cancelled"))).toBeNull();
+    expect(dispatcherStopped(loopOnly, "project-acme", run("cancelled"))).toBeNull();
+    expect(dispatcherStopped(on, "project-other", run("cancelled"))).toBeNull();
+    expect(dispatcherStopped([], "project-acme", run("cancelled"))).toBeNull();
+  });
+
+  it("names a paused run from when it paused, and a cancelled one at once", () => {
+    expect(dispatcherStopped(on, "project-acme", run("paused"))).toEqual({
+      paused: true,
+      since: "2026-03-01T09:00:00.000Z",
+      fromMs: 0,
+    });
+    expect(dispatcherStopped(on, "project-acme", run("cancelled"))).toEqual({
+      paused: false,
+      since: ended,
+      fromMs: 0,
+    });
+  });
+
+  it("gives an ended run three minutes for its next one before it reads as stopped", () => {
+    expect(dispatcherStopped(on, "project-acme", run("completed"))).toEqual({
+      paused: false,
+      since: ended,
+      fromMs: Date.parse(ended) + 3 * 60_000,
+    });
   });
 });
