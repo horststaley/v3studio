@@ -302,14 +302,17 @@ describe("how a proof reads in the Workflows tab", () => {
       text: "Prove 1 property of src/a.c and src/b.c",
       points: ["one", "The files: src/a.c, src/b.c", "Sent with them, unchanged: src/a.h"],
     });
-    // The server keeps twelve points; what doesn't fit is counted, never dropped in silence.
+    // The server keeps twelve points: the last properties share one, and none is left out.
     const many = proveTask({
       ...offered,
       files: Array.from({ length: 40 }, (_, n) => `src/some/long/folder/file-${n}.c`),
       properties: Array.from({ length: 20 }, (_, n) => `property ${n}`),
     });
     expect(many.points).toHaveLength(12);
-    expect(many.points[9]).toBe("11 more properties, listed in the question that asked you");
+    expect(many.points[8]).toBe("property 8");
+    expect(many.points[9]).toBe(
+      `Also: ${Array.from({ length: 11 }, (_, n) => `property ${n + 9}`).join("; ")}`,
+    );
     expect(many.text).toMatch(/^Prove 20 properties of src.* and \d+ more files$/);
     expect(many.text.length).toBeLessThan(200);
     // One longer than the server keeps of a point goes on in the next.
@@ -325,10 +328,15 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(points.map((point) => point.replace("…", "")).join(" ")).toBe(long);
     const offer = offerOutcome("The builder")({ ...offered, worth: true, properties: [long] });
     expect(offer).toMatchObject({ points });
-    // Twelve long ones don't fit whole, so those left out are counted.
-    const longs = proveTask({ ...offered, properties: Array.from({ length: 12 }, () => long) });
-    expect(longs.points).toHaveLength(11);
-    expect(longs.points[8]).toBe("8 more properties, listed in the question that asked you");
+    // Six long ones still fit whole; far more text than twelve points hold says it was cut.
+    const all = (properties: ReadonlyArray<string>) => proveTask({ ...offered, properties }).points;
+    const numbered = Array.from({ length: 6 }, (_, n) => `${n}: ${long.slice(0, 2400)} end-${n}`);
+    const kept = all(numbered);
+    expect(kept.length).toBeLessThanOrEqual(12);
+    const said = kept.join(" ");
+    expect(numbered.every((_, n) => said.includes(`end-${n}`))).toBe(true);
+    const cut = all(Array.from({ length: 40 }, () => long));
+    expect([cut.length, cut[9]!.endsWith("…")]).toEqual([12, true]);
   });
 
   it("says how far it is, when that last changed and how long it has taken", () => {
@@ -343,12 +351,15 @@ describe("how a proof reads in the Workflows tab", () => {
       "Aristotle is at work: 1 refuted, 1 unresolved, 1 proved, 1 still open",
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
-      "At 14:10 UTC, of 4 properties: 1 proved, 1 refuted, 1 unresolved and 1 still open.",
+      "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
       "That last changed at 13:05 UTC.",
       "The run had taken 2 days 4 hours by then.",
     ]);
-    // An earlier proof's result, unchanged since, is never this one's.
+    // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
+    expect(waitingTitle(continued)).toBe(
+      "Aristotle is at work: 1 refuted, 1 unresolved, 1 still open, 1 not checked again",
+    );
     expect([continued.proved, continued.earlier]).toEqual([0, 1]);
     // One it refuted still shows on the row, also before this proof has a number of its own.
     const stands = progressOf(listed.slice(0, 2), [{ id: "1", mark: "refuted" }], AT);

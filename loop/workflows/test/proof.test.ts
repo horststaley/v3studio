@@ -1386,9 +1386,7 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(waits.every((step) => step.bookkeeping === true)).toBe(true);
     expect(waits[0]!.taskPoints).toEqual(["No numbers from Aristotle yet."]);
     expect(waits[2]!.taskPoints).toEqual([
-      expect.stringMatching(
-        /^At \d\d:\d\d UTC, of 3 properties: 1 proved, 0 refuted, 0 unresolved and 2 still open\.$/,
-      ),
+      expect.stringMatching(/^At \d\d:\d\d UTC, of 3 properties: 1 proved, 2 still open\.$/),
       expect.stringMatching(/^That last changed at .*\d\d:\d\d UTC\.$/),
       expect.stringMatching(/^The run had taken .+ by then\.$/),
     ]);
@@ -1558,7 +1556,7 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(ended.run.status).toBe("completed");
     const wait = named(ended, "proof/2/watch/2");
     // The proof of init_zeroes is the first run's, which this one hasn't checked again.
-    expect(wait.title).toBe("Aristotle is at work: 1 still open");
+    expect(wait.title).toBe("Aristotle is at work: 1 still open, 1 not checked again");
     expect(wait.taskPoints).toContain(
       "Not counted: 1 other property of the project, as an earlier proof left it.",
     );
@@ -1657,7 +1655,7 @@ describe("what the Workflows tab shows of a proof", () => {
       expect(page(ended)?.steps).toEqual(["proof/1/watch/2", "proof/1/watch/3", "proof/1/result"]);
       // It doesn't know when the run began, so it doesn't say how long it has taken.
       const points = named(ended, "proof/1/watch/3").taskPoints!;
-      expect(points[0]).toMatch(/^At \d\d:\d\d UTC, of 1 property: 0 proved/);
+      expect(points[0]).toMatch(/^At \d\d:\d\d UTC, of 1 property: 1 still open\.$/);
       expect(points.join(" ")).not.toContain("had taken");
       expect(named(ended, "proof/1/result").points).toContain("Proved: ring_push_in_bounds");
       expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);

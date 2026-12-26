@@ -401,7 +401,7 @@ export const offerOutcome =
     offer.worth
       ? {
           text: `${who} offered ${count(offer.properties.length, "property", "properties")} of ${offer.files.join(", ")} to prove`,
-          points: inFull(offer.properties, POINTS, "asks"),
+          points: inFull(offer.properties, POINTS),
         }
       : `${who} found nothing worth proving: ${offer.why}`;
 
@@ -434,7 +434,7 @@ export const proveTask = (offered: Offered) => {
   ];
   return {
     text: `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`,
-    points: [...inFull(properties, POINTS - about.length, "asked"), ...about],
+    points: [...inFull(properties, POINTS - about.length), ...about],
   };
 };
 
@@ -523,8 +523,8 @@ const lasting = (ms: number) => {
 /** The wait's row while it runs: how far the proof was when the run last looked. */
 export const waitingTitle = (progress: ProofProgress | undefined) => {
   if (progress === undefined) return "Waiting for Aristotle";
-  // Its sheet says what else an earlier proof left. A refutation still standing is never left out.
-  const said = counted({ ...progress, before: progress.earlierRefuted ?? 0 });
+  const before = progress.earlierRefuted ?? 0;
+  const said = counted({ ...progress, before, unchecked: progress.earlier - before });
   return said === "" ? "Waiting for Aristotle" : `Aristotle is at work: ${said}`;
 };
 
@@ -547,7 +547,7 @@ export const waitingTask = (
     points: [
       total === 0
         ? `At ${clock(at, at)}, Aristotle listed no property of this proof yet.`
-        : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${proved} proved, ${refuted} refuted, ${unresolved} unresolved and ${open} still open.`,
+        : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`,
       ...(changed === null ? [] : [`That last changed at ${clock(changed, at)}.`]),
       ...(ran >= 0 ? [`The run had taken ${lasting(ran)} by then.`] : []),
       ...(earlier === 0
@@ -586,15 +586,19 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
   return points;
 };
 
-/** Each property whole, in at most `room` points: if they don't fit, the last says how many more. */
-const inFull = (properties: ReadonlyArray<string>, room: number, asks: "asks" | "asked") => {
-  const each = properties.map((property) => inPoints(property, 4));
-  if (each.flat().length <= room) return each.flat();
-  const shown: Array<string> = [];
-  let whole = 0;
-  for (; shown.length + each[whole]!.length < room; whole++) shown.push(...each[whole]!);
-  const more = count(properties.length - whole, "more property", "more properties");
-  return [...shown, `${more}, listed in the question that ${asks} you`];
+/**
+ * Each property whole, in at most `room` points: one each, and where they don't fit, the last ones
+ * share points. Only more text than `room` points hold is cut, and then its last ends with "…".
+ */
+const inFull = (properties: ReadonlyArray<string>, room: number): ReadonlyArray<string> => {
+  for (let own = properties.length; own >= 0; own--) {
+    const shared = own === properties.length ? "" : `Also: ${properties.slice(own).join("; ")}`;
+    const points = [...properties.slice(0, own), shared].flatMap((text) =>
+      inPoints(text, room + 1),
+    );
+    if (points.length <= room) return points;
+  }
+  return inPoints(properties.join("; "), room);
 };
 
 /** A question and its answer as one entry. Who answered comes first, as a row cuts a long line. */
