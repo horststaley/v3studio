@@ -1,4 +1,33 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pytania czekają na ciebie"],
+        "many": [["count"], " pytań czeka na ciebie"],
+        "one": [["count"], " pytanie czeka na ciebie"],
+        "other": [["count"], " pytania czeka na ciebie"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg zakończył się ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wyłączenie i włączenie go w ustawieniach pętli uruchamia nowy przebieg."
+  ],
+  "d25bd9212e0711c1": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg wstrzymano ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wznów przebieg na jego stronie albo wyłącz i włącz dyspozytora w ustawieniach pętli, aby uruchomić nowy."
+  ],
+  "bc7fe2453e1828ba": "Dyspozytor projektu radzi:",
   "50b334d6f70f8d11": "Oryginalne audio",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
@@ -2880,15 +2909,7 @@
   "ff4857d648aecb3d": "Połącz",
   "dfee3fb99d0ae924": "Utwórz go",
   "c692c133fd042255": "Rozłącz",
-  "08cbda46f4044edb": "Niepowiązane",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " dla ", ["project"]],
-  "0aa4351f9b03a0f4": [
-    "Wybierz jeden lub więcej ",
-    ["scope"],
-    "s ",
-    ["tracker"],
-    " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że poprosisz o inny."
-  ],
   "e6c774f715d65012": "Data połączenia niedostępna",
   "94faa9bf76c95da8": ["Połączono ", ["date"]],
   "d72c13c30407b66f": "Zarządzany tunel",
@@ -3791,10 +3812,6 @@
   "653d4c0672c71cf7": "Anuluj uruchomienie",
   "74f297a7ce3240b7": "Nie udało się anulować uruchomienia",
   "295506a7f56f39ef": "Wstrzymane",
-  "bba28cfada090552": "Krok nie powiódł się.",
-  "c5b5baa12282ba8b": "Nie może kontynuować, dopóki jego wersja workflow nie zostanie ponownie zarejestrowana.",
-  "3c1a42111c032ddc": "Czeka, aż je wznowisz.",
-  "a5c7dbc7c3a4452d": "Próbuje ponownie samodzielnie, albo wznowić je teraz.",
   "cc1e7cb932c643db": "Ładowanie kroków uruchomienia…",
   "2f5a7fc2b59e90be": "Ładowanie uruchomienia…",
   "1560ba9b106abab6": "Nie udało się załadować uruchomienia",
@@ -3835,7 +3852,6 @@
   "5d909061745095f6": "nikt nie odpowiedział",
   "db1c267a8ced14b6": ["wycofane przez ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " i ", ["count"], " więcej"],
-  "2b2b26d531b9208f": [["count"], " równolegle"],
   "fcec2af28d2309e2": [["count"], " działa"],
   "68bbd009a6d1b2d9": "Zatrzymano",
   "e7306bac986e531e": "Pominięto",
@@ -3847,8 +3863,6 @@
   "d7f98b25055ea418": "Nic nie działa.",
   "bda714d03cbf0785": "Brak uruchomień.",
   "343254bd9478dcea": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
-  "63b544ca065ab8d5": "Ukryj pominięte",
-  "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflow.",
   "fe37795066feca8e": "Brak uruchomień workflow",
@@ -14003,6 +14017,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Zmień kolejność ", ["item"]],
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
+  "369cba381b0f0245": "Filtruj ustawienia według środowiska",
+  "b0f41e2bcd24d382": "Filtruj ustawienia według projektu",
   "2cc08647bf57a097": [
     [
       "count",
@@ -14944,5 +14960,502 @@
   "2c8c9a369371dbc7": "Widżety ekranu głównego nie są obsługiwane w tej aplikacji.",
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "b43641ed4dc3539a": "Workflows",
+  "5f7021677afdbfe7": "ustawienia przepływów pracy",
+  "c18bf1cc241b9f4a": "instrukcje",
+  "564b15b4714cef8f": "recenzenci",
+  "5a4824588f511bd9": "modele",
+  "ba6805312b0f0622": "projekty",
+  "08d8265599e385e6": "przebiegi",
+  "50ae0e89d9005c59": [
+    "Wybierz jeden lub więcej ",
+    ["scopes"],
+    " ",
+    ["tracker"],
+    " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że poprosisz o inny."
+  ],
+  "97c2f81dfd3f97c7": "Workflowy są wyłączone",
+  "cc0a023cc43ba340": "Włącz je w Ustawieniach → Laboratorium serwera, w aplikacji desktopowej lub webowej.",
+  "a0e48041016cb06a": [
+    "Workflowy są wyłączone na ",
+    ["name"],
+    ". Włącz je w jego Ustawieniach → Laboratorium, w aplikacji desktopowej lub webowej."
+  ],
+  "959cc60e5e07e367": "To nie jest poprawny JSON.",
+  "86425552e2cde1bd": "Rozpocznij uruchomienie",
+  "b78f3a8693ba6fa5": "Uruchom",
+  "285d2d0940e99f45": "Payload jako JSON",
+  "2970390abad24cf6": "Payload",
+  "ad282eab4a5bdd48": "Dane wejściowe",
+  "2bc52b1aee01ba2e": "Workflow sprawdzi, co podasz, zanim uruchomienie wystartuje.",
+  "26fa6c6946916a05": "Nie udało się rozpocząć uruchomienia",
+  "e23ed4273edc44c1": ["Uruchomić ", ["name"], "?"],
+  "574f4b324660d781": "Nowe uruchomienie wystartuje teraz.",
+  "75cb64fdfbce23da": ["Rozpocznij uruchomienie na ", ["environment"]],
+  "c85769280573010d": ["Uruchom ", ["name"]],
+  "0f3534de486ff59c": "Może działać dalej, gdy wersja jego przepływu pracy zostanie ponownie zarejestrowana.",
+  "67fb3b48416b6878": "Wznowienie uruchamia ponownie nieudany krok; to, co zakończyło się wcześniej, zostaje zachowane.",
+  "b3f775c8a0905f75": "Sam ponowi nieudany krok albo Wznów ponowi go teraz.",
+  "3230883c1c63199c": "Pokaż mniej kroków",
+  "ea66047f6a300fe3": "Najnowsze od agenta",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "6cab24f51bed3e5d": [
+    "rozpoczęto",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4ba32a112c1a46d6": ["Automatycznie · ", ["triggers"]],
+  "77a8ecaeb2f4744f": "Uruchamiają się same",
+  "853131dddd00a29b": ["Osiągnięto limit zapytań ", ["service"]],
+  "5247912f97d3b7bc": [["service"], " odmówił: brak uprawnień"],
+  "f305972ea32de3f8": [["service"], " odmówił: brak uprawnień (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " miał problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " nie odpowiedział"],
+  "482d5f28f1a09e5f": ["Kroki naraz: ", ["count"]],
+  "7ba94d3765078e6a": "Zadanie",
+  "1e93ad8292ff962d": "Wznowienie uruchamia przebieg od miejsca, w którym się zatrzymał; to, co się zakończyło, zostaje zachowane.",
+  "42473bd332ae2a3b": "Sam spróbuje ponownie albo Wznów spróbuje teraz.",
+  "b7422276b454996f": "Pokaż wszystkie kroki",
+  "c037a1ccf18eab47": [["step"], " · niepowodzenie"],
+  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]],
+  "82c292a215e760c5": "Nie można się tu zalogować",
+  "10dee50e7312b49e": "Przeglądarka nie odpowiedziała. Przejmij sterowanie kartą i spróbuj ponownie.",
+  "4e6462d52d53224e": "Zaloguj się",
+  "300fc3a825802ed9": "Wypełniono to, o co prosi ta strona. Kontynuuj na stronie, a potem wypełnij tutaj resztę.",
+  "ed41f58846d187e6": "Wypełnij resztę",
+  "4f23b637a1617c26": "Zaloguj się",
+  "dcdb84f6e449962f": ["Wypełnia w ", ["origin"]],
+  "102d5b81bfa0c501": "Ta strona nie jest szyfrowana. Każdy w sieci między tym serwerem a witryną może odczytać to, co wypełnisz.",
+  "af0dd8fb0ec99eb9": "Kod jednorazowy",
+  "f221d3b32e51fbee": "Przejmij sterowanie kartą, aby wypełnić.",
+  "061b2664606d9b8c": "Wypełnij",
+  "475a9007ddb2c855": "Wypełnij wpisuje dane we własne pola logowania strony i nigdy nie wysyła formularza. Agent korzystający z tej karty może odczytać to, co wypełnisz, i działać w Twoim imieniu.",
+  "7f8f1f1a5d20fac1": [
+    "Po otwarciu tego okna strona przeszła do ",
+    ["origin"],
+    ", więc nic nie zostało wpisane, a wartości wyczyszczono. Otwórz ponownie Zaloguj się, aby wypełnić tę witrynę."
+  ],
+  "bb3bc023548a5fa8": [
+    "Pola logowania wyglądają na umieszczone w ramce z ",
+    ["origin"],
+    ", innej witryny, więc nic nie zostało wpisane."
+  ],
+  "b516f53e993358e7": "Najpierw przejmij sterowanie kartą. Nic nie zostało wpisane.",
+  "5f8d41e4173e6c97": "Przeglądarka nie jest połączona, więc nic nie zostało wysłane.",
+  "91ba0075f235246d": "Połączenie zerwało się, zanim strona odpowiedziała. Sprawdź stronę, zanim spróbujesz ponownie.",
+  "1b760bda921b7957": "Strona nie przyjęła wartości. Sprawdź ją, zanim spróbujesz ponownie.",
+  "1f8b21bbb3a2bd48": "Strona opuściła tę witrynę po otwarciu tego okna, więc nic nie zostało wpisane, a wartości zostały wyczyszczone.",
+  "e2bd29e4da44b6e6": "Ta strona nie ma witryny, do której można się zalogować, jak w przypadku pustej lub odizolowanej strony.",
+  "06759559052e6259": "Pole na stronie nie przyjęło nazwy użytkownika w tej postaci, więc jej nie wpisano. Sprawdź ją albo wpisz ją na stronie samodzielnie.",
+  "694fbba71b54c96b": "Pole na stronie nie przyjęło hasła w tej postaci, więc go nie wpisano. Sprawdź je albo wpisz je na stronie samodzielnie.",
+  "8c4936efddb30e6c": "Pole na stronie nie przyjęło kodu jednorazowego w tej postaci, więc go nie wpisano. Sprawdź go albo wpisz go na stronie samodzielnie.",
+  "7ec7afa9bdc4719f": "Dotknij jego pola",
+  "e4798e146e965d0d": ["Dotknij pola nazwy użytkownika na ", ["host"], "."],
+  "af1bdc83f1c4b5c0": ["Dotknij pola hasła na ", ["host"], "."],
+  "20550a72589479c2": ["Dotknij pola kodu jednorazowego na ", ["host"], "."],
+  "227b196b5c769d95": "Ta strona nie oznacza pola dla tych wartości, więc nic nie wpisano. Użyj opcji Dotknij jego pola, aby wpisać wartość w wybrane pole.",
+  "f7e6ca3c5edfa451": "Strona nie oznacza jednego pola dla nazwy użytkownika, więc jej nie wpisano. Dotknij jej pola albo przejdź na następną stronę i tam uzupełnij resztę.",
+  "8988408668406d29": "Strona nie oznacza jednego pola dla hasła, więc go nie wpisano. Dotknij jego pola albo przejdź na następną stronę i tam uzupełnij resztę.",
+  "beedecd381b6bff0": "Strona nie oznacza jednego pola dla kodu jednorazowego, więc go nie wpisano. Dotknij jego pola albo przejdź na następną stronę i tam uzupełnij resztę.",
+  "94396896055b799b": "Strona zmieniła się od obrazu, którego dotknięto, więc nic nie wpisano. Dotknij pola jeszcze raz.",
+  "56e1abe34d726276": [
+    "To pole jest w ramce z ",
+    ["origin"],
+    ", innej witryny, więc nic nie wpisano."
+  ],
+  "2983c0a768bce176": "Hasło trafia tylko do pola hasła, więc nic nie wpisano. Dotknij pola hasła.",
+  "ff1542cebc295d3d": "To pole jest na nowe hasło, więc nic nie wpisano. Dotknij pola obecnego hasła.",
+  "4b53782a170fa03e": "To pole hasła, więc nazwy użytkownika nie wpisano. Dotknij pola nazwy użytkownika.",
+  "069853b2d31551e6": "To pole hasła, więc kodu jednorazowego nie wpisano. Dotknij pola kodu.",
+  "82f8ad4c0af6ee1e": "Wpisano hasło w pole hasła.",
+  "93a35438b117fb28": "Wpisano nazwę użytkownika w pole adresu e-mail.",
+  "ad28aa1494180c5a": "Wpisano nazwę użytkownika w pole numeru telefonu.",
+  "23beeaecfc50faad": "Wpisano nazwę użytkownika w pole liczbowe.",
+  "6c4cbeb5367a291a": "Wpisano nazwę użytkownika w pole tekstowe.",
+  "b78becbafd88153f": "Wpisano kod jednorazowy w kratki kodu.",
+  "1ce5720bc776635c": "Wpisano kod jednorazowy w pole adresu e-mail.",
+  "29b4329bc7167091": "Wpisano kod jednorazowy w pole numeru telefonu.",
+  "66119a5f362c7cee": "Wpisano kod jednorazowy w pole liczbowe.",
+  "011ae67f125ce9e5": "Wpisano kod jednorazowy w pole tekstowe.",
+  "3f06ff32a886e593": "Pola logowania wydają się być w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane.",
+  "a8ec011c37f8a746": "Nic pod tym dotknięciem nie może przyjąć wartości, więc nic nie zostało wpisane. Dotknij samego pola albo wpisz wartość na stronie samodzielnie.",
+  "54db019ade6e992f": "To pole jest w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane.",
+  "8dbaa2f08e647e76": [
+    "Podczas wypełniania strona przeszła do ",
+    ["origin"],
+    ", więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała."
+  ],
+  "d70d73dfa2d0c16e": "Podczas wypełniania strona opuściła tę witrynę, więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała.",
+  "a291786720fb9cd5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · zrobione przez ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cd0b2d704f78975b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · zrobione przez ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " przy",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "1ce920b89708c841": "Ustawienia przepływów pracy",
+  "3df2e56fc246af72": "Instrukcje",
+  "e297ea9f42f1cde6": "Gałąź",
+  "40454d4efae95caa": "Wybory",
+  "82148bd9b30f6361": "milisekundy",
+  "4f1bf962db0f6499": "sekundy",
+  "3079611f0353811f": "minuty",
+  "54cfc941ce5eb384": "godziny",
+  "aba3f673b73d9a9a": "dni",
+  "ac3140520860ff19": "tygodnie",
+  "7d8ffe2859155d11": "Niestandardowe",
+  "ba30007427030d21": "Brak",
+  "bc5ec5a92e253965": "Niestandardowe…",
+  "a9d12fc831bed0a8": "Ilość",
+  "420d6223a90d1083": "Jednostka",
+  "2df976ac2484c4bc": [["value"], " (nie znaleziono)"],
+  "81d6edcfb8f05e58": "Najpierw wybierz projekt.",
+  "22273dfc41687f93": "Domyślny serwera",
+  "f7ffabe4c0006fea": "Wybierz model",
+  "b22deab3a031b37c": "Zapisanej wartości nie ma teraz wśród opcji. Zostaje, dopóki nie wybierzesz innej.",
+  "0d5fe02f5695cfa9": "Ustaw na brak",
+  "a525f8bba7e43931": "Najpierw wybierz projekt.",
+  "2681d6a48e7ed226": "Projektu nie ma na tym serwerze, więc nie można wyświetlić jego gałęzi.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest teraz gałęzią projektu. Zostaje, dopóki nie wybierzesz innej."
+  ],
+  "52907942889a7b58": "Nie ustawiono modelu.",
+  "5c07d8f2e865bc06": "Niedostępny",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie ma na tym serwerze (nie znaleziono)"
+  ],
+  "764e4eda5359cb6c": "Użyj domyślnego serwera",
+  "4573ce0bfd2c892f": "Projektu nie ma na tym serwerze, więc nie można wyświetlić jego gałęzi.",
+  "7fcc3b301aa41510": "Tego ustawienia nie ma już w formularzu. Wróć do ustawień.",
+  "99425b3c1e3bc56c": "Zapisana etykieta, której tracker już nie pokazuje, zostaje, dopóki jej nie usuniesz.",
+  "89f3894a3a93c33b": "Zapisany wybór, którego to pole już nie oferuje, zostaje, dopóki go nie usuniesz.",
+  "746590dd269a274e": "Brak etykiet",
+  "e082466cc5345dcf": "Brak wyników",
+  "d0c9adcdd0c84f44": "Zapisywanie ustawień",
+  "cdfa2c6d628d2e67": "Zaczekaj, aż ustawienia się zapiszą, zanim wyjdziesz.",
+  "5c61461850239a1a": "Nie udało się odczytać ustawień przepływu pracy",
+  "27dbf61897f2a0f6": "Żaden przepływ pracy nie ma ustawień",
+  "ad22a0e4e5000e69": "Plik przepływu pracy, który deklaruje ustawienia przez T3.settings, ma tutaj swój formularz.",
+  "1ce275e97ca6fa95": "Nic nie zostało zapisane",
+  "217692f6867e124d": "Tego ustawienia nie ma już w formularzu. Wróć do ustawień.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Zapisać bez tego symbolu zastępczego?",
+        "few": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "many": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "other": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "W Twoim tekście tego brakuje, więc agent się o tym nie dowie:",
+  "482a43e2349044b5": "Zapisz mimo to",
+  "b92d2b0e82ff4001": "Zachowaj tekst",
+  "9997e7130ebb9b78": "Zapisz",
+  "ffff0edf7a09cc98": "Ustawienia dla",
+  "cc059f86f0920d11": "Wspólne",
+  "d2ed399c49f37145": [["name"], " (wyłączony)"],
+  "2ca81cf2edfbd163": "Uruchamia przebiegi",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Zapisz",
+        "few": ["Zapisz ", ["changed"], " zmiany"],
+        "many": ["Zapisz ", ["changed"], " zmian"],
+        "one": ["Zapisz ", ["changed"], " zmianę"],
+        "other": ["Zapisz ", ["changed"], " zmiany"]
+      }
+    ]
+  ],
+  "8da2cb2319c96a81": "Odrzuć",
+  "59366e6830d55dbe": ["Cofnąć wersję ", ["version"], "?"],
+  "0d090926f151eed5": "Cofnij",
+  "f2b33d6152a1e2bb": "Zmienione",
+  "af2c9663141e8b97": "Tylko odczyt. Zmiana tutaj łagodzi kontrolę, więc czeka na Twoje potwierdzenie w wardenie. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
+  "f480d45a2686f5a3": "Edytuj",
+  "12385de315b73dba": "Symbole zastępcze, które wypełnia aplikacja",
+  "58fea0f43e194bb3": "Wpisz jeden w tekście, a każdy przebieg wstawi tam własną treść.",
+  "72036b12d3314ae8": "Tego ustawienia już tu nie ma. Wróć, aby zobaczyć obecne ustawienia.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest połączony. Twój tekst zostanie tutaj do czasu połączenia."
+  ],
+  "9c0c1f026274ec40": "Ten tekst zmieniono na serwerze, gdy go edytowano. Zapisanie zastąpi tamtą zmianę, a „Anuluj” ją pokaże.",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest jeszcze zapisany. Ten tekst zostaje w formularzu i zostanie zapisany razem z nim."
+  ],
+  "9084b2a2c6b50f15": ["Domyślnie: ", ["value"]],
+  "0e328ee93d34b41d": "Domyślnie: włączone",
+  "a0682509427745f6": "Domyślnie: wyłączone",
+  "25778e90bcffb8c0": [["where"], "dodano"],
+  "cf578c48e354b003": [["where"], "usunięto"],
+  "83557aa9b4d1c4a9": [["where"], "wyłączono"],
+  "204a6ec18895c1dd": [["where"], "włączono"],
+  "a81c3a40131de70c": [["where"], ["title"], " zmieniono"],
+  "4bdcd7a7e0a60909": "włączone",
+  "709c52f644d0a54d": "wyłączone",
+  "33f26ea7b031bbfb": "brak",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historia",
+  "5b6a08c554da5d3b": ["Cofnij wersję ", ["version"]],
+  "2975b2af3046e1bc": "Wczytywanie ustawień przepływu pracy…",
+  "7102689aae7ae1aa": "Uruchamia przebiegi",
+  "645cda4bd651e224": [
+    "Trwające przebiegi (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") zachowują ustawienia, z którymi wystartowały. Zmiana dotyczy przebiegów uruchomionych po zapisaniu."
+  ],
+  "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
+  "3e8b97d38d2c6ced": "Pusty",
+  "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
+  "e017d356bebc3fe0": "Nic jeszcze nie zapisano. Pokazane ustawienia to ustawienia samego przepływu pracy.",
+  "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
+  "4c2cd9cc5b2f23ed": "Nowe zgłoszenie",
+  "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
+  "a4c844c64cf011ca": "Tworzenie…",
+  "cf52c8d1ae0fb151": "Utwórz zgłoszenie",
+  "35746e918201e730": "Etykiety, oddzielone przecinkami",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " zgłoszenia"],
+        "many": ["Edytowano ", ["count"], " zgłoszeń"],
+        "one": ["Edytowano ", ["count"], " zgłoszenie"],
+        "other": ["Edytowano ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " zgłoszenia"],
+        "many": ["Próbowano edytować ", ["count"], " zgłoszeń"],
+        "one": ["Próbowano edytować ", ["count"], " zgłoszenie"],
+        "other": ["Próbowano edytować ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edytuj zgłoszenie",
+  "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
+  "008e855a5df2d382": "Zdjęcia przebiegu",
+  "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",
+  "45c74031b8664ea2": [
+    "Zrobione przy starszym commicie, ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "acffdc2d09231f55": "Zrobione podczas budowania",
+  "a5a5dca20b8eb559": [
+    "Zrobione podczas poprawiania uwag z rundy ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8f884f76c9a89ee7": "Zacznij od",
+  "154e77071bbb9c81": "Wartości domyślne",
+  "89e9e7823936e2fb": ["Kopia ", ["from"]],
+  "ac600c025dc89e93": ["Dodaj ", ["noun"]],
+  "80a4dbed28cc2918": "Zaczyna jako wyłączony. Wybierz jego ustawienia i zapisz, a potem wykonaj jego listę kontrolną na serwerze. Ustawienia tylko do odczytu nigdy nie są kopiowane.",
+  "023d555ef386a936": "Dodaj",
+  "2538513ad30fee21": "Ta nazwa jest zajęta.",
+  "d7c08994b7c63ee2": "Litery, cyfry, myślniki i podkreślenia, zaczynając od litery lub cyfry.",
+  "a39ff22bb3732462": [["name"], " (oczekuje)"],
+  "464ebe70e7bc0774": "Usuń",
+  "08c41792a9c2ba89": "Każde ustawienie zmienione przez tę wersję wraca do wartości sprzed niej, nawet jeśli późniejsza wersja też je zmieniła. Późniejsze zmiany innych ustawień zostają. Cofnięcie zapisuje się jako nowa wersja.",
+  "f21c9317e60199ad": "Gotowe",
+  "b05898a627ef4f87": "Do zrobienia",
+  "8a1e373581f2cdd8": "Sprawdź na serwerze",
+  "13ce14553c9d0094": [
+    "Wyłączone, dopóki ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
+  ],
+  "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze.",
+  "05f187fb9e8beda0": "Zmienione",
+  "58eedc0166d16a3e": "Tylko do odczytu",
+  "325e7764724adb29": "Potrzebuje Ciebie",
+  "022900589d616a01": "Nie udało się wysłać odpowiedzi.",
+  "b0c9e883d8069750": ["Odpowiedź na: ", ["header"]],
+  "24054138f13bba1b": "Albo napisz własną odpowiedź",
+  "e72fde0355deef79": "Wyślij odpowiedź",
+  "5dcc608130058a91": "Możesz przeczytać to pytanie, ale nie możesz tu na nie odpowiedzieć.",
+  "5708eea1701027b1": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
+  "3255e953a18d87d6": "Nic tu już nie czeka",
+  "f87517b38bc083cf": "Odpowiedziano tutaj lub gdzie indziej albo to już nie czeka.",
+  "ffa8fb0b937b12d6": "Czeka na Twoje zatwierdzenie",
+  "ef5edd2b47698b04": "Czeka na Twoją odpowiedź",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytanie z przepływu pracy, którego serwer nie ujął na tej liście."
+        ],
+        "few": [
+          "Czekają jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "many": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "other": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Zatwierdzenie",
+  "4063e95b7405a5b2": "Odpowiedź",
+  "ad5d0ff0c5b4309a": "Teraz nic na Ciebie nie czeka.",
+  "e819ae540fca65f8": "Potrzebuje Ciebie",
+  "7fc2b3dc917cff5f": "tak",
+  "24ff13f684662c68": "nie",
+  "4d76c55c33a91e34": [["count"], " więcej"],
+  "0b2f41ab1f563681": "Krok",
+  "9dcc6e2b130570c0": "Rodzaj",
+  "630021a42115b76c": "Próby",
+  "4e0f3ec42e504470": "Szczegół",
+  "8bcb2174415df170": "Wynik",
+  "f4a89c109c5d25b7": "Pokazuje mniej",
+  "6c1d96272c9281a9": "Pokazuje całość",
+  "88520f583bd9918c": "Ukryj szczegóły",
+  "97040363f1f62ee7": "Pokaż szczegóły",
+  "bcddd54f1e4f7f4d": "Ukryj uruchomienia bez pracy",
+  "161ab1fed5798949": ["Pokaż bez pracy: ", ["count"]],
+  "d509c491ab2fdf1c": "Zgłoszenia przechowywane na tym serwerze. Żaden projekt jeszcze z nich nie korzysta.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projekt."
+        ],
+        "few": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzystają z nich ",
+          ["count"],
+          " projekty."
+        ],
+        "many": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektów."
+        ],
+        "other": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektu."
+        ]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Zgłoszenia ", ["tracker"]],
+  "49b8de7bdfa92248": "Używa innego trackera",
+  "87a9651794cab027": ["Używa: ", ["tracker"]],
+  "b585750ca136f35d": "Niepołączony",
+  "4a147e7e40cad2c2": "Nie używaj",
+  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Przenieść ", ["project"], " z innego trackera do ", ["to"], "?"],
+  "b341d46985ce0223": "Jego zgłoszenia tam zostają, ale aplikacja i jej workflowy przestają je czytać.",
+  "b44e3cd358628687": ["Przenieść ", ["project"], " z ", ["from"], " do ", ["to"], "?"],
+  "eb01d63420830579": "Jego zgłoszenia zostają na tym serwerze, ale aplikacja i jej workflowy przestają je czytać.",
+  "457b4902f7c65322": [
+    "Jego zgłoszenia ",
+    ["tracker"],
+    " zostają w ",
+    ["place"],
+    ", ale aplikacja i jej workflowy przestają je czytać."
+  ],
+  "40be9b1c063318b9": [
+    "Wybierz, które projekty trzymają zgłoszenia w ",
+    ["tracker"],
+    ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Przenieś",
+  "279b85a503f38209": "Powiadamiaj mnie, gdy workflow potrzebuje mojej odpowiedzi",
+  "2cf1efe32569e7d3": "Każdy sparowany serwer wysyła je przez Apple: „Needs your answer” i nazwę projektu.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " nie może jeszcze wysyłać powiadomień: nie ma na nim klucza push."
+  ]
 }

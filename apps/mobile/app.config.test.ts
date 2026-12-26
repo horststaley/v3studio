@@ -1,6 +1,9 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { buildHasIosPush } from "./src/features/agent-awareness/iosPushEntitlement";
+import { settingsConnections } from "./src/features/settings/SettingsRouteScreen.logic";
+
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
   // app.config.ts copies these into process.env, which would turn an undefined into "undefined".
@@ -91,6 +94,21 @@ it("uses the Apple team a build names, except in a Personal Team build", async (
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
   expect((await loadConfig("production")).ios?.appleTeamId).toBeUndefined();
+});
+
+it("lists Notifications in Settings only in builds that can get workflow notifications", async () => {
+  const connections = async (platform: string) => {
+    const extra = (await loadConfig("production")).extra;
+    return settingsConnections({
+      cloudConfigured: extra?.clerk.publishableKey !== null,
+      workflowPush: buildHasIosPush(platform, extra),
+    });
+  };
+  expect(await connections("ios")).toEqual(["SettingsEnvironments", "SettingsNotifications"]);
+  expect(await connections("android")).toEqual(["SettingsEnvironments"]);
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
+  expect(await connections("ios")).toEqual(["SettingsEnvironments"]);
 });
 
 it.each(["abcde12345", "ABCDE1234", "ABCDE-1234"])(

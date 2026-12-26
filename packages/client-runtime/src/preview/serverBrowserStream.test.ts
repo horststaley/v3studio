@@ -156,7 +156,8 @@ describe("preview stream control", () => {
       expect(onFrame).toHaveBeenCalledTimes(1);
       expect(socket.sent.filter((sent) => sent === '{"type":"ack"}')).toHaveLength(3);
       client.setPaused(false);
-      expect(onFrame).toHaveBeenNthCalledWith(2, second);
+      // Each image counts where it came on the connection, painted at once or on resume.
+      expect(onFrame).toHaveBeenNthCalledWith(2, second, 3);
       client.setPaused(true);
       client.setPaused(false);
       expect(onFrame).toHaveBeenCalledTimes(2);
@@ -183,7 +184,7 @@ describe("preview stream control", () => {
     socket.control({ ...agent, canOperate: false });
     const frame = new ArrayBuffer(3);
     socket.message(frame);
-    expect(onFrame).toHaveBeenCalledWith(frame);
+    expect(onFrame).toHaveBeenCalledWith(frame, 1);
     expect(client.send({ type: "takeControl" })).toBe(false);
     expect(client.send({ type: "resize", width: 390, height: 844 })).toBe(false);
     expect(client.send({ type: "reload" })).toBe(false);
@@ -423,5 +424,132 @@ describe("retainPreviewStreamControl", () => {
         [control("agent"), 3],
       ]),
     ).toEqual([false, false, true, false]);
+  });
+});
+
+describe("preview stream sign-in", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+  const connect = () => {
+    const onLogin = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onLogin,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    return { client, socket: FakeSocket.current, onLogin };
+  };
+  const login = {
+    type: "login",
+    requestId: "r1",
+    origin: "https://login.example.test",
+    password: "made-up",
+  } as const;
+
+  it("sends a sign-in only while this viewer holds control", () => {
+    const { client, socket } = connect();
+    expect(client.send(login)).toBe(false);
+    socket.control({ canOperate: true, controller: "agent", generation: 1, dialog: null });
+    expect(client.send(login)).toBe(false);
+    socket.control({ canOperate: true, controller: "you", generation: 2, dialog: null });
+    expect(client.send(login)).toBe(true);
+    expect(socket.sent.map((value) => JSON.parse(value))).toEqual([login]);
+  });
+
+  it("passes on the server's answers and drops malformed ones", () => {
+    const { socket, onLogin } = connect();
+    const answer = (requestId: unknown, result: unknown) =>
+      socket.message(JSON.stringify({ type: "login", requestId, result }));
+    answer("r1", { outcome: "site", origin: "https://login.example.test" });
+    answer("r2", { outcome: "site", origin: null });
+    answer("r3", { outcome: "filled", filled: ["password", "username", "other"] });
+    answer("r4", { outcome: "siteChanged", origin: "https://other.test" });
+    answer("r5", { outcome: "crossSiteFrame", origin: "" });
+    answer("r6", { outcome: "noField" });
+    answer("r7", { outcome: "notInControl" });
+    answer("r8", { outcome: "failed" });
+    answer("r9", { outcome: "placed", kind: "password", field: "password" });
+    answer("r10", { outcome: "wrongField", field: "newPassword" });
+    answer("r11", { outcome: "siteChanged", origin: "https://other.test", typed: true });
+    answer("r12", { outcome: "siteChanged", origin: "", typed: "yes" });
+    answer("r13", { outcome: "filled", filled: [], refused: ["oneTimeCode", "x"] });
+    answer("r14", { outcome: "notField" });
+    answer("r15", { outcome: "moved" });
+    answer("r16", { outcome: "refused" });
+    answer("bad", { outcome: "siteChanged" });
+    answer("bad", { outcome: "unsure", unsure: ["username"] });
+    answer("bad", { outcome: "filled" });
+    answer("bad", { outcome: "placed", kind: "password", field: "textarea" });
+    answer("bad", { outcome: "placed", kind: "pin", field: "text" });
+    answer("bad", { outcome: "wrongField", field: "text" });
+    answer("bad", { outcome: "unknown" });
+    answer(7, { outcome: "noField" });
+    expect(onLogin.mock.calls).toEqual([
+      ["r1", { outcome: "site", origin: "https://login.example.test" }],
+      ["r2", { outcome: "site", origin: null }],
+      ["r3", { outcome: "filled", filled: ["username", "password"] }],
+      ["r4", { outcome: "siteChanged", origin: "https://other.test" }],
+      ["r5", { outcome: "crossSiteFrame", origin: "" }],
+      ["r6", { outcome: "noField" }],
+      ["r7", { outcome: "notInControl" }],
+      ["r8", { outcome: "failed" }],
+      ["r9", { outcome: "placed", kind: "password", field: "password" }],
+      ["r10", { outcome: "wrongField", field: "newPassword" }],
+      ["r11", { outcome: "siteChanged", origin: "https://other.test", typed: true }],
+      ["r12", { outcome: "siteChanged", origin: "" }],
+      ["r13", { outcome: "filled", filled: [], refused: ["oneTimeCode"] }],
+      ["r14", { outcome: "notField" }],
+      ["r15", { outcome: "moved" }],
+      ["r16", { outcome: "refused" }],
+    ]);
+  });
+
+  it("counts the images each connection gets, which a tap names, and sends a place in control", () => {
+    vi.useFakeTimers();
+    try {
+      const onFrame = vi.fn();
+      const client = createPreviewStreamClient(target, {
+        onFrame,
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      });
+      const socket = FakeSocket.current;
+      socket.message(new ArrayBuffer(0));
+      socket.message(new ArrayBuffer(2));
+      socket.message(new ArrayBuffer(0));
+      socket.message(new ArrayBuffer(3));
+      expect(onFrame.mock.calls.map(([, frame]) => frame)).toEqual([1, 2]);
+      // A new connection's server counts afresh, and so does the viewer.
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      FakeSocket.current.message(new ArrayBuffer(4));
+      expect(onFrame.mock.calls.map(([, frame]) => frame)).toEqual([1, 2, 1]);
+
+      const placeRequest = {
+        type: "loginPlace",
+        requestId: "p1",
+        origin: "https://login.example.test",
+        kind: "password",
+        x: 12,
+        y: 34,
+        frame: 1,
+        value: "made-up",
+      } as const;
+      expect(client.send(placeRequest)).toBe(false);
+      FakeSocket.current.control({
+        canOperate: true,
+        controller: "you",
+        generation: 1,
+        dialog: null,
+      });
+      expect(client.send(placeRequest)).toBe(true);
+      expect(JSON.parse(FakeSocket.current.sent.at(-1)!)).toEqual(placeRequest);
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

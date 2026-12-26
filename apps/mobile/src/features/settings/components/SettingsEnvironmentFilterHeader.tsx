@@ -1,8 +1,10 @@
 import { useGT, plural, part } from "gt-react-native";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { ScrollView } from "react-native";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
+import { ListMenuPill } from "../../layout/workspace/ListFilterMenu";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /** The settings scope filter, as an `AppBar` menu. */
@@ -76,4 +78,37 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
       },
     ],
   };
+}
+
+/** The same filter as pills over the Settings list, where the bar has no room for its menu. */
+export function SettingsEnvironmentFilterPills() {
+  const gt = useGT();
+  const { selectedIds, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { items } = useSettingsEnvironmentMenu();
+  const pills: Record<string, { readonly name: string; readonly active: boolean }> = {
+    environments: { name: gt`Filter settings by environment`, active: selectedIds !== null },
+    projects: { name: gt`Filter settings by project`, active: selectedProjectKey !== null },
+  };
+  return (
+    <ScrollView
+      horizontal
+      keyboardShouldPersistTaps="handled"
+      showsHorizontalScrollIndicator={false}
+      className="-mx-5"
+      contentContainerClassName="gap-2 px-5 py-0.5"
+    >
+      {items.map((item) => {
+        const pill = pills[item.id];
+        return pill && "items" in item ? (
+          <ListMenuPill
+            key={item.id}
+            label={item.title ?? ""}
+            accessibilityLabel={pill.name}
+            active={pill.active}
+            items={item.items}
+          />
+        ) : null;
+      })}
+    </ScrollView>
+  );
 }

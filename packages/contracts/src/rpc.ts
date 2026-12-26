@@ -474,12 +474,31 @@ import {
   WorkflowRunDetail,
   WorkflowRunGetInput,
   WorkflowRunResumeInput,
+  WorkflowRunStartInput,
+  WorkflowRunStartResult,
   WorkflowRunsAbout,
   WorkflowRunsAboutInput,
   WorkflowCounts,
   WorkflowRunsUpdate,
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
+import {
+  PushQuestionInput,
+  PushQuestionResult,
+  PushRegisterInput,
+  PushRegisterResult,
+  PushUnregisterInput,
+} from "./push.ts";
+import {
+  WorkflowSettingsChoices,
+  WorkflowSettingsChoicesInput,
+  WorkflowSettingsError,
+  WorkflowSettingsGetInput,
+  WorkflowSettingsList,
+  WorkflowSettingsSaveInput,
+  WorkflowSettingsSaveResult,
+  WorkflowSettingsUndoInput,
+} from "./workflowSettings.ts";
 import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
@@ -708,16 +727,25 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
+  pushRegister: "push.register",
+  pushUnregister: "push.unregister",
+  pushQuestion: "push.question",
+
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
   workflowsAbout: "workflows.about",
   workflowsAnswer: "workflows.answer",
+  workflowsStart: "workflows.start",
   workflowsResume: "workflows.resume",
   workflowsCancel: "workflows.cancel",
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+  workflowSettingsGet: "workflowSettings.get",
+  workflowSettingsSave: "workflowSettings.save",
+  workflowSettingsUndo: "workflowSettings.undo",
+  workflowSettingsChoices: "workflowSettings.choices",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
@@ -2605,6 +2633,23 @@ const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecyc
   stream: true,
 });
 
+const WsPushRegisterRpc = Rpc.make(WS_METHODS.pushRegister, {
+  payload: PushRegisterInput,
+  success: PushRegisterResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPushUnregisterRpc = Rpc.make(WS_METHODS.pushUnregister, {
+  payload: PushUnregisterInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPushQuestionRpc = Rpc.make(WS_METHODS.pushQuestion, {
+  payload: PushQuestionInput,
+  success: PushQuestionResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
   success: WorkflowRunsUpdate,
@@ -2636,6 +2681,12 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowsStartRpc = Rpc.make(WS_METHODS.workflowsStart, {
+  payload: WorkflowRunStartInput,
+  success: WorkflowRunStartResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsResumeRpc = Rpc.make(WS_METHODS.workflowsResume, {
   payload: WorkflowRunResumeInput,
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
@@ -2661,6 +2712,30 @@ const WsWorkflowsSaveDefinitionRpc = Rpc.make(WS_METHODS.workflowsSaveDefinition
 const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefinition, {
   payload: WorkflowDefinitionDeleteInput,
   success: WorkflowDefinitionChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsWorkflowSettingsGetRpc = Rpc.make(WS_METHODS.workflowSettingsGet, {
+  payload: WorkflowSettingsGetInput,
+  success: WorkflowSettingsList,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsSaveRpc = Rpc.make(WS_METHODS.workflowSettingsSave, {
+  payload: WorkflowSettingsSaveInput,
+  success: WorkflowSettingsSaveResult,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsUndoRpc = Rpc.make(WS_METHODS.workflowSettingsUndo, {
+  payload: WorkflowSettingsUndoInput,
+  success: WorkflowSettingsSaveResult,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsChoicesRpc = Rpc.make(WS_METHODS.workflowSettingsChoices, {
+  payload: WorkflowSettingsChoicesInput,
+  success: WorkflowSettingsChoices,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2867,16 +2942,24 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
+  WsPushRegisterRpc,
+  WsPushUnregisterRpc,
+  WsPushQuestionRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,
   WsWorkflowsResumeRpc,
+  WsWorkflowsStartRpc,
   WsWorkflowsCancelRpc,
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsWorkflowSettingsGetRpc,
+  WsWorkflowSettingsSaveRpc,
+  WsWorkflowSettingsUndoRpc,
+  WsWorkflowSettingsChoicesRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

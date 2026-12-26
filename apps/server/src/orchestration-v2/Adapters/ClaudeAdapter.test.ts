@@ -668,6 +668,62 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("starts a workflow agent step's program with its run and step, and no other thread's", () => {
+    const lineage = {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("t"),
+    };
+    const workflowRun = {
+      environmentId: EnvironmentId.make("environment-1"),
+      runId: "run-1",
+      workflow: "fix",
+      step: "write",
+    };
+    const launched = (appThread: Parameters<typeof ClaudeAdapter.claudeQueryEnvironment>[1]) => {
+      const environment = ClaudeAdapter.claudeQueryEnvironment(
+        { PATH: "/bin" },
+        appThread,
+        undefined,
+      );
+      return [
+        environment.T3CODE_WORKFLOW_RUN_ID,
+        environment.T3CODE_WORKFLOW_STEP,
+        environment.T3CODE_WORKFLOW_ROLE,
+        environment.PATH,
+      ];
+    };
+    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", undefined, "/bin"]);
+    assert.deepEqual(launched({ lineage, workflowRun: { ...workflowRun, role: "builder" } }), [
+      "run-1",
+      "write",
+      "builder",
+      "/bin",
+    ]);
+    assert.deepEqual(launched({ lineage }), [undefined, undefined, undefined, "/bin"]);
+    // What the server's own environment holds of a step never reaches the program: a step with
+    // no role gets none, and a thread that isn't a step gets no run.
+    const inherited = (appThread: Parameters<typeof ClaudeAdapter.claudeQueryEnvironment>[1]) => {
+      const environment = ClaudeAdapter.claudeQueryEnvironment(
+        {
+          PATH: "/bin",
+          T3CODE_WORKFLOW_RUN_ID: "run-other",
+          T3CODE_WORKFLOW_STEP: "other",
+          T3CODE_WORKFLOW_ROLE: "builder",
+        },
+        appThread,
+        undefined,
+      );
+      return [
+        environment.T3CODE_WORKFLOW_RUN_ID,
+        environment.T3CODE_WORKFLOW_STEP,
+        environment.T3CODE_WORKFLOW_ROLE,
+      ];
+    };
+    assert.deepEqual(inherited({ lineage, workflowRun }), ["run-1", "write", undefined]);
+    assert.deepEqual(inherited({ lineage }), [undefined, undefined, undefined]);
+  });
+
   it.each([
     {
       name: "read-only fullAccess never",

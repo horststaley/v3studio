@@ -1,4 +1,6 @@
+import type { ComponentProps } from "react";
 import { Pressable } from "react-native";
+import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { Chip } from "../../../components/ui/Chip";
 import { Menu } from "../../../components/ui/Menu";
@@ -37,5 +39,29 @@ export function ListFilterMenu(props: {
         />
       </Pressable>
     </Menu>
+  );
+}
+
+/** One level of a header menu's items, as a pill in the page. */
+export function ListMenuPill(
+  props: Pick<
+    ComponentProps<typeof ListFilterMenu>,
+    "label" | "accessibilityLabel" | "active" | "selectionIcon"
+  > & { readonly items: ReadonlyArray<AppBarMenuItem> },
+) {
+  const { items, ...pill } = props;
+  const choices = items.filter((item) => "onPress" in item);
+  return (
+    <ListFilterMenu
+      {...pill}
+      actions={choices.map(({ id, title, subtitle, icon, selected }) => ({
+        id,
+        title,
+        subtitle,
+        image: icon,
+        state: selected === undefined ? undefined : selected ? "on" : "off",
+      }))}
+      onSelect={(id) => choices.find((choice) => choice.id === id)?.onPress()}
+    />
   );
 }

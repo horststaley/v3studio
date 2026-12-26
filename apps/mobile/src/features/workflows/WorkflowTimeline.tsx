@@ -3,22 +3,31 @@ import {
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowWithdrawal,
+  workflowFailureCause,
   workflowOneLine,
-  workflowResultLines,
+  workflowRunDetail,
   workflowRunNow,
+  workflowBeatText,
+  workflowFeedBeats,
+  workflowFeedHeadings,
+  workflowSectionText,
+  workflowStepText,
   workflowStepTime,
+  workflowTogetherName,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowRunNode,
+  type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion } from "@t3tools/contracts";
+import { readableWorkflowStepName, type WorkflowQuestion } from "@t3tools/contracts";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
@@ -216,6 +225,72 @@ function TimelineRow(props: {
   );
 }
 
+/** A part of the run as one line, with what it is doing under its name. A tap opens its steps. */
+function SectionRow(props: {
+  readonly section: WorkflowFeedSection;
+  readonly open: boolean;
+  readonly palette: Palette;
+  readonly onPress: () => void;
+}) {
+  const { section } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const { name, under } = workflowSectionText(section, m);
+  const asks = section.state === "asks";
+  const live = asks || section.state === "working";
+  const verb = asks
+    ? gt({ context: "workflow run status: it waits on a person" })`Needs you`
+    : null;
+  // The page's clock ticks by the minute, so a time under way shows from its first full one.
+  const took = section.endMs - section.startMs;
+  const time = live && took < 60_000 ? null : workflowStepTime(took, m, locale);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.open }}
+      accessibilityLabel={[name, under, verb, time].filter((part) => part !== null).join(", ")}
+      onPress={props.onPress}
+      className="flex-row items-start gap-2.5 active:opacity-60"
+      style={{ minHeight: ROW, paddingVertical: (ROW - 20) / 2 }}
+    >
+      <StepMark tone={asks ? "input" : section.state} palette={props.palette} />
+      {/* Both lines wrap: folded, this row is all there is to read of its steps. */}
+      <View className="min-w-0 flex-1">
+        <Text
+          className={cn(
+            "text-sm",
+            live ? "font-t3-medium text-foreground" : "text-foreground-secondary",
+          )}
+        >
+          {name}
+        </Text>
+        {under === null ? null : (
+          <Text
+            className={cn(
+              "text-xs",
+              section.state === "failed" ? "text-danger-foreground" : "text-foreground-muted",
+            )}
+          >
+            {under}
+          </Text>
+        )}
+      </View>
+      {verb === null ? null : <Text className={cn("text-xs", VERB_TONE.input)}>{verb}</Text>}
+      <Text className="min-w-10 text-right text-xs text-foreground-muted tabular-nums">
+        {time ?? ""}
+      </Text>
+      <View className="h-5 justify-center">
+        <SymbolView
+          name={props.open ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName="accent-icon-muted"
+        />
+      </View>
+    </Pressable>
+  );
+}
+
 /** The rail beside a row: from the row above to its mark, and on unless the row is last. */
 function Rail(props: { readonly first: boolean; readonly last: boolean }) {
   if (props.first && props.last) return null;
@@ -284,9 +359,48 @@ const styles = StyleSheet.create({
   dotSlot: { width: 20, marginLeft: 29, alignItems: "center", justifyContent: "center" },
 });
 
+/** A heading over the steps of one group, such as a review round, on the rail. */
+function GroupHeading(props: { readonly title: string }) {
+  return (
+    <View className="justify-end pb-0.5 ps-7" style={{ height: 28 }}>
+      <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground-muted">
+        {props.title}
+      </Text>
+    </View>
+  );
+}
+
+interface TimelineItem {
+  readonly key: string;
+  readonly startMs: number;
+  /** Its steps hang off a branch, which carries the rail past them. */
+  readonly branch?: boolean;
+  readonly body: ReactNode;
+}
+
+/** Rows on one rail, which goes on past the last one while more may come. */
+const TimelineItems = (props: {
+  readonly items: ReadonlyArray<TimelineItem>;
+  readonly live: boolean;
+  readonly openedAtMs: number;
+}) =>
+  props.items.map((item, index) => (
+    <Animated.View
+      key={item.key}
+      entering={item.startMs > props.openedAtMs ? FadeIn.duration(180) : undefined}
+    >
+      <Rail
+        first={index === 0}
+        last={item.branch === true || (index === props.items.length - 1 && !props.live)}
+      />
+      {item.body}
+    </Animated.View>
+  ));
+
 /**
- * The run as it went, one line per step that took time or involved someone, read top to bottom.
- * A tap opens the step. A question is answered right under the step that asks it.
+ * The run as it went, one line per step that took time or involved someone, read top to bottom,
+ * in its workflow's words. A tap opens the step. A question is answered right under the step that
+ * asks it.
  */
 export function WorkflowTimeline(props: {
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
@@ -296,10 +410,14 @@ export function WorkflowTimeline(props: {
   /** The question a step waits on a person for. */
   readonly question: (beat: WorkflowBeat) => WorkflowQuestion | null;
   readonly loose: ReadonlyArray<WorkflowQuestion>;
-  readonly renderQuestion: (question: WorkflowQuestion) => ReactNode;
+  /** `stepNamed` under its step's own row when that says the step in its words: not among all. */
+  readonly renderQuestion: (question: WorkflowQuestion, stepNamed: boolean) => ReactNode;
   readonly pausedAt: WorkflowBeat | null;
   readonly pause: ReactNode;
   readonly onOpenStep: (step: string) => void;
+  /** The names of the sections that are open. */
+  readonly opened: ReadonlySet<string>;
+  readonly onFold: (section: string) => void;
   /** When the run was opened here: steps that start after it arrive with a short fade. */
   readonly openedAtMs: number;
 }) {
@@ -350,10 +468,14 @@ export function WorkflowTimeline(props: {
     }
   };
   const asideOf = (beat: WorkflowBeat): string | null => {
-    if (beat.status === "failed") return workflowOneLine(beat.detail ?? gt`failed`);
+    if (beat.status === "failed") {
+      return workflowFailureCause(beat.detail, m) ?? workflowOneLine(beat.detail ?? gt`failed`);
+    }
     if (beat.status === "running") return null;
     switch (beat.kind) {
       case "agent": {
+        // An outcome already says what came of it; what the agent said is a tap away.
+        if (beat.outcome !== null) return null;
         const said = workflowAgentSummary(beat).said;
         return said === null ? null : workflowOneLine(said);
       }
@@ -376,14 +498,6 @@ export function WorkflowTimeline(props: {
         );
         return child === undefined ? null : workflowRunNow(child, m);
       }
-      case "step": {
-        const first = workflowResultLines(beat.result)[0];
-        return first === undefined
-          ? null
-          : first.label === null
-            ? first.value
-            : `${first.label}: ${first.value}`;
-      }
       default:
         return null;
     }
@@ -391,14 +505,11 @@ export function WorkflowTimeline(props: {
   // The page has no ticking clock, so a step under way shows no time.
   const timeOf = (beat: WorkflowBeat) =>
     beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
-  const enters = (startMs: number) =>
-    startMs > props.openedAtMs ? FadeIn.duration(180) : undefined;
-
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <TimelineRow
       tone={toneOf(beat)}
       palette={palette}
-      name={beat.childRun?.title ?? beat.name}
+      name={workflowBeatText(beat)}
       aside={asideOf(beat)}
       asideFailed={beat.status === "failed"}
       verb={verbOf(beat)}
@@ -419,22 +530,28 @@ export function WorkflowTimeline(props: {
     return (
       <>
         {asked === null ? null : (
-          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked)}</View>
+          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, true)}</View>
         )}
         {beat === props.pausedAt ? <View className="mt-1 mb-2 ms-8">{props.pause}</View> : null}
       </>
     );
   };
 
-  const items: Array<{
-    readonly key: string;
-    readonly startMs: number;
-    readonly branch?: boolean;
-    readonly body: ReactNode;
-  }> = [];
-  for (const row of props.rows) {
+  const items: TimelineItem[] = [];
+  const headings = workflowFeedHeadings(props.rows);
+  const addRow = (items: TimelineItem[], row: WorkflowFeedRow) => {
+    const heading = headings.get(row);
+    if (heading !== undefined) {
+      const first = row.kind === "together" ? row.beats[0] : row.kind === "quick" ? null : row;
+      items.push({
+        key: `heading:${first?.name ?? heading}`,
+        startMs: row.kind === "together" ? (row.beats[0]?.startMs ?? 0) : row.startMs,
+        body: <GroupHeading title={heading} />,
+      });
+    }
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
+      const labels = row.steps.map(workflowStepText);
       items.push({
         key: names[0] ?? "quick",
         startMs: row.startMs,
@@ -443,9 +560,9 @@ export function WorkflowTimeline(props: {
             tone="done"
             palette={palette}
             name={
-              names.length <= 2
-                ? names.join(" · ")
-                : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
+              labels.length <= 2
+                ? labels.join(" · ")
+                : gt`${{ names: labels.slice(0, 2).join(" · ") }} and ${{ count: labels.length - 2 }} more`
             }
             aside={null}
             verb={null}
@@ -454,7 +571,37 @@ export function WorkflowTimeline(props: {
           />
         ),
       });
-      continue;
+      return;
+    }
+    if (row.kind === "section") {
+      const open = props.opened.has(row.name);
+      const inside: TimelineItem[] = [];
+      if (open) for (const each of row.rows) addRow(inside, each);
+      items.push({
+        key: `section:${row.name}`,
+        startMs: row.startMs,
+        body: (
+          <>
+            <SectionRow
+              section={row}
+              open={open}
+              palette={palette}
+              onPress={() => props.onFold(row.name)}
+            />
+            {open ? (
+              <View className="ms-5">
+                <TimelineItems items={inside} live={false} openedAtMs={props.openedAtMs} />
+              </View>
+            ) : (
+              // What waits on a person is never only inside the fold.
+              workflowFeedBeats([row]).map((beat) => (
+                <Fragment key={beat.name}>{under(beat)}</Fragment>
+              ))
+            )}
+          </>
+        ),
+      });
+      return;
     }
     if (row.kind === "together") {
       const running = row.beats.filter((beat) => beat.status === "running").length;
@@ -486,7 +633,7 @@ export function WorkflowTimeline(props: {
                         : "done"
               }
               palette={palette}
-              name={gt`${{ count: row.beats.length }} in parallel`}
+              name={workflowTogetherName(row.beats, m)}
               aside={null}
               verb={working ? gt`${{ count: running }} running` : null}
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
@@ -519,7 +666,7 @@ export function WorkflowTimeline(props: {
           </>
         ),
       });
-      continue;
+      return;
     }
     items.push({
       key: row.name,
@@ -531,7 +678,8 @@ export function WorkflowTimeline(props: {
         </>
       ),
     });
-  }
+  };
+  for (const row of props.rows) addRow(items, row);
   for (const asked of props.loose) {
     items.push({
       key: asked.name,
@@ -541,13 +689,13 @@ export function WorkflowTimeline(props: {
           <TimelineRow
             tone="input"
             palette={palette}
-            name={asked.name}
+            name={readableWorkflowStepName(asked.name)}
             aside={null}
             verb={gt({ context: "workflow run status: it waits on a person" })`Needs you`}
             verbTone="input"
             time={null}
           />
-          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked)}</View>
+          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, false)}</View>
         </>
       ),
     });
@@ -588,7 +736,7 @@ export function WorkflowTimeline(props: {
                 ? gt({ context: "how a workflow run ended" })`Skipped`
                 : gt({ context: "how a workflow run ended" })`Cancelled`
           }
-          aside={run.detail}
+          aside={workflowRunDetail(run)}
           verb={null}
           time={null}
         />
@@ -598,15 +746,7 @@ export function WorkflowTimeline(props: {
 
   return (
     <View>
-      {items.map((item, index) => (
-        <Animated.View key={item.key} entering={enters(item.startMs)}>
-          <Rail
-            first={index === 0}
-            last={item.branch === true || (index === items.length - 1 && ended)}
-          />
-          {item.body}
-        </Animated.View>
-      ))}
+      <TimelineItems items={items} live={!ended} openedAtMs={props.openedAtMs} />
       {ended ? null : (
         <View
           pointerEvents="none"

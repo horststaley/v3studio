@@ -144,6 +144,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Each paired server may tell this phone, through Apple, when a workflow question waits. */
+  readonly workflowPushEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
@@ -200,6 +202,8 @@ export interface Preferences {
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
+  /** The server whose workflow settings were opened last. */
+  readonly workflowSettingsEnvironmentId?: string;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -274,6 +278,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    workflowPushEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
@@ -317,6 +322,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
+    workflowSettingsEnvironmentId?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -369,6 +375,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.workflowPushEnabled === "boolean") {
+    preferences.workflowPushEnabled = parsed.workflowPushEnabled;
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
@@ -534,6 +543,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
+  }
+  if (typeof parsed.workflowSettingsEnvironmentId === "string") {
+    preferences.workflowSettingsEnvironmentId = parsed.workflowSettingsEnvironmentId;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

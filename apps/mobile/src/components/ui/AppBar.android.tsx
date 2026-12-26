@@ -130,6 +130,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       <WorkspaceAppBar
         title={props.title}
         titleContent={props.titleContent}
+        action={props.actions?.[0]}
         search={
           search
             ? {

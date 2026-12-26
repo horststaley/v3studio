@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,6 +19,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -193,6 +195,66 @@ describe("IssueTrackerConnections", () => {
       yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
       expect(Object.keys(yield* readSecrets)).toHaveLength(1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("shows the server's own tracker connected, with no credential to read or save", () => {
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.effect(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            Effect.map(BuiltInIssueTracker.make, (builtIn) =>
+              IssueTrackerRegistry.fromTrackers([builtIn]),
+            ),
+          ),
+          Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
+              ServerSecretStore.ServerSecretStore.of({
+                ...secrets,
+                get: () => Effect.die("The built-in tracker has no credential to read."),
+                set: () => Effect.die("The built-in tracker has no credential to save."),
+                remove: () => Effect.die("The built-in tracker has no credential to remove."),
+              }),
+            ),
+          ).pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-issue-tracker-built-in-test-" }),
+            ),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+      ),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      expect((yield* connections.list).trackers).toMatchObject([
+        {
+          tracker: BuiltInIssueTracker.KIND,
+          builtIn: true,
+          connected: true,
+          account: "V3 Studio",
+          scopes: [{ key: "GEN", name: "GEN" }],
+        },
+      ]);
+      expect(
+        yield* Effect.flip(connections.connect({ tracker: BuiltInIssueTracker.KIND, token: "x" })),
+      ).toMatchObject({ detail: "V3 Studio is part of this server and needs no credential." });
+      yield* connections.bindProject({
+        projectId: "archimedes" as ProjectId,
+        binding: { tracker: BuiltInIssueTracker.KIND, scope: "GEN" },
+      });
+      expect((yield* connections.list).bindings).toEqual({
+        archimedes: { tracker: BuiltInIssueTracker.KIND, scope: "GEN" },
+      });
     }).pipe(Effect.provide(layer));
   });
 });

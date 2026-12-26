@@ -30,8 +30,6 @@ export function Sheet(props: SheetProps) {
       detents={formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
       preventNativeDismiss={props.dismissDisabled}
-      // The header holds the close button, so the Duo needs no rail inside this sheet.
-      prefersHorizontalBars
       nativeContainerStyle={containerStyle}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}

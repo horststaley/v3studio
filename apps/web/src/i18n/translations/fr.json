@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question a besoin de vous"],
+        "other": [["count"], " questions ont besoin de vous"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution s'est terminée ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Le désactiver puis le réactiver dans les réglages de la boucle lance une nouvelle exécution."
+  ],
+  "d25bd9212e0711c1": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution a été mise en pause ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Reprenez l'exécution depuis sa page, ou désactivez puis réactivez le répartiteur dans les réglages de la boucle pour en lancer une nouvelle."
+  ],
+  "2d5d62ad8e224d1b": "Questions que les exécutions de ce projet vous posent",
+  "bc7fe2453e1828ba": "Le répartiteur du projet conseille :",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
@@ -17476,15 +17504,7 @@
   "81166a3a6d78cf1e": ["Saisissez d’abord ", ["field"], "."],
   "0d38cd39d91bbb34": ["Afficher ou masquer les détails de ", ["tracker"]],
   "97b38194c60f3fc7": ["Déconnecter ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
-    "Choisissez un ou plusieurs ",
-    ["scope"],
-    "s ",
-    ["tracker"],
-    " pour chaque projet. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination."
-  ],
   "15c195c21d74e854": [["scope"], " ", ["tracker"], " pour ", ["project"]],
-  "08cbda46f4044edb": "Non lié",
   "de1ce76602af2a2d": "Autre compte",
   "27bc969b35a90c51": ["Connectez un second espace de travail ou utilisateur ", ["tracker"], "."],
   "88800e359e197493": ["Pour le nouveau compte ", ["tracker"], "."],
@@ -22620,8 +22640,6 @@
   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
-  "63b544ca065ab8d5": "Masquer les éléments ignorés",
-  "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
   "db71c0643c33a4eb": "L'exécution sélectionnée",
   "1a0156884c000be7": "La question sélectionnée",
   "e9a2106deb26d981": "Retour à la liste",
@@ -22803,7 +22821,6 @@
   "21e5f768537773a1": "Ce que l’exécution a touché",
   "16001dc86b606203": "Ce qui s’est passé",
   "7ac83c5d3de4625e": [["names"], " et ", ["count"], " de plus"],
-  "2b2b26d531b9208f": [["count"], " en parallèle"],
   "fcec2af28d2309e2": [["count"], " en cours"],
   "d705a8ecb8581a52": "Vous pose une question",
   "59242bf7656eda70": "En pause",
@@ -22833,7 +22850,6 @@
   "47618e124a8c9437": ["réessaie d’elle-même dans ", ["duration"]],
   "394a8e237a31f40e": "va réessayer d’elle-même",
   "00bca85ab38e38e2": "Raison de la pause",
-  "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
   "cd3a5d96dda4cc72": "Impossible de répondre à la question",
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "004c41aff9c97873": "Exécutions",
@@ -22939,7 +22955,6 @@
     }
   ],
   "3d9761e81798fcd8": "Reprendre",
-  "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
   "baafd874834e2074": "Aller à la décision",
   "5ff658b6115e1070": [
@@ -23874,5 +23889,334 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
-  "8d152cc8a5489b5d": "Valeur"
+  "8d152cc8a5489b5d": "Valeur",
+  "50ae0e89d9005c59": [
+    "Choisissez un ou plusieurs ",
+    ["scopes"],
+    " ",
+    ["tracker"],
+    " pour chaque projet. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination."
+  ],
+  "2d4542093559e164": "workflow paramètres projets modèles consignes relecteurs exécutions",
+  "1e99d2ded339d734": "Abandonner vos modifications de ce texte ?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Enregistrer sans cet espace réservé ?",
+        "other": ["Enregistrer sans ces ", ["count"], " espaces réservés ?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Votre texte omet ceci, l'agent n'en sera donc pas informé :",
+  "482a43e2349044b5": "Enregistrer quand même",
+  "12385de315b73dba": "Espaces réservés remplis par l'app",
+  "58fea0f43e194bb3": "Écrivez-en un dans le texte et chaque exécution y met son propre contenu.",
+  "d8d7cef1907577d1": "Paramètres",
+  "d4bcd303dc164ab1": "Garder le texte",
+  "1bffaf4c4dd55e03": "Enregistrer",
+  "13aa942f138b3f01": "Modifier",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est pas encore enregistré. Ce texte est gardé dans le formulaire et enregistré avec lui."
+  ],
+  "959cc60e5e07e367": "Ce n’est pas du JSON valide.",
+  "b78f3a8693ba6fa5": "Démarrer",
+  "e23ed4273edc44c1": ["Démarrer ", ["name"], " ?"],
+  "0fc0b4fbacc16f67": "Donne à l’exécution son payload, en JSON. Le workflow le vérifie avant que l’exécution démarre.",
+  "574f4b324660d781": "Une nouvelle exécution démarre maintenant.",
+  "285d2d0940e99f45": "Payload, en JSON",
+  "7f3774703c608668": "Démarrer",
+  "0f3534de486ff59c": "Elle pourra reprendre une fois la version de son workflow de nouveau enregistrée.",
+  "67fb3b48416b6878": "Reprendre relance l’étape en échec ; ce qui s’est terminé avant est conservé.",
+  "b3f775c8a0905f75": "Elle réessaie l’étape en échec d’elle-même, ou Reprendre la réessaie maintenant.",
+  "3230883c1c63199c": "Afficher moins d’étapes",
+  "b7422276b454996f": "Afficher toutes les étapes",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Dernier message de l’agent",
+  "4ba32a112c1a46d6": ["Automatique · ", ["triggers"]],
+  "9fc5e60fd4671257": "S’exécutent d’eux-mêmes",
+  "853131dddd00a29b": ["La limite de requêtes de ", ["service"], " est atteinte"],
+  "5247912f97d3b7bc": [["service"], " a refusé : pas d’autorisation"],
+  "f305972ea32de3f8": [["service"], " a refusé : pas d’autorisation (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " a eu un problème (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " n’a pas répondu"],
+  "482d5f28f1a09e5f": [["count"], " étapes à la fois"],
+  "7ba94d3765078e6a": "Demande",
+  "1e93ad8292ff962d": "Reprendre relance l’exécution là où elle s’est arrêtée ; ce qui s’est terminé est conservé.",
+  "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant.",
+  "c037a1ccf18eab47": [["step"], " · échec"],
+  "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]],
+  "5c61461850239a1a": "Impossible de lire les paramètres du workflow",
+  "27dbf61897f2a0f6": "Aucun workflow n'a de paramètres",
+  "ad22a0e4e5000e69": "Un fichier de workflow qui déclare des paramètres avec T3.settings a son formulaire ici.",
+  "1ce275e97ca6fa95": "Rien n'a été enregistré",
+  "985af7dd147add05": "Paramètres à afficher",
+  "cc059f86f0920d11": "Partagé",
+  "2ca81cf2edfbd163": "Lance des exécutions",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Enregistrer",
+        "one": ["Enregistrer ", ["changed"], " modification"],
+        "other": ["Enregistrer ", ["changed"], " modifications"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "secondes",
+  "3079611f0353811f": "minutes",
+  "54cfc941ce5eb384": "heures",
+  "aba3f673b73d9a9a": "jours",
+  "ac3140520860ff19": "semaines",
+  "420d6223a90d1083": "Unité",
+  "81d6edcfb8f05e58": "Choisissez d'abord le projet.",
+  "4eca866525b47030": "Utiliser la valeur par défaut du serveur",
+  "83557aa9b4d1c4a9": [["where"], "désactivé"],
+  "25778e90bcffb8c0": [["where"], "ajouté"],
+  "cf578c48e354b003": [["where"], "supprimé"],
+  "204a6ec18895c1dd": [["where"], "activé"],
+  "a81c3a40131de70c": [["where"], ["title"], " modifié"],
+  "33f26ea7b031bbfb": "aucun",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historique",
+  "2975b2af3046e1bc": "Chargement des paramètres du workflow…",
+  "012f2f5b52c0cbed": "Partagé",
+  "d7b0942fd3dc9dd3": "Désactivé",
+  "3c3c91aede4cf36f": "Activé",
+  "645cda4bd651e224": [
+    "Les exécutions en cours (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") gardent les paramètres avec lesquels elles ont démarré. Une modification s'applique aux exécutions lancées après l'enregistrement."
+  ],
+  "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est pas connecté. Votre texte reste ici jusqu'à ce qu'il le soit."
+  ],
+  "9c0c1f026274ec40": "Ce texte a été modifié sur le serveur pendant que vous l'éditiez. Enregistrer remplace cette modification ; Annuler l'affiche.",
+  "3e8b97d38d2c6ced": "Vide",
+  "d0c9adcdd0c84f44": "Enregistrement des paramètres",
+  "cdfa2c6d628d2e67": "Attendez la fin de l'enregistrement des paramètres avant de quitter.",
+  "f5d18d40a77209f1": "Quitter sans enregistrer ? Vos modifications de ce texte seront perdues.",
+  "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
+  "05f187fb9e8beda0": "Modifié",
+  "58eedc0166d16a3e": "Lecture seule",
+  "dfed4e8836eb9516": "Une modification ici assouplit une vérification : elle attend donc votre confirmation auprès du warden. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
+  "ff2b1b3f373a3e9e": [
+    "Par défaut : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Par défaut : activé",
+  "b1e72993a30d6743": "Par défaut : désactivé",
+  "a87212dee280b4c9": "Aucun",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (introuvable)"
+  ],
+  "b22deab3a031b37c": "La valeur enregistrée ne figure plus parmi les choix. Elle reste jusqu'à ce que vous en choisissiez une autre.",
+  "746590dd269a274e": "Aucune étiquette",
+  "99425b3c1e3bc56c": "Une étiquette enregistrée que le tracker ne liste plus reste jusqu'à ce que vous la retiriez.",
+  "2681d6a48e7ed226": "Le projet n'est pas sur ce serveur, ses branches ne peuvent donc pas être listées.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est plus une branche du projet. Elle reste jusqu'à ce que vous en choisissiez une autre."
+  ],
+  "52907942889a7b58": "Aucun modèle n'est défini.",
+  "588086943b6ac521": "Utiliser la valeur par défaut du serveur · Choisir un modèle",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est pas sur ce serveur (introuvable)"
+  ],
+  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Annuler",
+  "b7a7d242d3a3f32f": "Paramètres",
+  "26d5e12afe2aea35": "Paramètres",
+  "82148bd9b30f6361": "millisecondes",
+  "e082466cc5345dcf": "Aucun résultat",
+  "89f3894a3a93c33b": "Un choix enregistré que ce champ ne propose plus reste jusqu'à ce que vous le retiriez.",
+  "4bdcd7a7e0a60909": "activé",
+  "709c52f644d0a54d": "désactivé",
+  "0d20e4ad54010fe6": "Choisir un modèle",
+  "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]],
+  "75ff4f50ae6b9bf4": "Nouveau ticket",
+  "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
+  "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
+  "88a7ffa18e532970": "Séparés par des virgules",
+  "3ac8ed47fe50bd34": "Titre",
+  "bcaa70bc48e8bf93": "Créer le ticket",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket modifié"],
+        "other": [["count"], " tickets modifiés"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de modifier ", ["count"], " ticket"],
+        "other": ["Tentative de modifier ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Modifier un ticket",
+  "54c1dec35c84331a": "Prise à un commit inconnu",
+  "338400b91db413a5": ["Prise à un commit antérieur, ", ["commit"]],
+  "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
+  "008e855a5df2d382": "Images de l'exécution",
+  "a03f4118d6378001": "Prise pendant la construction",
+  "d1e29b1e2b3d7e01": ["Prise pendant la correction des points du tour ", ["round"]],
+  "8f884f76c9a89ee7": "Partir de",
+  "154e77071bbb9c81": "Les valeurs par défaut",
+  "89e9e7823936e2fb": ["Une copie de ", ["from"]],
+  "a618e5a51b11adb5": [
+    "Ajouter ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5b564b208fc73c46": "En attente",
+  "60bd4635e6f42da1": "Retirer",
+  "13ce14553c9d0094": [
+    "Désactivé jusqu'à ce que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
+  ],
+  "c984810134fa98b2": "Il démarre désactivé. Choisissez ses paramètres et enregistrez, puis suivez sa liste de vérification sur le serveur. Les paramètres en lecture seule ne sont jamais copiés.",
+  "a437672b1e4954c5": "Ce nom est déjà pris.",
+  "54464d1b8a840457": "Lettres, chiffres, tirets et tirets bas, en commençant par une lettre ou un chiffre.",
+  "b886153a3cdc90e4": "Partir de",
+  "07e218b0d6c395f7": "Les valeurs par défaut",
+  "1f3ba9d930ec9dd9": "Ajouter",
+  "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur.",
+  "d8007cf19d4f0a9e": "Avant de pouvoir s'exécuter",
+  "36fd0d2015ef155d": "Fait",
+  "529164e82fbd355e": "À faire",
+  "c960fec0d47e6536": "À vérifier sur le serveur",
+  "985cb9b4cadc73c1": "Ouvrir Vous attendent",
+  "a069b8e067b76254": "En attente de vous",
+  "e52ff4d88ae278ab": "La carte ouverte",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Approbation",
+  "4063e95b7405a5b2": "Réponse",
+  "703b05c595a6ff1e": "Attend votre approbation",
+  "5d535e73a72f02ae": "Attend votre réponse",
+  "782a38c756719220": "Vous attendent",
+  "ad5d0ff0c5b4309a": "Rien ne vous attend pour l’instant.",
+  "312568973a8e0cbc": "Vous attendent",
+  "022900589d616a01": "Impossible d’envoyer la réponse.",
+  "b0c9e883d8069750": ["Réponse à ", ["header"]],
+  "24054138f13bba1b": "Ou écrivez votre propre réponse",
+  "5708eea1701027b1": "Ce fil vous attend. Sa demande se traite dans le fil.",
+  "5536b6ffc0e02e95": "Envoyer la réponse",
+  "ce5255daa2d6b367": ["Vous attendent, ", ["count"], " en attente"],
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " autre question de workflow attend, que le serveur laisse hors de cette liste."
+        ],
+        "other": [
+          ["count"],
+          " autres questions de workflow attendent, que le serveur laisse hors de cette liste."
+        ]
+      }
+    ]
+  ],
+  "7fc2b3dc917cff5f": "oui",
+  "24ff13f684662c68": "non",
+  "4d76c55c33a91e34": [["count"], " de plus"],
+  "0b2f41ab1f563681": "Étape",
+  "9dcc6e2b130570c0": "Type",
+  "630021a42115b76c": "Essais",
+  "4e0f3ec42e504470": "Détail",
+  "8bcb2174415df170": "Résultat",
+  "bcddd54f1e4f7f4d": "Masquer les exécutions sans rien à faire",
+  "161ab1fed5798949": ["Afficher ", ["count"], " sans rien à faire"],
+  "b98c20b1d8015a9d": "Masquer les détails",
+  "5faa5776ef150126": "Afficher les détails",
+  "d509c491ab2fdf1c": "Tickets conservés sur ce serveur. Aucun projet ne les utilise encore.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets conservés sur ce serveur. ", ["count"], " projet les utilise."],
+        "other": ["Tickets conservés sur ce serveur. ", ["count"], " projets les utilisent."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets ", ["tracker"]],
+  "49b8de7bdfa92248": "Utilise un autre outil de suivi",
+  "87a9651794cab027": ["Utilise ", ["tracker"]],
+  "4a147e7e40cad2c2": "Ne pas utiliser",
+  "1ea5675594027106": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Déplacer ", ["project"], " d’un autre outil de suivi vers ", ["to"], " ?"],
+  "b341d46985ce0223": "Ses tickets y restent, mais l’app et ses workflows cessent de les lire.",
+  "b44e3cd358628687": ["Déplacer ", ["project"], " de ", ["from"], " vers ", ["to"], " ?"],
+  "eb01d63420830579": "Ses tickets restent sur ce serveur, mais l’app et ses workflows cessent de les lire.",
+  "457b4902f7c65322": [
+    "Ses tickets ",
+    ["tracker"],
+    " restent dans ",
+    ["place"],
+    ", mais l’app et ses workflows cessent de les lire."
+  ],
+  "284c4a2bdbe49ac0": "Déplacer",
+  "40be9b1c063318b9": [
+    "Choisissez quels projets gardent leurs tickets dans ",
+    ["tracker"],
+    ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
+  ],
+  "05cc69253c973f86": "Attend votre réponse",
+  "0c74d1bfbb308dbd": "Répondre"
 }

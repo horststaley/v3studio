@@ -1279,6 +1279,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // A workflow step on another thread stops nothing it didn't start.
+        const otherStep: McpInvocationScope = {
+          ...scope,
+          requestNamespace: "provider-session:mcp-cancel-other-step",
+          thread: {
+            threadId: ThreadId.make("thread:mcp-cancel-other-step"),
+            providerSessionId: "provider-session:mcp-cancel-other-step",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            workflowRole: "builder",
+          },
+        };
+        const refused = yield* service
+          .cancelTask(otherStep, { taskId, clientRequestId: "cancel-other-step" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "task_not_found");
+        assert.include(
+          refused.message,
+          "Only the thread that delegated a task can check or cancel it.",
+        );
+        assert.deepEqual(yield* Ref.get(dispatched), []);
         const result = yield* service.cancelTask(scope, {
           taskId,
           clientRequestId: "cancel-dispose-failed-task",
@@ -1297,6 +1317,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                 getThreadRecords: (threadId) =>
                   Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
                 getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                findAppOwnedTaskThreadId: () => Effect.succeed(parentThreadId),
                 listAppOwnedChildThreadIds: () => Effect.succeed([]),
                 dispatch: (command) =>
                   Ref.update(dispatched, (commands) => [...commands, command]).pipe(
@@ -2411,6 +2432,36 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }),
     );
 
+    it.effect("lists a superseded model only when the caller runs it or a search names it", () =>
+      Effect.gen(function* () {
+        const [codex, opencode] = catalog;
+        const providers = [
+          {
+            ...codex!,
+            models: codex!.models.map((entry) => ({
+              ...entry,
+              // The caller's thread names gpt-3 by its alias here, and gpt-4 is starred.
+              ...(entry.slug === "gpt-3" ? { slug: "gpt-3-full", aliases: ["gpt-3"] } : {}),
+              ...(["gpt-3", "gpt-4"].includes(entry.slug)
+                ? { isLegacy: false, isSuperseded: true }
+                : {}),
+            })),
+          },
+          opencode!,
+        ];
+        assert.deepEqual(listing(yield* capabilitiesWith(undefined, providers))[0], {
+          id: codexInstanceId,
+          models: ["gpt-6", "gpt-3-full", "my-alpha"],
+          omitted: 2,
+        });
+        assert.deepEqual(listing(yield* capabilitiesWith("gpt 4", providers))[0], {
+          id: codexInstanceId,
+          models: ["gpt-4"],
+          omitted: 0,
+        });
+      }),
+    );
+
     it.effect("search matches every word and caps each provider's matches", () =>
       Effect.gen(function* () {
         assert.deepEqual(listing(yield* capabilitiesWith("GPT 5")), [
@@ -2979,6 +3030,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // A workflow step's children run on its own instance, however it names another.
+        const builder: McpInvocationScope = {
+          ...scope,
+          thread: { ...scope.thread!, workflowRole: "builder" },
+        };
+        for (const target of [
+          { driverKind: ProviderDriverKind.make("codex") },
+          { providerInstanceId: altInstanceId },
+        ]) {
+          const refused = yield* service
+            .delegateTask(builder, {
+              task: "Summarize the diff.",
+              target,
+              mode: "async",
+              clientRequestId: `delegate-builder-${Object.keys(target)[0]}`,
+            })
+            .pipe(Effect.flip);
+          assert.equal(refused.code, "capability_denied");
+          assert.include(refused.message, codexInstanceId);
+        }
+        assert.lengthOf(yield* Ref.get(dispatched), 0);
         const result = yield* service.delegateTask(scope, {
           task: "Summarize the diff.",
           target: { driverKind: ProviderDriverKind.make("codex") },
@@ -3214,6 +3286,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
+          // A step with a role makes its threads that step's, role and all. Others carry none.
+          assert.isUndefined((yield* orchestrator.getThreadShell(child.threadId))?.workflowRun);
+          const step = {
+            environmentId: scope.environmentId,
+            runId: "run:create",
+            workflow: "ship",
+            step: "build",
+            role: "builder" as const,
+          };
+          const made = yield* service.createThreads(
+            {
+              ...scope,
+              threadGroups: true,
+              thread: { ...scope.thread!, workflowRole: "builder", workflowRun: step },
+            },
+            { ...request, clientRequestId: "create-as-builder" },
+          );
+          const madeShell = yield* orchestrator.getThreadShell(made.threads[0]!.threadId);
+          assert.deepEqual(madeShell?.workflowRun, step);
+          // Shown under the run, in no group, even with Thread groups on.
+          assert.isTrue(madeShell?.lineage.workflowStep);
+          assert.isUndefined(madeShell?.group ?? undefined);
+          assert.isUndefined(
+            (yield* orchestrator.getThreadShell(parentThreadId))?.group ?? undefined,
+          );
 
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {
@@ -4232,6 +4329,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: peerId, model: "peer-second" },
           },
           {
+            name: "change provider without a model skips a superseded model, starred or ordered first",
+            settings: {
+              favorites: [{ provider: peerId, model: "peer-older" }],
+              providerModelPreferences: {
+                [peerId]: { hiddenModels: [], modelOrder: ["peer-older", "peer-third"] },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: "peer-third" },
+          },
+          {
             name: "Antigravity model with a thinking suffix",
             target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high" },
             expected: {
@@ -4309,12 +4417,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           },
           {
             ...providerSnapshot({ instanceId: peerId, driver, model: inherited.model }),
-            models: [inherited.model, "peer-second", "peer-third"].map((model) => ({
+            models: [inherited.model, "peer-second", "peer-third", "peer-older"].map((model) => ({
               slug: model,
               name: model,
               isCustom: false,
               capabilities: null,
               ...(model === "peer-second" ? { aliases: ["peer-second-previous"] } : {}),
+              ...(model === "peer-older" ? { isSuperseded: true } : {}),
             })),
           },
           {

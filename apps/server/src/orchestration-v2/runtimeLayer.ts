@@ -62,7 +62,9 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PushNotifier from "../push/PushNotifier.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowPictures from "../workflows/WorkflowPictures.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -315,6 +317,16 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   ),
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+  // The same pictures the upload route and the role tools keep, which runs read.
+  Layer.provide(WorkflowPictures.layer),
+);
+// Pushes to phones follow the same workflows, and name a question's project.
+const layerPushNotifierProvided = PushNotifier.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerWorkflowsProvided, layerThreadManagementProvided).pipe(
+      Layer.provideMerge(layerProjectService),
+    ),
+  ),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
@@ -444,6 +456,9 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
+  layerPushNotifierProvided,
+  // Pictures from loop boxes: the upload route, the role tools and run reads share it.
+  WorkflowPictures.layer,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

@@ -45,8 +45,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const floatingWidth = props.paneWidth ?? layoutWidth;
   const barWidth =
     floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, insets.left);
+  // The floating bar shows at most four sections, plus Settings.
   const size = floatingTabsEnabled
-    ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
+    ? floatingTabsMetrics(Math.min(enabledTabs.length, 4) + 1, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabControls();
   const keyboardVisible = useSoftKeyboardShowing();

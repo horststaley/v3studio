@@ -631,6 +631,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** Added to the provider process's environment, for a session only this thread uses. */
+  readonly environment?: Readonly<Record<string, string>>;
 }
 
 export interface ProviderAdapterEnsureThreadInput {

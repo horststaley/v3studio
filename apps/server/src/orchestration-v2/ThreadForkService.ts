@@ -9,6 +9,7 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2WorkflowOrigin,
   sideChatContextThreadId,
   ThreadGroup,
   ThreadId,
@@ -64,6 +65,8 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
+    /** The workflow step with a role that made the fork, which the fork runs as. */
+    readonly workflowRun?: OrchestrationV2WorkflowOrigin;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -120,6 +123,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
+        ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, reviewTarget: _reviewTarget, ...link }) => link,
@@ -139,6 +143,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           rootThreadId: sourceLineage.rootThreadId,
           ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
           ...(input.sideChat ? { sideChat: true } : {}),
+          // Shown under its run, as every thread of a step is.
+          ...(input.workflowRun === undefined ? {} : { workflowStep: true }),
         },
         forkedFrom:
           sourceRun === null

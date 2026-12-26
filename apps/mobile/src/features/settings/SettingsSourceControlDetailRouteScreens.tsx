@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
   hasIssueTrackerTeams,
+  issueTrackerAccounts,
   issueTrackerBindings,
+  issueTrackerScopeNounPlural,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import {
@@ -187,6 +189,7 @@ export function SettingsIssueTrackerRouteScreen({
   const usable = tracker?.connected === true && tracker.account !== null;
   const canAddAccount =
     tracker !== undefined &&
+    tracker.builtIn !== true &&
     route.params.accountId === undefined &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
@@ -200,22 +203,29 @@ export function SettingsIssueTrackerRouteScreen({
           <Text selectable className="px-2 text-sm text-foreground-muted">
             {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
           </Text>
-          <SettingsSection title={tracker.credential.label}>
-            <IssueTrackerCredentialForm
-              environmentId={environmentId}
-              tracker={tracker}
-              disabled={disabled}
-            />
-          </SettingsSection>
+          {tracker.builtIn === true ? null : (
+            <SettingsSection title={tracker.credential.label}>
+              <IssueTrackerCredentialForm
+                environmentId={environmentId}
+                tracker={tracker}
+                disabled={disabled}
+              />
+            </SettingsSection>
+          )}
           {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
             <SettingsSection
               title={gt`Projects`}
-              footer={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+              footer={
+                tracker.builtIn === true
+                  ? gt`Choose which projects keep their tickets in ${{ tracker: tracker.displayName }}. The prefix starts each ticket's number, such as GEN-1000.`
+                  : gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scopes: issueTrackerScopeNounPlural(tracker) }} for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`
+              }
             >
               <IssueTrackerProjectRows
                 environmentId={environmentId}
                 tracker={tracker}
                 bindings={issueTrackerBindings(query.data)}
+                accounts={issueTrackerAccounts(query.data)}
                 refreshing={query.isPending}
                 refreshFailed={query.error !== null}
                 disabled={disabled}

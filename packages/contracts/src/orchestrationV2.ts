@@ -168,6 +168,10 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+/** Which T3 tools a workflow agent step's thread may call. The server enforces it. */
+export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch", "dispatcher"]);
+export type WorkflowAgentRole = typeof WorkflowAgentRole.Type;
+
 /**
  * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
  * the run lives, which is another environment for a step that runs through a link.
@@ -177,6 +181,8 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   runId: TrimmedNonEmptyString,
   workflow: TrimmedNonEmptyString,
   step: TrimmedNonEmptyString,
+  /** Unset gives the thread every tool, as any thread has. */
+  role: Schema.optional(WorkflowAgentRole),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
@@ -1725,6 +1731,11 @@ export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMedi
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
+  /**
+   * Sent from an app the owner signed in to, not a command-line token, an agent's tools, a
+   * schedule or a guest: the server sets it alone, as it keeps who answered a workflow question.
+   */
+  fromSignedInApp: Schema.optional(Schema.Literal(true)),
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   /** A message that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
@@ -3575,7 +3586,10 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
-    /** Only the server sets this, for a thread that is a workflow run's agent step. */
+    /**
+     * Only the server sets this, for a thread that is a workflow run's agent step, or that a
+     * step with a role starts.
+     */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     importedNativeThread: Schema.optional(
       Schema.Struct({
@@ -3878,6 +3892,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
+    /** Set by the server alone: the message came from an app the owner signed in to. */
+    fromSignedInApp: Schema.optional(Schema.Literal(true)),
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
@@ -4011,6 +4027,8 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    /** Set by the server alone: the edit came from an app the owner signed in to. */
+    fromSignedInApp: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
@@ -4050,6 +4068,8 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    /** Only the server sets this, for a fork a workflow step with a role makes. */
+    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
@@ -4229,6 +4249,26 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.link-origin.adopt"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  /**
+   * Names the workflow step that continues a step's thread, so the agent program its next
+   * session starts serves that step, with that step's role (none when unset). Internal: only the
+   * workflow engine sends it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.workflow-step.continue"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    runId: TrimmedNonEmptyString,
+    workflow: TrimmedNonEmptyString,
+    step: TrimmedNonEmptyString,
+    role: Schema.optional(WorkflowAgentRole),
+    /**
+     * The linked environment's session the run's steps come from. Set, the thread must be one
+     * that link started for this same run, and still that run's.
+     */
+    linkSessionId: Schema.optional(TrimmedNonEmptyString),
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it

@@ -31,12 +31,16 @@ const neverExits = ChildProcessSpawner.make(() =>
   ),
 );
 
-it.effect("falls back to the hostname when hostnamectl never answers", () =>
+it.effect.each([
+  ["devbox", "devbox"],
+  ["machine.zone.c.project.internal", "machine"],
+  ["10.0.0.12", "10.0.0.12"],
+])("falls back to the hostname's first part when hostnamectl never answers: %s", ([name, short]) =>
   Effect.gen(function* () {
     // Without /etc/machine-info the label comes from hostnamectl, which waits on D-Bus.
     const label = yield* resolveServerEnvironmentLabel({ cwdBaseName: "project" }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Hostname, "devbox"),
+      Effect.provideService(HostProcess.Hostname, name),
       Effect.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
@@ -48,7 +52,7 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
       Effect.forkChild,
     );
     yield* TestClock.adjust("5 seconds");
-    assert.equal(yield* Fiber.join(label), "devbox");
+    assert.equal(yield* Fiber.join(label), short);
   }),
 );
 
@@ -62,7 +66,7 @@ it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
           FileSystem.layerNoop({
             exists: () => Effect.succeed(true),
             readFileString: () =>
-              Effect.succeed('PRETTY_HOSTNAME="Bob\\"s \\\\ \\`box\\` \\$HOME"\n'),
+              Effect.succeed('PRETTY_HOSTNAME="Bob\\"s \\\\ \\`box\\` \\$HOME 2.0"\n'),
           }),
           ProcessRunner.layer.pipe(
             Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, neverExits)),
@@ -70,6 +74,6 @@ it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
         ),
       ),
     );
-    assert.equal(label, 'Bob"s \\ `box` $HOME');
+    assert.equal(label, 'Bob"s \\ `box` $HOME 2.0');
   }),
 );

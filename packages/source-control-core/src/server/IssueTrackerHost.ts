@@ -72,3 +72,21 @@ export function asIssueTrackerAccount(
     Object.entries(wrapped).filter(([, value]) => value !== undefined),
   ) as unknown as IssueTrackerApi;
 }
+
+/** Who a write is made for: the owner in an app, an agent through its tools, or the loop. */
+export interface IssueWriter {
+  readonly kind: "owner" | "agent" | "loop" | "server";
+  /** How a person reads it: the device, the thread, the run. */
+  readonly name: string;
+  /** The session, thread or run id, where there is one. */
+  readonly ref: string | null;
+}
+
+/**
+ * Set by each caller around a write. Only a tracker that keeps its own history reads it; one with
+ * an account of its own already records who acted.
+ */
+export const IssueWriterRef = Context.Reference<IssueWriter>(
+  "@t3tools/source-control-core/server/IssueTrackerHost/IssueWriter",
+  { defaultValue: () => ({ kind: "server", name: "V3 Studio", ref: null }) },
+);

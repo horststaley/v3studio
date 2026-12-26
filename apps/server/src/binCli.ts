@@ -27,6 +27,7 @@ import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
+import type { pushCommand } from "./cli/push.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
 import type { serviceCommand } from "./cli/service.ts";
@@ -35,6 +36,7 @@ import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
 import type { threadCommand } from "./cli/thread.ts";
+import type { ticketsCommand } from "./cli/tickets.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
@@ -105,6 +107,8 @@ type LoadedCliSubcommand =
   | typeof threadCommand
   | typeof usageCommand
   | typeof workflowCommand
+  | typeof ticketsCommand
+  | typeof pushCommand
   | typeof upCommand
   | typeof statusCommand
   | typeof serviceCommand
@@ -213,6 +217,17 @@ function makeSubcommandEntries(
       name: "workflow",
       description: "Start, inspect and steer durable workflow runs on the running server.",
       load: () => import("./cli/workflow.ts").then((m) => m.workflowCommand),
+    },
+    {
+      name: "tickets",
+      description:
+        "Back up and restore V3 Studio's own tickets. The server also writes a backup each day to backups/tickets beside its database.",
+      load: () => import("./cli/tickets.ts").then((m) => m.ticketsCommand),
+    },
+    {
+      name: "push",
+      description: "Notifications to paired iPhones, sent through Apple's push service.",
+      load: () => import("./cli/push.ts").then((m) => m.pushCommand),
     },
     {
       name: "up",

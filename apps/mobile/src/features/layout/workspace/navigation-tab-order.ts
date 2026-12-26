@@ -1,9 +1,14 @@
 import { msg, type Msg } from "gt-react-native";
 
-export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
-/** Built, but left out of the tab bar while workflows are a soft launch on web. */
-type UnlistedTab = "workflows";
-export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
+export const NAVIGATION_TAB_ORDER = [
+  "threads",
+  "needsYou",
+  "workflows",
+  "pullRequests",
+  "issues",
+  "usage",
+] as const;
+export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
@@ -45,6 +50,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
+  needsYou: msg({ context: "navigation tab, everything waiting on the user" })`Needs you`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
@@ -56,7 +62,10 @@ function isNavigationTab(value: unknown): value is NavigationTab {
 /** Complete older preferences without losing their order or retaining removed sections. */
 export function resolveNavigationTabOrder(saved?: readonly unknown[]): readonly NavigationTab[] {
   if (!saved?.length) return NAVIGATION_TAB_ORDER;
-  return [...new Set([...saved.filter(isNavigationTab), ...NAVIGATION_TAB_ORDER])];
+  const order = saved.filter(isNavigationTab);
+  // An order saved before Needs you was listed gets it second, where a phone's four tabs show it.
+  if (!order.includes("needsYou")) order.splice(Math.min(1, order.length), 0, "needsYou");
+  return [...new Set([...order, ...NAVIGATION_TAB_ORDER])];
 }
 
 export function moveNavigationTab(

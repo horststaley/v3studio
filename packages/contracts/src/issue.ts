@@ -503,6 +503,8 @@ export const IssueCandidates = Schema.Struct({
   assigneeSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
+  /** The states an issue can move through, from a tracker that names them without an issue. */
+  states: Schema.optional(Schema.Array(IssueState)),
 });
 export type IssueCandidates = typeof IssueCandidates.Type;
 
@@ -630,6 +632,10 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   host: TrimmedNonEmptyString,
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
+  /** The plural, when adding an "s" is wrong: "prefixes". */
+  scopeNounPlural: Schema.optional(TrimmedNonEmptyString),
+  /** Kept by this server itself: always connected, with no credential to save or remove. */
+  builtIn: Schema.optional(Schema.Boolean),
   credential: Schema.Struct({
     /** What the tracker calls the credential: "Personal API key", "API token". */
     label: TrimmedNonEmptyString,

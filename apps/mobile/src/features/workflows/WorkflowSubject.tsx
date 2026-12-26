@@ -7,8 +7,8 @@ import {
 import type { EnvironmentId, WorkflowRunSubject } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useWorkflowThreadOpener } from "./WorkflowStepCard";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 /** What a subject is called in one line: its label, then its title when that says more. */
 export function workflowSubjectLine(subject: WorkflowRunSubject): string {
@@ -52,7 +52,8 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
     }
     const threadId = workflowReferenceThreadId(subject);
     if (threadId !== null) return threadOpener({ threadId, environmentId: null });
+    // Anything else is a web page, or nothing: a workflow's text names no other scheme to open.
     const url = subject.url;
-    return url === null ? null : () => void tryOpenExternalUrl(url);
+    return url === null || !/^https?:\/\//i.test(url) ? null : () => void tryOpenWebLink(url);
   };
 }

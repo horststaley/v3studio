@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fråga behöver dig"],
+        "other": [["count"], " frågor behöver dig"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Projektets dispatcher är på men körs inte: dess körning slutade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Att slå av och på den i loopens inställningar startar en ny körning."
+  ],
+  "d25bd9212e0711c1": [
+    "Projektets dispatcher är på men körs inte: dess körning pausades ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Återuppta körningen från dess sida, eller slå av och på dispatchern i loopens inställningar för att starta en ny."
+  ],
+  "2d5d62ad8e224d1b": "Frågor som det här projektets körningar ställer till dig",
+  "bc7fe2453e1828ba": "Projektets dispatcher råder:",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
@@ -17295,15 +17323,7 @@
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
   "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "97b38194c60f3fc7": ["Koppla från ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
-    "Välj en eller flera ",
-    ["scope"],
-    " i ",
-    ["tracker"],
-    " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."
-  ],
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
-  "08cbda46f4044edb": "Inte kopplad",
   "de1ce76602af2a2d": "Ett konto till",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "88800e359e197493": ["För det nya ", ["tracker"], "-kontot."],
@@ -22358,8 +22378,6 @@
   "6e273cbecdaed47a": [["count"], " väntar på dig"],
   "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
-  "63b544ca065ab8d5": "Dölj överhoppade",
-  "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
   "db71c0643c33a4eb": "Den valda körningen",
   "1a0156884c000be7": "Den valda frågan",
   "e9a2106deb26d981": "Tillbaka till listan",
@@ -22540,7 +22558,6 @@
   "21e5f768537773a1": "Vad körningen rörde",
   "16001dc86b606203": "Vad som hände",
   "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
-  "2b2b26d531b9208f": [["count"], " parallellt"],
   "fcec2af28d2309e2": [["count"], " körs"],
   "d705a8ecb8581a52": "Frågar dig",
   "59242bf7656eda70": "Pausad",
@@ -22570,7 +22587,6 @@
   "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
   "394a8e237a31f40e": "försöker strax igen själv",
   "00bca85ab38e38e2": "Varför den pausades",
-  "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
   "cd3a5d96dda4cc72": "Kunde inte svara på frågan",
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
   "004c41aff9c97873": "Körningar",
@@ -22676,7 +22692,6 @@
     }
   ],
   "3d9761e81798fcd8": "Återuppta",
-  "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
   "bc1e0a2a0f1e9552": "Behöver dig",
   "baafd874834e2074": "Gå till beslutet",
   "5ff658b6115e1070": [
@@ -23602,5 +23617,334 @@
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
-  "8d152cc8a5489b5d": "Värde"
+  "8d152cc8a5489b5d": "Värde",
+  "50ae0e89d9005c59": [
+    "Välj en eller flera ",
+    ["scopes"],
+    " i ",
+    ["tracker"],
+    " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."
+  ],
+  "2d4542093559e164": "arbetsflöde workflow inställningar projekt modeller instruktioner granskare körningar",
+  "1e99d2ded339d734": "Kasta dina ändringar i den här texten?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Spara utan den här platshållaren?",
+        "other": ["Spara utan de här ", ["count"], " platshållarna?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Din text saknar detta, så agenten får inte veta det:",
+  "482a43e2349044b5": "Spara ändå",
+  "12385de315b73dba": "Platshållare som appen fyller i",
+  "58fea0f43e194bb3": "Skriv en i texten så sätter varje körning in sitt eget innehåll där.",
+  "d8d7cef1907577d1": "Inställningar",
+  "d4bcd303dc164ab1": "Behåll texten",
+  "1bffaf4c4dd55e03": "Spara",
+  "13aa942f138b3f01": "Redigera",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte sparat än. Den här texten finns kvar i formuläret och sparas med det."
+  ],
+  "959cc60e5e07e367": "Det här är inte giltig JSON.",
+  "b78f3a8693ba6fa5": "Starta",
+  "e23ed4273edc44c1": ["Starta ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Ge körningen dess payload som JSON. Arbetsflödet kontrollerar den innan körningen startar.",
+  "574f4b324660d781": "En ny körning startar nu.",
+  "285d2d0940e99f45": "Payload som JSON",
+  "7f3774703c608668": "Starta",
+  "0f3534de486ff59c": "Den kan fortsätta när dess arbetsflödesversion är registrerad igen.",
+  "67fb3b48416b6878": "Återuppta kör det misslyckade steget igen; det som blev klart före det behålls.",
+  "b3f775c8a0905f75": "Den försöker det misslyckade steget igen av sig själv, eller så försöker Återuppta nu.",
+  "3230883c1c63199c": "Visa färre steg",
+  "b7422276b454996f": "Visa alla steg",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Senaste från agenten",
+  "4ba32a112c1a46d6": ["Automatisk · ", ["triggers"]],
+  "9fc5e60fd4671257": "Körs av sig själva",
+  "853131dddd00a29b": [["service"], "s gräns för förfrågningar har nåtts"],
+  "5247912f97d3b7bc": [["service"], " nekade: saknar behörighet"],
+  "f305972ea32de3f8": [["service"], " nekade: saknar behörighet (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " hade ett problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " svarade inte"],
+  "482d5f28f1a09e5f": [["count"], " steg samtidigt"],
+  "7ba94d3765078e6a": "Ombedd att",
+  "1e93ad8292ff962d": "Återuppta startar körningen igen där den stannade; det som blev klart behålls.",
+  "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
+  "c037a1ccf18eab47": [["step"], " · misslyckades"],
+  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]],
+  "5c61461850239a1a": "Arbetsflödets inställningar kunde inte läsas",
+  "27dbf61897f2a0f6": "Inget arbetsflöde har inställningar",
+  "ad22a0e4e5000e69": "En arbetsflödesfil som deklarerar inställningar med T3.settings får sitt formulär här.",
+  "1ce275e97ca6fa95": "Inget sparades",
+  "985af7dd147add05": "Inställningar att visa",
+  "cc059f86f0920d11": "Gemensamt",
+  "2ca81cf2edfbd163": "Startar körningar",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Spara",
+        "one": ["Spara ", ["changed"], " ändring"],
+        "other": ["Spara ", ["changed"], " ändringar"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "sekunder",
+  "3079611f0353811f": "minuter",
+  "54cfc941ce5eb384": "timmar",
+  "aba3f673b73d9a9a": "dagar",
+  "ac3140520860ff19": "veckor",
+  "420d6223a90d1083": "Enhet",
+  "81d6edcfb8f05e58": "Välj projektet först.",
+  "4eca866525b47030": "Använd serverns standard",
+  "83557aa9b4d1c4a9": [["where"], "avstängd"],
+  "25778e90bcffb8c0": [["where"], "tillagd"],
+  "cf578c48e354b003": [["where"], "borttagen"],
+  "204a6ec18895c1dd": [["where"], "påslagen"],
+  "a81c3a40131de70c": [["where"], ["title"], " redigerad"],
+  "33f26ea7b031bbfb": "ingen",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historik",
+  "2975b2af3046e1bc": "Läser in arbetsflödets inställningar…",
+  "012f2f5b52c0cbed": "Gemensamt",
+  "d7b0942fd3dc9dd3": "Av",
+  "3c3c91aede4cf36f": "På",
+  "645cda4bd651e224": [
+    "Pågående körningar (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
+  ],
+  "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte ansluten. Din text finns kvar här tills den är det."
+  ],
+  "9c0c1f026274ec40": "Den här texten ändrades på servern medan du redigerade. Spara ersätter den ändringen, Avbryt visar den.",
+  "3e8b97d38d2c6ced": "Tom",
+  "d0c9adcdd0c84f44": "Sparar inställningarna",
+  "cdfa2c6d628d2e67": "Vänta tills inställningarna har sparats innan du lämnar.",
+  "f5d18d40a77209f1": "Lämna utan att spara? Dina ändringar i den här texten går förlorade.",
+  "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
+  "05f187fb9e8beda0": "Ändrad",
+  "58eedc0166d16a3e": "Endast läsning",
+  "dfed4e8836eb9516": "En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
+  "ff2b1b3f373a3e9e": [
+    "Standard: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Standard: på",
+  "b1e72993a30d6743": "Standard: av",
+  "a87212dee280b4c9": "Ingen",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (hittades inte)"
+  ],
+  "b22deab3a031b37c": "Det sparade värdet finns inte bland valen nu. Det står kvar tills du väljer ett annat.",
+  "746590dd269a274e": "Inga etiketter",
+  "99425b3c1e3bc56c": "En sparad etikett som trackern inte längre listar står kvar tills du tar bort den.",
+  "2681d6a48e7ed226": "Projektet finns inte på den här servern, så dess grenar kan inte listas.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte en gren i projektet nu. Den står kvar tills du väljer en annan."
+  ],
+  "52907942889a7b58": "Ingen modell är vald.",
+  "588086943b6ac521": "Använd serverns standard · Välj en modell",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finns inte på den här servern (hittades inte)"
+  ],
+  "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Ångra",
+  "b7a7d242d3a3f32f": "Inställningar",
+  "26d5e12afe2aea35": "Inställningar",
+  "82148bd9b30f6361": "millisekunder",
+  "e082466cc5345dcf": "Inga träffar",
+  "89f3894a3a93c33b": "Ett sparat val som fältet inte längre erbjuder står kvar tills du tar bort det.",
+  "4bdcd7a7e0a60909": "på",
+  "709c52f644d0a54d": "av",
+  "0d20e4ad54010fe6": "Välj en modell",
+  "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
+  "75ff4f50ae6b9bf4": "Nytt ärende",
+  "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
+  "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
+  "88a7ffa18e532970": "Separerade med kommatecken",
+  "3ac8ed47fe50bd34": "Titel",
+  "bcaa70bc48e8bf93": "Skapa ärende",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Redigerade ", ["count"], " ärende"],
+        "other": ["Redigerade ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte redigera ", ["count"], " ärende"],
+        "other": ["Försökte redigera ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Redigera ett ärende",
+  "54c1dec35c84331a": "Tagen vid en okänd commit",
+  "338400b91db413a5": ["Tagen vid en äldre commit, ", ["commit"]],
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder",
+  "a03f4118d6378001": "Tagen medan den byggdes",
+  "d1e29b1e2b3d7e01": ["Tagen medan punkterna från omgång ", ["round"], " åtgärdades"],
+  "8f884f76c9a89ee7": "Utgå från",
+  "154e77071bbb9c81": "Standardvärdena",
+  "89e9e7823936e2fb": ["En kopia av ", ["from"]],
+  "a618e5a51b11adb5": [
+    "Lägg till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5b564b208fc73c46": "Väntar",
+  "60bd4635e6f42da1": "Ta bort",
+  "13ce14553c9d0094": [
+    "Av tills ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
+  ],
+  "c984810134fa98b2": "Den börjar avstängd. Välj dess inställningar och spara, följ sedan dess checklista på servern. Skrivskyddade inställningar kopieras aldrig.",
+  "a437672b1e4954c5": "Namnet är upptaget.",
+  "54464d1b8a840457": "Bokstäver, siffror, bindestreck och understreck, med en bokstav eller siffra först.",
+  "b886153a3cdc90e4": "Utgå från",
+  "07e218b0d6c395f7": "Standardvärdena",
+  "1f3ba9d930ec9dd9": "Lägg till",
+  "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
+  "d8007cf19d4f0a9e": "Innan den kan köras",
+  "36fd0d2015ef155d": "Klart",
+  "529164e82fbd355e": "Att göra",
+  "c960fec0d47e6536": "Kontrollera på servern",
+  "985cb9b4cadc73c1": "Öppna Behöver dig",
+  "a069b8e067b76254": "Väntar på dig",
+  "e52ff4d88ae278ab": "Det öppna kortet",
+  "be6823cfbd49e7e8": "Arbetsflöde",
+  "a52667fe8ebde766": "Godkännande",
+  "4063e95b7405a5b2": "Indata",
+  "703b05c595a6ff1e": "Väntar på ditt godkännande",
+  "5d535e73a72f02ae": "Väntar på ditt svar",
+  "782a38c756719220": "Behöver dig",
+  "ad5d0ff0c5b4309a": "Inget behöver dig just nu.",
+  "312568973a8e0cbc": "Behöver dig",
+  "022900589d616a01": "Svaret kunde inte skickas.",
+  "b0c9e883d8069750": ["Svar på ", ["header"]],
+  "24054138f13bba1b": "Eller skriv ditt eget svar",
+  "5708eea1701027b1": "Den här tråden väntar på dig. Dess förfrågan besvaras i tråden.",
+  "5536b6ffc0e02e95": "Skicka svar",
+  "ce5255daa2d6b367": ["Behöver dig, ", ["count"], " väntar"],
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " arbetsflödesfråga till väntar som servern lämnar utanför den här listan."
+        ],
+        "other": [
+          ["count"],
+          " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+        ]
+      }
+    ]
+  ],
+  "7fc2b3dc917cff5f": "ja",
+  "24ff13f684662c68": "nej",
+  "4d76c55c33a91e34": [["count"], " till"],
+  "0b2f41ab1f563681": "Steg",
+  "9dcc6e2b130570c0": "Typ",
+  "630021a42115b76c": "Försök",
+  "4e0f3ec42e504470": "Detalj",
+  "8bcb2174415df170": "Resultat",
+  "bcddd54f1e4f7f4d": "Dölj körningar utan något att göra",
+  "161ab1fed5798949": ["Visa ", ["count"], " utan något att göra"],
+  "b98c20b1d8015a9d": "Dölj detaljer",
+  "5faa5776ef150126": "Visa detaljer",
+  "d509c491ab2fdf1c": "Ärenden som sparas på den här servern. Inget projekt använder dem än.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."],
+        "other": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], "-ärenden"],
+  "49b8de7bdfa92248": "Använder en annan tracker",
+  "87a9651794cab027": ["Använder ", ["tracker"]],
+  "4a147e7e40cad2c2": "Använd inte",
+  "1ea5675594027106": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Flytta ", ["project"], " från en annan tracker till ", ["to"], "?"],
+  "b341d46985ce0223": "Dess ärenden ligger kvar där, men appen och dess arbetsflöden slutar läsa dem.",
+  "b44e3cd358628687": ["Flytta ", ["project"], " från ", ["from"], " till ", ["to"], "?"],
+  "eb01d63420830579": "Dess ärenden ligger kvar på den här servern, men appen och dess arbetsflöden slutar läsa dem.",
+  "457b4902f7c65322": [
+    "Dess ",
+    ["tracker"],
+    "-ärenden ligger kvar i ",
+    ["place"],
+    ", men appen och dess arbetsflöden slutar läsa dem."
+  ],
+  "284c4a2bdbe49ac0": "Flytta",
+  "40be9b1c063318b9": [
+    "Välj vilka projekt som har sina ärenden i ",
+    ["tracker"],
+    ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
+  ],
+  "05cc69253c973f86": "Behöver ditt svar",
+  "0c74d1bfbb308dbd": "Svara"
 }

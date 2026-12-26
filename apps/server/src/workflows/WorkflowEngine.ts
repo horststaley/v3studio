@@ -32,6 +32,7 @@ import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type PullRequestListCursors,
+  type WorkflowQuestion,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
@@ -47,20 +48,24 @@ import {
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
+  answerAsking,
   answerStamped,
   END_STEP,
   type EngineWorkflow,
   engineTag,
   engineWorkflow,
   layerDefinition,
+  payloadShape,
   text,
   wakeOf,
   type Woke,
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
+import { END_LABEL, labelStart, stepLabelFields } from "./stepLabel.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { WorkflowPictures } from "./WorkflowPictures.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   type Issue,
@@ -123,6 +128,41 @@ const HOOK_RUNS_PER_MINUTE = 60;
 const CANCEL_WAITS = Duration.seconds(30);
 const decodeTurnWatch = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnWatch));
 const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
+/** Keys only the engine writes, such as a dispatcher's advice: the store's callers can't. */
+const ENGINE_KEYS = "engine/";
+const engineKeyRefused = (key: string) =>
+  key.startsWith(ENGINE_KEYS)
+    ? Effect.fail(
+        new WorkflowInputError({
+          problem: `Keys starting with ${ENGINE_KEYS} are the engine's own.`,
+        }),
+      )
+    : Effect.void;
+/** Where the engine keeps the line a dispatcher put under a question, by its asking. */
+const ADVICE = `${ENGINE_KEYS}question-advice/`;
+const adviceKey = (runId: string, name: string, asking: string) =>
+  `${ADVICE}${JSON.stringify([runId, name, asking])}`;
+const isAdvice = (value: unknown): value is { readonly text: string; readonly at: string } =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { readonly text?: unknown }).text === "string" &&
+  typeof (value as { readonly at?: unknown }).at === "string";
+
+/** An open question as another run's step sees it: its name, kind, title and asking. */
+const questionSummary = (question: WorkflowQuestion | undefined) => {
+  if (question === undefined) return null;
+  const request = question.request;
+  const title =
+    request !== null && typeof request === "object" && !Array.isArray(request)
+      ? (request as { readonly title?: unknown }).title
+      : undefined;
+  return {
+    name: question.name,
+    kind: question.kind ?? null,
+    title: typeof title === "string" ? title : null,
+    asking: question.asking ?? null,
+  };
+};
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
@@ -133,6 +173,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+  // Steps read their run's pictures, and a picture kept or refused tells the run's watchers.
+  const pictures = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowPictures));
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -148,6 +190,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       read: plain(trackers.issues.read),
       comment: plain(trackers.issues.comment),
       setState: plain(trackers.issues.setState),
+      bound: plain(trackers.issues.bound),
+      update: plain(trackers.issues.update),
       create: plain(trackers.issues.create),
     },
     pullRequests: {
@@ -377,7 +421,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           });
         }
         if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
-        return { runId: earlier.run_id };
+        return { runId: earlier.run_id, created: false };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
       // An ended run's journal may be pruned, so executing it again would start the work over.
@@ -408,7 +452,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      yield* store.runStarted({
+      // Two starts under one key at once both find no run: only the one whose row lands made it.
+      const inserted = yield* store.runStarted({
         runId,
         workflow: definition.name,
         version: definition.version,
@@ -416,6 +461,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         idempotencyKey: options.idempotencyKey,
         input: payload.input,
         parent: options.parent,
+        title: options.title,
       });
       // The key is unique, so the row holding it is the run, even one another version started.
       const holder = yield* store.runByKey(name, options.idempotencyKey);
@@ -436,7 +482,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           });
         }
       }
-      return { runId };
+      return { runId, created: inserted };
     },
   );
 
@@ -609,6 +655,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               entries: ReadonlyArray<Issue | PullRequest>;
               incomplete: boolean;
             }) {
+              if (incomplete && entries.length === 0) {
+                yield* Effect.logWarning("A workflow could not look for new work", { trigger: id });
+              }
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -935,7 +984,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }),
           ),
         ),
-        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        Effect.provideContext(
+          forStep(store, keyValues, link, forge, pictures, row.run_id, END_STEP),
+        ),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
         Effect.provideService(SqlClient.SafeIntegers, false),
         Effect.matchCauseEffect({
@@ -948,7 +999,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // given back, or a few restarts mid-cleanup would use up its tries and leave it running.
       yield* Effect.uninterruptibleMask((restore) =>
         Effect.andThen(
-          store.stepStarted(row.run_id, END_STEP, "step"),
+          store.stepStarted(row.run_id, END_STEP, "step", labelStart(END_LABEL)),
           restore(cleanup).pipe(Effect.onInterrupt(() => store.stepCutOff(row.run_id, END_STEP))),
         ),
       );
@@ -1060,7 +1111,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
     const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
+    const advice = new Map(
+      waits.length === 0
+        ? []
+        : (yield* keyValues.list(ADVICE)).map((row) => [row.key, row.valueJson] as const),
+    );
     return waits.map((wait) => {
+      const advised =
+        wait.asking === null
+          ? undefined
+          : advice.get(adviceKey(wait.run_id, wait.name, wait.asking));
+      const given = advised === undefined ? null : WorkflowStore.jsonValue(advised);
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
       const kind =
         request !== null && typeof request === "object" && !Array.isArray(request)
@@ -1072,7 +1133,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         request,
         ...(typeof kind === "string" ? { kind } : {}),
         askedAt: wait.opened_at,
+        ...(wait.asking === null ? {} : { asking: wait.asking }),
         thread: threads.get(wait.run_id) ?? null,
+        ...(isAdvice(given) ? { advice: given } : {}),
       };
     });
   });
@@ -1094,6 +1157,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         : ""
     }`;
   };
+  const payloadField = (payload: WorkflowDefinition["payload"]) => {
+    const shape = payloadShape(payload);
+    return shape === undefined ? {} : { payload: shape };
+  };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
     (name) => {
       const found = latest(name);
@@ -1103,7 +1170,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             {
               name,
               version: found[0].version,
+              ...(found[0].title === undefined ? {} : { title: found[0].title }),
+              ...(found[0].description === undefined ? {} : { description: found[0].description }),
               triggers: found[0].triggers.map(triggerText),
+              ...payloadField(found[0].payload),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
                 : {
@@ -1117,6 +1187,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.
       const changes = yield* PubSub.subscribe(store.changes);
+      const pictureChanges =
+        pictures === undefined ? undefined : yield* PubSub.subscribe(pictures.changes);
       const dirtyRuns = new Set<string>();
       let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
       const snapshot = Effect.gen(function* () {
@@ -1168,7 +1240,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return Stream.concat(
         Stream.fromEffect(snapshot),
         // A run writes several rows per step; one list answers a burst of them.
-        Stream.fromSubscription(changes).pipe(
+        (pictureChanges === undefined
+          ? Stream.fromSubscription(changes)
+          : Stream.merge(Stream.fromSubscription(changes), Stream.fromSubscription(pictureChanges))
+        ).pipe(
           // Debounce keeps one notification, so record every run before it drops the rest.
           Stream.tap((runId) => Effect.sync(() => dirtyRuns.add(runId))),
           Stream.debounce(WATCH_SETTLE),
@@ -1228,35 +1303,62 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   );
 
+  const askingsOf = (
+    open: ReadonlyArray<{
+      readonly runId: string;
+      readonly name: string;
+      readonly asking?: string;
+    }>,
+  ) => open.map((question) => question.asking ?? `${question.runId}:${question.name}`).join(",");
+  const openQuestions: Workflows["Service"]["openQuestions"] = Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* PubSub.subscribe(store.changes);
+      const read = questions.pipe(Effect.orElseSucceed(() => undefined));
+      return Stream.concat(
+        Stream.fromEffect(read),
+        Stream.fromSubscription(changes).pipe(
+          Stream.debounce(WATCH_SETTLE),
+          Stream.mapEffect(() => read),
+        ),
+      ).pipe(
+        Stream.filter((open) => open !== undefined),
+        Stream.changesWith((left, right) => askingsOf(left) === askingsOf(right)),
+      );
+    }),
+  );
+
   /**
    * A signal to a question, as its wait receives it: with who sent it and when, which the sender
-   * does not get to say. Undefined for a wait that is not a question, or one asked before answers
-   * kept that, whose closed schema would refuse them.
+   * does not get to say, and the asking it answers. Refused unless it names the asking open now:
+   * one sent to an asking that has since ended must not answer the next. Undefined for a wait that
+   * is not a question.
    */
   const answerOf = Effect.fn("WorkflowEngine.answerOf")(function* (
-    wait: { readonly request_json: string | null; readonly schema_json: string },
+    wait: Pick<WorkflowStore.WaitRow, "name" | "request_json" | "schema_json" | "asking">,
     value: Schema.Json,
     sender: WorkflowStore.SignalSender,
   ) {
-    if (wait.request_json === null || typeof value !== "object" || value === null) return undefined;
-    if (Array.isArray(value)) return undefined;
+    if (wait.request_json === null) return undefined;
+    const asking = answerAsking(value);
+    if (asking === undefined) {
+      return yield* new WorkflowInputError({
+        problem: `An answer to ${wait.name} names the asking it answers: send the question's \`asking\` in it.`,
+      });
+    }
+    if (wait.asking === null || asking !== wait.asking) {
+      return yield* new WorkflowInputError({
+        problem: `${wait.name} has been asked again since the asking this answers, so it is not taken. Read the question again.`,
+      });
+    }
     const problem = answerProblem(WorkflowStore.jsonValue(wait.request_json), value);
     if (problem !== undefined) return yield* new WorkflowInputError({ problem });
-    return stamped(wait, value, sender);
-  });
-  /** `answerOf` without the words for an answer that lacks its reason, which the schema refuses too. */
-  const stamped = (
-    wait: { readonly request_json: string | null; readonly schema_json: string },
-    value: Schema.Json,
-    sender: WorkflowStore.SignalSender,
-  ) => {
     const answer = answerStamped(
-      { request: wait.request_json !== null, schemaJson: wait.schema_json },
+      { request: true, schemaJson: wait.schema_json, asking },
       value,
       sender,
     );
-    return answer === undefined ? undefined : { expired: false, value: answer };
-  };
+    return answer === undefined ? undefined : { expired: false, value: answer, asking };
+  });
   const notForQueue = (name: string) =>
     new WorkflowInputError({
       problem: `${name} waits for a place in a pool, and only the pool lets it in.`,
@@ -1279,7 +1381,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       answeredBySession: options.answeredBySession,
       answeredAt: DateTime.formatIso(yield* DateTime.now),
     };
-    let sender = (yield* store.mailSender(options.id)) ?? arrived;
+    // Signal ids are the sender's to choose: a copy kept for another session is not this one's.
+    const keptSender = Effect.map(store.mailSender(options.id), (kept) =>
+      kept?.answeredBySession === arrived.answeredBySession ? kept : undefined,
+    );
+    let sender = (yield* keptSender) ?? arrived;
     // One signal per wait: a wait another signal took first sends this one to the next.
     while (true) {
       const wait = yield* store.waitAt(address);
@@ -1322,7 +1428,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
     // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
-    sender = (yield* store.mailSender(options.id)) ?? sender;
+    sender = (yield* keptSender) ?? sender;
     // The wait may have opened and looked for mail between the look above and this write.
     while (true) {
       const late = yield* store.waitAt(address);
@@ -1333,8 +1439,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
+      // Refused, it is not kept either: no later asking of the question could take it.
+      const answered =
+        (yield* answerOf(late, value, sender).pipe(
+          Effect.tapError(() => store.mailDelete(options.id)),
+        )) ?? woke;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-      const answered = stamped(late, value, sender) ?? woke;
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
       }
@@ -1369,7 +1479,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         { runId, wait: name },
         value,
         {
-          id: `answer:${wait.token}`,
+          id: `answer:${wait.token}:${wait.asking}`,
           answeredBy: answeredBy?.label,
           answeredBySession: answeredBy?.sessionId,
         },
@@ -1391,6 +1501,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (!(yield* store.waitSignalled(runId, name, woke))) return "not_open" as const;
       yield* wake(wait, woke);
       return "withdrawn" as const;
+    },
+  );
+  const advise: Workflows["Service"]["advise"] = Effect.fn("Workflows.advise")(
+    function* (runId, name, asking, text) {
+      yield* requireRun(runId);
+      const wait = yield* store.waitAt({ runId, wait: name });
+      if (wait === undefined || wait.request_json === null || wait.asking !== asking) {
+        return "not_open" as const;
+      }
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* keyValues.set(adviceKey(runId, name, asking), WorkflowStore.jsonText({ text, at }));
+      // Lists hear of it as of a change to its run.
+      yield* PubSub.publish(store.changes, runId);
+      return "advised" as const;
     },
   );
   const signalAll = Effect.fn("WorkflowEngine.signalAll")(function* (
@@ -1435,7 +1559,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       threads,
       ({ name, turn }) =>
         Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
+          // A thread named without a turn is stopped only while it is still this step's.
+          const target =
+            turn.turnId === undefined ? { ...turn, origin: { runId, step: name } } : turn;
+          const result = yield* stopTurn(target, { once: true }).pipe(
             Effect.result,
             Effect.timeoutOption(STOP_TIMEOUT),
           );
@@ -1561,7 +1688,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
       }
-      return (yield* store.runsWhere({ ...filter, omitResult: true })).map((row) => ({
+      const rows = yield* store.runsWhere({ ...filter, omitResult: true });
+      const open = yield* questionsOf(
+        yield* store.requestsOf(
+          rows.filter((row) => row.status === "waiting").map((row) => row.run_id),
+        ),
+      );
+      const asked = new Map(open.map((question) => [question.runId, question]));
+      return rows.map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
         key: row.idempotency_key,
@@ -1572,6 +1706,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         subject: row.subject_json === null ? null : WorkflowStore.subjectOf(row.subject_json),
         startedAt: row.started_at,
         endedAt: row.ended_at,
+        updatedAt: row.updated_at,
+        pauses: Number(row.pauses),
+        question: questionSummary(asked.get(row.run_id)),
       }));
     }),
   };
@@ -1593,6 +1730,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resume,
     cancel,
     withdraw,
+    advise,
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
@@ -1611,8 +1749,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           threadId: step.thread_id,
           environmentId: step.environment_id,
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
+          ...(step.request_json === null
+            ? {}
+            : { request: WorkflowStore.jsonValue(step.request_json) }),
+          ...(step.asking === null ? {} : { asking: step.asking }),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
+          ...stepLabelFields(step),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),
@@ -1698,6 +1841,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }, Effect.scoped),
     questions,
     counts,
+    openQuestions,
     stored: Effect.fn("Workflows.stored")(function* (prefix) {
       return (yield* keyValues.list(prefix)).map((row) => ({
         key: row.key,
@@ -1705,9 +1849,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }));
     }),
     storeSet: Effect.fn("Workflows.storeSet")(function* (key, value) {
+      yield* engineKeyRefused(key);
       yield* keyValues.set(key, WorkflowStore.jsonText(value));
     }),
     storeDelete: Effect.fn("Workflows.storeDelete")(function* (key) {
+      yield* engineKeyRefused(key);
       yield* keyValues.delete(key);
     }),
     watch,

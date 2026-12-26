@@ -5,11 +5,16 @@ import {
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
+  type PreviewStreamLoginRequest,
   type PreviewStreamPointer,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 
-import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
+import type {
+  PreviewStreamConfiguration,
+  PreviewStreamMessage,
+  PreviewStreamViewerLoginResult,
+} from "./preview-stream-document";
 
 declare global {
   interface Window {
@@ -46,6 +51,8 @@ const AGENT_CURSOR_SVG =
 interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
+  readonly login: (request: PreviewStreamLoginRequest) => void;
+  readonly placeMode: (on: boolean) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -58,6 +65,26 @@ export function stop() {
 
 export function command(input: PreviewStreamInput) {
   activeViewer?.command(input);
+}
+
+// Sign-in values pass through here once, straight onto the stream, and are never kept.
+export function login(request: PreviewStreamLoginRequest) {
+  if (activeViewer) {
+    activeViewer.login(request);
+    return;
+  }
+  const message: PreviewStreamMessage = {
+    type: "login",
+    requestId: request.requestId,
+    result: { outcome: "notSent" },
+  };
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
+  window.ReactNativeWebView.postMessage(JSON.stringify(message));
+}
+
+// While on, a tap on the page is never sent as a click: it goes to the sign-in sheet as a place.
+export function placeMode(on: boolean) {
+  activeViewer?.placeMode(on);
 }
 
 export function pictureInPicture() {
@@ -123,7 +150,17 @@ export function start(configuration: PreviewStreamConfiguration) {
     start: PointerEvent;
     last: PointerEvent;
     panning: boolean;
+    placing: boolean;
   } | null = null;
+  // Sign-in place mode, and a mouse press it took. A tap names the frame on the canvas, counted
+  // within the connection it came on, so one from before a reconnect names none.
+  let placing = false;
+  let placePress = false;
+  let connection = 0;
+  let shown: { readonly connection: number; readonly frame: number } | null = null;
+  // Counts the viewport sizes heard, so a frame that came under an older one, painted late,
+  // names no frame.
+  let sizes = 0;
   let lastTap: {
     time: number;
     x: number;
@@ -136,12 +173,27 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
-  const painter = createPreviewFramePainter(canvas, () => {
+  const painter = createPreviewFramePainter<{
+    readonly connection: number;
+    readonly frame: number;
+    readonly size: number;
+  }>(canvas, (tag) => {
+    if (tag) shown = tag.size === sizes ? tag : null;
     if (canvas.width !== frame.width || canvas.height !== frame.height) layoutFrame();
     if (!streaming && !stopped) reportStatus("streaming");
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  const pendingLogins = new Set<string>();
+  const answerLogin = (requestId: string, result: PreviewStreamViewerLoginResult) => {
+    if (pendingLogins.delete(requestId)) post({ type: "login", requestId, result });
+  };
+  // The server may or may not have typed what it got, so the sheet says to check the page.
+  const loseLogins = () => {
+    for (const requestId of pendingLogins) {
+      answerLogin(requestId, { outcome: "connectionLost" });
+    }
+  };
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -159,6 +211,8 @@ export function start(configuration: PreviewStreamConfiguration) {
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
+    connection += 1;
+    loseLogins();
     control = null;
     clearInput();
     if (!cap || stopped) return;
@@ -172,15 +226,20 @@ export function start(configuration: PreviewStreamConfiguration) {
         interactive,
       },
       {
-        onFrame: (jpeg) => painter.paint(jpeg),
+        onFrame: (jpeg, frame) => painter.paint(jpeg, { connection, frame, size: sizes }),
         onPointer: showAgentCursor,
         onClipboard: (text) => post({ type: "clipboard", text }),
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
+        onLogin: answerLogin,
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;
+          // The picture shown was drawn for the old size, which a tap on it no longer maps by,
+          // even at the same shape: it names no frame until the next one paints.
+          shown = null;
+          sizes += 1;
           post({ type: "viewport", width: page.width, height: page.height });
         },
         onProbe: (result) => {
@@ -219,7 +278,9 @@ export function start(configuration: PreviewStreamConfiguration) {
           }
         },
         onConnectedChange: (connected) => {
+          connection += 1;
           if (!connected) {
+            loseLogins();
             control = null;
             clearInput();
             if (streaming) reportStatus("connecting");
@@ -324,9 +385,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     }, AGENT_CURSOR_ACTIVE_MS);
   };
 
-  const pagePoint = (clientX: number, clientY: number, clamp: boolean) => {
-    if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller !== "you")
-      return null;
+  // A place tap maps without control: it never reaches the page, and the sheet hears why not.
+  const pagePoint = (clientX: number, clientY: number, clamp: boolean, placed = false) => {
+    if (!viewport || canvas.width === 0 || canvas.height === 0) return null;
+    if (control?.controller !== "you" && !placed) return null;
     const rect = canvas.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return null;
     const scale = viewport.width / rect.width;
@@ -403,9 +465,26 @@ export function start(configuration: PreviewStreamConfiguration) {
     clickCount,
     modifiers: previewStreamModifiers(event),
   });
+  // The page point and frame of a tap in place mode, for the sheet; it never reaches the page.
+  const place = (event: PointerEvent) => {
+    const point = pagePoint(event.clientX, event.clientY, false, true);
+    if (!point || !viewport) return;
+    // A new viewport heard before its first frame paints maps the tap onto the old picture
+    // wrongly: a picture of another shape names no frame, so the server types nothing.
+    const drawn = canvas.width / canvas.height;
+    const page = viewport.width / viewport.height;
+    const fits = Math.abs(drawn - page) <= page * 0.02;
+    const frame = fits && shown?.connection === connection ? shown.frame : 0;
+    post({ type: "placeTap", x: point.x, y: point.y, frame });
+  };
   const onPointerDown = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
     if (!event.isPrimary) return;
+    if (placing && event.pointerType !== "touch") {
+      event.preventDefault();
+      placePress = true;
+      return;
+    }
+    if (control?.controller !== "you" && !placing) return;
     event.preventDefault();
     if (event.pointerType !== "touch") {
       const point = pagePoint(event.clientX, event.clientY, false);
@@ -420,9 +499,9 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "down", button));
       return;
     }
-    touch = { start: event, last: event, panning: false };
+    touch = { start: event, last: event, panning: false, placing };
     const point = pagePoint(event.clientX, event.clientY, false);
-    if (!point) {
+    if (!point || placing) {
       probe = null;
       return;
     }
@@ -442,7 +521,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     send({ type: "probe", x: point.x, y: point.y });
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
+    // A drag in place mode is no tap, with control or without it.
+    if (control?.controller !== "you" && !touch?.placing) return;
     if (event.pointerType !== "touch") {
       const point = pagePoint(event.clientX, event.clientY, mouseButtons !== 0);
       if (!point) return;
@@ -509,6 +589,11 @@ export function start(configuration: PreviewStreamConfiguration) {
   const onPointerEnd = (event: PointerEvent) => {
     const cancelled = event.type === "pointercancel";
     if (event.pointerType !== "touch") {
+      if (placePress) {
+        placePress = false;
+        if (!cancelled) place(event);
+        return;
+      }
       releaseMouse(event, cancelled);
       return;
     }
@@ -518,6 +603,13 @@ export function start(configuration: PreviewStreamConfiguration) {
     const answered = probe;
     if (cancelled || ended.panning) {
       if (answered) answered.end = "panned";
+      return;
+    }
+    // A tap that began or ended in place mode is a place, never also a click.
+    if (ended.placing || placing) {
+      // A probe sent before place mode began opens no keyboard.
+      if (answered) answered.end = "panned";
+      place(event);
       return;
     }
     const point = pagePoint(event.clientX, event.clientY, false);
@@ -737,12 +829,29 @@ export function start(configuration: PreviewStreamConfiguration) {
       painter.stop();
       client?.stop();
       client = null;
+      loseLogins();
       track?.stop();
       if (video) video.srcObject = null;
     },
     command: (message) => {
       probe = null;
       send(message);
+    },
+    placeMode: (on) => {
+      placing = on;
+      placePress = false;
+      if (on) input.blur();
+    },
+    login: (request) => {
+      if (send(request)) {
+        pendingLogins.add(request.requestId);
+        return;
+      }
+      post({
+        type: "login",
+        requestId: request.requestId,
+        result: { outcome: control && control.controller !== "you" ? "notInControl" : "notSent" },
+      });
     },
     togglePictureInPicture,
   };

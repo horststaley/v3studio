@@ -76,7 +76,11 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  isModelHidden,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -145,6 +149,7 @@ import {
   threadLinkFor,
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
+import { callerRunHolds, workflowOriginOf } from "./workflowRoles.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
@@ -369,7 +374,11 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent
 const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
-  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | {
+      readonly hiddenModels: ReadonlyArray<string>;
+      readonly shownModels?: ReadonlyArray<string>;
+      readonly modelOrder: ReadonlyArray<string>;
+    }
   | undefined;
 
 /** The models the user has not hidden, in their chosen order. */
@@ -418,7 +427,9 @@ function listCapabilityModels(input: {
     const listed = matches.slice(0, LISTED_MODEL_LIMIT);
     return { listed, omitted: matches.length - listed.length };
   }
-  const current = visible.filter((model) => !model.isLegacy);
+  const current = visible.filter(
+    (model) => !model.isLegacy && !isModelHidden(model, input.preferences),
+  );
   const shown = new Set(
     FULL_CATALOG_DRIVERS.has(input.provider.driver)
       ? current
@@ -1830,6 +1841,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** A workflow step's thread reads only its own run's threads. */
+  const assertCallerRun = Effect.fn("OrchestratorMcpService.assertCallerRun")(function* (
+    scope: McpInvocationScope,
+    thread: Parameters<typeof workflowOriginOf>[0] & { readonly id: ThreadId },
+  ) {
+    if (scope.thread?.workflowRole === undefined) return;
+    const origin = yield* workflowOriginOf(thread, (threadId) =>
+      threadManagement.getThreadShell(threadId),
+    );
+    if (callerRunHolds(scope.thread, origin)) return;
+    return yield* failure(
+      "capability_denied",
+      `This thread runs a workflow step with role "${scope.thread.workflowRole}", which reads only its own run's threads, and thread ${thread.id} is not one of them.`,
+    );
+  });
+
   const loadReadableThread = Effect.fn("OrchestratorMcpService.loadReadableThread")(function* (
     scope: McpInvocationScope,
     threadId: ThreadId,
@@ -1981,9 +2008,9 @@ const make = Effect.gen(function* () {
         .filter((favorite) => favorite.provider === provider.instanceId)
         .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
     );
-    const models = visibleModels(
-      provider,
-      settings.providerModelPreferences?.[provider.instanceId],
+    const preferences = settings.providerModelPreferences?.[provider.instanceId];
+    const models = visibleModels(provider, preferences).filter(
+      (model) => !isModelHidden(model, preferences),
     );
     return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
       ?.slug;
@@ -2211,6 +2238,14 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
+      // Its thread is in a linked environment, which knows nothing of a role here: a step's
+      // thread, even one that started the task before it had its role, neither reads nor stops it.
+      if (scope.thread.workflowRole !== undefined) {
+        return yield* failure(
+          "capability_denied",
+          `This thread runs a workflow step with role "${scope.thread.workflowRole}", which works only on this machine, and task ${taskId} runs in a linked environment.`,
+        );
+      }
       return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
     }
     const childControls = yield* threadManagement
@@ -3290,14 +3325,19 @@ const make = Effect.gen(function* () {
                 favorite.provider === provider.instanceId &&
                 resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
+          const preferences = settings.providerModelPreferences?.[provider.instanceId];
+          const inheritedSlug =
+            inherited?.instanceId === provider.instanceId
+              ? advertisedModel(provider, inherited.model)?.slug
+              : undefined;
           const { listed, omitted } = listCapabilityModels({
             provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
+            preferences,
             searchTerms,
             isPinned: (model) =>
               model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
+              model.slug === inheritedSlug ||
+              (isFavorite(model) && !isModelHidden(model, preferences)),
           });
           return {
             providerInstanceId: provider.instanceId,
@@ -3394,6 +3434,17 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // A workflow step's sign-ins and sandbox are its provider instance's, so its children
+      // run there too, never on an instance that acts with more.
+      if (
+        scope.thread.workflowRole !== undefined &&
+        target.modelSelection.instanceId !== scope.thread.providerInstanceId
+      ) {
+        return yield* failure(
+          "capability_denied",
+          `This thread runs a workflow step with role "${scope.thread.workflowRole}", whose child tasks run only on its own provider instance, ${scope.thread.providerInstanceId}. Omit target.providerInstanceId and target.driverKind, or pass that instance.`,
+        );
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3884,6 +3935,10 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  // A step with a role makes its threads that step's, role and all.
+                  ...(scope.thread.workflowRun === undefined
+                    ? {}
+                    : { workflowRun: scope.thread.workflowRun }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -3977,8 +4032,12 @@ const make = Effect.gen(function* () {
                   ),
                 );
               // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
+              // only shows as a replay. A step's thread is shown under its run, in no group.
+              if (
+                !isRetryOfAcceptedCreation &&
+                !created.replayed &&
+                scope.thread.workflowRun === undefined
+              )
                 yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,
@@ -4123,6 +4182,7 @@ const make = Effect.gen(function* () {
         input.threadId,
         requestedRunLimit,
       );
+      yield* assertCallerRun(scope, shell);
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
@@ -4319,6 +4379,7 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      yield* assertCallerRun(scope, target.thread);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
       const timeoutMs =
         scope.client?.linked === true

@@ -1422,6 +1422,49 @@ it.effect("a task named only by environment inherits the parent's model, within 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a workflow step with a role delegates only on this machine", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      if (parentScope.thread === undefined) return yield* Effect.die("No parent thread.");
+
+      const result = yield* a.call(
+        "delegate_task",
+        { task: "Run the suite on the box.", target: { environmentId: box.environmentId } },
+        { ...parentScope, thread: { ...parentScope.thread, workflowRole: "builder" } },
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("delegates only on this machine");
+      expect(yield* Ref.get(thread.launchedWith)).toBeNull();
+
+      // A task there the thread started before it took the role, it neither reads nor stops.
+      const earlier = yield* delegateToBox(a);
+      const builder = {
+        ...parentScope,
+        thread: { ...parentScope.thread, workflowRole: "builder" as const },
+      };
+      for (const [tool, args] of [
+        ["task_status", { taskId: earlier.taskId }],
+        ["task_cancel", { taskId: earlier.taskId, reason: "Not needed" }],
+      ] as const) {
+        const refused = yield* a.call(tool, args, builder);
+        expect(refused.isError, tool).toBe(true);
+        expect(JSON.stringify(refused.content), tool).toContain("works only on this machine");
+      }
+      expect(yield* Ref.get(thread.stops)).toEqual([]);
+      expect(yield* Ref.get(thread.interrupted)).toBe(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each([
   { access: "auto-accept-edits", keepsMode: false },
   { access: "full-access", keepsMode: true },

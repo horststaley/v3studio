@@ -5,6 +5,7 @@ import {
   IssueDetail,
   IssueListEntry,
   type IssueCreateResult,
+  type IssueListCursors,
   type IssueListState,
   IssueRef,
   type PullRequestAction,
@@ -142,18 +143,25 @@ export interface IssueQuery {
   readonly sort?: "updated" | "created" | undefined;
   readonly limit?: number | undefined;
 }
+/** One page of a listing of issues, and where it carries on. */
+export interface IssuePage {
+  readonly entries: ReadonlyArray<Issue>;
+  /** Passed back as `cursors` for the next page; undefined once every scope is read. */
+  readonly cursors: IssueListCursors | undefined;
+  /**
+   * False when a scope couldn't be read, so the page may leave out what it holds: its read failed,
+   * or its tracker isn't set up here.
+   */
+  readonly complete: boolean;
+  /** A scope's read failed, as `PullRequestPage` says it; a tracker not set up doesn't count. */
+  readonly incomplete: boolean;
+}
 export interface PullRequestQuery {
   readonly project: string;
   /** Defaults to open. */
   readonly state?: PullRequestListState | undefined;
   readonly query?: string | undefined;
   readonly limit?: number | undefined;
-}
-
-/** One slice of an issue listing, and whether any tracker scope could not be read. */
-export interface IssuePage {
-  readonly entries: ReadonlyArray<Issue>;
-  readonly incomplete: boolean;
 }
 
 /** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
@@ -301,7 +309,10 @@ export class WorkflowForge extends Context.Service<
   {
     readonly issues: {
       readonly list: (query: IssueQuery) => Effect.Effect<ReadonlyArray<Issue>, WorkflowForgeError>;
-      readonly listPage: (query: IssueQuery) => Effect.Effect<IssuePage, WorkflowForgeError>;
+      /** A page of `list`, which says whether every scope was read; `cursors` carries on. */
+      readonly listPage: (
+        query: IssueQuery & { readonly cursors?: IssueListCursors | undefined },
+      ) => Effect.Effect<IssuePage, WorkflowForgeError>;
       readonly read: (issue: IssueAddress) => Effect.Effect<IssueDetail, WorkflowForgeError>;
       readonly comment: (
         issue: IssueAddress,
@@ -310,6 +321,20 @@ export class WorkflowForge extends Context.Service<
       readonly setState: (
         issue: IssueAddress,
         state: string,
+      ) => Effect.Effect<void, WorkflowForgeError>;
+      /**
+       * Whether the issue is in one of its project's own tracker bindings: a standalone tracker's
+       * link resolves for any team or workspace its account reaches, bound to the project or not.
+       */
+      readonly bound: (issue: IssueAddress) => Effect.Effect<boolean, WorkflowForgeError>;
+      /** Rewrites the fields given; `labels` is the whole set, as every tracker writes it. */
+      readonly update: (
+        issue: IssueAddress,
+        change: {
+          readonly title?: string | undefined;
+          readonly body?: string | undefined;
+          readonly labels?: ReadonlyArray<string> | undefined;
+        },
       ) => Effect.Effect<void, WorkflowForgeError>;
       readonly create: (input: {
         readonly project: string;
@@ -356,6 +381,8 @@ export const unavailable = WorkflowForge.of({
     read: missing("Issues"),
     comment: missing("Issues"),
     setState: missing("Issues"),
+    bound: missing("Issues"),
+    update: missing("Issues"),
     create: missing("Issues"),
   },
   pullRequests: {
@@ -452,36 +479,6 @@ export const layer = Layer.effect(
     const pullRequestTouched = (ref: PullRequestRef, seen: PullRequestSeen) =>
       noteReference(pullRequestReferenceOf(ref, seen));
 
-    const listIssuePage = Effect.fn("WorkflowForge.issues.listPage")(function* (query: IssueQuery) {
-      const result = yield* issues
-        .list({
-          projectId: yield* projectIdOf(query.project),
-          state: query.state ?? "open",
-          ...(query.labels === undefined ? {} : { labels: [...query.labels] }),
-          ...(query.query === undefined ? {} : { query: query.query }),
-          ...(query.assignee === undefined ? {} : { assignee: query.assignee }),
-          ...(query.sort === undefined ? {} : { sort: query.sort }),
-          ...(query.limit === undefined ? {} : { limit: query.limit }),
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new WorkflowForgeError({ reason: "Could not list issues", cause }),
-          ),
-        );
-      // A listing answers with what it could read. One that read nothing is a failure.
-      const problem = result.errors[0];
-      if (result.entries.length === 0 && problem !== undefined) {
-        return yield* new WorkflowForgeError({
-          reason: "Could not list issues",
-          cause: problem,
-        });
-      }
-      return {
-        entries: result.entries,
-        incomplete: result.errors.length > 0,
-      };
-    });
-
     const listPullRequestPage = Effect.fn("WorkflowForge.pullRequests.listPage")(function* (
       query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
     ) {
@@ -512,14 +509,59 @@ export const layer = Layer.effect(
       };
     });
 
+    const listIssues = Effect.fn("WorkflowForge.listIssues")(function* (
+      query: IssueQuery,
+      cursors?: IssueListCursors,
+    ) {
+      return yield* issues
+        .list({
+          projectId: yield* projectIdOf(query.project),
+          state: query.state ?? "open",
+          ...(query.labels === undefined ? {} : { labels: [...query.labels] }),
+          ...(query.query === undefined ? {} : { query: query.query }),
+          ...(query.assignee === undefined ? {} : { assignee: query.assignee }),
+          ...(query.sort === undefined ? {} : { sort: query.sort }),
+          ...(query.limit === undefined ? {} : { limit: query.limit }),
+          ...(cursors === undefined ? {} : { cursors }),
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkflowForgeError({ reason: "Could not list issues", cause }),
+          ),
+        );
+    });
+
     return WorkflowForge.of({
       issues: {
-        list: (query) => Effect.map(listIssuePage(query), (page) => page.entries),
-        listPage: listIssuePage,
+        listPage: Effect.fn("WorkflowForge.issues.listPage")(function* (query) {
+          const { cursors, ...rest } = query;
+          const result = yield* listIssues(rest, cursors);
+          const incomplete = result.errors.length > 0;
+          return {
+            entries: result.entries,
+            cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
+            // A tracker without its tool or credentials reads none of its scopes either.
+            complete: !incomplete && result.trackers.every((tracker) => tracker.configured),
+            incomplete,
+          };
+        }),
+        list: Effect.fn("WorkflowForge.issues.list")(function* (query) {
+          const result = yield* listIssues(query);
+          // A listing answers with what it could read. One that read nothing is a failure.
+          const problem = result.errors[0];
+          if (result.entries.length === 0 && problem !== undefined) {
+            return yield* new WorkflowForgeError({
+              reason: "Could not list issues",
+              cause: problem,
+            });
+          }
+          return result.entries;
+        }),
         read: Effect.fn("WorkflowForge.issues.read")(function* (issue) {
           const ref = yield* issueRef(issue);
+          // A step decides from what it reads, so never from the clients' shared recent read.
           const detail = yield* issues
-            .detail(ref)
+            .detail({ ...ref, refresh: true })
             .pipe(
               Effect.mapError(
                 (cause) => new WorkflowForgeError({ reason: "Could not read the issue", cause }),
@@ -548,6 +590,35 @@ export const layer = Layer.effect(
               Effect.mapError(
                 (cause) =>
                   new WorkflowForgeError({ reason: "Could not change the issue's state", cause }),
+              ),
+            );
+          yield* issueTouched(ref, issue);
+        }),
+        bound: Effect.fn("WorkflowForge.issues.bound")(function* (issue) {
+          const ref = yield* issueRef(issue);
+          // A project bound to no tracker of this kind, or to another scope of it, has none.
+          const own = yield* issues
+            .projectScope(ref.projectId, { scope: ref.scope })
+            .pipe(Effect.orElseSucceed(() => null));
+          return (
+            own !== null &&
+            own.tracker === ref.tracker &&
+            own.host.toLowerCase() === ref.host.toLowerCase() &&
+            own.scope.toLowerCase() === ref.scope.toLowerCase()
+          );
+        }),
+        update: Effect.fn("WorkflowForge.issues.update")(function* (issue, change) {
+          const ref = yield* issueRef(issue);
+          yield* issues
+            .update({
+              ...ref,
+              ...(change.title === undefined ? {} : { title: change.title }),
+              ...(change.body === undefined ? {} : { body: change.body }),
+              ...(change.labels === undefined ? {} : { labels: [...change.labels] }),
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new WorkflowForgeError({ reason: "Could not change the issue", cause }),
               ),
             );
           yield* issueTouched(ref, issue);

@@ -24,6 +24,17 @@
       // The grader loads these answers by path, as the server loads a definitions file.
       "entry": ["workflow-authoring/fixtures/*.ts"],
     },
+    "loop/workflows": {
+      // V3 Studio loads the workflow file by path, from the folder it watches, and the tests
+      // run the fake Aristotle CLI and the stand-ins for Archimedes by path, and load the
+      // dispatcher's stand-in ticket runs as a definitions file.
+      "entry": [
+        "ticket.ts",
+        "test/fake-aristotle.mjs",
+        "test/fake-archimedes.mjs",
+        "test/dispatching.ts",
+      ],
+    },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
       // worktree setup (from t3.json) run directly. release-desktop.yml bundles the

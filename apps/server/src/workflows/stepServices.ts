@@ -10,12 +10,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { checkOptions } from "./options.ts";
-import { type StepReferences, stepReferences } from "./runReferences.ts";
+import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
-import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
+import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
+import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
   type ReferenceInput,
@@ -65,10 +67,22 @@ export interface RunSummary {
   readonly subject: WorkflowRunSubject | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
+  /** When it last changed status: while it is paused, when it paused. */
+  readonly updatedAt: string;
+  /** How many times in a row a failing step has paused it. */
+  readonly pauses: number;
+  /** The question it asks a person now, with that asking of it; null when it asks none. */
+  readonly question: {
+    readonly name: string;
+    readonly kind: string | null;
+    readonly title: string | null;
+    readonly asking: string | null;
+  } | null;
 }
 export interface RunFilter {
   readonly workflow?: string | undefined;
-  readonly status?: WorkflowRunStatus | undefined;
+  /** One status, or any of several, read at once. */
+  readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus> | undefined;
   readonly keyPrefix?: string | undefined;
   readonly kind?: string | undefined;
   readonly tag?: string | undefined;
@@ -102,7 +116,7 @@ export type StartRun = (
     readonly version?: number;
     readonly subject?: ReferenceInput;
   },
-) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+) => Effect.Effect<StartedRun, WorkflowError>;
 
 export type CancelRun = (runId: string, reason: string) => Effect.Effect<void, WorkflowError>;
 export type WithdrawQuestion = (
@@ -127,7 +141,13 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+/** The run's own pictures, from the step that is running: who took each, and who looked. */
+export class RunPictures extends Context.Service<
+  RunPictures,
+  { readonly seen: Effect.Effect<PicturesSeen> }
+>()("t3/workflows/stepServices/RunPictures") {}
+
+export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences | RunPictures;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -225,6 +245,7 @@ export const forStep = (
   keyValues: KeyValues["Service"],
   link: EngineLink["Service"],
   forge: WorkflowForge["Service"],
+  pictures: WorkflowPictures["Service"] | undefined,
   runId: string,
   name: string,
 ): Context.Context<InStep> => {
@@ -232,6 +253,17 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(IssueWriterRef, { kind: "loop", name: `Workflow run ${runId}`, ref: runId }),
+    Context.add(
+      RunPictures,
+      RunPictures.of({
+        // A server without pictures has none, and no step was shown any.
+        seen:
+          pictures === undefined
+            ? Effect.succeed({ pictures: [], viewed: [] })
+            : pictures.seen(runId).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+      }),
+    ),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,
@@ -288,6 +320,26 @@ export const forStep = (
     ),
   );
 };
+
+/**
+ * Keep a web page the running step is about, which the step and its run then link to as `title`.
+ * Only for a person to read, so one that can't be kept never fails the step; an address that isn't
+ * a web page's, or no title, is the workflow file's own mistake, and does.
+ */
+export const link = (url: string, title: string): Effect.Effect<void, never, InStep> =>
+  Effect.suspend(() => {
+    if (
+      typeof url !== "string" ||
+      !/^https?:$/.test(URL.parse(url)?.protocol ?? "") ||
+      typeof title !== "string" ||
+      title.trim() === ""
+    ) {
+      throw new Error(
+        `link takes a web address and a title, such as link("https://ci.example/7", "The build"); it was given "${String(url)}" and "${String(title)}".`,
+      );
+    }
+    return noteReference({ ...subjectReference("link", url), title });
+  });
 
 export const layerKeyValues = Layer.effect(
   KeyValues,
@@ -506,13 +558,13 @@ export const withdraw = (options: {
   });
 
 /**
- * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
- * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
- * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
+ * Find runs by workflow, status (one, or a list read at once), `keyPrefix`, `tag`, `subject` or
+ * open question `kind`. Newest first, `limit` (1 to 500, default 500) at most; pass the last run's
+ * `id` as `before` for the next page. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
-  readonly status?: WorkflowRunStatus;
+  readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus>;
   readonly keyPrefix?: string;
   readonly kind?: string;
   readonly tag?: string;
@@ -535,6 +587,9 @@ export const runs = (filter?: {
     if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
       throw new Error(`runs' \`limit\` is a whole number from 1 to 500, not ${String(limit)}.`);
     }
+    if (Array.isArray(filter?.status) && filter.status.length === 0) {
+      throw new Error("runs' `status` lists at least one status.");
+    }
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
     return all.list({
@@ -554,3 +609,10 @@ export const runs = (filter?: {
       limit,
     });
   });
+
+/**
+ * This run's pictures, which its agents took in loop boxes: each one's step, the role that took
+ * it and the commit its checkout started at, oldest first; and the steps that were shown at least
+ * one of them. Inside `step` or `onEnd` only: the answer changes.
+ */
+export const pictures = Effect.flatMap(RunPictures, (run) => run.seen);

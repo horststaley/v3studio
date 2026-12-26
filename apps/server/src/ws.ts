@@ -72,6 +72,7 @@ import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
+  type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
@@ -166,8 +167,11 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as PushNotifier from "./push/PushNotifier.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -331,6 +335,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
@@ -1280,6 +1285,18 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const WORKFLOW_RUNS_WS_RPC_TAGS = [
+  WS_METHODS.workflowsSubscribe,
+  WS_METHODS.workflowsCounts,
+  WS_METHODS.workflowsGet,
+  WS_METHODS.workflowsAbout,
+  WS_METHODS.workflowsAnswer,
+  WS_METHODS.workflowsStart,
+  WS_METHODS.workflowsResume,
+  WS_METHODS.workflowsCancel,
+] as const;
+export const WorkflowRunsWsRpcGroup = pickServerWsRpcGroup(WORKFLOW_RUNS_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1288,6 +1305,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...WORKFLOW_RUNS_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1296,7 +1314,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof WORKFLOW_RUNS_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3078,6 +3097,24 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+/**
+ * Who sends a request, as a workflow answer and a settings save keep it. The label names the
+ * device to others; a session only a signed-in app has: a token issued from the command line is
+ * a bot's.
+ */
+const sessionSignedInAs = (
+  serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
+  sessionId: AuthSessionId,
+) =>
+  serverAuth.listClientSessions(sessionId).pipe(
+    Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+    Effect.orElseSucceed(() => undefined),
+    Effect.map((client) => ({
+      label: EnvironmentAuth.clientSessionLabel(client),
+      ...(client === undefined || client.deviceType === "bot" ? {} : { sessionId }),
+    })),
+  );
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
 }) =>
@@ -3094,6 +3131,21 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const signedInAs = sessionSignedInAs(
+        yield* EnvironmentAuth.EnvironmentAuth,
+        currentSession.sessionId,
+      );
+      // Who sends a message or a queued edit, only into a dispatcher's thread: there alone it
+      // matters that the owner's app sent it, and other threads don't read the sessions per send.
+      const ownerMaySend = (command: OrchestrationV2Command) =>
+        command.type === "message.dispatch" || command.type === "queued-run.edit"
+          ? threadManagement.getThreadShell(command.threadId).pipe(
+              Effect.map((shell) => shell?.workflowRun?.role === "dispatcher"),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((dispatcher) => (dispatcher ? signedInAs : Effect.succeed({}))),
+            )
+          : Effect.succeed({});
       return OrchestrationDispatchWsRpcGroup.of({
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
@@ -3113,18 +3165,22 @@ export const layerOrchestrationDispatchWsRpc = (options: {
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
-            Effect.andThen(
+            Effect.andThen(ownerMaySend(command)),
+            Effect.flatMap((sentBy) =>
               startup
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.fromSignedInApp(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          }),
+                          sentBy,
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3234,6 +3290,72 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
+// The service's messages are built from its own attributes, so they are safe to send.
+const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
+  new WorkflowRequestError({ message: error.message });
+
+export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
+  WorkflowRunsWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const workflows = yield* Workflows.Workflows;
+      const workflowPictures = yield* WorkflowPictures.WorkflowPictures;
+      const signedInAs = sessionSignedInAs(serverAuth, currentSessionId);
+      return WorkflowRunsWsRpcGroup.of({
+        [WS_METHODS.workflowsSubscribe]: (input) =>
+          input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
+        [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
+        [WS_METHODS.workflowsGet]: (input) =>
+          Effect.zip(
+            workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+            workflowPictures.ofRun(input.runId),
+          ).pipe(
+            Effect.map(([detail, pictures]) =>
+              pictures.size === 0
+                ? detail
+                : {
+                    ...detail,
+                    steps: detail.steps.map((step) => {
+                      const of = pictures.get(step.name);
+                      return of === undefined
+                        ? step
+                        : {
+                            ...step,
+                            ...(of.pictures.length === 0 ? {} : { pictures: of.pictures }),
+                            ...(of.refused === undefined ? {} : { picturesRefused: of.refused }),
+                          };
+                    }),
+                  },
+            ),
+          ),
+        [WS_METHODS.workflowsAbout]: (input) =>
+          workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAnswer]: (input) =>
+          signedInAs.pipe(
+            Effect.flatMap((answeredBy) =>
+              workflows.answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                  asking: input.asking,
+                },
+                answeredBy,
+              ),
+            ),
+            Effect.mapError(toWorkflowRequestError),
+          ),
+        [WS_METHODS.workflowsStart]: (input) =>
+          Workflows.startByHand(workflows, input).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsResume]: (input) =>
+          workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsCancel]: (input) =>
+          workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(toWorkflowRequestError)),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3256,6 +3378,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerWorkflowRunsWsRpc(currentSession.sessionId),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -3286,10 +3409,10 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
+        const push = yield* PushNotifier.PushNotifier;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
-        // The service's messages are built from its own attributes, so they are safe to send.
-        const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
-          new WorkflowRequestError({ message: error.message });
+        const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
+        const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
         const secretRequests = yield* SecretRequests.SecretRequests;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
@@ -3361,6 +3484,7 @@ const layerWsRpc = (
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const signedInAs = sessionSignedInAs(serverAuth, currentSessionId);
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
@@ -3526,6 +3650,23 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
+        /** An issue write from an app is the owner's, named by the device it came from. */
+        const asOwner = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+          serverAuth.listClientSessions(currentSessionId).pipe(
+            Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+            Effect.orElseSucceed(() => undefined),
+            Effect.flatMap((client) =>
+              Effect.provideService(write, IssueWriterRef, {
+                kind: "owner",
+                name:
+                  client?.deviceType === "bot"
+                    ? `${EnvironmentAuth.clientSessionLabel(client)} (a command-line token)`
+                    : EnvironmentAuth.clientSessionLabel(client),
+                ref: currentSessionId,
+              }),
+            ),
+          );
+
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
@@ -3534,10 +3675,10 @@ const layerWsRpc = (
           [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
           [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
           [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
-          [WS_METHODS.issuesCreate]: (input) => issues.create(input),
-          [WS_METHODS.issuesComment]: (input) => issues.comment(input),
-          [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
-          [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
+          [WS_METHODS.issuesCreate]: (input) => asOwner(issues.create(input)),
+          [WS_METHODS.issuesComment]: (input) => asOwner(issues.comment(input)),
+          [WS_METHODS.issuesUpdate]: (input) => asOwner(issues.update(input)),
+          [WS_METHODS.issuesSetState]: (input) => asOwner(issues.setState(input)),
           [WS_METHODS.issuesReact]: (input) => issues.react(input),
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
@@ -3813,46 +3954,45 @@ const layerWsRpc = (
             ),
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),
-          [WS_METHODS.workflowsSubscribe]: (input) =>
-            input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
-          [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
-          [WS_METHODS.workflowsGet]: (input) =>
-            workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
-          [WS_METHODS.workflowsAbout]: (input) =>
-            workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
-          [WS_METHODS.workflowsAnswer]: (input) =>
-            serverAuth.listClientSessions(currentSessionId).pipe(
-              Effect.map((sessions) =>
-                EnvironmentAuth.clientSessionLabel(
-                  sessions.find((session) => session.current)?.client,
-                ),
-              ),
-              Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
-              // The label names it to others; the session tells its own client the answer is its own.
-              Effect.map((label) => ({ label, sessionId: currentSessionId })),
-              Effect.flatMap((answeredBy) =>
-                workflows.answer(
-                  input.runId,
-                  input.name,
-                  {
-                    choice: input.choice,
-                    ...(input.reason === undefined ? {} : { reason: input.reason }),
-                  },
-                  answeredBy,
-                ),
+          [WS_METHODS.pushRegister]: (input) => push.register(currentSessionId, input),
+          [WS_METHODS.pushUnregister]: (input) => push.unregister(currentSessionId, input.token),
+          [WS_METHODS.pushQuestion]: (input) =>
+            workflows.questions.pipe(
+              Effect.map(
+                (questions) =>
+                  questions.find((question) => question.asking === input.asking) ?? null,
               ),
               Effect.mapError(toWorkflowRequestError),
             ),
-          [WS_METHODS.workflowsResume]: (input) =>
-            workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
-          [WS_METHODS.workflowsCancel]: (input) =>
-            workflows
-              .cancel(input.runId, input.reason)
-              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
             workflowDefinitions.save(input.name, input.source),
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+          [WS_METHODS.workflowSettingsGet]: (_input) => workflowSettings.list,
+          [WS_METHODS.workflowSettingsSave]: (input) =>
+            Effect.flatMap(signedInAs, (by) => workflowSettings.save(input, by)),
+          [WS_METHODS.workflowSettingsUndo]: (input) =>
+            Effect.flatMap(signedInAs, (by) => workflowSettings.undo(input, by)),
+          [WS_METHODS.workflowSettingsChoices]: (input) =>
+            input.from === "repos"
+              ? WorkflowSettings.projectRepos(
+                  {
+                    workspaceRoot: (projectId) =>
+                      projectService
+                        .getById(projectId)
+                        .pipe(Effect.map(Option.map((project) => project.workspaceRoot))),
+                    remotes: (cwd) =>
+                      vcsRegistry.resolve({ cwd }).pipe(
+                        Effect.flatMap((handle) => handle.driver.listRemotes(cwd)),
+                        Effect.map((listed) => listed.remotes),
+                      ),
+                  },
+                  input.project,
+                )
+              : WorkflowSettings.trackerChoices(issues, {
+                  project: input.project,
+                  from: input.from,
+                }),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
           [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

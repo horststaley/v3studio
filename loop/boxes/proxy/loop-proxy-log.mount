@@ -1,0 +1,10 @@
+# The egress proxy's log, on a filesystem of its own size. log-room.sh makes the image and
+# installs this; loop-proxy.service needs it, so nothing else starts it.
+[Unit]
+Description=The loop egress proxy's log
+
+[Mount]
+What=/var/lib/loop-proxy-log.img
+Where=/var/lib/loop-proxy/log
+Type=ext4
+Options=loop,nosuid,nodev,noexec

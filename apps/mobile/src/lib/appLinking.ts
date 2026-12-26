@@ -9,14 +9,21 @@ const BARE_APP_LINK = new RegExp(`^${APP_SCHEME}(-dev|-preview)?:\\/*$`);
  * the launcher, not app navigation. Without this filter it falls through
  * to the NotFound wildcard route on every dev launch.
  */
-export function shouldHandleAppLink(url: string, cloudConfigured: boolean): boolean {
+export function shouldHandleAppLink(
+  url: string,
+  cloudConfigured: boolean,
+  workflowPush = false,
+): boolean {
   // Only the route: a thread link's ?prompt= may mention either lifecycle URL.
   const route = url.split(/[?#]/)[0] ?? "";
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
     !BARE_APP_LINK.test(url) &&
-    (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
+    (cloudConfigured ||
+      !CLOUD_ONLY_LINK_PATH.test(route) ||
+      // Without T3 Connect the page still holds the workflow notifications switch.
+      (workflowPush && /settings\/notifications\/*$/i.test(route)))
   );
 }
 

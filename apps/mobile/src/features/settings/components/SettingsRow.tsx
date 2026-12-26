@@ -8,7 +8,7 @@ import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
-import { openSettings } from "../settings-navigation";
+import { openSettings, type SettingsPageName } from "../settings-navigation";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
@@ -19,6 +19,8 @@ export function SettingsRow(props: {
   readonly target?: SettingsPageTarget;
   readonly fullScreenTarget?: SettingsLegalDocumentTarget;
   readonly onPress?: () => void;
+  /** The page `onPress` opens, so the row is marked while that page is beside the list. */
+  readonly opens?: SettingsPageName;
 }) {
   const navigation = useNavigation();
   const sidebar = use(SettingsSidebarContext);
@@ -45,7 +47,8 @@ export function SettingsRow(props: {
     }
   };
   if (sidebar) {
-    const selected = props.target !== undefined && props.target === sidebar.selected;
+    const selected =
+      sidebar.selected !== null && (props.target ?? props.opens) === sidebar.selected;
     return (
       <RowPressable
         accessibilityRole="button"

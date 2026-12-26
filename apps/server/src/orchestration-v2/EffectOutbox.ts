@@ -46,6 +46,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     detail: Schema.optional(Schema.String),
     revokeMcpCredential: Schema.optional(Schema.Boolean),
+    /** Ends a shared session too once no thread is attached; see ProviderSessionManager. */
+    endSession: Schema.optional(Schema.Boolean),
     handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
     handoffRunId: Schema.optional(RunId),
   }),

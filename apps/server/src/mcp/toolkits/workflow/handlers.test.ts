@@ -102,7 +102,8 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
       Effect.provide(
         handlersWith(
           {
-            start: () => Effect.sync(() => (reached.push("start"), { runId: "run-1" })),
+            start: () =>
+              Effect.sync(() => (reached.push("start"), { runId: "run-1", created: true })),
             signal: () => Effect.sync(() => (reached.push("signal"), "delivered" as const)),
             resume: reach("resume"),
             cancel: reach("cancel"),
@@ -149,7 +150,8 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
     };
     const started: Array<string> = [];
     const workflows = {
-      start: (name: string) => Effect.sync(() => (started.push(name), { runId: "run-1" })),
+      start: (name: string) =>
+        Effect.sync(() => (started.push(name), { runId: "run-1", created: true })),
       get: () => Effect.succeed(emptyRun),
     };
     const narrowedTo = (runtimeMode: "auto" | "approval-required") => ({
@@ -253,6 +255,36 @@ it.effect(
       ]);
       expect(result.sent).toBe(false);
       expect(named).toEqual(["t3 CLI"]);
+    }),
+);
+
+it.effect(
+  "an answer sent by the CLI or another MCP client records no session, whatever the request names",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<unknown> = [];
+      const workflows = {
+        signal: (_address, value, options) =>
+          Effect.sync(() => (sent.push({ value, options }), "delivered" as const)),
+      } satisfies Partial<Workflows.Workflows["Service"]>;
+      const claimed = { answeredBySession: "session-laptop" };
+      for (const label of ["t3 workflow signal", "Claude Desktop"]) {
+        yield* call({
+          action: "signal",
+          runId: "run-1",
+          wait: "review",
+          signalId: label,
+          value: { choice: "yes", ...claimed },
+          ...claimed,
+        }).pipe(Effect.provide(handlersWith(workflows, { client: { ...fullAccess, label } })));
+      }
+      // The client's own MCP session is its credential, not a signed-in app's.
+      expect(sent).toEqual(
+        ["t3 workflow signal", "Claude Desktop"].map((label) => ({
+          value: { choice: "yes", ...claimed },
+          options: { id: label, answeredBy: label },
+        })),
+      );
     }),
 );
 

@@ -9,8 +9,10 @@ import {
   WorkflowRunStatus,
   type WorkflowRunSubject,
   WorkflowStep,
+  workflowPausedBy,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { plainLine } from "@t3tools/shared/String";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -24,6 +26,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -96,10 +99,25 @@ export interface StepRow {
   readonly environment_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
+  /** What a question step asked; null for any other step. */
+  readonly request_json: string | null;
+  /** Which asking of the question `request_json` is. */
+  readonly asking: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
   readonly ahead: number | bigint | null;
+  /** The words its workflow labelled it with; null for a step with no label. */
+  readonly title: string | null;
+  readonly task: string | null;
+  readonly task_points_json: string | null;
+  readonly outcome: string | null;
+  readonly points_json: string | null;
+  readonly group_name: string | null;
+  readonly together: string | null;
+  readonly section: string | null;
+  readonly section_stopped: string | null;
+  readonly bookkeeping: number | bigint | null;
 }
 export interface WaitRow {
   readonly run_id: string;
@@ -112,6 +130,8 @@ export interface WaitRow {
   readonly opened_at: string;
   /** What it was woken with, once it has been. */
   readonly woke_json: string | null;
+  /** For a question, this asking of it: an answer names it, and only it can take the answer. */
+  readonly asking: string | null;
 }
 
 /** Something a run touched, as the one that touched it knows it. */
@@ -166,10 +186,11 @@ const shortenResult = (result: Schema.Json): Schema.Json => {
   if (first === undefined) return result;
   const [label, value] = first;
   const text = typeof value === "string" ? value : jsonText(value);
-  // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
+  // A list reads it as `label: value`; with a label too long for that line, it is sent as its
+  // JSON cut short, which the clients read as data, as they do an array's.
   const room = LISTED_LINE_KEPT - label.length - 2;
   return /[\r\n]/.test(label) || room <= 0
-    ? listedLine(`${label}: ${text}`)
+    ? listedLine(jsonText(result))
     : { [label]: listedLine(text, room) };
 };
 
@@ -213,9 +234,33 @@ const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
+/**
+ * A step's failure as it is kept: cut as its run's detail "<name>: <reason>" is when the failure
+ * pauses the run, so the two read as the same text and the run's names the step.
+ */
+const failureCut = (name: string, reason: string) =>
+  detailCut(`${name}: ${reason}`).slice(name.length + 2);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
+// A step's label is the workflow's text, which can hold an agent's words: one line, kept short.
+const LABEL_TITLE_KEPT = 120;
+const LABEL_GROUP_KEPT = 60;
+const LABEL_OUTCOME_KEPT = 200;
+// A point is a finding or an answer, which a person opens whole.
+const LABEL_POINT_KEPT = 2_000;
+const LABEL_POINTS_KEPT = 12;
+const labelLine = (text: string | null, kept: number) => {
+  const line = text === null ? "" : plainLine(text, kept);
+  return line === "" ? null : line;
+};
+/** Points under a line, as the store keeps them: a few, each one short line; null for none. */
+const labelPoints = (points: ReadonlyArray<string>) => {
+  const kept = points
+    .slice(0, LABEL_POINTS_KEPT)
+    .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
+  return kept.length === 0 ? null : jsonText(kept);
+};
 const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -229,6 +274,24 @@ const senderText = (sender: SignalSender) =>
     answeredAt: sender.answeredAt,
   });
 const senderOf = (text: string) => jsonValue(text) as unknown as SignalSender;
+/** An answer's schema from before askings, taking `asking` wherever it takes `answeredAt`. */
+const withAsking = (schema: Schema.Json): Schema.Json => {
+  if (Array.isArray(schema)) return schema.map(withAsking);
+  if (schema === null || typeof schema !== "object") return schema;
+  const node = Object.fromEntries(
+    Object.entries(schema).map(([key, value]) => [key, withAsking(value)]),
+  ) as Record<string, Schema.Json>;
+  const properties = node["properties"];
+  if (
+    properties !== null &&
+    typeof properties === "object" &&
+    !Array.isArray(properties) &&
+    "answeredAt" in properties
+  ) {
+    node["properties"] = { ...properties, asking: properties["answeredAt"] ?? null };
+  }
+  return node;
+};
 // A tuple, so no name or key can be read as part of the other.
 const mailAddress = (address: SignalAddress) =>
   JSON.stringify(
@@ -264,7 +327,9 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
-    }) => Effect.Effect<void>;
+      /** What the run shows until it names itself. Without it, its workflow and key. */
+      readonly title?: string | undefined;
+    }) => Effect.Effect<boolean>;
     readonly runStatus: (
       runId: string,
       status: "running" | "waiting",
@@ -314,12 +379,20 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running and returns how many times it has now been started. A thread the
+     * step named before a turn there began is dropped: the thread may be another run's now, and
+     * stopping the step would stop that run's turn.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      /** How it reads to a person, in place of what it read as before; none drops that. */
+      label?: LabelStart,
     ) => Effect.Effect<number>;
+    /** What a labelled step came to, once it completed. */
+    readonly stepOutcome: (runId: string, name: string, end: LabelEnd) => Effect.Effect<void>;
     /** Takes back the start of a step that something outside it cut off: it was no try. */
     readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
     readonly stepEnded: (
@@ -347,7 +420,8 @@ export class WorkflowStore extends Context.Service<
     /** Takes the wait for one signal. False when another signal already has it. */
     /**
      * Claims an open wait for one wake and keeps what it is woken with. False when something else
-     * already claimed it. A signal's id is recorded with the claim, so a retry never claims twice.
+     * already claimed it, or when it is a question and `woke` answers another asking of it. A
+     * signal's id is recorded with the claim, so a retry never claims twice.
      */
     readonly waitSignalled: (
       runId: string,
@@ -361,7 +435,8 @@ export class WorkflowStore extends Context.Service<
     readonly waitsClaimed: (runId: string) => Effect.Effect<ReadonlyArray<WaitRow>>;
     /**
      * Hands one buffered signal to one wait, or to none: the claim and the removal happen
-     * together. `gone` when the signal is expired or absent, `claimed` when the wait was already woken.
+     * together. `gone` when the signal is expired or absent, `claimed` when the wait was already woken
+     * or is a question `woke` answers no open asking of.
      */
     readonly mailDeliver: (
       signalId: string,
@@ -426,12 +501,17 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /**
+     * The step's thread, machine and turn. With no turn yet, the thread on this server: what reads
+     * the step, such as a launcher's credentials request, finds it as soon as its program can
+     * start.
+     */
     readonly stepThread: (
       runId: string,
       name: string,
       threadId: string,
       environment: string | null,
-      turnId: string,
+      turnId: string | null,
     ) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
     readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
@@ -515,7 +595,8 @@ export class WorkflowStore extends Context.Service<
     /** Runs by what they are a run of and what they were started as, newest first. */
     readonly runsWhere: (filter: {
       readonly workflow?: string | undefined;
-      readonly status?: WorkflowRunStatus | undefined;
+      /** One status, or any of several. */
+      readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus> | undefined;
       readonly keyPrefix?: string | undefined;
       /** Runs with an open question of this kind. */
       readonly kind?: string | undefined;
@@ -595,12 +676,130 @@ export interface PlaceRow {
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // 128 random bits: an asking is told apart by it, and no sender can name one before it is asked.
+  const newAsking = sql`lower(hex(randomblob(16)))`;
+  // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes
+  // with them: what each question asked, kept after its wait closes so a run read can show it,
+  // and which asking of the question that was, so an answer to an earlier one never lands here.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_step_requests (
+      run_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      request_json TEXT NOT NULL,
+      asking TEXT,
+      PRIMARY KEY (run_id, name)
+    )
+  `.pipe(Effect.orDie);
+  const requestColumns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('workflow_step_requests')
+  `.pipe(Effect.orDie);
+  if (!requestColumns.some((column) => column.name === "asking")) {
+    yield* sql`ALTER TABLE workflow_step_requests ADD COLUMN asking TEXT`.pipe(Effect.orDie);
+  }
+  // Questions still open from before the table: their waits still hold what they asked. Before
+  // it, asking again under a name kept the earlier answer on the step, and a question's answer is
+  // written only after its wait closes, so a result beside an open one is an earlier asking's:
+  // it goes, so a read never pairs it with this request.
+  yield* sql
+    .withTransaction(
+      Effect.andThen(
+        sql`
+          UPDATE workflow_steps SET result_json = NULL, said = NULL
+          WHERE (run_id, name) IN (
+            SELECT w.run_id, w.name FROM workflow_waits w
+            WHERE w.request_json IS NOT NULL AND NOT EXISTS (
+              SELECT 1 FROM workflow_step_requests r
+              WHERE r.run_id = w.run_id AND r.name = w.name
+            )
+          )
+        `,
+        sql`
+          INSERT INTO workflow_step_requests (run_id, name, request_json)
+          SELECT run_id, name, request_json FROM workflow_waits WHERE request_json IS NOT NULL
+          ON CONFLICT (run_id, name) DO NOTHING
+        `,
+      ),
+    )
+    .pipe(Effect.orDie);
+  // Questions still open from before askings were named get one now, and their answers take it as
+  // a question asked now does. A question that has closed keeps none, and its answer names none:
+  // nothing can tell which asking that answer was for.
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const unnamed = yield* sql<{ run_id: string; name: string; schema_json: string }>`
+          SELECT run_id, name, schema_json FROM workflow_waits w
+          WHERE request_json IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM workflow_step_requests q
+            WHERE q.run_id = w.run_id AND q.name = w.name AND q.asking IS NOT NULL
+          )
+        `;
+        for (const wait of unnamed) {
+          if (!wait.schema_json.includes('"answeredAt"') || wait.schema_json.includes('"asking"')) {
+            continue;
+          }
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${jsonText(withAsking(jsonValue(wait.schema_json)))}
+            WHERE run_id = ${wait.run_id} AND name = ${wait.name}
+          `;
+        }
+        yield* sql`
+          UPDATE workflow_step_requests SET asking = ${newAsking}
+          WHERE asking IS NULL AND (run_id, name) IN (
+            SELECT run_id, name FROM workflow_waits WHERE request_json IS NOT NULL
+          )
+        `;
+      }),
+    )
+    .pipe(Effect.orDie);
+  // The fork's own too, for the same reason: how each step reads to a person, as its workflow
+  // labelled it. Never journaled, so a replay neither needs it nor rewrites it.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_step_labels (
+      run_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      title TEXT,
+      group_name TEXT,
+      task TEXT,
+      task_points_json TEXT,
+      together TEXT,
+      bookkeeping INTEGER NOT NULL DEFAULT 0,
+      outcome TEXT,
+      points_json TEXT,
+      section TEXT,
+      section_stopped TEXT,
+      PRIMARY KEY (run_id, name)
+    )
+  `.pipe(Effect.orDie);
+  const labelColumns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('workflow_step_labels')
+  `.pipe(Effect.orDie);
+  for (const added of ["section", "section_stopped"]) {
+    if (labelColumns.some((column) => column.name === added)) continue;
+    yield* sql`ALTER TABLE workflow_step_labels ADD COLUMN ${sql(added)} TEXT`.pipe(Effect.orDie);
+  }
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
-  const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
+  const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json,
+    (SELECT q.asking FROM workflow_step_requests q
+     WHERE q.run_id = workflow_waits.run_id AND q.name = workflow_waits.name) AS asking`;
+  // A question's wait is claimed by an answer only to the asking the answer names. An expiry or a
+  // withdrawal ends whichever asking is open; nothing outside the server sends either.
+  const askingHolds = (woke: Schema.Json) => {
+    const { expired, asking } =
+      woke !== null && typeof woke === "object" && !Array.isArray(woke)
+        ? (woke as { readonly expired?: unknown; readonly asking?: unknown })
+        : {};
+    if (expired === true) return sql`1 = 1`;
+    return sql`(request_json IS NULL OR EXISTS (
+      SELECT 1 FROM workflow_step_requests q
+      WHERE q.run_id = workflow_waits.run_id AND q.name = workflow_waits.name
+        AND q.asking = ${typeof asking === "string" ? asking : null}
+    ))`;
+  };
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
   const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
@@ -717,6 +916,7 @@ export const make = Effect.gen(function* () {
     sql<{ signalled_at: string; question_at: string | null }>`
       UPDATE workflow_waits SET signalled_at = ${at}, woke_json = ${jsonText(woke)}
       WHERE run_id = ${runId} AND name = ${name} AND signalled_at IS NULL
+        AND ${askingHolds(woke)}
       RETURNING signalled_at, CASE WHEN request_json IS NOT NULL THEN opened_at END AS question_at
     `;
   const questionClaimed = Effect.fn("WorkflowStore.questionClaimed")(function* (
@@ -924,16 +1124,17 @@ export const make = Effect.gen(function* () {
             parent_run_id, parent_wait, started_at, updated_at
           ) VALUES (
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
-            ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
+            ${run.idempotencyKey}, ${run.title ?? `${run.workflow} ${run.idempotencyKey}`}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
             ${at}, ${at}
           )
           ON CONFLICT DO NOTHING
           RETURNING run_id
         `.pipe(Effect.orDie);
-      if (inserted.length === 0) return;
+      if (inserted.length === 0) return false;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
+      return true;
     }),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
       const at = yield* now;
@@ -1125,21 +1326,84 @@ export const make = Effect.gen(function* () {
       );
     }),
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, label) {
       const at = yield* now;
-      const rows = yield* sql<{ attempts: number | bigint }>`
+      const started = sql<{ attempts: number | bigint }>`
         INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
+            started_at = excluded.started_at,
+            -- What runs under the name now: a name asked before and run again as another kind
+            -- must not keep reading as a question.
+            kind = excluded.kind,
+            -- A step running again has produced nothing yet: an earlier attempt's result must not
+            -- read as this one's once it completes.
+            result_json = NULL, said = NULL,
+            thread_id = CASE WHEN turn_id IS NULL THEN NULL ELSE thread_id END,
+            environment_id = CASE WHEN turn_id IS NULL THEN NULL ELSE environment_id END
         RETURNING attempts
-      `.pipe(
-        Effect.orDie,
-        Effect.tap(() => PubSub.publish(changes, runId)),
-        Effect.uninterruptible,
-      );
+      `;
+      // A step run again says what it does now: an earlier attempt's outcome is not this one's.
+      const taskPoints = label === undefined ? null : labelPoints(label.taskPoints);
+      const labelled =
+        label === undefined
+          ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
+          : sql`
+              INSERT INTO workflow_step_labels (
+                run_id, name, title, group_name, task, task_points_json, together, section,
+                section_stopped, bookkeeping
+              )
+              VALUES (
+                ${runId}, ${name}, ${labelLine(label.title, LABEL_TITLE_KEPT)},
+                ${labelLine(label.group, LABEL_GROUP_KEPT)},
+                ${labelLine(label.task, LABEL_OUTCOME_KEPT)}, ${taskPoints},
+                ${labelLine(label.together, LABEL_GROUP_KEPT)},
+                ${labelLine(label.section, LABEL_TITLE_KEPT)},
+                ${labelLine(label.sectionStopped, LABEL_TITLE_KEPT)}, ${label.bookkeeping ? 1 : 0}
+              )
+              ON CONFLICT (run_id, name) DO UPDATE
+              SET title = excluded.title, group_name = excluded.group_name,
+                  task = excluded.task, task_points_json = excluded.task_points_json,
+                  together = excluded.together, section = excluded.section,
+                  section_stopped = excluded.section_stopped,
+                  bookkeeping = excluded.bookkeeping,
+                  outcome = NULL, points_json = NULL
+            `;
+      // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
+      // opens; anything else run under the name drops it, so its output never reads as an answer
+      // to what was asked there before.
+      const rows = yield* sql
+        .withTransaction(
+          Effect.tap(started, () =>
+            kind === "ask" || kind === "wait"
+              ? labelled
+              : Effect.andThen(
+                  sql`
+                    DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
+                  `,
+                  labelled,
+                ),
+          ),
+        )
+        .pipe(
+          Effect.orDie,
+          Effect.tap(() => PubSub.publish(changes, runId)),
+          Effect.uninterruptible,
+        );
       return Number(rows[0]?.attempts ?? 1);
+    }),
+    stepOutcome: Effect.fn("WorkflowStore.stepOutcome")(function* (runId, name, end) {
+      yield* write(
+        runId,
+        sql`
+          UPDATE workflow_step_labels
+          SET outcome = ${labelLine(end.outcome, LABEL_OUTCOME_KEPT)},
+              points_json = ${labelPoints(end.points)},
+              bookkeeping = ${end.bookkeeping ? 1 : 0}
+          WHERE run_id = ${runId} AND name = ${name}
+        `,
+      );
     }),
     stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
       yield* write(
@@ -1158,7 +1422,9 @@ export const make = Effect.gen(function* () {
           Effect.andThen(
             sql`
               UPDATE workflow_steps
-              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
+              SET status = ${status},
+                detail = ${detail === null ? null : status === "failed" ? failureCut(name, detail) : detailCut(detail)},
+                ended_at = ${at}
               WHERE run_id = ${runId} AND name = ${name}
             `,
             // A step that finished is progress: the next pause is the first in a row again.
@@ -1175,17 +1441,46 @@ export const make = Effect.gen(function* () {
     }),
     waitOpened: Effect.fn("WorkflowStore.waitOpened")(function* (wait) {
       const at = yield* now;
-      const opened = yield* sql`
-        INSERT INTO workflow_waits (
-          run_id, name, workflow, token, key, schema_json, request_json, watch_json, deadline,
-          opened_at
-        ) SELECT
-          ${wait.runId}, ${wait.name}, ${wait.workflow}, ${wait.token}, ${wait.key ?? null},
-          ${wait.schemaJson}, ${wait.requestJson}, ${wait.watchJson}, ${wait.deadline}, ${at}
-        FROM workflow_runs WHERE run_id = ${wait.runId} AND ended_at IS NULL
-        ON CONFLICT (run_id, name) DO NOTHING
-        RETURNING name
-      `.pipe(Effect.orDie);
+      const opened = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql`
+              INSERT INTO workflow_waits (
+                run_id, name, workflow, token, key, schema_json, request_json, watch_json,
+                deadline, opened_at
+              ) SELECT
+                ${wait.runId}, ${wait.name}, ${wait.workflow}, ${wait.token}, ${wait.key ?? null},
+                ${wait.schemaJson}, ${wait.requestJson}, ${wait.watchJson}, ${wait.deadline}, ${at}
+              FROM workflow_runs WHERE run_id = ${wait.runId} AND ended_at IS NULL
+              ON CONFLICT (run_id, name) DO NOTHING
+              RETURNING name
+            `;
+            if (rows.length === 0) return rows;
+            // Kept with the step, as its wait is not: a reader sees what was asked beside the answer.
+            // A question asked again under its name drops the earlier answer, so a read never pairs
+            // one question's answer with another's request.
+            if (wait.requestJson === null) {
+              yield* sql`
+                DELETE FROM workflow_step_requests
+                WHERE run_id = ${wait.runId} AND name = ${wait.name}
+              `;
+            } else {
+              // Each asking is named afresh, so no answer to an earlier one can name this one.
+              yield* sql`
+                INSERT INTO workflow_step_requests (run_id, name, request_json, asking)
+                VALUES (${wait.runId}, ${wait.name}, ${wait.requestJson}, ${newAsking})
+                ON CONFLICT (run_id, name) DO UPDATE
+                SET request_json = excluded.request_json, asking = excluded.asking
+              `;
+              yield* sql`
+                UPDATE workflow_steps SET result_json = NULL, said = NULL
+                WHERE run_id = ${wait.runId} AND name = ${wait.name}
+              `;
+            }
+            return rows;
+          }),
+        )
+        .pipe(Effect.orDie);
       if (opened.length === 0) return;
       yield* PubSub.publish(changes, wait.runId);
       if (wait.requestJson === null) return;
@@ -1362,6 +1657,8 @@ export const make = Effect.gen(function* () {
                 ON CONFLICT DO NOTHING
               `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
+              yield* sql`DELETE FROM workflow_step_requests WHERE ${sql.in("run_id", ids)}`;
+              yield* sql`DELETE FROM workflow_step_labels WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_marks WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_run_references WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_runs WHERE ${sql.in("run_id", ids)}`;
@@ -1601,6 +1898,7 @@ export const make = Effect.gen(function* () {
       const rows = yield* sql<{
         run_id: string;
         name: string;
+        title: string | null;
         kind: string;
         status: string;
         started_at: string;
@@ -1614,18 +1912,54 @@ export const make = Effect.gen(function* () {
             AND kind != 'queue'
           GROUP BY run_id
         )
-        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed
+        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed,
+          (SELECT l.title FROM workflow_step_labels l
+           WHERE l.run_id = s.run_id AND l.name = s.name) AS title
         FROM counts CROSS JOIN workflow_steps s
         WHERE s.rowid = COALESCE(
-          -- With steps in parallel, one still running is the current one, not the last started.
-          (SELECT rowid FROM workflow_steps
-            WHERE run_id = counts.run_id AND kind != 'queue' AND status = 'running'
-            ORDER BY started_at DESC, rowid DESC LIMIT 1),
+          -- With steps in parallel, one still running is the current one, not the last started;
+          -- the one the run says it waits for first, so the two read as the same step.
+          (SELECT going.rowid FROM workflow_steps going
+            JOIN workflow_runs r ON r.run_id = going.run_id
+            WHERE going.run_id = counts.run_id AND going.kind != 'queue'
+              AND going.status = 'running'
+            ORDER BY coalesce(r.detail, '')
+                IN (going.name, 'agent ' || going.name, 'sleep ' || going.name) DESC,
+              going.started_at DESC, going.rowid DESC LIMIT 1),
           (SELECT rowid FROM workflow_steps
             WHERE run_id = counts.run_id AND kind != 'queue'
             ORDER BY started_at DESC, rowid DESC LIMIT 1)
         )
-      `.pipe(Effect.orDie);
+      `;
+      // The failed steps a paused run's reason may be about, by the name it starts with; which one
+      // it is about, if any, is the clients' own rule, `workflowPausedBy`. Should two names read
+      // alike (`build` failing with "x: boom", `build: x` with "boom"), the one started last, as
+      // the clients pick it from the steps in the order they started.
+      const candidates = yield* sql<{
+        run_id: string;
+        name: string;
+        detail: string | null;
+        run_detail: string;
+        title: string | null;
+      }>`
+        SELECT f.run_id, f.name, f.detail, r.detail AS run_detail, l.title
+        FROM workflow_steps AS f
+        JOIN workflow_runs AS r ON r.run_id = f.run_id
+        LEFT JOIN workflow_step_labels AS l ON l.run_id = f.run_id AND l.name = f.name
+        WHERE f.run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
+          AND f.status = 'failed' AND r.detail IS NOT NULL
+          AND substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
+        ORDER BY f.started_at DESC, f.rowid DESC
+      `;
+      const failedSteps = new Map<string, { name: string; title?: string }>();
+      for (const row of candidates) {
+        if (failedSteps.has(row.run_id)) continue;
+        if (!workflowPausedBy(row.run_detail, row.name, row.detail)) continue;
+        failedSteps.set(row.run_id, {
+          name: row.name,
+          ...(row.title === null ? {} : { title: row.title }),
+        });
+      }
       return new Map(
         rows.map((row) => [
           row.run_id,
@@ -1634,14 +1968,16 @@ export const make = Effect.gen(function* () {
             failed: Number(row.failed),
             step: {
               name: row.name,
+              ...(row.title === null ? {} : { title: row.title }),
               kind: row.kind,
               status: row.status,
               startedAt: row.started_at,
             },
+            ...(failedSteps.has(row.run_id) ? { failedStep: failedSteps.get(row.run_id)! } : {}),
           },
         ]),
       );
-    }),
+    }, Effect.orDie),
     counts: sql<{ questions: number; paused: number; active: number; total: number }>`
       SELECT
         (SELECT COUNT(*) FROM workflow_waits
@@ -1659,7 +1995,16 @@ export const make = Effect.gen(function* () {
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
       const full = jsonText(value);
-      const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
+      // Words are kept by their own length and cut short as words; anything else becomes its JSON
+      // cut short, which the clients read as data.
+      const kept =
+        typeof value === "string"
+          ? value.length <= STEP_RESULT_KEPT
+            ? full
+            : jsonText(stepResultCut(value))
+          : full.length <= STEP_RESULT_KEPT
+            ? full
+            : jsonText(stepResultCut(full));
       const words = said?.trim() ?? "";
       const keptSaid =
         words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);
@@ -1829,7 +2174,11 @@ export const make = Effect.gen(function* () {
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
-        ...(filter.status === undefined ? [] : [sql`status = ${filter.status}`]),
+        ...(filter.status === undefined
+          ? []
+          : typeof filter.status === "string"
+            ? [sql`status = ${filter.status}`]
+            : [sql.in("status", filter.status)]),
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
         ...(prefix === null ? [] : [sql`idempotency_key >= ${prefix}`]),
         ...(prefixEnd === null ? [] : [sql`idempotency_key < ${prefixEnd}`]),
@@ -1856,7 +2205,7 @@ export const make = Effect.gen(function* () {
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
       const index =
-        filter.status !== undefined &&
+        typeof filter.status === "string" &&
         filter.tag !== undefined &&
         filter.workflow === undefined &&
         filter.subject === undefined
@@ -1953,6 +2302,10 @@ export const make = Effect.gen(function* () {
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
+               (SELECT q.request_json FROM workflow_step_requests q
+                WHERE q.run_id = s.run_id AND q.name = s.name) AS request_json,
+               (SELECT q.asking FROM workflow_step_requests q
+                WHERE q.run_id = s.run_id AND q.name = s.name) AS asking,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me
@@ -1967,8 +2320,11 @@ export const make = Effect.gen(function* () {
                      OR (other.state = 'queued' AND me.state = 'queued' AND other.seq < me.seq))
                  JOIN workflow_runs r ON r.run_id = other.run_id AND r.status != 'paused'
                  WHERE me.run_id = s.run_id AND me.name = s.name
-               ) END AS ahead
+               ) END AS ahead,
+               l.title, l.task, l.task_points_json, l.outcome, l.points_json, l.group_name,
+               l.together, l.section, l.section_stopped, l.bookkeeping
         FROM workflow_steps s
+        LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         LEFT JOIN workflow_pool_places back
           ON s.kind = 'queue' AND back.run_id = s.run_id AND back.name = s.name
           AND back.state IN ('returning', 'back')

@@ -11,6 +11,15 @@ export function extractFenceLanguage(className: string | undefined): string {
   return match?.[1] ?? "text";
 }
 
+/**
+ * Whether a block shows nothing until the highlighter has colored it, so its text never changes
+ * color. A text block gets no colors, so what it says is there at once, as a question's card needs.
+ */
+export function hiddenUntilHighlighted(language: string, isStreaming: boolean): boolean {
+  // The names index.css takes for plain text.
+  return isStreaming || !/^(?:text|txt|plain|plaintext)$/i.test(language);
+}
+
 export function highlighterLanguageOf(language: string): string {
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
   return language === "gitignore" ? "ini" : language;

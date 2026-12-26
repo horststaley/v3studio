@@ -1,0 +1,268 @@
+// The ticket run's decisions, as plain functions of what its steps read.
+import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
+
+import type { Ci, Finding, Pull, Verdict } from "./schemas.ts";
+
+/** The status the warden posts, which only its GitHub App may post on a gated repo. */
+export const GATE_CONTEXT = "loop/gate";
+// GitHub keeps a status's description to this length; the warden clips its own to it.
+const GATE_DESCRIPTION_MAX = 120;
+
+/**
+ * The branch a ticket's builder works on: the loop names it, never the agent. Its key to read,
+ * and a digest of the whole ticket, since two scopes of one project can share a key.
+ */
+export const branchOf = (ticket: {
+  readonly tracker: string;
+  readonly host: string;
+  readonly scope: string;
+  readonly key: string;
+}) => {
+  const readable = ticket.key
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const digest = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([ticket.tracker, ticket.host, ticket.scope, ticket.key]))
+    .digest("hex")
+    .slice(0, 8);
+  return `loop/${readable}-${digest}`;
+};
+
+/**
+ * Whether a picked-up ticket moves to `started`: only forward, so not from that state, the done
+ * state, a closed one, one the tracker's workflow lists after it, or one it doesn't list. Never
+ * to a closed state. A `started` the list lacks is the tracker's to refuse.
+ */
+export const movesToStarted = (
+  ticket: {
+    readonly state: { readonly category: string; readonly name: string };
+    readonly states: ReadonlyArray<{ readonly category: string; readonly name: string }>;
+  },
+  started: string,
+  done: string,
+) => {
+  const { state, states } = ticket;
+  if (state.category === "closed" || state.name === started || state.name === done) return false;
+  const from = states.findIndex((listed) => listed.name === state.name);
+  const to = states.findIndex((listed) => listed.name === started);
+  if (from === -1 || states[to]?.category === "closed") return false;
+  return to === -1 || from < to;
+};
+
+/** `owner/repo#n`, as the warden names a PR. */
+export const prName = (repo: string, number: number) => `${repo}#${number}`;
+
+/**
+ * Why `pull` isn't the run's own PR: from the branch the loop named, in the project's repo, into
+ * its base. Undefined when it is.
+ */
+export const notOurs = (
+  pull: Pull,
+  want: { readonly repo: string; readonly branch: string; readonly base: string },
+): string | undefined => {
+  if (pull.headRepo === null || pull.headRepo.toLowerCase() !== want.repo.toLowerCase()) {
+    return `${prName(want.repo, pull.number)}'s branch isn't in ${want.repo}`;
+  }
+  if (pull.headRef !== want.branch) {
+    return `${prName(want.repo, pull.number)} is from ${pull.headRef}, not ${want.branch}`;
+  }
+  if (pull.base !== want.base) {
+    return `${prName(want.repo, pull.number)} merges into ${pull.base}, not ${want.base}`;
+  }
+  return undefined;
+};
+
+export interface CheckRun {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+}
+export interface CommitStatus {
+  readonly context: string;
+  readonly state: string;
+}
+
+// Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
+const PASSED = new Set(["success", "neutral", "skipped"]);
+
+/**
+ * Where CI stands from a head's check runs and the latest status of each context. Anything still
+ * running is pending, so the failures sent back are all of them. `loop/gate` is the warden's, not
+ * CI's. A head with nothing listed yet is pending: checks take a moment to appear after a push.
+ */
+export const ciOf = (
+  head: string,
+  runs: ReadonlyArray<CheckRun>,
+  statuses: ReadonlyArray<CommitStatus>,
+): Ci => {
+  const counted = statuses.filter((status) => status.context !== GATE_CONTEXT);
+  const pending =
+    runs.some((run) => run.status !== "completed") ||
+    counted.some((status) => status.state === "pending");
+  const failing = [
+    ...runs
+      .filter((run) => run.status === "completed" && !PASSED.has(run.conclusion ?? ""))
+      .map((run) => `${run.name}: ${run.conclusion}`),
+    ...counted
+      .filter((status) => status.state === "failure" || status.state === "error")
+      .map((status) => `${status.context}: ${status.state}`),
+  ];
+  const nothing = runs.length === 0 && counted.length === 0;
+  const state = pending || nothing ? "pending" : failing.length > 0 ? "failing" : "passing";
+  return { head, state, failing };
+};
+
+export type AfterReviews =
+  | { readonly kind: "approved" }
+  | { readonly kind: "moved" }
+  | { readonly kind: "closed" }
+  | { readonly kind: "changes"; readonly findings: ReadonlyArray<Finding & { reviewer: string }> };
+
+/**
+ * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
+ * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
+ * head than the one asked about approves nothing.
+ */
+export const afterReviews = (
+  head: string,
+  now: Pull,
+  verdicts: ReadonlyArray<{ readonly reviewer: string; readonly verdict: Verdict }>,
+): AfterReviews => {
+  if (now.state !== "open") return { kind: "closed" };
+  if (now.head !== head) return { kind: "moved" };
+  if (verdicts.every(({ verdict }) => verdict.verdict === "approve" && verdict.head === head)) {
+    return { kind: "approved" };
+  }
+  const findings = verdicts.flatMap(({ reviewer, verdict }) => {
+    if (verdict.head !== head) {
+      return [{ reviewer, summary: `reviewed ${verdict.head}, not ${head}; review again` }];
+    }
+    if (verdict.verdict === "approve") return [];
+    return verdict.findings.length === 0
+      ? [{ reviewer, summary: "asked for changes without naming any" }]
+      : verdict.findings.map((finding) => ({ ...finding, reviewer }));
+  });
+  return { kind: "changes", findings };
+};
+
+/** The description the warden's `loop/gate` status has when it gated this PR in this run. */
+export const gateDescription = (gated: {
+  readonly seq: number;
+  readonly pr: string;
+  readonly base: string;
+  readonly run: string;
+}) => `warden record ${gated.seq}: ${gated.pr} into ${gated.base}, run ${gated.run}`;
+
+export interface GateStatus {
+  readonly context: string;
+  readonly state: string;
+  readonly description: string | null;
+  readonly creator: string | null;
+}
+
+/**
+ * Why the head's `loop/gate` doesn't let this PR merge, from the head's statuses, newest first.
+ * The status is the commit's, so GitHub shows it on any PR at that head: only the newest one
+ * counts, it must be the warden App's success, and it must name exactly this PR, its base and
+ * this run's gate record. Undefined when it lets it merge.
+ */
+export const gateStatusProblem = (
+  statuses: ReadonlyArray<GateStatus>,
+  gated: {
+    readonly seq: number;
+    readonly pr: string;
+    readonly base: string;
+    readonly run: string;
+    readonly app: string;
+  },
+): string | undefined => {
+  const want = gateDescription(gated);
+  // The warden counts characters, as Rust's `char_indices` does, not UTF-16 units.
+  if ([...want].length > GATE_DESCRIPTION_MAX) {
+    return `the warden clips its ${GATE_CONTEXT} description past ${GATE_DESCRIPTION_MAX} characters, so it can't name this PR and run in full`;
+  }
+  const newest = statuses.find((status) => status.context === GATE_CONTEXT);
+  if (newest === undefined) return `the head has no ${GATE_CONTEXT} status`;
+  if (newest.creator !== gated.app) {
+    return `the head's newest ${GATE_CONTEXT} is from ${newest.creator ?? "no one"}, not ${gated.app}`;
+  }
+  if (newest.state !== "success") return `the head's newest ${GATE_CONTEXT} is ${newest.state}`;
+  if (newest.description !== want) {
+    return `the head's newest ${GATE_CONTEXT} says "${newest.description ?? ""}", not "${want}"`;
+  }
+  return undefined;
+};
+
+/** Why a change's screens weren't seen, as one line the merge question carries. */
+export const PHONE_LINE =
+  "This changes the phone app, which no box can run: no one has seen it on a phone.";
+export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
+export const NOT_LOOKED_LINE =
+  "It changes a screen, and no reviewer who can read images looked at its pictures.";
+
+const matches = (file: string, globs: ReadonlyArray<string>) =>
+  globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
+
+/**
+ * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
+ * phone app's path, or a screen's path and the run has no pictures or no reviewer of this round
+ * whose model reads images was shown them. A list of files GitHub cut short counts as changing a
+ * screen. Each reviewer gets a line saying whether it looked.
+ */
+export const picturesHold = (input: {
+  readonly files: ReadonlyArray<string>;
+  readonly complete: boolean;
+  readonly paths: ReadonlyArray<string>;
+  readonly phone: ReadonlyArray<string>;
+  readonly pictures: number;
+  readonly viewed: ReadonlyArray<string>;
+  readonly reviewers: ReadonlyArray<string>;
+  /** The reviewers whose models read images. */
+  readonly seeing: ReadonlyArray<string>;
+  readonly round: number;
+  readonly who: (reviewer: string) => string;
+}): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
+  const phone = input.files.some((file) => matches(file, input.phone));
+  const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
+  if (!phone && !screens) return { hold: null, points: [] };
+  const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
+  const points = input.reviewers.map((reviewer) => {
+    const who = input.who(reviewer);
+    if (!input.seeing.includes(reviewer)) {
+      return `${who}'s model can't read images: it didn't look at the screens`;
+    }
+    return looked(reviewer)
+      ? `${who} looked at the pictures`
+      : `${who} didn't look at the pictures`;
+  });
+  const seen = input.reviewers.some(
+    (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
+  );
+  const lines = [
+    ...(phone ? [PHONE_LINE] : []),
+    ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
+  ];
+  return { hold: lines.length === 0 ? null : lines.join(" "), points };
+};
+
+/** The round from which a run whose points don't fall asks the owner, and how many to wait after. */
+export const ASK_FROM = 5;
+export const ASK_AGAIN = 5;
+
+/**
+ * Whether round `round`, whose reviews just asked for changes, asks the owner whether to go on:
+ * from `ASK_FROM` on, when the last three rounds that asked for changes didn't each raise fewer
+ * points than the one before, and `ASK_AGAIN` rounds after the run last asked, in `asked`, if it did.
+ */
+export const asksSooner = (
+  round: number,
+  tally: ReadonlyArray<{ readonly points: number }>,
+  asked: number | undefined,
+) => {
+  if (round < ASK_FROM || (asked !== undefined && round < asked + ASK_AGAIN)) return false;
+  if (tally.length < 3) return false;
+  const [first, second, third] = tally.slice(-3).map((one) => one.points);
+  return !(first! > second! && second! > third!);
+};

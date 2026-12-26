@@ -1480,6 +1480,8 @@ export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
   /** Which button takes focus on open. Defaults to Cancel; destructive confirms always keep Cancel. */
   readonly initialFocus?: "confirm" | "cancel";
+  /** What the confirm button says, such as "Move"; "Confirm" when unset. */
+  readonly confirmLabel?: string;
 }
 
 export interface LocalApi {

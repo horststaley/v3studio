@@ -1,0 +1,236 @@
+import * as Schema from "effect/Schema";
+
+/**
+ * What a settings field holds, which decides how a client draws it: a switch, a stepper, a span
+ * picked from a list or given as a number and a unit, a choice or several, a model with its
+ * options, named model slots, or text where nothing can list the values.
+ */
+export const WorkflowSettingsFieldKind = Schema.Literals([
+  "switch",
+  "number",
+  "span",
+  "choice",
+  "choices",
+  "model",
+  "model-slots",
+  "text",
+  "long-text",
+]);
+export type WorkflowSettingsFieldKind = typeof WorkflowSettingsFieldKind.Type;
+
+/** Where a choice's values come from when the declaration does not list them. */
+export const WorkflowSettingsSource = Schema.Literals([
+  "projects",
+  /** The GitHub repositories a project's git remotes name, as `owner/name` in lower case. */
+  "repos",
+  "branches",
+  "tracker-labels",
+  "tracker-states",
+]);
+export type WorkflowSettingsSource = typeof WorkflowSettingsSource.Type;
+
+export const WorkflowSettingsOption = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+});
+export type WorkflowSettingsOption = typeof WorkflowSettingsOption.Type;
+
+/** A part of a long text the workflow fills in each time it uses it, written there as `{{name}}`. */
+export const WorkflowSettingsBlank = Schema.Struct({
+  name: Schema.String,
+  /** What it becomes, in plain words: "The ticket's title". */
+  becomes: Schema.String,
+});
+export type WorkflowSettingsBlank = typeof WorkflowSettingsBlank.Type;
+
+export const WorkflowSettingsField = Schema.Struct({
+  key: Schema.String,
+  kind: WorkflowSettingsFieldKind,
+  title: Schema.String,
+  help: Schema.optional(Schema.String),
+  /** Fields with the same group show together, in the order they are declared. */
+  group: Schema.optional(Schema.String),
+  default: Schema.optional(Schema.Json),
+  /** The field may be left empty. */
+  optional: Schema.Boolean,
+  /** What leaving an optional field empty means, said in place of "Use the server's default". */
+  empty: Schema.optionalKey(Schema.String),
+  /**
+   * A change loosens a check, so it waits for the owner's confirmation at the warden. Until the
+   * app can ask for that, such a field is shown and never changed here.
+   */
+  confirm: Schema.Boolean,
+  /**
+   * Model slots whose names, and so how many there are, come from the workflow's files as a
+   * `confirm` field's value does. The app changes each slot's model and its options.
+   */
+  fixedNames: Schema.optionalKey(Schema.Boolean),
+  min: Schema.optional(Schema.Number),
+  max: Schema.optional(Schema.Number),
+  options: Schema.optional(Schema.Array(WorkflowSettingsOption)),
+  from: Schema.optional(WorkflowSettingsSource),
+  /** The key of the field naming the V3 Studio project that branches and tracker values are of. */
+  project: Schema.optional(Schema.String),
+  /** Spans offered before "Custom", as in "30 minutes". */
+  spans: Schema.optional(Schema.Array(Schema.String)),
+  /** For a long text: every blank the workflow fills in. Absent when it names none. */
+  blanks: Schema.optionalKey(Schema.Array(WorkflowSettingsBlank)),
+});
+export type WorkflowSettingsField = typeof WorkflowSettingsField.Type;
+
+/** A workflow file's settings: shared ones, and one set per entry when `entryNoun` names entries. */
+export const WorkflowSettingsDeclaration = Schema.Struct({
+  name: Schema.String,
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+  /** What one entry is, as in "project". Absent when the settings have no entries. */
+  entryNoun: Schema.optional(Schema.String),
+  shared: Schema.Array(WorkflowSettingsField),
+  fields: Schema.Array(WorkflowSettingsField),
+});
+export type WorkflowSettingsDeclaration = typeof WorkflowSettingsDeclaration.Type;
+
+export const WorkflowSettingsEntry = Schema.Struct({
+  /** Off starts no new runs for the entry and keeps its settings. */
+  on: Schema.Boolean,
+  values: Schema.Record(Schema.String, Schema.Json),
+});
+export type WorkflowSettingsEntry = typeof WorkflowSettingsEntry.Type;
+
+export const WorkflowSettingsValues = Schema.Struct({
+  shared: Schema.Record(Schema.String, Schema.Json),
+  entries: Schema.Record(Schema.String, WorkflowSettingsEntry),
+});
+export type WorkflowSettingsValues = typeof WorkflowSettingsValues.Type;
+
+/** One field a version changed. A null `field` is the entry's on/off switch. */
+export const WorkflowSettingsChange = Schema.Struct({
+  entry: Schema.NullOr(Schema.String),
+  field: Schema.NullOr(Schema.String),
+  /** Left out for long text, which the history only says was edited. */
+  before: Schema.optional(Schema.Json),
+  after: Schema.optional(Schema.Json),
+});
+export type WorkflowSettingsChange = typeof WorkflowSettingsChange.Type;
+
+export const WorkflowSettingsVersion = Schema.Struct({
+  version: Schema.Number,
+  savedAt: Schema.String,
+  /** The device that saved it, as its sign-in names it, or where an import came from. */
+  savedBy: Schema.String,
+  note: Schema.NullOr(Schema.String),
+  changes: Schema.Array(WorkflowSettingsChange),
+});
+export type WorkflowSettingsVersion = typeof WorkflowSettingsVersion.Type;
+
+/** A value set outside the app, shown read-only beside the form: "Daily spending limit", "$20". */
+export const WorkflowSettingsOutsideItem = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+});
+export type WorkflowSettingsOutsideItem = typeof WorkflowSettingsOutsideItem.Type;
+
+/** Something an entry needs on the server before it can run; `done` is null when no one can tell from here. */
+export const WorkflowSettingsCheckItem = Schema.Struct({
+  label: Schema.String,
+  done: Schema.NullOr(Schema.Boolean),
+  /** What to do about it, or why it can't be told from here. */
+  how: Schema.optionalKey(Schema.String),
+});
+export type WorkflowSettingsCheckItem = typeof WorkflowSettingsCheckItem.Type;
+
+/** What the workflow says is set outside the app, as the warden's config, and changed there. */
+export const WorkflowSettingsOutside = Schema.Struct({
+  /** As in "Set at the warden". */
+  title: Schema.String,
+  /** How to change these values. */
+  change: Schema.String,
+  /** Why they can't be shown now; the form works as before. */
+  problem: Schema.NullOr(Schema.String),
+  shared: Schema.Array(WorkflowSettingsOutsideItem),
+  entries: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      items: Schema.Array(WorkflowSettingsOutsideItem),
+      checklist: Schema.Array(WorkflowSettingsCheckItem),
+    }),
+  ),
+});
+export type WorkflowSettingsOutside = typeof WorkflowSettingsOutside.Type;
+
+export const WorkflowSettingsGroup = Schema.Struct({
+  declaration: WorkflowSettingsDeclaration,
+  /** 0 while nothing was ever saved. A save names the version it edited. */
+  version: Schema.Number,
+  values: WorkflowSettingsValues,
+  /** Newest first. */
+  history: Schema.Array(WorkflowSettingsVersion),
+  /** Runs of the workflows these settings are for that have not ended: they keep what they started with. */
+  runsUnderWay: Schema.Number,
+  outside: Schema.optionalKey(WorkflowSettingsOutside),
+  /**
+   * Where the workflow's files (`from`) say which entries there are: the entries added in the app
+   * that they don't list yet. Each stays off until they list it and give its read-only fields.
+   */
+  waiting: Schema.optionalKey(
+    Schema.Struct({ from: Schema.String, entries: Schema.Array(Schema.String) }),
+  ),
+});
+export type WorkflowSettingsGroup = typeof WorkflowSettingsGroup.Type;
+
+export const WorkflowSettingsList = Schema.Struct({
+  groups: Schema.Array(WorkflowSettingsGroup),
+});
+export type WorkflowSettingsList = typeof WorkflowSettingsList.Type;
+
+export const WorkflowSettingsGetInput = Schema.Struct({});
+
+export const WorkflowSettingsSaveInput = Schema.Struct({
+  name: Schema.String,
+  baseVersion: Schema.Number,
+  values: WorkflowSettingsValues,
+});
+export type WorkflowSettingsSaveInput = typeof WorkflowSettingsSaveInput.Type;
+
+/** Set back the fields `version` changed, onto the settings as they are at `baseVersion`. */
+export const WorkflowSettingsUndoInput = Schema.Struct({
+  name: Schema.String,
+  baseVersion: Schema.Number,
+  version: Schema.Number,
+});
+export type WorkflowSettingsUndoInput = typeof WorkflowSettingsUndoInput.Type;
+
+export const WorkflowSettingsSaveResult = Schema.Struct({ version: Schema.Number });
+export type WorkflowSettingsSaveResult = typeof WorkflowSettingsSaveResult.Type;
+
+/** The values a project's remotes or tracker offer, which only the server can read. */
+export const WorkflowSettingsChoicesInput = Schema.Struct({
+  from: Schema.Literals(["repos", "tracker-labels", "tracker-states"]),
+  project: Schema.String,
+});
+export type WorkflowSettingsChoicesInput = typeof WorkflowSettingsChoicesInput.Type;
+
+export const WorkflowSettingsChoices = Schema.Struct({
+  choices: Schema.Array(WorkflowSettingsOption),
+  /** Why the list could not be read; the field keeps its saved value. */
+  problem: Schema.NullOr(Schema.String),
+  /** The list was read and has nothing in it, so the value is typed instead. */
+  typed: Schema.optionalKey(Schema.Boolean),
+});
+export type WorkflowSettingsChoices = typeof WorkflowSettingsChoices.Type;
+
+/** Something wrong with a value, at the entry and field it names when it names one. */
+export const WorkflowSettingsProblem = Schema.Struct({
+  entry: Schema.NullOr(Schema.String),
+  field: Schema.NullOr(Schema.String),
+  message: Schema.String,
+});
+export type WorkflowSettingsProblem = typeof WorkflowSettingsProblem.Type;
+
+export class WorkflowSettingsError extends Schema.TaggedError<WorkflowSettingsError>()(
+  "WorkflowSettingsError",
+  {
+    message: Schema.String,
+    problems: Schema.Array(WorkflowSettingsProblem),
+  },
+) {}

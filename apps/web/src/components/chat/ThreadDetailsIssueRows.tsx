@@ -5,6 +5,7 @@ import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
+import { isWebUrl } from "~/browser/webUrl";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -57,6 +58,13 @@ function LinkedIssueRow({
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
+  const webUrl = isWebUrl(link.url);
+  const openHere = (event: MouseEvent<HTMLElement>) => {
+    if (!offersIssues) return;
+    event.preventDefault();
+    useRightPanelStore.getState().openIssue(threadRef, link);
+    onOpen?.();
+  };
   const anchorProps = {
     href: link.url,
     target: "_blank",
@@ -66,12 +74,20 @@ function LinkedIssueRow({
     onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!offersIssues) return;
-      event.preventDefault();
-      useRightPanelStore.getState().openIssue(threadRef, link);
-      onOpen?.();
+      const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+      // A built-in ticket's address opens nowhere but here, so a modified click opens it here too.
+      if (modified && webUrl) return;
+      openHere(event);
     },
+    // Likewise a middle click, which would hand the browser an address it can't open.
+    ...(webUrl
+      ? {}
+      : {
+          onAuxClick: (event: MouseEvent<HTMLElement>) => {
+            event.stopPropagation();
+            if (event.button === 1) openHere(event);
+          },
+        }),
   };
   const glyph = (
     <Icon

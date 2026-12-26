@@ -84,6 +84,10 @@
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
     },
+    "./workflow-settings": {
+      "types": "./src/workflowSettings.ts",
+      "default": "./src/workflowSettings.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
@@ -319,6 +323,10 @@
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
+    },
+    "./state/needs-you": {
+      "types": "./src/state/needsYou.ts",
+      "default": "./src/state/needsYou.ts"
     },
     "./state/connections": {
       "types": "./src/state/connections.ts",

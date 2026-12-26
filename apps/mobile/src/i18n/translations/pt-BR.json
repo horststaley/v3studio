@@ -1,4 +1,31 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pergunta precisa de você"],
+        "other": [["count"], " perguntas precisam de você"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução terminou ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
+  ],
+  "d25bd9212e0711c1": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução foi pausada ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Retome a execução na página dela, ou desative e ative o despachante nas configurações do loop para iniciar uma nova."
+  ],
+  "bc7fe2453e1828ba": "O despachante do projeto aconselha:",
   "50b334d6f70f8d11": "Áudio original",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
@@ -2776,15 +2803,7 @@
   "ff4857d648aecb3d": "Conectar",
   "dfee3fb99d0ae924": "Criar um",
   "c692c133fd042255": "Desconectar",
-  "08cbda46f4044edb": "Não vinculado",
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
-  "0aa4351f9b03a0f4": [
-    "Escolha um ou mais ",
-    ["scope"],
-    "s do ",
-    ["tracker"],
-    " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
-  ],
   "e6c774f715d65012": "Data do vínculo indisponível",
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
   "d72c13c30407b66f": "Túnel gerenciado",
@@ -3665,10 +3684,6 @@
   "653d4c0672c71cf7": "Cancelar execução",
   "74f297a7ce3240b7": "Não foi possível cancelar a execução",
   "295506a7f56f39ef": "Pausada",
-  "bba28cfada090552": "Uma etapa falhou.",
-  "c5b5baa12282ba8b": "Ela não pode continuar até que a versão do workflow seja registrada novamente.",
-  "3c1a42111c032ddc": "Ela aguarda você retomá-la.",
-  "a5c7dbc7c3a4452d": "Ela tenta de novo sozinha, ou retome agora.",
   "cc1e7cb932c643db": "Carregando as etapas da execução…",
   "2f5a7fc2b59e90be": "Carregando a execução…",
   "1560ba9b106abab6": "Não foi possível carregar a execução",
@@ -3709,7 +3724,6 @@
   "5d909061745095f6": "ninguém respondeu",
   "db1c267a8ced14b6": ["retirada por ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " e mais ", ["count"]],
-  "2b2b26d531b9208f": [["count"], " em paralelo"],
   "fcec2af28d2309e2": [["count"], " em execução"],
   "68bbd009a6d1b2d9": "Parada",
   "e7306bac986e531e": "Pulada",
@@ -3721,8 +3735,6 @@
   "d7f98b25055ea418": "Nada em execução.",
   "bda714d03cbf0785": "Nenhuma execução ainda.",
   "343254bd9478dcea": "Nenhuma pergunta desse tipo aguarda você.",
-  "63b544ca065ab8d5": "Ocultar puladas",
-  "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
   "1f4cbbe2dbf718ea": "Conecte um ambiente para ver as execuções de workflow dele.",
   "fe37795066feca8e": "Nenhuma execução de workflow ainda",
@@ -12945,6 +12957,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
+  "369cba381b0f0245": "Filtrar configurações por ambiente",
+  "b0f41e2bcd24d382": "Filtrar configurações por projeto",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13824,5 +13838,467 @@
   "2c8c9a369371dbc7": "Widgets da Tela de Início não são compatíveis com este app.",
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "b43641ed4dc3539a": "Workflows",
+  "5f7021677afdbfe7": "configurações do fluxo de trabalho",
+  "c18bf1cc241b9f4a": "instruções",
+  "564b15b4714cef8f": "revisores",
+  "5a4824588f511bd9": "modelos",
+  "ba6805312b0f0622": "projetos",
+  "08d8265599e385e6": "execuções",
+  "50ae0e89d9005c59": [
+    "Escolha um ou mais ",
+    ["scopes"],
+    " do ",
+    ["tracker"],
+    " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
+  ],
+  "97c2f81dfd3f97c7": "Os workflows estão desativados",
+  "cc0a023cc43ba340": "Ative-os em Configurações → Labs do servidor, no app desktop ou web.",
+  "a0e48041016cb06a": [
+    "Os workflows estão desativados em ",
+    ["name"],
+    ". Ative-os nas Configurações → Labs dele, no app desktop ou web."
+  ],
+  "959cc60e5e07e367": "Isto não é um JSON válido.",
+  "86425552e2cde1bd": "Iniciar uma execução",
+  "b78f3a8693ba6fa5": "Iniciar",
+  "285d2d0940e99f45": "Payload, em JSON",
+  "2970390abad24cf6": "Payload",
+  "ad282eab4a5bdd48": "Entrada",
+  "2bc52b1aee01ba2e": "O workflow verifica o que você informar antes de a execução começar.",
+  "26fa6c6946916a05": "Não foi possível iniciar a execução",
+  "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],
+  "574f4b324660d781": "Uma nova execução começa agora.",
+  "75cb64fdfbce23da": ["Iniciar uma execução em ", ["environment"]],
+  "c85769280573010d": ["Iniciar ", ["name"]],
+  "0f3534de486ff59c": "Ela pode continuar quando a versão do seu fluxo de trabalho for registrada novamente.",
+  "67fb3b48416b6878": "Retomar executa a etapa que falhou novamente; o que terminou antes é mantido.",
+  "b3f775c8a0905f75": "Ela tenta a etapa que falhou novamente sozinha, ou Retomar tenta agora.",
+  "3230883c1c63199c": "Mostrar menos etapas",
+  "ea66047f6a300fe3": "Mais recente do agente",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "6cab24f51bed3e5d": [
+    "começou",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
+  "77a8ecaeb2f4744f": "Executam sozinhos",
+  "853131dddd00a29b": ["O limite de requisições do ", ["service"], " foi atingido"],
+  "5247912f97d3b7bc": [["service"], " recusou: sem permissão"],
+  "f305972ea32de3f8": [["service"], " recusou: sem permissão (", ["status"], ")"],
+  "3faea085a1548839": ["O ", ["service"], " teve um problema (", ["status"], ")"],
+  "19f6af555bfcfec8": ["O ", ["service"], " não respondeu"],
+  "482d5f28f1a09e5f": [["count"], " etapas ao mesmo tempo"],
+  "7ba94d3765078e6a": "Pedido",
+  "1e93ad8292ff962d": "Retomar reinicia a execução de onde parou; o que terminou é mantido.",
+  "42473bd332ae2a3b": "Ela tenta novamente sozinha, ou Retomar tenta agora.",
+  "b7422276b454996f": "Mostrar todas as etapas",
+  "c037a1ccf18eab47": [["step"], " · falhou"],
+  "73d9fb05b4ca49bd": [["step"], " · falhou: ", ["reason"]],
+  "82c292a215e760c5": "Não é possível entrar aqui",
+  "10dee50e7312b49e": "O navegador não respondeu. Assuma o controle da aba e tente de novo.",
+  "4e6462d52d53224e": "Entrar",
+  "300fc3a825802ed9": "O que esta página pede foi preenchido. Continue na página e depois preencha o resto aqui.",
+  "ed41f58846d187e6": "Preencher o resto",
+  "4f23b637a1617c26": "Entrar",
+  "dcdb84f6e449962f": ["Preenche em ", ["origin"]],
+  "102d5b81bfa0c501": "Esta página não é criptografada. Qualquer pessoa na rede entre este servidor e o site poderia ler o que você preencher.",
+  "af0dd8fb0ec99eb9": "Código de uso único",
+  "f221d3b32e51fbee": "Assuma o controle da aba para preencher.",
+  "061b2664606d9b8c": "Preencher",
+  "475a9007ddb2c855": "Preencher digita nos próprios campos de login da página e nunca envia o formulário. Um agente usando esta aba pode ler o que você preencher e agir como você.",
+  "7f8f1f1a5d20fac1": [
+    "A página foi para ",
+    ["origin"],
+    " depois que você abriu isto, então nada foi digitado e os valores foram apagados. Abra Entrar de novo para preencher esse site."
+  ],
+  "bb3bc023548a5fa8": [
+    "Os campos de login parecem estar em um quadro de ",
+    ["origin"],
+    ", outro site, então nada foi digitado."
+  ],
+  "b516f53e993358e7": "Assuma o controle da aba primeiro. Nada foi digitado.",
+  "5f8d41e4173e6c97": "O navegador não está conectado, então nada foi enviado.",
+  "91ba0075f235246d": "A conexão caiu antes que a página respondesse. Verifique a página antes de tentar de novo.",
+  "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo.",
+  "1f8b21bbb3a2bd48": "A página saiu deste site depois que você abriu isto, então nada foi digitado e os valores foram apagados.",
+  "e2bd29e4da44b6e6": "Esta página não tem um site em que entrar, como acontece com uma página em branco ou isolada.",
+  "06759559052e6259": "O campo da página não aceitou o nome de usuário como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página.",
+  "694fbba71b54c96b": "O campo da página não aceitou a senha como está, então ela não foi digitada. Confira-a ou digite-a você mesmo na página.",
+  "8c4936efddb30e6c": "O campo da página não aceitou o código de uso único como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página.",
+  "7ec7afa9bdc4719f": "Tocar no campo",
+  "e4798e146e965d0d": ["Toque no campo do nome de usuário em ", ["host"], "."],
+  "af1bdc83f1c4b5c0": ["Toque no campo da senha em ", ["host"], "."],
+  "20550a72589479c2": ["Toque no campo do código de uso único em ", ["host"], "."],
+  "227b196b5c769d95": "Esta página não marca um campo para esses valores, então nada foi digitado. Use Tocar no campo para digitar um deles no campo que você escolher.",
+  "f7e6ca3c5edfa451": "A página não marca um único campo para o nome de usuário, então ele não foi digitado. Toque no campo dele ou vá para a próxima página e preencha o resto lá.",
+  "8988408668406d29": "A página não marca um único campo para a senha, então ela não foi digitada. Toque no campo dela ou vá para a próxima página e preencha o resto lá.",
+  "beedecd381b6bff0": "A página não marca um único campo para o código de uso único, então ele não foi digitado. Toque no campo dele ou vá para a próxima página e preencha o resto lá.",
+  "94396896055b799b": "A página mudou desde a imagem em que você tocou, então nada foi digitado. Toque no campo de novo.",
+  "56e1abe34d726276": [
+    "Esse campo está em um quadro de ",
+    ["origin"],
+    ", outro site, então nada foi digitado."
+  ],
+  "2983c0a768bce176": "Uma senha só vai em um campo de senha, então nada foi digitado. Toque no campo da senha.",
+  "ff1542cebc295d3d": "Esse campo é para uma senha nova, então nada foi digitado. Toque no campo da sua senha atual.",
+  "4b53782a170fa03e": "Esse é um campo de senha, então o nome de usuário não foi digitado. Toque no campo do nome de usuário.",
+  "069853b2d31551e6": "Esse é um campo de senha, então o código de uso único não foi digitado. Toque no campo do código.",
+  "82f8ad4c0af6ee1e": "Senha digitada no campo de senha.",
+  "93a35438b117fb28": "Nome de usuário digitado no campo de e-mail.",
+  "ad28aa1494180c5a": "Nome de usuário digitado no campo de número de telefone.",
+  "23beeaecfc50faad": "Nome de usuário digitado no campo numérico.",
+  "6c4cbeb5367a291a": "Nome de usuário digitado no campo de texto.",
+  "b78becbafd88153f": "Código de uso único digitado nas caixas do código.",
+  "1ce5720bc776635c": "Código de uso único digitado no campo de e-mail.",
+  "29b4329bc7167091": "Código de uso único digitado no campo de número de telefone.",
+  "66119a5f362c7cee": "Código de uso único digitado no campo numérico.",
+  "011ae67f125ce9e5": "Código de uso único digitado no campo de texto.",
+  "3f06ff32a886e593": "Os campos de login parecem estar em um quadro em que não dá para digitar daqui, então nada foi digitado.",
+  "a8ec011c37f8a746": "Nada sob esse toque pode receber o valor, então nada foi digitado. Toque no próprio campo ou digite o valor na página você mesmo.",
+  "54db019ade6e992f": "Esse campo está em um quadro em que não dá para digitar daqui, então nada foi digitado.",
+  "8dbaa2f08e647e76": [
+    "A página foi para ",
+    ["origin"],
+    " enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar."
+  ],
+  "d70d73dfa2d0c16e": "A página saiu deste site enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar.",
+  "a291786720fb9cd5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · tirada por ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cd0b2d704f78975b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · tirada por ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " em",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ",",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "1ce920b89708c841": "Configurações do fluxo de trabalho",
+  "3df2e56fc246af72": "Instruções",
+  "e297ea9f42f1cde6": "Branch",
+  "40454d4efae95caa": "Escolhas",
+  "82148bd9b30f6361": "milissegundos",
+  "4f1bf962db0f6499": "segundos",
+  "3079611f0353811f": "minutos",
+  "54cfc941ce5eb384": "horas",
+  "aba3f673b73d9a9a": "dias",
+  "ac3140520860ff19": "semanas",
+  "7d8ffe2859155d11": "Personalizado",
+  "ba30007427030d21": "Nenhum",
+  "bc5ec5a92e253965": "Personalizado…",
+  "a9d12fc831bed0a8": "Quantidade",
+  "420d6223a90d1083": "Unidade",
+  "2df976ac2484c4bc": [["value"], " (não encontrado)"],
+  "81d6edcfb8f05e58": "Escolha o projeto primeiro.",
+  "22273dfc41687f93": "Padrão do servidor",
+  "f7ffabe4c0006fea": "Escolher um modelo",
+  "b22deab3a031b37c": "O valor salvo não está entre as opções agora. Ele fica até você escolher outro.",
+  "0d5fe02f5695cfa9": "Deixar sem valor",
+  "a525f8bba7e43931": "Escolha o projeto primeiro.",
+  "2681d6a48e7ed226": "O projeto não está neste servidor, então seus branches não podem ser listados.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não é um branch do projeto agora. Ele fica até você escolher outro."
+  ],
+  "52907942889a7b58": "Nenhum modelo definido.",
+  "5c07d8f2e865bc06": "Indisponível",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está neste servidor (não encontrado)"
+  ],
+  "764e4eda5359cb6c": "Usar o padrão do servidor",
+  "4573ce0bfd2c892f": "O projeto não está neste servidor, então seus branches não podem ser listados.",
+  "7fcc3b301aa41510": "Esta configuração não está mais no formulário. Volte às configurações.",
+  "99425b3c1e3bc56c": "Um rótulo salvo que o tracker não lista mais fica até você removê-lo.",
+  "89f3894a3a93c33b": "Uma opção salva que este campo não oferece mais fica até você removê-la.",
+  "746590dd269a274e": "Nenhum rótulo",
+  "e082466cc5345dcf": "Nenhum resultado",
+  "d0c9adcdd0c84f44": "Salvando as configurações",
+  "cdfa2c6d628d2e67": "Espere as configurações terminarem de salvar antes de sair.",
+  "5c61461850239a1a": "Não foi possível ler as configurações do fluxo de trabalho",
+  "27dbf61897f2a0f6": "Nenhum fluxo de trabalho tem configurações",
+  "ad22a0e4e5000e69": "Um arquivo de fluxo de trabalho que declara configurações com T3.settings tem seu formulário aqui.",
+  "1ce275e97ca6fa95": "Nada foi salvo",
+  "217692f6867e124d": "Esta configuração não está mais no formulário. Volte às configurações.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Salvar sem este marcador?",
+        "other": ["Salvar sem estes ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Seu texto deixa isto de fora, então o agente não será informado:",
+  "482a43e2349044b5": "Salvar mesmo assim",
+  "b92d2b0e82ff4001": "Manter texto",
+  "9997e7130ebb9b78": "Salvar",
+  "ffff0edf7a09cc98": "Configurações de",
+  "cc059f86f0920d11": "Compartilhado",
+  "d2ed399c49f37145": [["name"], " (desativado)"],
+  "2ca81cf2edfbd163": "Inicia execuções",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Salvar",
+        "one": ["Salvar ", ["changed"], " alteração"],
+        "other": ["Salvar ", ["changed"], " alterações"]
+      }
+    ]
+  ],
+  "8da2cb2319c96a81": "Descartar",
+  "59366e6830d55dbe": ["Desfazer a versão ", ["version"], "?"],
+  "0d090926f151eed5": "Desfazer",
+  "f2b33d6152a1e2bb": "Alterado",
+  "af2c9663141e8b97": "Somente leitura. Uma alteração aqui afrouxa uma verificação, então ela aguarda sua confirmação no warden. Até o app poder pedir isso, altere nos arquivos do fluxo de trabalho no servidor.",
+  "f480d45a2686f5a3": "Editar",
+  "12385de315b73dba": "Marcadores que o app preenche",
+  "58fea0f43e194bb3": "Escreva um no texto e cada execução coloca ali o próprio conteúdo.",
+  "72036b12d3314ae8": "Esta configuração não está mais aqui. Volte para ver as configurações atuais.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está conectado. Seu texto fica aqui até que esteja."
+  ],
+  "9c0c1f026274ec40": "Este texto foi alterado no servidor enquanto você editava. Salvar substitui essa alteração; Cancelar a mostra.",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ainda não foi salvo. Este texto fica no formulário e é salvo com ele."
+  ],
+  "9084b2a2c6b50f15": ["Padrão: ", ["value"]],
+  "0e328ee93d34b41d": "Padrão: ativado",
+  "a0682509427745f6": "Padrão: desativado",
+  "25778e90bcffb8c0": [["where"], "adicionado"],
+  "cf578c48e354b003": [["where"], "removido"],
+  "83557aa9b4d1c4a9": [["where"], "desativado"],
+  "204a6ec18895c1dd": [["where"], "ativado"],
+  "a81c3a40131de70c": [["where"], ["title"], " editado"],
+  "4bdcd7a7e0a60909": "ligado",
+  "709c52f644d0a54d": "desligado",
+  "33f26ea7b031bbfb": "nenhum",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Histórico",
+  "5b6a08c554da5d3b": ["Desfazer a versão ", ["version"]],
+  "2975b2af3046e1bc": "Carregando configurações do fluxo de trabalho…",
+  "7102689aae7ae1aa": "Inicia execuções",
+  "645cda4bd651e224": [
+    "As execuções em andamento (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") mantêm as configurações com que começaram. Uma alteração vale para as execuções iniciadas depois de salvar."
+  ],
+  "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
+  "3e8b97d38d2c6ced": "Vazio",
+  "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
+  "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
+  "64b5c14d5a8933cd": "Não foi possível criar a issue.",
+  "4c2cd9cc5b2f23ed": "Nova issue",
+  "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
+  "a4c844c64cf011ca": "Criando…",
+  "cf52c8d1ae0fb151": "Criar issue",
+  "35746e918201e730": "Rótulos, separados por vírgulas",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Editou ", ["count"], " issue"],
+        "other": ["Editou ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " issue"],
+        "other": ["Tentou editar ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Editar uma issue",
+  "a9a3344f015d0be8": "Nenhuma etapa desta execução tirou uma imagem.",
+  "008e855a5df2d382": "Imagens da execução",
+  "f896c412b1f4ca11": "Tirada em um commit desconhecido",
+  "45c74031b8664ea2": [
+    "Tirada em um commit anterior, ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "acffdc2d09231f55": "Tirada enquanto era construído",
+  "a5a5dca20b8eb559": [
+    "Tirada enquanto os pontos da rodada ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " eram corrigidos"
+  ],
+  "8f884f76c9a89ee7": "Começar a partir de",
+  "154e77071bbb9c81": "Os valores padrão",
+  "89e9e7823936e2fb": ["Uma cópia de ", ["from"]],
+  "ac600c025dc89e93": ["Adicionar ", ["noun"]],
+  "80a4dbed28cc2918": "Ele começa desligado. Escolha as configurações e salve; depois siga a lista de verificação no servidor. Configurações somente leitura nunca são copiadas.",
+  "023d555ef386a936": "Adicionar",
+  "2538513ad30fee21": "Esse nome já está em uso.",
+  "d7c08994b7c63ee2": "Letras, dígitos, hifens e sublinhados, começando com uma letra ou dígito.",
+  "a39ff22bb3732462": [["name"], " (aguardando)"],
+  "464ebe70e7bc0774": "Remover",
+  "08c41792a9c2ba89": "Cada configuração que essa versão alterou volta ao que era antes, mesmo que uma versão posterior também a tenha alterado. Alterações posteriores em outras configurações permanecem. O desfazer é salvo como uma nova versão.",
+  "f21c9317e60199ad": "Feito",
+  "b05898a627ef4f87": "A fazer",
+  "8a1e373581f2cdd8": "Verificar no servidor",
+  "13ce14553c9d0094": [
+    "Desligado até que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no servidor o liste. Suas configurações somente leitura também vêm de lá."
+  ],
+  "4c069cfee965a908": "Salve para ver o que ele precisa no servidor.",
+  "05f187fb9e8beda0": "Alterado",
+  "58eedc0166d16a3e": "Somente leitura",
+  "325e7764724adb29": "Precisam de você",
+  "022900589d616a01": "Não foi possível enviar a resposta.",
+  "b0c9e883d8069750": ["Resposta para ", ["header"]],
+  "24054138f13bba1b": "Ou escreva sua própria resposta",
+  "e72fde0355deef79": "Enviar resposta",
+  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
+  "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
+  "3255e953a18d87d6": "Nada espera aqui agora",
+  "f87517b38bc083cf": "Foi respondido, aqui ou em outro lugar, ou não espera mais.",
+  "ffa8fb0b937b12d6": "Esperando sua aprovação",
+  "ef5edd2b47698b04": "Esperando sua resposta",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mais ",
+          ["count"],
+          " pergunta de fluxo de trabalho espera, e o servidor a deixa fora desta lista."
+        ],
+        "other": [
+          "Mais ",
+          ["count"],
+          " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Aprovação",
+  "4063e95b7405a5b2": "Resposta",
+  "ad5d0ff0c5b4309a": "Nada precisa de você agora.",
+  "e819ae540fca65f8": "Precisam de você",
+  "7fc2b3dc917cff5f": "sim",
+  "24ff13f684662c68": "não",
+  "4d76c55c33a91e34": [["count"], " a mais"],
+  "0b2f41ab1f563681": "Etapa",
+  "9dcc6e2b130570c0": "Tipo",
+  "630021a42115b76c": "Tentativas",
+  "4e0f3ec42e504470": "Detalhe",
+  "8bcb2174415df170": "Resultado",
+  "f4a89c109c5d25b7": "Mostra menos",
+  "6c1d96272c9281a9": "Mostra tudo",
+  "88520f583bd9918c": "Ocultar detalhes",
+  "97040363f1f62ee7": "Mostrar detalhes",
+  "bcddd54f1e4f7f4d": "Ocultar execuções sem nada a fazer",
+  "161ab1fed5798949": ["Mostrar ", ["count"], " sem nada a fazer"],
+  "d509c491ab2fdf1c": "Tickets guardados neste servidor. Nenhum projeto os usa ainda.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets guardados neste servidor. ", ["count"], " projeto os usa."],
+        "other": ["Tickets guardados neste servidor. ", ["count"], " projetos os usam."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets do ", ["tracker"]],
+  "49b8de7bdfa92248": "Usa outro rastreador",
+  "87a9651794cab027": ["Usa ", ["tracker"]],
+  "b585750ca136f35d": "Não vinculado",
+  "4a147e7e40cad2c2": "Não usar",
+  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Mover ", ["project"], " de outro rastreador para ", ["to"], "?"],
+  "b341d46985ce0223": "Os tickets ficam lá, mas o app e os workflows dele deixam de lê-los.",
+  "b44e3cd358628687": ["Mover ", ["project"], " de ", ["from"], " para ", ["to"], "?"],
+  "eb01d63420830579": "Os tickets ficam neste servidor, mas o app e os workflows dele deixam de lê-los.",
+  "457b4902f7c65322": [
+    "Os tickets do ",
+    ["tracker"],
+    " ficam no ",
+    ["place"],
+    ", mas o app e os workflows dele deixam de lê-los."
+  ],
+  "40be9b1c063318b9": [
+    "Escolha quais projetos guardam seus tickets no ",
+    ["tracker"],
+    ". O prefixo inicia o número de cada ticket, como GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Mover",
+  "279b85a503f38209": "Me avise quando um workflow precisar da minha resposta",
+  "2cf1efe32569e7d3": "Cada servidor pareado envia pela Apple: \"Needs your answer\" e o nome do projeto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " ainda não pode enviar notificações: nenhuma chave de push está configurada nele."
+  ]
 }

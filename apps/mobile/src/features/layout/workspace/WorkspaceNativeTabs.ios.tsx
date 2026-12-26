@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
@@ -17,6 +18,7 @@ import {
 import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
+import { needsYou } from "../../../state/needs-you";
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
 import type { NavigationTab } from "./navigation-tab-order";
 import {
@@ -160,6 +162,7 @@ export function WorkspaceNativeTabs(props: {
   readonly tabsInSidebarColumn?: boolean;
 }) {
   const gt = useGT();
+  const needsYouCount = useAtomValue(needsYou.countAtom);
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
@@ -247,6 +250,11 @@ export function WorkspaceNativeTabs(props: {
                 title=""
                 tabBarItemAccessibilityLabel={
                   settings ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])
+                }
+                badgeValue={
+                  !settings && tab === "needsYou" && needsYouCount > 0
+                    ? String(needsYouCount)
+                    : undefined
                 }
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,

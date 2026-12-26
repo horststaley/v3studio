@@ -1,0 +1,367 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  afterReviews,
+  asksSooner,
+  branchOf,
+  ciOf,
+  gateDescription,
+  gateStatusProblem,
+  movesToStarted,
+  NO_PICTURES_LINE,
+  NOT_LOOKED_LINE,
+  notOurs,
+  PHONE_LINE,
+  picturesHold,
+} from "../lib/decide.ts";
+import { verdictOutcome } from "../lib/words.ts";
+import type { Pull, Verdict } from "../lib/schemas.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const pull = (over: Partial<Pull> = {}): Pull => ({
+  number: 7,
+  state: "open",
+  head: A,
+  headRef: "loop/gen-89",
+  headRepo: "owner/repo",
+  base: "main",
+  url: "https://github.com/owner/repo/pull/7",
+  ...over,
+});
+const verdict = (over: Partial<Verdict> = {}): Verdict => ({
+  verdict: "approve",
+  head: A,
+  findings: [],
+  ...over,
+});
+
+describe("branchOf", () => {
+  it("names the branch after the ticket, in letters, digits and dashes", () => {
+    const ticket = { tracker: "linear", host: "linear.app", scope: "team", key: "GEN-89" };
+    expect(branchOf(ticket)).toMatch(/^loop\/gen-89-[0-9a-f]{8}$/);
+    expect(branchOf({ ...ticket, key: "A b/../C" })).toMatch(/^loop\/a-b-c-[0-9a-f]{8}$/);
+    expect(branchOf(ticket)).toBe(branchOf({ ...ticket }));
+    // Two scopes of one project can share a key; their branches can't.
+    expect(branchOf({ ...ticket, scope: "upstream" })).not.toBe(branchOf(ticket));
+  });
+});
+
+describe("notOurs", () => {
+  const want = { repo: "owner/repo", branch: "loop/gen-89", base: "main" };
+  it("takes the PR from the named branch in the repo into its base", () => {
+    expect(notOurs(pull(), want)).toBeUndefined();
+    expect(notOurs(pull({ headRepo: "Owner/Repo" }), want)).toBeUndefined();
+  });
+  it("refuses a PR from a fork, another branch or into another base", () => {
+    expect(notOurs(pull({ headRepo: "someone/repo" }), want)).toMatch(/isn't in owner\/repo/);
+    expect(notOurs(pull({ headRepo: null }), want)).toMatch(/isn't in owner\/repo/);
+    expect(notOurs(pull({ headRef: "feature" }), want)).toMatch(/is from feature/);
+    expect(notOurs(pull({ base: "release" }), want)).toMatch(/merges into release/);
+  });
+});
+
+describe("ciOf", () => {
+  const done = (name: string, conclusion: string) => ({ name, status: "completed", conclusion });
+  it("passes only when everything finished and passed", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "success"), done("Docs", "skipped")],
+        [{ context: "ci", state: "success" }],
+      ),
+    ).toEqual({
+      head: A,
+      state: "passing",
+      failing: [],
+    });
+  });
+  it("waits while anything runs, or before anything is listed", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "failure"), { name: "Test", status: "in_progress", conclusion: null }],
+        [],
+      ).state,
+    ).toBe("pending");
+    expect(ciOf(A, [], [{ context: "ci", state: "pending" }]).state).toBe("pending");
+    expect(ciOf(A, [], []).state).toBe("pending");
+  });
+  it("names every failure", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "failure"), done("Test", "timed_out")],
+        [{ context: "ci", state: "error" }],
+      ),
+    ).toEqual({
+      head: A,
+      state: "failing",
+      failing: ["Lint: failure", "Test: timed_out", "ci: error"],
+    });
+  });
+  it("counts a stale run, or any conclusion it doesn't know, as failing", () => {
+    expect(ciOf(A, [done("Lint", "success"), done("Old", "stale")], [])).toEqual({
+      head: A,
+      state: "failing",
+      failing: ["Old: stale"],
+    });
+    expect(ciOf(A, [done("New", "something_new")], []).state).toBe("failing");
+  });
+  it("leaves the warden's loop/gate out of CI", () => {
+    expect(
+      ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,
+    ).toBe("passing");
+    expect(ciOf(A, [], [{ context: "loop/gate", state: "success" }]).state).toBe("pending");
+  });
+});
+
+describe("afterReviews", () => {
+  const both = (first: Verdict, second: Verdict) => [
+    { reviewer: "first", verdict: first },
+    { reviewer: "second", verdict: second },
+  ];
+  it("approves when both approve the head that is still the PR's", () => {
+    expect(afterReviews(A, pull(), both(verdict(), verdict()))).toEqual({ kind: "approved" });
+  });
+  it("reviews again when the head moved while they read", () => {
+    expect(afterReviews(A, pull({ head: B }), both(verdict(), verdict()))).toEqual({
+      kind: "moved",
+    });
+  });
+  it("stops on a closed or merged PR", () => {
+    expect(afterReviews(A, pull({ state: "closed" }), both(verdict(), verdict()))).toEqual({
+      kind: "closed",
+    });
+    expect(afterReviews(A, pull({ state: "merged" }), both(verdict(), verdict()))).toEqual({
+      kind: "closed",
+    });
+  });
+  it("sends back each finding, and counts no approval of another head", () => {
+    const next = afterReviews(
+      A,
+      pull(),
+      both(
+        verdict({ head: B }),
+        verdict({
+          verdict: "changes",
+          findings: [{ summary: "off by one", file: "a.ts", line: 3 }],
+        }),
+      ),
+    );
+    expect(next).toEqual({
+      kind: "changes",
+      findings: [
+        { reviewer: "first", summary: `reviewed ${B}, not ${A}; review again` },
+        { reviewer: "second", summary: "off by one", file: "a.ts", line: 3 },
+      ],
+    });
+  });
+  it("sends back a request for changes that names none", () => {
+    expect(afterReviews(A, pull(), both(verdict(), verdict({ verdict: "changes" })))).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "asked for changes without naming any" }],
+    });
+  });
+});
+
+describe("gateStatusProblem", () => {
+  const gated = { seq: 12, pr: "owner/repo#7", base: "main", run: "run-1", app: "loop-gate[bot]" };
+  const status = (
+    over: Partial<{
+      context: string;
+      state: string;
+      description: string | null;
+      creator: string | null;
+    }> = {},
+  ) => ({
+    context: "loop/gate",
+    state: "success",
+    description: gateDescription(gated),
+    creator: "loop-gate[bot]",
+    ...over,
+  });
+  it("lets the PR merge on the warden's own status for it, this run and this base", () => {
+    expect(gateDescription(gated)).toBe("warden record 12: owner/repo#7 into main, run run-1");
+    expect(gateStatusProblem([{ ...status(), context: "ci" }, status()], gated)).toBeUndefined();
+  });
+  it("doesn't let another PR at the same commit merge on it", () => {
+    const other = { ...gated, pr: "owner/repo#8" };
+    expect(gateStatusProblem([status()], other)).toMatch(/not "warden record 12: owner\/repo#8/);
+  });
+  it("counts only the newest loop/gate, which a gate for another PR replaces", () => {
+    const newer = status({
+      description: gateDescription({ ...gated, seq: 13, pr: "owner/repo#8" }),
+    });
+    expect(gateStatusProblem([newer, status()], gated)).toMatch(/owner\/repo#8/);
+  });
+  it("refuses another run's record, another base, another writer, or no success", () => {
+    expect(gateStatusProblem([status()], { ...gated, run: "run-2" })).toBeDefined();
+    expect(gateStatusProblem([status()], { ...gated, seq: 11 })).toBeDefined();
+    expect(gateStatusProblem([status()], { ...gated, base: "release" })).toBeDefined();
+    expect(gateStatusProblem([status({ creator: "someone" })], gated)).toMatch(/from someone/);
+    expect(gateStatusProblem([status({ state: "failure" })], gated)).toMatch(/is failure/);
+    expect(gateStatusProblem([], gated)).toMatch(/no loop\/gate/);
+  });
+  it("refuses a description the warden would clip", () => {
+    const long = { ...gated, run: "r".repeat(100) };
+    expect(gateStatusProblem([status({ description: gateDescription(long) })], long)).toMatch(
+      /clips/,
+    );
+  });
+  it("counts characters as the warden does, not UTF-16 units", () => {
+    // Within 120 characters, past 120 UTF-16 units: the warden posts it whole.
+    const wide = { ...gated, run: "r".repeat(36), base: "\u{1F680}".repeat(22) };
+    const want = gateDescription(wide);
+    expect(want.length).toBeGreaterThan(120);
+    expect([...want].length).toBeLessThanOrEqual(120);
+    expect(gateStatusProblem([status({ description: want })], wide)).toBeUndefined();
+  });
+});
+
+describe("movesToStarted", () => {
+  const states = [
+    { category: "open", name: "Backlog" },
+    { category: "open", name: "Todo" },
+    { category: "open", name: "In Progress" },
+    { category: "open", name: "In Review" },
+    { category: "closed", name: "Done" },
+    { category: "closed", name: "Canceled" },
+  ];
+  const at = (name: string) => ({
+    state: states.find((state) => state.name === name) ?? { category: "open", name },
+    states,
+  });
+  it("moves forward from a state before it", () => {
+    expect(movesToStarted(at("Backlog"), "In Progress", "Done")).toBe(true);
+    expect(movesToStarted(at("Todo"), "In Progress", "Done")).toBe(true);
+  });
+  it("never moves back, nor from the state itself, done or a closed state", () => {
+    for (const name of ["In Progress", "In Review", "Done", "Canceled"]) {
+      expect(movesToStarted(at(name), "In Progress", "Done")).toBe(false);
+    }
+    // Done by name, wherever the tracker lists it.
+    expect(movesToStarted(at("Todo"), "In Progress", "Todo")).toBe(false);
+  });
+  it("leaves a state the list doesn't place, and never moves to a closed state", () => {
+    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Blocked"), "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Todo"), "Canceled", "Done")).toBe(false);
+  });
+  it("leaves a started state the list lacks to the tracker to refuse", () => {
+    expect(movesToStarted(at("Todo"), "Doing", "Done")).toBe(true);
+  });
+});
+
+describe("a review's outcome", () => {
+  it("says what the round takes from a verdict, as afterReviews does", () => {
+    const outcome = verdictOutcome("GPT", A);
+    expect(outcome(verdict())).toBe("GPT approved");
+    // A verdict on another commit counts as changes, whatever it says, and its points are not this
+    // commit's.
+    expect(outcome(verdict({ head: B }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", head: B, findings: [{ summary: "x" }] }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", findings: [] }))).toBe(
+      "GPT asked for changes without naming any",
+    );
+    expect(
+      outcome(
+        verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
+      ),
+    ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+    // An approval's small points are shown, and it stays an approval.
+    expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
+      text: "GPT approved, with 1 small point that doesn't hold the merge",
+      points: ["naming"],
+    });
+  });
+});
+
+describe("afterReviews with small points", () => {
+  it("approves when every approval names points that don't hold the merge", () => {
+    const small = verdict({ findings: [{ summary: "naming" }] });
+    expect(afterReviews(A, pull(), [{ reviewer: "glm", verdict: small }])).toEqual({
+      kind: "approved",
+    });
+  });
+});
+
+describe("asksSooner", () => {
+  const tally = (...points: ReadonlyArray<number>) => points.map((count) => ({ points: count }));
+  it("asks from round 5 when the last three rounds' points aren't each fewer", () => {
+    expect(asksSooner(4, tally(3, 3, 3, 3), undefined)).toBe(false);
+    expect(asksSooner(5, tally(3, 3, 3, 3, 3), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 6, 5), undefined)).toBe(false);
+    // Points that come back, or stall, haven't fallen.
+    expect(asksSooner(5, tally(6, 5, 4, 3, 5), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 5, 5), undefined)).toBe(true);
+    // Rounds that weren't reviewed, such as CI's, aren't counted.
+    expect(asksSooner(6, tally(4, 4), undefined)).toBe(false);
+  });
+
+  it("asks again only five rounds after it last asked", () => {
+    expect(asksSooner(9, tally(3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(false);
+    expect(asksSooner(10, tally(3, 3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(true);
+  });
+});
+
+describe("picturesHold", () => {
+  const held = (over: Partial<Parameters<typeof picturesHold>[0]> = {}) =>
+    picturesHold({
+      files: ["apps/web/src/page.tsx"],
+      complete: true,
+      paths: ["apps/web/**"],
+      phone: ["apps/mobile/**"],
+      pictures: 2,
+      viewed: ["review/1/kimi"],
+      reviewers: ["kimi", "glm"],
+      seeing: ["kimi"],
+      round: 1,
+      who: (name) => name.toUpperCase(),
+      ...over,
+    });
+
+  it("lets a screen change pass once a reviewer whose model reads images was shown its pictures", () => {
+    expect(held()).toEqual({
+      hold: null,
+      points: [
+        "KIMI looked at the pictures",
+        "GLM's model can't read images: it didn't look at the screens",
+      ],
+    });
+  });
+
+  it("holds a screen change with no pictures, or none a reviewer who can see was shown", () => {
+    expect(held({ pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
+    expect(held({ viewed: [] }).hold).toBe(NOT_LOOKED_LINE);
+    // Shown in an earlier round, or to a reviewer that can't read images, doesn't count.
+    expect(held({ viewed: ["review/0/kimi", "review/1/glm", "build"] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ seeing: [] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ viewed: [] }).points).toEqual([
+      "KIMI didn't look at the pictures",
+      "GLM's model can't read images: it didn't look at the screens",
+    ]);
+  });
+
+  it("always holds a phone app's change, with the screens' line too when they weren't seen", () => {
+    expect(held({ files: ["apps/mobile/App.tsx"] }).hold).toBe(PHONE_LINE);
+    expect(held({ files: ["apps/mobile/App.tsx", "apps/web/x.tsx"], pictures: 0 }).hold).toBe(
+      `${PHONE_LINE} ${NO_PICTURES_LINE}`,
+    );
+  });
+
+  it("passes a change that touches no screen, by its globs, and says nothing of the reviewers", () => {
+    expect(held({ files: ["apps/website/page.tsx", "apps/server/web.ts"], pictures: 0 })).toEqual({
+      hold: null,
+      points: [],
+    });
+  });
+
+  it("counts a list of files GitHub cut short as changing a screen", () => {
+    expect(held({ files: ["lib/a.ts"], complete: false, pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
+  });
+});

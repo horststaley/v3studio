@@ -8,6 +8,7 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  newIssueTargets,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -34,6 +35,7 @@ import {
   LayersIcon,
   PenLineIcon,
   Plug2Icon,
+  PlusIcon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
@@ -116,6 +118,7 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { NewIssueDialog } from "./NewIssueDialog";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
@@ -381,6 +384,16 @@ export function IssuesPage() {
     search.host,
     resolve,
   );
+
+  const creatable = newIssueTargets(
+    [...held.entries()].map(([environmentId, page]) => [environmentId, page.answer] as const),
+    (environmentId, projectId) =>
+      projects.find(
+        (project) => project.environmentId === environmentId && project.id === projectId,
+      )?.title,
+    (environmentId) => environmentLabels.get(environmentId),
+  );
+  const [composing, setComposing] = useState(false);
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
@@ -862,6 +875,12 @@ export function IssuesPage() {
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
                 ) : null}
+                {creatable.length > 0 ? (
+                  <Button variant="outline" onClick={() => setComposing(true)}>
+                    <PlusIcon aria-hidden className="size-4" />
+                    <T>New issue</T>
+                  </Button>
+                ) : null}
                 <Button
                   size="icon"
                   variant="outline"
@@ -873,6 +892,16 @@ export function IssuesPage() {
                 </Button>
               </div>
               {listBody}
+              {composing ? (
+                <NewIssueDialog
+                  targets={creatable}
+                  close={() => setComposing(false)}
+                  onCreated={({ host, ...issue }) => {
+                    list.refresh();
+                    selectEntry(host === undefined ? issue : { ...issue, host });
+                  }}
+                />
+              ) : null}
             </WorkspacePageContainer>
           </div>
         </div>

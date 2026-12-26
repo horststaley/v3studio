@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as NodeNet from "node:net";
 
 import * as ProcessRunner from "../processRunner.ts";
 
@@ -47,6 +48,11 @@ export class ServerEnvironmentLabelCommandError extends Schema.TaggedError<Serve
 function normalizeLabel(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : null;
+}
+
+// A cloud machine's hostname can be its full network name; an IP address has no shorter form.
+function machineNameOf(hostname: string): string {
+  return NodeNet.isIP(hostname) === 0 ? hostname.split(".")[0] || hostname : hostname;
 }
 
 function parseMachineInfoValue(raw: string, key: string): string | null {
@@ -213,8 +219,9 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
     return friendlyHostLabel;
   }
 
-  const hostname = normalizeLabel(yield* HostProcess.Hostname);
-  if (hostname) {
+  const fullHostname = normalizeLabel(yield* HostProcess.Hostname);
+  if (fullHostname) {
+    const hostname = machineNameOf(fullHostname);
     // WSL inherits the Windows hostname, so qualify it to tell the two environments apart.
     if (yield* isWsl()) {
       const distro = normalizeLabel((yield* HostProcess.Environment).WSL_DISTRO_NAME);

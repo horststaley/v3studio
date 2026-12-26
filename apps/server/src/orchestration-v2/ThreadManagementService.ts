@@ -91,6 +91,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -116,15 +117,45 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "thread.fork": {
+      const { workflowRun: _workflowRun, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
+    case "message.dispatch": {
+      // Only the server says a message came from an app the owner signed in to.
+      const { fromSignedInApp: _fromSignedInApp, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
+    case "queued-run.edit": {
+      const { fromSignedInApp: _fromSignedInApp, ...rest } = command;
+      return rest;
+    }
     case "runtime-request.respond":
-    case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":
       return { ...command, ...provenance };
     default:
       return command;
   }
+}
+
+/**
+ * A message sent from an app the owner signed in to says so, as a workflow answer keeps its
+ * session: `sentBy` names a session only for a signed-in app, never a command-line token. A
+ * guest's message the owner lets through, or a schedule's, is neither's. An edit of a queued
+ * message says so too, since the message keeps the mark only when the owner's app edits it.
+ */
+export function fromSignedInApp(
+  command: OrchestrationV2Command,
+  sentBy: { readonly sessionId?: string },
+): OrchestrationV2Command {
+  if (sentBy.sessionId === undefined) return command;
+  if (command.type === "queued-run.edit") return { ...command, fromSignedInApp: true };
+  return command.type === "message.dispatch" &&
+    command.guestMessageId === undefined &&
+    command.scheduledTaskId === undefined
+    ? { ...command, fromSignedInApp: true }
+    : command;
 }
 
 function existingThreadIdsForCommand(
@@ -237,6 +268,11 @@ export interface ThreadManagementInterruptInput {
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
   readonly reason?: string;
+  /**
+   * Stop the thread only while it still serves this workflow step. Checked on the same read that
+   * picks the run, so a run of a step that took the thread since is never the one stopped.
+   */
+  readonly workflowStep?: { readonly runId: string; readonly step: string };
 }
 
 export type ThreadManagementInterruptResult =
@@ -539,6 +575,14 @@ export interface ThreadManagementServiceShape {
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /**
+   * Runs a workflow step's continuation of a thread, from giving it the step to queuing its turn,
+   * one at a time per thread, so no other step takes the thread in between.
+   */
+  readonly withWorkflowContinuation: <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
+  /**
    * Send now for a scheduled task's queued run: moves its message into the running turn only
    * when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
    */
@@ -817,6 +861,7 @@ const make = Effect.gen(function* () {
     );
   // Full-thread exports can otherwise hold every SQLite reader and stall ordinary thread opens.
   const transcriptExportPermits = yield* Semaphore.make(2);
+  const workflowContinuations = yield* KeyedLock.make<ThreadId>();
   const getThreadTranscript = Effect.fn("orchestrationV2.threadManagement.getThreadTranscript")(
     function* (threadId: ThreadId) {
       yield* ensureProjectionTranscript(threadId);
@@ -1728,6 +1773,13 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.interruptThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    const serving = target.thread.workflowRun;
+    if (
+      input.workflowStep !== undefined &&
+      (serving?.runId !== input.workflowStep.runId || serving.step !== input.workflowStep.step)
+    ) {
+      return { type: "no_active_run" } as const;
+    }
     const explicitRun =
       input.runId === undefined
         ? undefined
@@ -2416,6 +2468,7 @@ const make = Effect.gen(function* () {
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,
+    withWorkflowContinuation: workflowContinuations.withLock,
     steerQueuedRun,
     submitRunOutput,
     assertProviderInstanceEnabled,

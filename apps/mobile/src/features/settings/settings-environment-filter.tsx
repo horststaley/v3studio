@@ -123,11 +123,20 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
-export function useSettingsEnvironmentFilter() {
+function useSettingsEnvironmentSelection() {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
+  return selection;
+}
+
+/** The environments chosen in the Settings scope, or null for all, without its project data. */
+export function useSettingsSelectedEnvironmentIds() {
+  return useSettingsEnvironmentSelection().selectedIds;
+}
+
+export function useSettingsEnvironmentFilter() {
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
-    selection;
+    useSettingsEnvironmentSelection();
   const { environments } = useEnvironments();
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();

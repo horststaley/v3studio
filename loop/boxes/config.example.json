@@ -1,0 +1,34 @@
+{
+  "agent_user": "loop-agent",
+  "owner_uid": 1000,
+  "warden_socket": "/run/loop-warden/sock",
+  "proxy_socket": "/run/loop-proxy/control.sock",
+  "sudo": "/usr/bin/sudo",
+  "podman": "/usr/bin/podman",
+  "limits": {
+    "memory_mib": 16384,
+    "pids": 4096,
+    "time_limit_secs": 14400
+  },
+  "providers": {
+    "claude": {
+      "host_program": "/home/OWNER/.local/bin/claude",
+      "box_program": "/usr/local/bin/claude"
+    },
+    "codex": {
+      "host_program": "/home/OWNER/.local/bin/codex",
+      "box_program": "/usr/local/bin/codex"
+    }
+  },
+  "projects": [
+    {
+      "worktrees": "/home/OWNER/.t3/worktrees/v3studio",
+      "checkout": "/home/OWNER/v3studio",
+      "repo": "horststaley/v3studio",
+      "images": {
+        "builder": "ghcr.io/owner/v3studio-box-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "reviewer": "ghcr.io/owner/v3studio-box-reviewer@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    }
+  ]
+}

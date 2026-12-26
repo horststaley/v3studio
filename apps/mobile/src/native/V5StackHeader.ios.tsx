@@ -243,11 +243,18 @@ export function V5StackHeader(props: {
     trailing.push(...bottom);
     bottom.length = 0;
   }
+  // Above the folded Duo's tabs only two buttons fit, so a list searching with both goes without:
+  // its keyboard closes with a drag or the Search key.
+  const listBarFull =
+    deviceType === "duo-folded" &&
+    props.column === "primary" &&
+    trailing.filter((item) => item.type !== "spacer").length >= 2;
   // The vertical bar has no keyboard accessory row, so it carries its own dismiss. A regular-width
   // primary column draws a horizontal bar beside the detail column's vertical one. The first
   // trailing item sits at the bar's far end; the flexible space keeps it next to the keyboard.
   if (
     keyboardVisible &&
+    !listBarFull &&
     nativeMetrics &&
     nativeMetrics.verticalBarEdge !== "none" &&
     (props.column !== "primary" || nativeMetrics.horizontalSizeClass === "compact")

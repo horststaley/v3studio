@@ -1,6 +1,8 @@
 import {
   type EnvironmentId,
   type OrchestrationV2LinkOrigin,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2WorkflowOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
@@ -17,8 +19,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import { McpSchema } from "effect/ai";
-import type { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
+import type { Toolkit } from "effect/ai";
 
 import {
   DispatchModeLimit,
@@ -43,6 +45,7 @@ import {
   readCaller,
   unavailable,
 } from "./threadAccess.ts";
+import { roleReaches, workflowOriginOf } from "./workflowRoles.ts";
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
 const builtHere: unique symbol = Symbol("t3/mcp/McpToolAccess/builtHere");
@@ -251,6 +254,7 @@ export const writesThreads = <P, A, E, R>(
           if (target !== null && target.deletedAt === null) {
             yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
+            yield* assertRoleReaches(caller, target);
           }
         }
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
@@ -269,6 +273,33 @@ export const writesThreads = <P, A, E, R>(
     () => writingCaller,
   );
 
+/**
+ * A workflow step's thread changes no thread that may do more than it may: a builder no thread
+ * without a role, a reviewer or dispatcher no builder. A role it can't read counts as none.
+ */
+const assertRoleReaches = Effect.fn("McpToolAccess.assertRoleReaches")(function* (
+  caller: Caller,
+  target: OrchestrationV2ThreadShell,
+) {
+  const role = caller.scope.thread?.workflowRole;
+  if (role === undefined) return;
+  const origin = yield* workflowOriginOf(target, (threadId) =>
+    caller.threads.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread)),
+  );
+  const targetRole = Option.getOrUndefined(origin)?.role;
+  if (Option.isSome(origin) && roleReaches(role, targetRole)) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: `This thread runs a workflow step with role "${role}". It can change only threads of its own role or a narrower one, and thread ${target.id} ${
+      Option.isNone(origin)
+        ? "has a role that could not be read"
+        : targetRole === undefined
+          ? "has no role"
+          : `has role "${targetRole}"`
+    }.`,
+  });
+});
+
 const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({
     code:
@@ -283,6 +314,8 @@ export interface StartedModes {
   readonly interactionMode: ProviderInteractionMode;
   /** The linked environment the caller acts for. The thread must carry it. */
   readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+  /** The workflow step with a role the caller runs as. The thread must carry it. */
+  readonly workflowRun: OrchestrationV2WorkflowOrigin | undefined;
 }
 
 /**
@@ -307,6 +340,7 @@ export const startsThreads = <P, A, E, R>(
         requested.interactionMode,
       ),
       linkOrigin: callerLinkOrigin(caller),
+      workflowRun: caller.scope.thread?.workflowRun,
     } satisfies StartedModes;
   });
   return declare(
@@ -495,6 +529,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
+        // Threads there know nothing of a role or a run here, so a step's thread stays here.
+        const role = scope.thread?.workflowRole;
+        if (role !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: `This thread runs a workflow step with role "${role}", which works only on this machine. Omit environmentId.`,
+          });
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {

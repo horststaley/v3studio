@@ -4,19 +4,24 @@ import { createRoot } from "react-dom/client";
 import type { StackHeaderConfigProps } from "react-native-screens";
 import { expect, it, vi } from "vite-plus/test";
 
-const bridge = vi.hoisted(() => ({ ios: undefined as StackHeaderConfigProps["ios"] }));
+const bridge = vi.hoisted(() => ({
+  ios: undefined as StackHeaderConfigProps["ios"],
+  keyboardVisible: false,
+  deviceType: "phone",
+  metrics: null as object | null,
+}));
 
 vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardController: { dismiss: vi.fn() },
-  useKeyboardState: () => false,
+  useKeyboardState: () => bridge.keyboardVisible,
 }));
 vi.mock("../lib/useMobileNavigationTheme", () => ({
   useMobileNavigationTheme: () => ({ colors: { card: "white" } }),
 }));
 vi.mock("./native-layout-metrics", () => ({
-  useDeviceType: () => "phone",
-  useNativeLayoutMetrics: () => null,
+  useDeviceType: () => bridge.deviceType,
+  useNativeLayoutMetrics: () => bridge.metrics,
 }));
 vi.mock("react-native-screens", () => ({
   Stack: {
@@ -74,3 +79,34 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
     }
   },
 );
+
+it("keeps two buttons above the folded Duo's tabs while the keyboard is up", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  bridge.keyboardVisible = true;
+  bridge.deviceType = "duo-folded";
+  bridge.metrics = { verticalBarEdge: "right", horizontalSizeClass: "compact" };
+  const root = createRoot(document.createElement("div"));
+  const buttons = (labels: readonly string[]) => {
+    const items = labels.map((label) => ({ type: "button" as const, label, onPress: () => {} }));
+    act(() =>
+      root.render(
+        <V5StackHeader
+          canGoBack={false}
+          column="primary"
+          options={{ unstable_headerRightItems: () => items }}
+        />,
+      ),
+    );
+    return bridge.ios?.trailingItems?.flatMap((item) =>
+      item.type === "item" && "title" in item ? [item.title] : [],
+    );
+  };
+  try {
+    expect(buttons(["Close search", "New chat"])).toEqual(["Close search", "New chat"]);
+    expect(buttons(["Close search"])).toEqual(["Dismiss keyboard", "Close search"]);
+  } finally {
+    act(() => root.unmount());
+    Object.assign(bridge, { keyboardVisible: false, deviceType: "phone", metrics: null });
+    vi.unstubAllGlobals();
+  }
+});

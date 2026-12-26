@@ -77,6 +77,7 @@ export type T3McpToolSummaryAction =
   | "read-issue"
   | "create-issue"
   | "comment-issue"
+  | "update-issue"
   | "set-issue-state"
   | "link-issue"
   | "unlink-issue"
@@ -188,6 +189,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Comment on", "Commenting on", "Commented on", "an issue"],
     "comment-issue",
   ),
+  update_issue: tool(["Edit", "Editing", "Edited", "an issue"], "update-issue"),
   set_issue_state: tool(["Change", "Changing", "Changed", "an issue's state"], "set-issue-state"),
   link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
   unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),
@@ -385,6 +387,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
+  t3_dispatch: tool(["Use", "Using", "Used", "the project's workflow runs"], "thread-send"),
+  t3_picture_slots: tool(["Get", "Getting", "Got", "upload addresses for pictures"], "thread-send"),
+  t3_pictures_view: tool(["View", "Viewing", "Viewed", "the run's pictures"], "thread-read"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
   t3_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),

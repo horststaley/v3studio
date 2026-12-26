@@ -134,6 +134,21 @@ export const make = Effect.gen(function* () {
     return (yield* listed(environment, path)) ?? (yield* created.failure);
   });
 
+  /** Whether the machine there says it can do `capability`, asked as often as a launch is. */
+  const holds = (environment: string, capability: "workflowRoles" | "workflowStepContinue") =>
+    links.resolve(environment as EnvironmentId).pipe(
+      Effect.retry({
+        schedule: retried.schedule,
+        times: retried.times,
+        while: (error) => error.reason === "unreachable",
+      }),
+      Effect.map((peer) => peer.capabilities[capability] === true),
+      Effect.mapError(
+        (error) =>
+          new WorkflowAgentError({ reason: `Environment ${environment}: ${error.message}` }),
+      ),
+    );
+
   /** The whole text of the run's last assistant message. */
   const reply = Effect.fn("WorkflowAgentLinks.reply")(function* (
     turn: AgentTurn,
@@ -198,20 +213,37 @@ export const make = Effect.gen(function* () {
     }
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
+    const step = { environmentId: here, ...input.origin };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
+      // An older machine would run the turn as the step before. Only a correction goes to it: the
+      // thread this step launched there in this run, which already runs as this step.
+      const carries = yield* holds(environment, "workflowStepContinue");
+      if (!carries && input.correction !== true) {
+        return yield* new WorkflowAgentError({
+          reason: `Environment ${environment} runs a T3 Code version that cannot give thread ${input.thread} to this step, so its turn would run as the step before. Update it, or run the step here.`,
+        });
+      }
       const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
         threadId: input.thread,
         message: input.prompt,
         mode: "queue",
         ...outputSchema,
         clientRequestId: requestId,
+        // There, only a thread this link started for this run takes it.
+        ...(carries ? { workflowRun: step } : {}),
       });
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {
       return yield* new WorkflowAgentError({
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
+      });
+    }
+    // An older machine would drop the role and give the step every tool.
+    if (input.origin.role !== undefined && !(yield* holds(environment, "workflowRoles"))) {
+      return yield* new WorkflowAgentError({
+        reason: `Environment ${environment} runs a T3 Code version that cannot hold a step to its role "${input.origin.role}". Update it, or run the step here.`,
       });
     }
     const projectId = isProjectPath(input.project)
@@ -238,7 +270,7 @@ export const make = Effect.gen(function* () {
         ...outputSchema,
         clientRequestId: requestId,
         // The thread there says which run it is a step of, and where that run lives.
-        workflowRun: { environmentId: here, ...input.origin },
+        workflowRun: step,
       },
     );
     if (launched.runId === null) {

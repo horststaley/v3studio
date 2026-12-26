@@ -388,6 +388,8 @@ export default defineConfig({
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
+      // Aristotle's specs, committed exactly as loopd writes them.
+      "**/aristotle-spec.md",
       ".alchemy",
       "dist",
       "dist-electron",
@@ -581,6 +583,18 @@ export default defineConfig({
           "apps/mobile/**/*.test-support.ts",
         ],
         rules: { "effecttsgo/node-builtin-import": "off" },
+      },
+      {
+        // Workflow files import nothing from `effect` and get no platform layer: inside a step
+        // they reach the world with Node and its clock, and a failure is the step's reason.
+        files: ["loop/workflows/**"],
+        rules: {
+          "effecttsgo/node-builtin-import": "off",
+          "effecttsgo/global-date": "off",
+          "effecttsgo/global-fetch": "off",
+          "effecttsgo/global-error-in-effect-catch": "off",
+          "effecttsgo/global-error-in-effect-failure": "off",
+        },
       },
       {
         // Ban vi.mock / vi.doMock / Layer.mock / Proxy doubles / hand-rolled stub bags in tests and testkits; ratchet down the legacy allowlist as suites migrate to Story / scenarios.

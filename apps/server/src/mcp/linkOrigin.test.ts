@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   ContextTransferId,
@@ -8,7 +9,9 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
+  type OrchestrationV2WorkflowOrigin,
   type OrchestratorMcpThreadListResult,
   ProjectId,
   ProviderDriverKind,
@@ -31,6 +34,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -38,6 +43,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { claudeQueryEnvironment } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -57,6 +63,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { workflowOriginOf } from "./workflowRoles.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 
 // A linked environment's session drives this one's real orchestrator through
@@ -144,6 +151,7 @@ const makeTestLayer = () => {
               worktreePath: null,
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })
@@ -863,6 +871,494 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(reply?.text, "Which colour?\nGreen");
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");
+    }),
+  );
+});
+
+// A workflow step with a role holds what it starts and what it changes to that role.
+it.layer(makeTestLayer())("a step with a role", (it) => {
+  const origin = (
+    step: string,
+    role?: "builder" | "reviewer",
+    runId = "run:roles",
+  ): OrchestrationV2WorkflowOrigin => ({
+    environmentId: EnvironmentId.make("environment:box"),
+    runId,
+    workflow: "ship",
+    step,
+    ...(role === undefined ? {} : { role }),
+  });
+  /** A thread with an active run, so its agent may act, that is `workflowRun`'s step if given. */
+  const liveThread = (
+    id: string,
+    workflowRun?: OrchestrationV2WorkflowOrigin,
+    linkOrigin?: OrchestrationV2LinkOrigin,
+  ) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`thread:${id}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${id}`),
+        threadId,
+        projectId,
+        title: id,
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...(workflowRun === undefined ? {} : { workflowRun }),
+        ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "system",
+        creationSource: "server",
+        commandId: CommandId.make(`start:${id}`),
+        threadId,
+        messageId: MessageId.make(`message:${id}`),
+        text: "Do the step.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      return threadId;
+    });
+  /** The thread's agent, with the credential its session gets. */
+  const agentOf = (
+    threadId: ThreadId,
+    workflowRun?: OrchestrationV2WorkflowOrigin,
+  ): McpInvocationContext.McpInvocationScope => ({
+    environmentId: EnvironmentId.make("environment:box"),
+    requestNamespace: `session:${threadId}`,
+    thread: {
+      threadId,
+      providerSessionId: `session:${threadId}`,
+      providerInstanceId: instanceId,
+      ...(workflowRun?.role === undefined ? {} : { workflowRole: workflowRun.role, workflowRun }),
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 0,
+  });
+  const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
+    call(scope, "t3_thread_update", { threadId, action: "rename", title: "Renamed" });
+
+  it.effect("stamps the threads it starts with its step, so they have its role", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const step = origin("build", "builder");
+      const builder = agentOf(yield* liveThread("builder", step), step);
+
+      // With Thread groups on too: the worker is shown under the run, in no group.
+      const launched = yield* projections.getThreadShell(
+        yield* launch({ ...builder, threadGroups: true }, "Worker"),
+      );
+      assert.deepEqual(launched?.workflowRun, step);
+      assert.isUndefined(launched?.group ?? undefined);
+      // Naming another run doesn't shed the role, even for a step a link started here.
+      const roleless = {
+        ...origin("other"),
+        environmentId: EnvironmentId.make("environment:laptop"),
+      };
+      const linkedStep = origin("build-linked", "builder");
+      const linkedBuilder = agentOf(
+        yield* liveThread("builder-linked", linkedStep, {
+          sessionId: "laptop",
+          label: "T3 Code · laptop",
+          access: "full-access",
+        }),
+        linkedStep,
+      );
+      for (const caller of [builder, linkedBuilder]) {
+        const named = yield* launch(caller, "Names a run", { workflowRun: roleless });
+        assert.deepEqual(
+          (yield* projections.getThreadShell(named))?.workflowRun,
+          caller.thread?.workflowRun,
+        );
+      }
+      // The link itself still names the run of the step it starts here.
+      const linkLaunch = yield* launch(laptop, "A linked step", { workflowRun: roleless });
+      assert.deepEqual((yield* projections.getThreadShell(linkLaunch))?.workflowRun, roleless);
+      // Its session's credential reads the role from the stamp: the builder's tools.
+      const read = yield* workflowOriginOf(launched!, () => Effect.die("no parent read"));
+      assert.deepEqual(Option.getOrUndefined(read)?.role, "builder");
+
+      // A fork the step's agent makes is the step's too. One a user makes carries nothing.
+      const thread = (yield* ThreadManagement.ThreadManagementService.pipe(
+        Effect.flatMap((threads) => threads.getThreadProjection(launched!.id)),
+      )).thread;
+      const forked = (workflowRun?: OrchestrationV2WorkflowOrigin) =>
+        ThreadForkService.ThreadForkServiceV2.pipe(
+          Effect.flatMap((forks) =>
+            forks.plan({
+              sourceProjection: { thread },
+              sourceRun: {
+                id: RunId.make("run:source"),
+                status: "completed",
+              } as OrchestrationV2Run,
+              sourceProviderThread: undefined,
+              canonicalSourcePoint: { threadId: launched!.id },
+              transferId: ContextTransferId.make("transfer:role-fork"),
+              targetThreadId: ThreadId.make("thread:role-fork"),
+              ...(workflowRun === undefined ? {} : { workflowRun }),
+              createdBy: workflowRun === undefined ? "user" : "agent",
+              creationSource: workflowRun === undefined ? "web" : "mcp",
+              createdAt: thread.createdAt,
+            }),
+          ),
+          Effect.provide(ThreadForkService.layer),
+          Effect.map(({ targetThread }) => targetThread),
+        );
+      const agentFork = yield* forked(step);
+      assert.deepEqual(agentFork.workflowRun, step);
+      // Shown under the run, as a launched thread of the step is.
+      assert.isTrue(agentFork.lineage.workflowStep);
+      assert.isTrue(launched?.lineage.workflowStep);
+      const userFork = yield* forked();
+      assert.isUndefined(userFork.workflowRun);
+      assert.isUndefined(userFork.lineage.workflowStep);
+      // A client can't name one: its fork command loses it on the way in.
+      const clientFork = ThreadManagement.withCreationProvenance(
+        {
+          type: "thread.fork",
+          commandId: CommandId.make("fork:client"),
+          sourceThreadId: launched!.id,
+          targetThreadId: ThreadId.make("thread:client-fork"),
+          sourcePoint: { type: "latest_stable" },
+          workflowRun: step,
+          createdBy: "user",
+          creationSource: "web",
+        },
+        { createdBy: "user", creationSource: "web" },
+      );
+      assert.isFalse("workflowRun" in clientFork);
+
+      // A thread without a role starts threads without one.
+      const plain = agentOf(yield* liveThread("plain"));
+      const plainLaunch = yield* launch(plain, "Plain worker");
+      assert.isUndefined((yield* projections.getThreadShell(plainLaunch))?.workflowRun);
+    }),
+  );
+
+  it.effect("changes only threads whose role does no more than its own", () =>
+    Effect.gen(function* () {
+      const step = origin("build-2", "builder");
+      const builderThread = yield* liveThread("builder-2", step);
+      const builder = agentOf(builderThread, step);
+      const users = yield* usersOwnThread;
+      const reviewed = origin("review", "reviewer");
+      const reviewerThread = yield* liveThread("reviewer", reviewed);
+      const noRoleStep = yield* liveThread("no-role-step", origin("plain-step"));
+
+      // Not a thread without a role, whether the user's or a step's that has none.
+      for (const target of [users, noRoleStep]) {
+        const sent = yield* call(builder, "t3_thread_send", { threadId: target, message: "Hi." });
+        assert.equal(failureCode(sent), "capability_denied");
+        assert.include(JSON.stringify(sent.content), "has no role");
+        assert.equal(failureCode(yield* rename(builder, target)), "capability_denied");
+        assert.equal(
+          failureCode(yield* call(builder, "t3_thread_interrupt", { threadId: target })),
+          "capability_denied",
+        );
+      }
+      // Its own, its workers' and a reviewer's it may.
+      assert.equal((yield* rename(builder, builderThread)).isError, false);
+      assert.equal((yield* rename(builder, yield* launch(builder, "Worker 2"))).isError, false);
+      assert.equal((yield* rename(builder, reviewerThread)).isError, false);
+      // Not on another machine, where no thread knows its role.
+      const remote = yield* call(builder, "t3_thread_send", {
+        environmentId: "environment:laptop",
+        threadId: users,
+        message: "Hi there.",
+      });
+      assert.equal(failureCode(remote), "capability_denied");
+      assert.include(JSON.stringify(remote.content), "works only on this machine");
+
+      // A thread without a role is as it was.
+      const plain = agentOf(yield* liveThread("plain-2"));
+      assert.equal((yield* rename(plain, users)).isError, false);
+      assert.equal((yield* rename(plain, builderThread)).isError, false);
+    }),
+  );
+  it.effect("reads only its own run's threads", () =>
+    Effect.gen(function* () {
+      const step = origin("build-3", "builder", "run:reads");
+      const builderThread = yield* liveThread("builder-3", step);
+      const builder = agentOf(builderThread, step);
+      const worker = yield* launch(builder, "Worker 3");
+      const reviewer = yield* liveThread("reviewer-3", origin("review-3", "reviewer", "run:reads"));
+      const noRoleStep = yield* liveThread(
+        "no-role-step-3",
+        origin("plain-3", undefined, "run:reads"),
+      );
+      const read = (caller: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
+        call(caller, "t3_thread_read", { threadId });
+
+      // Its own, its worker's and other steps' of its run, with a role or without.
+      for (const threadId of [builderThread, worker, reviewer, noRoleStep]) {
+        const result = yield* read(builder, threadId);
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+      }
+      // Not another run's, nor the user's own, read or waited on.
+      const others = [
+        yield* liveThread("other-run", origin("build-4", "builder", "run:other")),
+        yield* liveThread("other-run-plain", origin("plain-4", undefined, "run:other")),
+        yield* usersOwnThread,
+      ];
+      for (const threadId of others) {
+        const refused = yield* read(builder, threadId);
+        assert.equal(failureCode(refused), "capability_denied");
+        assert.include(JSON.stringify(refused.content), "its own run's threads");
+        const waited = yield* call(builder, "t3_thread_wait", { threadId, timeoutMs: 1000 });
+        assert.equal(failureCode(waited), "capability_denied");
+      }
+      // Nor any thread on another machine, which knows nothing of its run.
+      const remote = yield* call(builder, "t3_thread_read", {
+        environmentId: "environment:laptop",
+        threadId: builderThread,
+      });
+      assert.equal(failureCode(remote), "capability_denied");
+      assert.include(JSON.stringify(remote.content), "works only on this machine");
+
+      // A thread without a role reads them all.
+      const plain = agentOf(yield* liveThread("plain-3"));
+      for (const threadId of others) {
+        const result = yield* read(plain, threadId);
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+      }
+    }),
+  );
+});
+
+// A linked environment's workflow run continues a thread it started here as its next step.
+it.layer(makeTestLayer())("a linked run's step", (it) => {
+  const stepThere = (
+    step: string,
+    runId = "run:linked",
+    environmentId = "environment:laptop",
+  ): OrchestrationV2WorkflowOrigin => ({
+    environmentId: EnvironmentId.make(environmentId),
+    runId,
+    workflow: "fix",
+    step,
+    ...(step === "check" ? { role: "reviewer" as const } : { role: "builder" as const }),
+  });
+  const send = (
+    scope: McpInvocationContext.McpInvocationScope,
+    threadId: ThreadId,
+    workflowRun: OrchestrationV2WorkflowOrigin,
+  ) =>
+    call(scope, "t3_thread_send", { threadId, message: "Check it.", mode: "queue", workflowRun });
+  const refusal = (result: McpSchema.CallToolResult) => {
+    const text = result.content[0];
+    assert.equal(result.isError, true, JSON.stringify(result.content));
+    return text?.type === "text"
+      ? (JSON.parse(text.text) as { code: string; message: string })
+      : undefined;
+  };
+
+  it.effect("is taken only from the link whose run started the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const write = stepThere("write");
+      const check = stepThere("check");
+      // Full-access links, so the link fence lets every send through and only the run's check decides.
+      const thread = yield* launch(trusted, "Write it", { workflowRun: write });
+      const anotherRuns = yield* launch(trusted, "Another run's", {
+        workflowRun: stepThere("write", "run:other"),
+      });
+      const users = yield* usersOwnThread;
+      const otherLink = clientScope("trusted-too", true, "full-access");
+      const forwarded: McpInvocationContext.McpInvocationScope = {
+        ...trusted,
+        client: {
+          ...trusted.client!,
+          senderThread: {
+            environmentId: EnvironmentId.make("environment:laptop"),
+            threadId: ThreadId.make("thread:agent-there"),
+            title: "An agent there",
+          },
+        },
+      };
+      // An agent here, its own thread with a turn running so it may act.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const agentThread = ThreadId.make("thread:agent-here");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agent-here"),
+        threadId: agentThread,
+        projectId,
+        title: "An agent here",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:agent-here"),
+        threadId: agentThread,
+        messageId: MessageId.make("message:agent-here"),
+        text: "Work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agentHere: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: `session:${agentThread}`,
+        thread: {
+          threadId: agentThread,
+          providerSessionId: `session:${agentThread}`,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const state = (threadId: ThreadId) =>
+        Effect.map(threads.getThreadProjection(threadId), ({ thread, runs }) => ({
+          step: thread.workflowRun,
+          runs: runs.length,
+        }));
+
+      for (const [scope, target, step, code, says] of [
+        // Another link, naming the same run.
+        [
+          otherLink,
+          thread,
+          check,
+          "invalid_request",
+          "wasn't started by run run:linked through this link",
+        ],
+        // The same link, for a thread another of its runs started.
+        [trusted, anotherRuns, check, "invalid_request", "wasn't started by run run:linked"],
+        // The same run, said to live somewhere else.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:desk"),
+          "invalid_request",
+          "through this link",
+        ],
+        // The same run, said to live here, where it would pass for this machine's own.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:box"),
+          "invalid_request",
+          "can't be one of this environment's",
+        ],
+        // A thread that isn't here, which is final.
+        [trusted, ThreadId.make("thread:gone"), check, "thread_not_found", "no longer exists"],
+        // The owner's own thread.
+        [trusted, users, check, "invalid_request", "wasn't started by a workflow step"],
+        // An agent's call the link forwards, and an agent here.
+        [forwarded, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+        [agentHere, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+      ] as const) {
+        const refused = refusal(yield* send(scope, target, step));
+        assert.equal(refused?.code, code, refused?.message);
+        assert.include(refused?.message, says);
+      }
+      // A send it would refuse for the result it asks is refused before the thread changes hands.
+      const command = refusal(
+        yield* call(trusted, "t3_thread_send", {
+          threadId: thread,
+          message: "/compact",
+          mode: "queue",
+          outputSchema: { type: "object" },
+          workflowRun: check,
+        }),
+      );
+      assert.equal(command?.code, "invalid_request", command?.message);
+      assert.include(command?.message, "A command cannot be asked for a result");
+      // Each refusal came before the send: nothing changed hands, and no turn was queued.
+      assert.deepEqual(yield* state(thread), { step: write, runs: 0 });
+      assert.deepEqual(yield* state(anotherRuns), {
+        step: stepThere("write", "run:other"),
+        runs: 0,
+      });
+      assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
+
+      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      // No step here takes the thread between the two: one held at its send keeps a local step's
+      // continuation out until the send is done.
+      const atSend = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      const order: Array<string> = [];
+      const sendNow = threads.sendToThread;
+      const sending = vi
+        .spyOn(threads, "sendToThread")
+        .mockImplementation((sendInput) =>
+          Deferred.succeed(atSend, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(sendNow(sendInput)),
+          ),
+        );
+      const linked = yield* Effect.forkChild(send(trusted, thread, check));
+      yield* Deferred.await(atSend);
+      const local = yield* Effect.forkChild(
+        threads.withWorkflowContinuation(
+          thread,
+          Effect.sync(() => order.push("local")),
+        ),
+      );
+      // However long it is given, the local step waits while the linked send is held.
+      const waited = yield* Effect.forkChild(
+        Fiber.join(local).pipe(Effect.timeoutOption("1 minute")),
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(Option.isNone(yield* Fiber.join(waited)));
+      order.push("linked sent");
+      yield* Deferred.succeed(go, undefined);
+      const sent = yield* Fiber.join(linked);
+      yield* Fiber.join(local);
+      sending.mockRestore();
+      assert.equal(sent.isError, false, JSON.stringify(sent.content));
+      assert.deepEqual(order, ["linked sent", "local"]);
+      assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
+      // So the next session starts the step's program with the step it now serves.
+      const environment = claudeQueryEnvironment(
+        { PATH: "/usr/bin" },
+        (yield* threads.getThreadProjection(thread)).thread,
+        undefined,
+      );
+      assert.equal(environment.T3CODE_WORKFLOW_RUN_ID, "run:linked");
+      assert.equal(environment.T3CODE_WORKFLOW_STEP, "check");
+      assert.equal(environment.T3CODE_WORKFLOW_ROLE, "reviewer");
+    }),
+  );
+
+  it.effect("can't be started by a link as a run of this machine's own", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const launchAs = (workflowRun: OrchestrationV2WorkflowOrigin) =>
+        call(trusted, "t3_thread_launch", {
+          projectId,
+          title: "Write it",
+          modelSelection: { instanceId, model: "gpt-5" },
+          clientRequestId: "launch:local-run",
+          workflowRun,
+        });
+      const refused = refusal(yield* launchAs(stepThere("write", "run:linked", "environment:box")));
+      assert.equal(refused?.code, "invalid_request", refused?.message);
+      assert.include(refused?.message, "can't be one of this environment's");
+      // Nothing was started: the same request, naming the run where it lives, starts it afresh.
+      const started = yield* launchAs(stepThere("write"));
+      assert.equal(started.isError, false, JSON.stringify(started.content));
+      const threadId = (started.structuredContent as { threadId: ThreadId }).threadId;
+      assert.deepEqual(
+        (yield* projections.getThreadShell(threadId))?.workflowRun,
+        stepThere("write"),
+      );
     }),
   );
 });

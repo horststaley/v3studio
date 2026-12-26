@@ -1726,6 +1726,19 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    // A save loads its file again, so the revision moves on and the settings are read again.
+    workflowSettings: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:settings",
+      tag: WS_METHODS.workflowSettingsGet,
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) => snapshot(get)?.definition?.revision);
+      },
+    }),
+    workflowSettingsChoices: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:settings-choices",
+      tag: WS_METHODS.workflowSettingsChoices,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
@@ -2122,12 +2135,37 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    // A phone's token, given to each server so it can tell the phone of new workflow questions.
+    registerPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:register",
+      tag: WS_METHODS.pushRegister,
+    }),
+    unregisterPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:unregister",
+      tag: WS_METHODS.pushUnregister,
+    }),
+    // A push's question, looked up when the list leaves it out.
+    pushQuestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:question",
+      tag: WS_METHODS.pushQuestion,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.runId, input.name]),
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.runId, input.name, input.asking]),
+      },
+    }),
+    // One start per workflow and key at a time: a double tap waits on the first, and gets the same run.
+    startWorkflowRun: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:start",
+      tag: WS_METHODS.workflowsStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.workflow, input.idempotencyKey]),
       },
     }),
     resumeWorkflowRun: createEnvironmentRpcCommand(runtime, {
@@ -2150,6 +2188,19 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteWorkflowDefinition: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:delete-definition",
       tag: WS_METHODS.workflowsDeleteDefinition,
+      scheduler: workflowDefinitionScheduler,
+      concurrency: workflowDefinitionConcurrency,
+    }),
+    // One settings' saves and undos go one after another: each names the version it edited.
+    saveWorkflowSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:save-settings",
+      tag: WS_METHODS.workflowSettingsSave,
+      scheduler: workflowDefinitionScheduler,
+      concurrency: workflowDefinitionConcurrency,
+    }),
+    undoWorkflowSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:undo-settings",
+      tag: WS_METHODS.workflowSettingsUndo,
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),

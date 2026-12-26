@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
   RuntimeMode,
+  WorkflowAgentRole,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -58,6 +59,11 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /**
+   * The thread's worktree on this server, as the server has it once the turn ran: a new thread's
+   * is made after its launch returns. Absent for none, or a thread elsewhere.
+   */
+  worktree: Schema.optional(Schema.String),
 });
 export type AgentResult = typeof AgentResult.Type;
 
@@ -66,6 +72,47 @@ export const launchOnContinue = new WorkflowAgentError({
   reason:
     "`workspace`, `runtimeMode` and `interactionMode` shape a new thread. A continued `thread` keeps how it started.",
 });
+
+/**
+ * Added to the environment of the program a workflow agent step's thread starts, so a launcher
+ * named as the provider's binary can tell which run and step it serves, and in which role. The
+ * role comes from the thread's workflow origin, which only the server sets; a step with no role
+ * gets no `T3CODE_WORKFLOW_ROLE`.
+ */
+export const workflowStepEnvironment = (origin: {
+  readonly runId: string;
+  readonly step: string;
+  readonly role?: WorkflowAgentRole | undefined;
+}): Readonly<Record<string, string>> => ({
+  T3CODE_WORKFLOW_RUN_ID: origin.runId,
+  T3CODE_WORKFLOW_STEP: origin.step,
+  ...(origin.role === undefined ? {} : { T3CODE_WORKFLOW_ROLE: origin.role }),
+});
+
+/**
+ * `environment` without the step's variables. A program gets them from its thread's step alone,
+ * never from the environment it would inherit: an inherited role would give a step with none a
+ * box, and an inherited run would box a thread that isn't a step.
+ */
+export const withoutWorkflowStep = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const {
+    T3CODE_WORKFLOW_RUN_ID: _run,
+    T3CODE_WORKFLOW_STEP: _step,
+    T3CODE_WORKFLOW_ROLE: _role,
+    ...rest
+  } = environment;
+  return rest;
+};
+
+/**
+ * Whether a thread's turns run in a provider session of its own rather than its instance's
+ * shared one. A Codex workflow step gets its own app-server, so it can start with its run and step.
+ */
+export const hasOwnProviderSession = (input: {
+  readonly driver: string;
+  readonly sharesSessions: boolean;
+  readonly thread: { readonly workflowRun?: unknown };
+}) => !input.sharesSessions || (input.driver === "codex" && input.thread.workflowRun !== undefined);
 
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
@@ -78,8 +125,13 @@ export class WorkflowAgents extends Context.Service<
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly key: string;
-      /** The run and step this turn is for, which a new thread is marked with. */
-      readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };
+      /** The run and step this turn is for, which a new thread is marked with, with its role. */
+      readonly origin: {
+        readonly runId: string;
+        readonly workflow: string;
+        readonly step: string;
+        readonly role?: WorkflowAgentRole;
+      };
       readonly title: string;
       readonly prompt: string;
       readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;
@@ -90,10 +142,17 @@ export class WorkflowAgents extends Context.Service<
       readonly environment: string | undefined;
       /** Continue this thread instead of starting one. */
       readonly thread: string | undefined;
+      /** `thread` is the one this step's own turn ran in this run, asked again for its result. */
+      readonly correction?: boolean | undefined;
       /** An issue the thread is about, which it is linked to. */
       readonly issue?: IssueAddress | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
+      /**
+       * Told the id of the thread on this server that the turn runs in, before anything that can
+       * start the thread's agent program, which may ask for the step's credentials.
+       */
+      readonly onThread?: ((threadId: string) => Effect.Effect<void>) | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
     /**
      * Wait for the turn to end and return what it produced. With `quiet`, a turn that ended
@@ -115,6 +174,12 @@ export class WorkflowAgents extends Context.Service<
         readonly environment?: string | undefined;
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
+        /**
+         * The step that named the thread. Without `turnId`, the thread is stopped only while it is
+         * still this step's: a step names its thread before its send, and if the send fails,
+         * another step may take the thread before this one ends.
+         */
+        readonly origin?: { readonly runId: string; readonly step: string } | undefined;
       },
       options?: { readonly once?: boolean },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;

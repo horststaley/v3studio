@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pergunta precisa de você"],
+        "other": [["count"], " perguntas precisam de você"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução terminou ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
+  ],
+  "d25bd9212e0711c1": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução foi pausada ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Retome a execução na página dela, ou desative e ative o despachante nas configurações do loop para iniciar uma nova."
+  ],
+  "2d5d62ad8e224d1b": "Perguntas que as execuções deste projeto fazem a você",
+  "bc7fe2453e1828ba": "O despachante do projeto aconselha:",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
@@ -17427,15 +17455,7 @@
   "81166a3a6d78cf1e": ["Informe primeiro ", ["field"], "."],
   "0d38cd39d91bbb34": ["Mostrar ou ocultar detalhes de ", ["tracker"]],
   "97b38194c60f3fc7": ["Desconectar ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
-    "Escolha um ou mais ",
-    ["scope"],
-    "s do ",
-    ["tracker"],
-    " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
-  ],
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
-  "08cbda46f4044edb": "Não vinculado",
   "de1ce76602af2a2d": "Outra conta",
   "27bc969b35a90c51": ["Conecte um segundo espaço de trabalho ou usuário do ", ["tracker"], "."],
   "88800e359e197493": ["Para a nova conta do ", ["tracker"], "."],
@@ -22525,8 +22545,6 @@
   "6e273cbecdaed47a": [["count"], " esperando por você"],
   "eea200a1bede92b3": [["count"], " aguardando"],
   "417e75621733422e": [["count"], " respondidas"],
-  "63b544ca065ab8d5": "Ocultar puladas",
-  "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
   "db71c0643c33a4eb": "A execução selecionada",
   "1a0156884c000be7": "A pergunta selecionada",
   "e9a2106deb26d981": "Voltar para a lista",
@@ -22708,7 +22726,6 @@
   "21e5f768537773a1": "O que a execução tocou",
   "16001dc86b606203": "O que aconteceu",
   "7ac83c5d3de4625e": [["names"], " e mais ", ["count"]],
-  "2b2b26d531b9208f": [["count"], " em paralelo"],
   "fcec2af28d2309e2": [["count"], " em execução"],
   "d705a8ecb8581a52": "Pergunta a você",
   "59242bf7656eda70": "Pausada",
@@ -22738,7 +22755,6 @@
   "47618e124a8c9437": ["tenta de novo sozinha em ", ["duration"]],
   "394a8e237a31f40e": "prestes a tentar de novo sozinha",
   "00bca85ab38e38e2": "Por que pausou",
-  "8c4411e98c9b2ba2": ["Pausada em ", ["step"]],
   "cd3a5d96dda4cc72": "Não foi possível responder à pergunta",
   "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
   "004c41aff9c97873": "Execuções",
@@ -22844,7 +22860,6 @@
     }
   ],
   "3d9761e81798fcd8": "Retomar",
-  "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
   "bc1e0a2a0f1e9552": "Precisam de você",
   "baafd874834e2074": "Ir para a decisão",
   "5ff658b6115e1070": [
@@ -23775,5 +23790,336 @@
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
   "cd87cdd348f8dc82": "Não foi possível carregar as issues",
-  "8d152cc8a5489b5d": "Valor"
+  "8d152cc8a5489b5d": "Valor",
+  "50ae0e89d9005c59": [
+    "Escolha um ou mais ",
+    ["scopes"],
+    " do ",
+    ["tracker"],
+    " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
+  ],
+  "2d4542093559e164": "workflow configurações projetos modelos instruções revisores execuções",
+  "1e99d2ded339d734": "Descartar suas alterações neste texto?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Salvar sem este marcador?",
+        "other": ["Salvar sem estes ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Seu texto deixa isto de fora, então o agente não será informado:",
+  "482a43e2349044b5": "Salvar mesmo assim",
+  "12385de315b73dba": "Marcadores que o app preenche",
+  "58fea0f43e194bb3": "Escreva um no texto e cada execução coloca ali o próprio conteúdo.",
+  "d8d7cef1907577d1": "Configurações",
+  "d4bcd303dc164ab1": "Manter texto",
+  "1bffaf4c4dd55e03": "Salvar",
+  "13aa942f138b3f01": "Editar",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ainda não foi salvo. Este texto fica no formulário e é salvo com ele."
+  ],
+  "959cc60e5e07e367": "Isto não é um JSON válido.",
+  "b78f3a8693ba6fa5": "Iniciar",
+  "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Informe o payload da execução, em JSON. O workflow o verifica antes de a execução começar.",
+  "574f4b324660d781": "Uma nova execução começa agora.",
+  "285d2d0940e99f45": "Payload, em JSON",
+  "7f3774703c608668": "Iniciar",
+  "0f3534de486ff59c": "Ela pode continuar quando a versão do seu fluxo de trabalho for registrada novamente.",
+  "67fb3b48416b6878": "Retomar executa a etapa que falhou novamente; o que terminou antes é mantido.",
+  "b3f775c8a0905f75": "Ela tenta a etapa que falhou novamente sozinha, ou Retomar tenta agora.",
+  "3230883c1c63199c": "Mostrar menos etapas",
+  "b7422276b454996f": "Mostrar todas as etapas",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Mais recente do agente",
+  "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
+  "9fc5e60fd4671257": "Executam sozinhos",
+  "853131dddd00a29b": ["O limite de requisições do ", ["service"], " foi atingido"],
+  "5247912f97d3b7bc": [["service"], " recusou: sem permissão"],
+  "f305972ea32de3f8": [["service"], " recusou: sem permissão (", ["status"], ")"],
+  "3faea085a1548839": ["O ", ["service"], " teve um problema (", ["status"], ")"],
+  "19f6af555bfcfec8": ["O ", ["service"], " não respondeu"],
+  "482d5f28f1a09e5f": [["count"], " etapas ao mesmo tempo"],
+  "7ba94d3765078e6a": "Pedido",
+  "1e93ad8292ff962d": "Retomar reinicia a execução de onde parou; o que terminou é mantido.",
+  "42473bd332ae2a3b": "Ela tenta novamente sozinha, ou Retomar tenta agora.",
+  "c037a1ccf18eab47": [["step"], " · falhou"],
+  "73d9fb05b4ca49bd": [["step"], " · falhou: ", ["reason"]],
+  "5c61461850239a1a": "Não foi possível ler as configurações do fluxo de trabalho",
+  "27dbf61897f2a0f6": "Nenhum fluxo de trabalho tem configurações",
+  "ad22a0e4e5000e69": "Um arquivo de fluxo de trabalho que declara configurações com T3.settings tem seu formulário aqui.",
+  "1ce275e97ca6fa95": "Nada foi salvo",
+  "985af7dd147add05": "Configurações a mostrar",
+  "cc059f86f0920d11": "Compartilhado",
+  "2ca81cf2edfbd163": "Inicia execuções",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Salvar",
+        "one": ["Salvar ", ["changed"], " alteração"],
+        "other": ["Salvar ", ["changed"], " alterações"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "segundos",
+  "3079611f0353811f": "minutos",
+  "54cfc941ce5eb384": "horas",
+  "aba3f673b73d9a9a": "dias",
+  "ac3140520860ff19": "semanas",
+  "420d6223a90d1083": "Unidade",
+  "81d6edcfb8f05e58": "Escolha o projeto primeiro.",
+  "4eca866525b47030": "Usar o padrão do servidor",
+  "83557aa9b4d1c4a9": [["where"], "desativado"],
+  "25778e90bcffb8c0": [["where"], "adicionado"],
+  "cf578c48e354b003": [["where"], "removido"],
+  "204a6ec18895c1dd": [["where"], "ativado"],
+  "a81c3a40131de70c": [["where"], ["title"], " editado"],
+  "33f26ea7b031bbfb": "nenhum",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Histórico",
+  "2975b2af3046e1bc": "Carregando configurações do fluxo de trabalho…",
+  "012f2f5b52c0cbed": "Compartilhado",
+  "d7b0942fd3dc9dd3": "Desativado",
+  "3c3c91aede4cf36f": "Ativado",
+  "645cda4bd651e224": [
+    "As execuções em andamento (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") mantêm as configurações com que começaram. Uma alteração vale para as execuções iniciadas depois de salvar."
+  ],
+  "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está conectado. Seu texto fica aqui até que esteja."
+  ],
+  "9c0c1f026274ec40": "Este texto foi alterado no servidor enquanto você editava. Salvar substitui essa alteração; Cancelar a mostra.",
+  "3e8b97d38d2c6ced": "Vazio",
+  "d0c9adcdd0c84f44": "Salvando as configurações",
+  "cdfa2c6d628d2e67": "Espere as configurações terminarem de salvar antes de sair.",
+  "f5d18d40a77209f1": "Sair sem salvar? Suas alterações neste texto serão perdidas.",
+  "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
+  "05f187fb9e8beda0": "Alterado",
+  "58eedc0166d16a3e": "Somente leitura",
+  "dfed4e8836eb9516": "Uma alteração aqui afrouxa uma verificação, então ela aguarda sua confirmação no warden. Até o app poder pedir isso, altere nos arquivos do fluxo de trabalho no servidor.",
+  "ff2b1b3f373a3e9e": [
+    "Padrão: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Padrão: ativado",
+  "b1e72993a30d6743": "Padrão: desativado",
+  "a87212dee280b4c9": "Nenhum",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (não encontrado)"
+  ],
+  "b22deab3a031b37c": "O valor salvo não está entre as opções agora. Ele fica até você escolher outro.",
+  "746590dd269a274e": "Nenhum rótulo",
+  "99425b3c1e3bc56c": "Um rótulo salvo que o tracker não lista mais fica até você removê-lo.",
+  "2681d6a48e7ed226": "O projeto não está neste servidor, então seus branches não podem ser listados.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não é um branch do projeto agora. Ele fica até você escolher outro."
+  ],
+  "52907942889a7b58": "Nenhum modelo definido.",
+  "588086943b6ac521": "Usar o padrão do servidor · Escolher um modelo",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está neste servidor (não encontrado)"
+  ],
+  "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Desfazer",
+  "b7a7d242d3a3f32f": "Configurações",
+  "26d5e12afe2aea35": "Configurações",
+  "82148bd9b30f6361": "milissegundos",
+  "e082466cc5345dcf": "Nenhum resultado",
+  "89f3894a3a93c33b": "Uma opção salva que este campo não oferece mais fica até você removê-la.",
+  "4bdcd7a7e0a60909": "ligado",
+  "709c52f644d0a54d": "desligado",
+  "0d20e4ad54010fe6": "Escolher um modelo",
+  "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
+  "75ff4f50ae6b9bf4": "Nova issue",
+  "64b5c14d5a8933cd": "Não foi possível criar a issue.",
+  "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
+  "88a7ffa18e532970": "Separados por vírgulas",
+  "3ac8ed47fe50bd34": "Título",
+  "bcaa70bc48e8bf93": "Criar issue",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Editou ", ["count"], " issue"],
+        "other": ["Editou ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " issue"],
+        "other": ["Tentou editar ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Editar uma issue",
+  "54c1dec35c84331a": "Tirada em um commit desconhecido",
+  "338400b91db413a5": ["Tirada em um commit anterior, ", ["commit"]],
+  "a9a3344f015d0be8": "Nenhuma etapa desta execução tirou uma imagem.",
+  "008e855a5df2d382": "Imagens da execução",
+  "a03f4118d6378001": "Tirada enquanto era construído",
+  "d1e29b1e2b3d7e01": ["Tirada enquanto os pontos da rodada ", ["round"], " eram corrigidos"],
+  "8f884f76c9a89ee7": "Começar a partir de",
+  "154e77071bbb9c81": "Os valores padrão",
+  "89e9e7823936e2fb": ["Uma cópia de ", ["from"]],
+  "a618e5a51b11adb5": [
+    "Adicionar ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5b564b208fc73c46": "Aguardando",
+  "60bd4635e6f42da1": "Remover",
+  "13ce14553c9d0094": [
+    "Desligado até que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no servidor o liste. Suas configurações somente leitura também vêm de lá."
+  ],
+  "c984810134fa98b2": "Ele começa desligado. Escolha as configurações e salve; depois siga a lista de verificação no servidor. Configurações somente leitura nunca são copiadas.",
+  "a437672b1e4954c5": "Esse nome já está em uso.",
+  "54464d1b8a840457": "Letras, dígitos, hifens e sublinhados, começando com uma letra ou dígito.",
+  "b886153a3cdc90e4": "Começar a partir de",
+  "07e218b0d6c395f7": "Os valores padrão",
+  "1f3ba9d930ec9dd9": "Adicionar",
+  "4c069cfee965a908": "Salve para ver o que ele precisa no servidor.",
+  "d8007cf19d4f0a9e": "Antes de poder rodar",
+  "36fd0d2015ef155d": "Feito",
+  "529164e82fbd355e": "A fazer",
+  "c960fec0d47e6536": "Verificar no servidor",
+  "985cb9b4cadc73c1": "Abrir Precisam de você",
+  "a069b8e067b76254": "Esperando por você",
+  "e52ff4d88ae278ab": "O cartão aberto",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Aprovação",
+  "4063e95b7405a5b2": "Resposta",
+  "703b05c595a6ff1e": "Esperando sua aprovação",
+  "5d535e73a72f02ae": "Esperando sua resposta",
+  "782a38c756719220": "Precisam de você",
+  "ad5d0ff0c5b4309a": "Nada precisa de você agora.",
+  "312568973a8e0cbc": "Precisam de você",
+  "022900589d616a01": "Não foi possível enviar a resposta.",
+  "b0c9e883d8069750": ["Resposta para ", ["header"]],
+  "24054138f13bba1b": "Ou escreva sua própria resposta",
+  "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
+  "5536b6ffc0e02e95": "Enviar resposta",
+  "ce5255daa2d6b367": ["Precisam de você, ", ["count"], " esperando"],
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mais ",
+          ["count"],
+          " pergunta de fluxo de trabalho espera, e o servidor a deixa fora desta lista."
+        ],
+        "other": [
+          "Mais ",
+          ["count"],
+          " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+        ]
+      }
+    ]
+  ],
+  "7fc2b3dc917cff5f": "sim",
+  "24ff13f684662c68": "não",
+  "4d76c55c33a91e34": [["count"], " a mais"],
+  "0b2f41ab1f563681": "Etapa",
+  "9dcc6e2b130570c0": "Tipo",
+  "630021a42115b76c": "Tentativas",
+  "4e0f3ec42e504470": "Detalhe",
+  "8bcb2174415df170": "Resultado",
+  "bcddd54f1e4f7f4d": "Ocultar execuções sem nada a fazer",
+  "161ab1fed5798949": ["Mostrar ", ["count"], " sem nada a fazer"],
+  "b98c20b1d8015a9d": "Ocultar detalhes",
+  "5faa5776ef150126": "Mostrar detalhes",
+  "d509c491ab2fdf1c": "Tickets guardados neste servidor. Nenhum projeto os usa ainda.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets guardados neste servidor. ", ["count"], " projeto os usa."],
+        "other": ["Tickets guardados neste servidor. ", ["count"], " projetos os usam."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets do ", ["tracker"]],
+  "49b8de7bdfa92248": "Usa outro rastreador",
+  "87a9651794cab027": ["Usa ", ["tracker"]],
+  "4a147e7e40cad2c2": "Não usar",
+  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Mover ", ["project"], " de outro rastreador para ", ["to"], "?"],
+  "b341d46985ce0223": "Os tickets ficam lá, mas o app e os workflows dele deixam de lê-los.",
+  "b44e3cd358628687": ["Mover ", ["project"], " de ", ["from"], " para ", ["to"], "?"],
+  "eb01d63420830579": "Os tickets ficam neste servidor, mas o app e os workflows dele deixam de lê-los.",
+  "457b4902f7c65322": [
+    "Os tickets do ",
+    ["tracker"],
+    " ficam no ",
+    ["place"],
+    ", mas o app e os workflows dele deixam de lê-los."
+  ],
+  "284c4a2bdbe49ac0": "Mover",
+  "40be9b1c063318b9": [
+    "Escolha quais projetos guardam seus tickets no ",
+    ["tracker"],
+    ". O prefixo inicia o número de cada ticket, como GEN-1000."
+  ],
+  "05cc69253c973f86": "Precisa da sua resposta",
+  "0c74d1bfbb308dbd": "Responder"
 }

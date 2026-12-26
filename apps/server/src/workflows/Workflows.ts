@@ -10,6 +10,7 @@ import {
   type WorkflowRunsUpdate,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,6 +19,12 @@ import * as Stream from "effect/Stream";
 
 import type { WebhookRequest } from "./triggers.ts";
 import type * as WorkflowStore from "./WorkflowStore.ts";
+
+/** The run a start names, and whether the start began it rather than finding it there. */
+export interface StartedRun {
+  readonly runId: string;
+  readonly created: boolean;
+}
 
 /** Hook ids of workflows start with this; a scheduled task's hook id never does. */
 export const HOOK_PREFIX = "wf-";
@@ -90,12 +97,15 @@ export class Workflows extends Context.Service<
         readonly version?: number;
         /** What a new run is about. A start that finds its run already there leaves it be. */
         readonly subject?: WorkflowStore.ReferenceInput;
+        /** What a new run shows until it names itself. Without it, its workflow and key. */
+        readonly title?: string;
       },
-    ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+    ) => Effect.Effect<StartedRun, WorkflowError>;
     /**
      * Say that something a run waits on happened. `delivered` woke a wait; `buffered` is kept for
      * a wait that has not opened yet, for `ttl` (seven days by default); `already_delivered` is a
-     * retry of an id that already woke a wait, so it woke nothing.
+     * retry of an id that already woke a wait, so it woke nothing. An answer to a question names
+     * its `asking` in `value`, and is refused unless that asking is the one open.
      */
     readonly signal: (
       address: WorkflowStore.SignalAddress,
@@ -110,8 +120,9 @@ export class Workflows extends Context.Service<
       },
     ) => Effect.Effect<"delivered" | "buffered" | "already_delivered", WorkflowInputError>;
     /**
-     * Answer the question a run asks a person. One answer per time it is asked: a second, a
-     * double click, wakes nothing and is not kept for later.
+     * Answer the question a run asks a person, with `value` naming the asking it answers. One
+     * answer per time it is asked: a second, a double click, wakes nothing and is not kept for
+     * later. An answer to an asking that has ended while another opened under its name is refused.
      */
     readonly answer: (
       runId: string,
@@ -132,6 +143,16 @@ export class Workflows extends Context.Service<
       name: string,
       options: { readonly by: string; readonly reason?: string | undefined },
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
+    /**
+     * Put one line under a run's open question, as a dispatcher's advice: lists show it under the
+     * question until it closes, and it answers nothing. `not_open` when that asking isn't open.
+     */
+    readonly advise: (
+      runId: string,
+      name: string,
+      asking: string,
+      text: string,
+    ) => Effect.Effect<"advised" | "not_open", WorkflowError>;
     readonly get: (runId: string) => Effect.Effect<
       {
         readonly run: WorkflowStore.WorkflowRun;
@@ -207,6 +228,12 @@ export class Workflows extends Context.Service<
     /** How much is going on, now and again whenever a count changes. */
     readonly counts: Stream.Stream<WorkflowCounts>;
     /**
+     * Every open question, of every run and not only the listed ones: now, and again whenever
+     * which askings are open changes. A read that fails is skipped, and with workflows off it
+     * stays silent.
+     */
+    readonly openQuestions: Stream.Stream<ReadonlyArray<WorkflowQuestion>>;
+    /**
      * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
      * whose rest is over. Runs by itself every few seconds.
      */
@@ -229,6 +256,7 @@ export const disabled = Workflows.of({
   resume: refuse,
   cancel: refuse,
   withdraw: refuse,
+  advise: refuse,
   get: Effect.fn("Workflows.get")(function* (runId) {
     return yield* new WorkflowRunNotFoundError({ runId });
   }),
@@ -254,6 +282,8 @@ export const disabled = Workflows.of({
   storeDelete: refuse,
   watch: Stream.concat(Stream.make({ workflows: [], runs: [], questions: [] }), Stream.never),
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
+  // Workflows off answers none of their questions: it says nothing, rather than that none is open.
+  openQuestions: Stream.never,
   sweep: Effect.void,
 });
 
@@ -268,6 +298,28 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       },
     ),
   );
+
+/**
+ * A run a person starts by hand from a client, on the same start as any other. Its key is the
+ * client's, kept apart from trigger and workflow keys so a client can't take over their runs, and
+ * it's named for how it started until the workflow names it.
+ */
+export const startByHand = Effect.fn("Workflows.startByHand")(function* (
+  workflows: Workflows["Service"],
+  input: {
+    readonly workflow: string;
+    readonly payload?: Schema.Json;
+    readonly idempotencyKey: string;
+  },
+) {
+  const at = DateTime.formatIso(yield* DateTime.now)
+    .slice(0, 16)
+    .replace("T", " ");
+  return yield* workflows.start(input.workflow, input.payload === undefined ? {} : input.payload, {
+    idempotencyKey: `client:${input.idempotencyKey}`,
+    title: `${input.workflow}, started by hand at ${at} UTC`,
+  });
+});
 
 export const OFF = `Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or without a desktop, set "workflowsEnabled": true in userdata/settings.json in its T3 home (~/${HOME_DIRECTORY_NAME} by default).`;
 
@@ -287,6 +339,7 @@ export const off = Workflows.of({
   resume: refuseOff,
   cancel: refuseOff,
   withdraw: refuseOff,
+  advise: refuseOff,
   get: refuseOff,
   list: refuseOff,
   about: refuseOff,

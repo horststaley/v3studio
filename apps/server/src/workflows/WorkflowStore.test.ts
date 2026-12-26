@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { workflowResultCut } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -134,6 +135,94 @@ it.effect("a run still waits while one of the things it started side by side is 
   ),
 );
 
+it.effect("a step started again holds no result from its last attempt", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r1",
+        workflow: "review",
+        version: 1,
+        engineTag: "review@1",
+        idempotencyKey: "k",
+        input: {},
+      });
+      const step = Effect.map(store.steps("r1"), (rows) =>
+        rows.find((row) => row.name === "review/1/glm"),
+      );
+      yield* store.stepStarted("r1", "review/1/glm", "agent");
+      yield* store.stepResult("r1", "review/1/glm", { verdict: "approve" }, "looks fine");
+      yield* store.stepEnded("r1", "review/1/glm", "completed", null);
+      assert.equal((yield* step)?.result_json, '{"verdict":"approve"}');
+      // Too large to keep whole: words stay words cut short; data becomes its JSON cut short,
+      // which the clients read as data rather than words.
+      yield* store.stepResult("r1", "review/1/glm", "w".repeat(9000));
+      const words = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(words.startsWith("www") && words.endsWith("…"));
+      assert.isFalse(workflowResultCut(words));
+      // Words that fit are kept whole, however long their JSON is.
+      const lines = `{${"\n".repeat(5000)}}`;
+      yield* store.stepResult("r1", "review/1/glm", lines);
+      assert.strictEqual(JSON.parse((yield* step)?.result_json ?? "null"), lines);
+      yield* store.stepResult("r1", "review/1/glm", { payload: "x".repeat(9000) });
+      const data = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(data.startsWith('{"payload":"xxx'));
+      assert.isTrue(workflowResultCut(data));
+      yield* store.stepStarted("r1", "review/1/glm", "agent");
+      const again = yield* step;
+      assert.deepStrictEqual(
+        [again?.status, again?.result_json, again?.said],
+        ["running", null, null],
+      );
+    }),
+  ),
+);
+
+it.effect("a name asked before and run again as another kind no longer reads as a question", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const name = "merge/abc";
+      const step = (runId: string) =>
+        Effect.map(store.steps(runId), (rows) => rows.find((row) => row.name === name));
+      for (const kind of ["agent", "step"] as const) {
+        const runId = `reused-${kind}`;
+        yield* store.runStarted({
+          runId,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: runId,
+          input: {},
+        });
+        yield* store.stepStarted(runId, name, "ask");
+        yield* store.waitOpened({
+          runId,
+          name,
+          workflow: "intake",
+          key: undefined,
+          token: `token-${runId}`,
+          schemaJson: "{}",
+          requestJson: JSON.stringify({ title: "Merge?", kind: "merge", data: { pr: "o/r#7" } }),
+          watchJson: null,
+          deadline: null,
+        });
+        yield* store.waitClosed(runId, name);
+        yield* store.stepResult(runId, name, { choice: "Hold", answeredBySession: "phone" });
+        yield* store.stepEnded(runId, name, "completed", null);
+        assert.equal((yield* step(runId))?.kind, "ask");
+        // Run again under the name as another kind, whatever it returns is that step's output,
+        // never an answer to the question asked there before.
+        yield* store.stepStarted(runId, name, kind);
+        yield* store.stepResult(runId, name, { choice: "Merge", answeredBySession: "phone" });
+        yield* store.stepEnded(runId, name, "completed", null);
+        const reused = yield* step(runId);
+        assert.deepStrictEqual([reused?.kind, reused?.request_json], [kind, null]);
+      }
+    }),
+  ),
+);
+
 it.effect("keeps each thing a run touched once, with what the latest touch knew", () =>
   withStore(
     Effect.gen(function* () {
@@ -261,6 +350,144 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       const parallel = (yield* store.progress(["r2"])).get("r2");
       assert.strictEqual(parallel?.step?.name, "review");
       assert.strictEqual(parallel?.done, 2);
+
+      // Two steps at once both fail: the failed step named is the one the run's reason is about,
+      // not the one started last.
+      yield* store.stepStarted("r2", "tags/a", "step");
+      yield* store.stepStarted("r2", "tags/b", "step");
+      yield* store.stepEnded("r2", "tags/b", "failed", "the disk is full");
+      yield* store.stepEnded("r2", "tags/a", "failed", "the token expired");
+      yield* store.runPaused("r2", "tags/a: the token expired");
+      assert.strictEqual((yield* store.progress(["r2"])).get("r2")?.failedStep?.name, "tags/a");
+      // A reason that names no step, such as the body breaking after a failure the workflow
+      // took as an answer: no failed step is what the pause is about.
+      yield* start("r4");
+      yield* store.stepStarted("r4", "tags/a", "agent");
+      yield* store.stepEnded("r4", "tags/a", "failed", "the token expired");
+      yield* store.runPaused("r4", "the body broke");
+      assert.isUndefined((yield* store.progress(["r4"])).get("r4")?.failedStep);
+      // Nor a break of the body's own that starts with that step's name.
+      yield* start("r5");
+      yield* store.stepStarted("r5", "build", "agent");
+      yield* store.stepEnded("r5", "build", "failed", "exit 1");
+      yield* store.runPaused("r5", "build: the state is invalid");
+      assert.isUndefined((yield* store.progress(["r5"])).get("r5")?.failedStep);
+
+      // A long reason, kept cut as the run's detail is, is still that step's failure; one that
+      // goes on otherwise after a long shared start is not.
+      yield* start("r7");
+      yield* store.stepStarted("r7", "build", "agent");
+      yield* store.stepEnded("r7", "build", "failed", "y".repeat(2500));
+      yield* store.runPaused("r7", `build: ${"y".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r7"])).get("r7")?.failedStep?.name, "build");
+      yield* start("r8");
+      yield* store.stepStarted("r8", "build", "agent");
+      yield* store.stepEnded("r8", "build", "failed", `${"x".repeat(200)} first`);
+      yield* store.runPaused("r8", `build: ${"x".repeat(200)} later`);
+      assert.isUndefined((yield* store.progress(["r8"])).get("r8")?.failedStep);
+      // A reason of emoji, which the cut counts in UTF-16 units: still the step's.
+      yield* start("r9");
+      yield* store.stepStarted("r9", "build", "agent");
+      yield* store.stepEnded("r9", "build", "failed", "😀".repeat(2500));
+      yield* store.runPaused("r9", `build: ${"😀".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r9"])).get("r9")?.failedStep?.name, "build");
+      // A long character across the limit: the cut stops where it starts, well short of it.
+      const marked = `${"x".repeat(1930)}e${"\u0301".repeat(67)}${"y".repeat(100)}`;
+      yield* start("r10");
+      yield* store.stepStarted("r10", "pr", "agent");
+      yield* store.stepEnded("r10", "pr", "failed", marked);
+      yield* store.runPaused("r10", `pr: ${marked}`);
+      assert.strictEqual((yield* store.run("r10"))?.detail?.length, 1934);
+      assert.strictEqual((yield* store.progress(["r10"])).get("r10")?.failedStep?.name, "pr");
+      // A break of the body's own, near the limit but whole, that starts the step's failure.
+      yield* start("r11");
+      yield* store.stepStarted("r11", "build", "agent");
+      yield* store.stepEnded("r11", "build", "failed", `${"x".repeat(1950)}tail`);
+      yield* store.runPaused("r11", `build: ${"x".repeat(1950)}`);
+      assert.isUndefined((yield* store.progress(["r11"])).get("r11")?.failedStep);
+      // Whatever falls at the limit, the step's failure is kept cut as the run's detail is: line
+      // ends, marks that join the character before or after, Hangul and Thai.
+      const edges = ["\r\n", "\u0600x", "\u1100\u1100", "\u1160", "\u0e33", "\u0915\u094d\u0937"];
+      for (const [index, edge] of edges.entries()) {
+        for (const shift of [0, 1, 2, 3]) {
+          const id = `edge-${index}-${shift}`;
+          const reason = `${"x".repeat(1990 + shift)}${edge.repeat(6)}`;
+          yield* start(id);
+          yield* store.stepStarted(id, "build", "agent");
+          yield* store.stepEnded(id, "build", "failed", reason);
+          yield* store.runPaused(id, `build: ${reason}`);
+          assert.strictEqual((yield* store.progress([id])).get(id)?.failedStep?.name, "build", id);
+        }
+      }
+      // Of steps whose names are alike, the latest to fail with that reason is where it paused.
+      yield* start("alike-1");
+      yield* store.stepStarted("alike-1", "pr", "agent");
+      yield* store.stepEnded("alike-1", "pr", "failed", "comments: x");
+      yield* store.stepStarted("alike-1", "pr: comments", "agent");
+      yield* store.stepEnded("alike-1", "pr: comments", "failed", "x");
+      yield* store.runPaused("alike-1", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-1"])).get("alike-1")?.failedStep?.name,
+        "pr: comments",
+      );
+      yield* start("alike-2");
+      yield* store.stepStarted("alike-2", "pr: comments", "agent");
+      yield* store.stepEnded("alike-2", "pr: comments", "failed", "x");
+      yield* store.stepStarted("alike-2", "pr", "agent");
+      yield* store.stepEnded("alike-2", "pr", "failed", "comments: x");
+      yield* store.runPaused("alike-2", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-2"])).get("alike-2")?.failedStep?.name,
+        "pr",
+      );
+
+      // Agents at work at once: the current step is the one the run says it waits for, which
+      // the step started last need not be.
+      yield* start("r6");
+      yield* store.stepStarted("r6", "review/first", "agent");
+      yield* store.stepStarted("r6", "review/second", "agent");
+      yield* store.runResumed("r6");
+      assert.strictEqual((yield* store.run("r6"))?.detail, "agent review/first");
+      assert.strictEqual((yield* store.progress(["r6"])).get("r6")?.step?.name, "review/first");
+    }),
+  ),
+);
+
+it.effect("a step's thread is known before its turn, which a launcher's request reads", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r",
+        workflow: "fix",
+        version: 1,
+        engineTag: "fix@1",
+        idempotencyKey: "r",
+        input: {},
+      });
+      yield* store.stepStarted("r", "write", "agent");
+      // A step continued on a linked machine before, now continued here: its old turn and
+      // machine go with the thread it had.
+      yield* store.stepThread("r", "write", "thread-old", "env-b", "turn-old");
+      yield* store.stepThread("r", "write", "thread-1", null, null);
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1" } },
+      ]);
+      yield* store.stepThread("r", "write", "thread-1", null, "turn-1");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1", turnId: "turn-1" } },
+      ]);
+      // Started again, the step keeps a thread it had a turn on...
+      yield* store.stepEnded("r", "write", "failed", "stopped");
+      yield* store.stepStarted("r", "write", "agent");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1", turnId: "turn-1" } },
+      ]);
+      // ...but not one it named before its send failed, which another run may hold by now.
+      yield* store.stepThread("r", "write", "thread-2", "env-b", null);
+      yield* store.stepEnded("r", "write", "failed", "the send failed");
+      yield* store.stepStarted("r", "write", "agent");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), []);
     }),
   ),
 );
@@ -485,8 +712,12 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         watchJson: null,
         deadline: null,
       });
+      const asking = (yield* store.waitAt({ runId: "r1", wait: "approve" }))?.asking ?? "";
+      // An answer that names no asking of it, or another, claims nothing and tells nobody.
       yield* store.waitSignalled("r1", "approve", { expired: false, value: true });
-      yield* store.waitSignalled("r1", "approve", { expired: false, value: false });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: true, asking: "old" });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: true, asking });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: false, asking });
       yield* store.waitSignalled("r1", "checks", { expired: false, value: null });
       yield* ask("later", {});
       yield* store.waitSignalled("r1", "later", { expired: true, value: null });
@@ -578,6 +809,123 @@ const started = (
     }),
   );
 
+it.effect("a question takes an answer only to the asking it names, by signal or by mail", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const ask = (runId: string, data: Schema.Json) =>
+        Effect.andThen(
+          store.stepStarted(runId, "permit", "ask"),
+          store.waitOpened({
+            runId,
+            name: "permit",
+            workflow: "intake",
+            key: undefined,
+            token: `token-${runId}`,
+            schemaJson: "{}",
+            requestJson: WorkflowStore.jsonText({ title: "Permit?", kind: "permit", data }),
+            watchJson: null,
+            deadline: null,
+          }),
+        );
+      const open = Effect.map(
+        store.waitAt({ runId: "r1", wait: "permit" }),
+        (wait) => wait?.asking,
+      );
+      const answer = (asking?: string | null) => ({
+        expired: false,
+        value: { choice: "Permit" },
+        ...(asking == null ? {} : { asking }),
+      });
+      yield* started(store, "r1");
+      yield* ask("r1", { policy: "first" });
+      const first = yield* open;
+      assert.match(first ?? "", /^[0-9a-f]{32}$/);
+      // It ends unanswered and is asked again under its name, with other data.
+      yield* store.waitSignalled("r1", "permit", { expired: true, value: null });
+      yield* store.waitClosed("r1", "permit");
+      yield* ask("r1", { policy: "second" });
+      const second = yield* open;
+      assert.match(second ?? "", /^[0-9a-f]{32}$/);
+      assert.notEqual(second, first);
+      // The first asking's answer, still on its way, lands on nothing: straight or from the mail.
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer(first), "late"));
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer()));
+      yield* store.mailPut({
+        signalId: "kept",
+        address: { runId: "r1", wait: "permit" },
+        valueJson: '{"choice":"Permit"}',
+        expiresAt: "9999-12-31T23:59:59.999Z",
+        sender,
+      });
+      assert.equal(yield* store.mailDeliver("kept", "r1", "permit", answer(first)), "claimed");
+      assert.equal(yield* open, second);
+      // The asking open now takes its answer, once, and the step reads back which asking it was.
+      assert.isTrue(yield* store.waitSignalled("r1", "permit", answer(second), "current"));
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer(second), "again"));
+      const step = (yield* store.steps("r1")).find((row) => row.name === "permit");
+      assert.equal(step?.asking, second);
+
+      // A database whose table is from before askings were named gets the column, and each
+      // question still open an asking; one that closed keeps none.
+      yield* started(store, "r2");
+      yield* ask("r2", { policy: "closed" });
+      yield* store.waitClosed("r2", "permit");
+      yield* started(store, "r3");
+      yield* ask("r3", { policy: "open" });
+      yield* sql`ALTER TABLE workflow_step_requests DROP COLUMN asking`;
+      yield* WorkflowStore.make;
+      const askings = yield* sql<{ readonly run_id: string; readonly asking: string | null }>`
+        SELECT run_id, asking FROM workflow_step_requests ORDER BY run_id
+      `;
+      assert.deepStrictEqual(
+        askings.map(({ run_id, asking }) => [run_id, asking !== null]),
+        [
+          ["r1", true],
+          ["r2", false],
+          ["r3", true],
+        ],
+      );
+      const reopened = yield* store.waitAt({ runId: "r3", wait: "permit" });
+      assert.match(reopened?.asking ?? "", /^[0-9a-f]{32}$/);
+    }),
+  ),
+);
+
+it.effect("a database whose labels are from before sections gets them, and keeps its words", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const label = {
+        title: "Building it",
+        group: null,
+        task: null,
+        taskPoints: [],
+        together: null,
+        section: "Checking the release",
+        sectionStopped: "The check stopped",
+        bookkeeping: false,
+      };
+      yield* started(store, "r1");
+      yield* store.stepStarted("r1", "before", "step", label);
+      yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section`;
+      yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section_stopped`;
+      const again = yield* WorkflowStore.make;
+      yield* again.stepStarted("r1", "after", "step", label);
+      const steps = yield* again.steps("r1");
+      assert.deepStrictEqual(
+        steps.map((step) => [step.name, step.title, step.section, step.section_stopped]),
+        [
+          ["before", "Building it", null, null],
+          ["after", "Building it", "Checking the release", "The check stopped"],
+        ],
+      );
+    }),
+  ),
+);
+
 it.effect("keeps each workflow's latest skipped runs and deletes older ones with their steps", () =>
   withStore(
     Effect.gen(function* () {
@@ -631,6 +979,148 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
   ),
 );
 
+it.effect("keeps what a question asked past its answer and its run's end, until a prune", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const table = sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workflow_step_requests'
+      `;
+      // The store made the fork's table on a fresh database, and a second start keeps it as it is.
+      assert.equal((yield* table).length, 1);
+      const request = { title: "Merge?", choices: ["Merge", "Leave"], kind: "merge", data: {} };
+      const asked = Effect.fnUntraced(function* (runId: string) {
+        yield* started(store, runId);
+        yield* store.stepStarted(runId, "merge/abc", "ask");
+        yield* store.waitOpened({
+          runId,
+          name: "merge/abc",
+          workflow: "intake",
+          key: undefined,
+          token: `token-${runId}`,
+          schemaJson: "{}",
+          requestJson: JSON.stringify(request),
+          watchJson: null,
+          deadline: null,
+        });
+      });
+      yield* asked("kept");
+      yield* asked("answered");
+      yield* store.waitClosed("answered", "merge/abc");
+      yield* store.stepResult("answered", "merge/abc", { choice: "Leave" });
+      // A question opened before the table was there gets its request from its wait at start.
+      // Asked again before the table, it kept its earlier answer on the step: that goes.
+      yield* sql`
+        UPDATE workflow_steps SET result_json = '{"choice":"Merge"}', said = 'merge it'
+        WHERE run_id = 'kept' AND name = 'merge/abc'
+      `;
+      yield* sql`DELETE FROM workflow_step_requests`;
+      yield* WorkflowStore.make;
+      assert.equal((yield* table).length, 1);
+      const readStep = Effect.fnUntraced(function* (runId: string) {
+        return (yield* store.steps(runId)).find((row) => row.name === "merge/abc");
+      });
+      const readRequest = Effect.fnUntraced(function* (runId: string) {
+        const step = yield* readStep(runId);
+        return step?.request_json === null || step === undefined
+          ? undefined
+          : (JSON.parse(step.request_json) as unknown);
+      });
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      const kept = yield* readStep("kept");
+      assert.deepStrictEqual([kept?.result_json, kept?.said], [null, null]);
+      // A closed question's answer stays: only an open one's step is cleared.
+      assert.equal((yield* readStep("answered"))?.result_json, '{"choice":"Leave"}');
+      // Opening it again while it waits, as a replayed open would, changes nothing it asked.
+      yield* store.waitOpened({
+        runId: "kept",
+        name: "merge/abc",
+        workflow: "intake",
+        key: undefined,
+        token: "token-replayed",
+        schemaJson: "{}",
+        requestJson: JSON.stringify({ ...request, data: { pr: "acme/other#9" } }),
+        watchJson: null,
+        deadline: null,
+      });
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+
+      // The answer closes the wait; the request stays with the step, and past the run's end.
+      yield* store.waitClosed("kept", "merge/abc");
+      yield* store.stepResult("kept", "merge/abc", { choice: "Merge" });
+      yield* store.stepEnded("kept", "merge/abc", "completed", null);
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      assert.isTrue(yield* store.runEnded("kept", "completed", null, null));
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      // A question opened after its run ended records nothing.
+      yield* store.waitOpened({
+        runId: "kept",
+        name: "late",
+        workflow: "intake",
+        key: undefined,
+        token: "late",
+        schemaJson: "{}",
+        requestJson: '{"title":"Late?"}',
+        watchJson: null,
+        deadline: null,
+      });
+      const rows = sql<{ readonly run_id: string; readonly name: string }>`
+        SELECT run_id, name FROM workflow_step_requests ORDER BY run_id, name
+      `;
+      assert.deepStrictEqual(yield* rows, [{ run_id: "kept", name: "merge/abc" }]);
+
+      // A question asked again under its name never reads back the earlier answer beside the
+      // new request: not while it waits, nor when it closes with no answer.
+      yield* asked("again");
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.stepEnded("again", "merge/abc", "completed", null);
+      yield* store.stepResult("again", "merge/abc", { choice: "Merge", answeredBySession: "s" });
+      const other = { ...request, data: { pr: "acme/other#9" } };
+      const reask = (requestJson: string | null) =>
+        Effect.andThen(
+          store.stepStarted("again", "merge/abc", "ask"),
+          store.waitOpened({
+            runId: "again",
+            name: "merge/abc",
+            workflow: "intake",
+            key: undefined,
+            token: "token-again-2",
+            schemaJson: "{}",
+            requestJson,
+            watchJson: null,
+            deadline: null,
+          }),
+        );
+      yield* reask(JSON.stringify(other));
+      const step = Effect.map(store.steps("again"), (steps) =>
+        steps.find((row) => row.name === "merge/abc"),
+      );
+      assert.deepStrictEqual(yield* readRequest("again"), other);
+      assert.isNull((yield* step)?.result_json);
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.stepEnded("again", "merge/abc", "completed", "timed out");
+      assert.deepStrictEqual(yield* readRequest("again"), other);
+      assert.isNull((yield* step)?.result_json);
+      // Asked again as a plain wait, it has no request left to read.
+      yield* reask(null);
+      assert.isNull((yield* step)?.request_json);
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.runEnded("again", "completed", null, null);
+
+      // A skipped run's prune takes its requests with its steps.
+      yield* asked("pruned");
+      yield* store.waitClosed("pruned", "merge/abc");
+      yield* store.stepEnded("pruned", "merge/abc", "completed", null);
+      yield* store.runEnded("pruned", "skipped", "nothing to merge", null);
+      yield* store.enginePruned("pruned");
+      assert.deepStrictEqual((yield* rows).length, 2);
+      assert.equal(yield* store.pruneSkipped(0, 100), 1);
+      assert.deepStrictEqual(yield* rows, [{ run_id: "kept", name: "merge/abc" }]);
+    }),
+  ),
+);
+
 it.effect("reads that run on every change or sweep do not read every run", () =>
   withStore(
     Effect.gen(function* () {
@@ -654,6 +1144,11 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
+        listOfKeysStatuses: store.runsWhere({
+          workflow: "intake",
+          keyPrefix: "hook:",
+          status: ["running", "completed"],
+        }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
@@ -711,6 +1206,15 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           (run) => run.run_id,
         ),
         ["r1", "r0"],
+      );
+      // Several statuses are read at once, newest first.
+      assert.deepStrictEqual(
+        (yield* store.runsWhere({
+          workflow: "intake",
+          keyPrefix: "hook:",
+          status: ["running", "completed"],
+        })).map((run) => run.run_id),
+        ["r3", "r2"],
       );
     }),
   ),
@@ -1065,6 +1569,30 @@ it("cuts a long detail between grapheme clusters", () => {
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });
+
+it.effect("a list sends a large result as data, never a field name in words", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const listed = Effect.gen(function* () {
+        const rows = yield* store.runs(undefined, "preview");
+        return rows.map((row) => JSON.parse(row.result_json ?? "null") as Schema.Json);
+      });
+      yield* store.runStarted({
+        runId: "big",
+        workflow: "fix",
+        version: 1,
+        engineTag: "fix@1",
+        idempotencyKey: "big",
+        input: {},
+      });
+      yield* store.runEnded("big", "completed", null, { ["k".repeat(400)]: "x".repeat(3000) });
+      const [preview] = yield* listed;
+      assert.isTrue(typeof preview === "string" && preview.startsWith('{"kkk'));
+      assert.isTrue(workflowResultCut(preview));
+    }),
+  ),
+);
 
 it.effect("keeps new runs in start order when the list and watch share a timestamp", () =>
   withStore(

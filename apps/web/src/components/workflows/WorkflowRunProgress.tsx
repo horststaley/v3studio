@@ -1,5 +1,6 @@
 import {
   workflowRunState,
+  workflowStepLabel,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
@@ -87,7 +88,7 @@ export function useWorkflowRunPhase(
     step === null ? 0 : Date.parse(step.startedAt),
   );
   const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
-  const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
+  const text = onStep ? workflowStepLabel(step) : state.word;
   return {
     text: stalled ? `${text} · ${gt`may be stalled`}` : text,
     tone: stalled ? "input" : state.tone,

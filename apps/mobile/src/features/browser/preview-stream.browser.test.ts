@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { command, start, stop } from "./preview-stream.browser";
+import { command, login, placeMode, start, stop } from "./preview-stream.browser";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -227,5 +227,195 @@ describe("preview stream viewer", () => {
     document.querySelector("textarea")!.dispatchEvent(paste);
     expect(paste.defaultPrevented).toBe(true);
     expect(viewer.socket().inputs().at(-1)).toEqual({ type: "text", text: "p4ss​w0rd" });
+  });
+
+  describe("sign-in", () => {
+    const fill = {
+      type: "login",
+      requestId: "r1",
+      origin: "https://login.example.test",
+      password: "made-up",
+    } as const;
+    const answers = (posted: Array<{ type: string }>) =>
+      posted.filter((message) => message.type === "login");
+
+    it("sends a sign-in on the stream and passes on the server's answer", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      viewer.control("you");
+      login(fill);
+      expect(viewer.socket().inputs().at(-1)).toEqual(fill);
+      viewer.socket().message(
+        JSON.stringify({
+          type: "login",
+          requestId: "r1",
+          result: { outcome: "filled", filled: ["password"] },
+        }),
+      );
+      expect(answers(viewer.posted)).toEqual([
+        {
+          type: "login",
+          requestId: "r1",
+          result: { outcome: "filled", filled: ["password"] },
+        },
+      ]);
+    });
+
+    it("says at once when it could not send, and why", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      login(fill);
+      viewer.control("agent");
+      login({ ...fill, requestId: "r2" });
+      stop();
+      login({ ...fill, requestId: "r3" });
+      expect(viewer.socket().inputs()).not.toContainEqual(expect.objectContaining(fill));
+      expect(answers(viewer.posted)).toEqual([
+        { type: "login", requestId: "r1", result: { outcome: "notSent" } },
+        { type: "login", requestId: "r2", result: { outcome: "notInControl" } },
+        { type: "login", requestId: "r3", result: { outcome: "notSent" } },
+      ]);
+    });
+
+    it("reports a sign-in the connection dropped under, once", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      viewer.socket().dispatchEvent(new Event("open"));
+      viewer.control("you");
+      login(fill);
+      viewer.socket().dispatchEvent(new CloseEvent("close", { code: 1006 }));
+      // A late answer from the old connection changes nothing.
+      viewer
+        .socket()
+        .message(
+          JSON.stringify({ type: "login", requestId: "r1", result: { outcome: "noField" } }),
+        );
+      expect(answers(viewer.posted)).toEqual([
+        { type: "login", requestId: "r1", result: { outcome: "connectionLost" } },
+      ]);
+    });
+
+    const pointer = (
+      viewer: ReturnType<typeof viewerFixture>,
+      type: string,
+      clientX: number,
+      clientY: number,
+      pointerType = "touch",
+    ) =>
+      viewer.canvas.dispatchEvent(
+        Object.assign(new Event(type, { cancelable: true }), {
+          pointerId: 1,
+          pointerType,
+          isPrimary: true,
+          button: 0,
+          buttons: type === "pointerdown" ? 1 : 0,
+          clientX,
+          clientY,
+        }),
+      );
+    const placeTaps = (posted: Array<{ type: string }>) =>
+      posted.filter((message) => message.type === "placeTap");
+    const pageInput = (viewer: ReturnType<typeof viewerFixture>) =>
+      viewer
+        .socket()
+        .inputs()
+        .filter((input) => input.type === "mouse" || input.type === "probe");
+    const shown = async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 390, height: 700 }));
+      await viewer.paint(780, 1400);
+      return viewer;
+    };
+
+    it("in place mode sends a tap to the sheet with the frame it was on, never to the page", async () => {
+      const viewer = await shown();
+      viewer.control("you");
+      placeMode(true);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      await viewer.paint(780, 1400);
+      pointer(viewer, "pointerdown", 50, 60);
+      pointer(viewer, "pointerup", 50, 60);
+      // A mouse click places too.
+      pointer(viewer, "pointerdown", 20, 30, "mouse");
+      pointer(viewer, "pointerup", 20, 30, "mouse");
+      expect(placeTaps(viewer.posted)).toEqual([
+        { type: "placeTap", x: 100, y: 200, frame: 1 },
+        { type: "placeTap", x: 50, y: 60, frame: 2 },
+        { type: "placeTap", x: 20, y: 30, frame: 2 },
+      ]);
+      expect(pageInput(viewer), "no click and no probe reached the page").toEqual([]);
+
+      placeMode(false);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)).toHaveLength(3);
+      expect(pageInput(viewer)).toContainEqual(
+        expect.objectContaining({ type: "mouse", action: "down", x: 100, y: 200 }),
+      );
+    });
+
+    it("in place mode takes a drag for no tap, with control or without it", async () => {
+      const viewer = await shown();
+      placeMode(true);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointermove", 100, 260);
+      pointer(viewer, "pointerup", 100, 260);
+      expect(placeTaps(viewer.posted)).toEqual([]);
+      // Without control a tap still goes to the sheet, which hears the server refuse it.
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)).toEqual([{ type: "placeTap", x: 100, y: 200, frame: 1 }]);
+      expect(pageInput(viewer)).toEqual([]);
+    });
+
+    it("names no frame for a tap on a picture drawn for another size than the page now is", async () => {
+      const viewer = await shown();
+      // The phone turned: the server's new viewport arrives before a frame of it.
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 700, height: 390 }));
+      placeMode(true);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)).toEqual([
+        expect.objectContaining({ type: "placeTap", frame: 0 }),
+      ]);
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[1]).toEqual(expect.objectContaining({ frame: 2 }));
+
+      // A zoom keeps the shape but not the size the old picture maps by.
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 350, height: 195 }));
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[2]).toEqual(expect.objectContaining({ frame: 0 }));
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[3]).toEqual(expect.objectContaining({ frame: 3 }));
+
+      // A frame still decoding as the size changes was drawn for the old one.
+      viewer.socket().message(new ArrayBuffer(1));
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 700, height: 390 }));
+      await vi.advanceTimersByTimeAsync(0);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[4]).toEqual(expect.objectContaining({ frame: 0 }));
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[5]).toEqual(expect.objectContaining({ frame: 5 }));
+    });
+
+    it("names no frame for a tap on one shown before the connection changed", async () => {
+      const viewer = await shown();
+      viewer.socket().dispatchEvent(new Event("open"));
+      viewer.socket().dispatchEvent(new CloseEvent("close", { code: 1006 }));
+      placeMode(true);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)).toEqual([{ type: "placeTap", x: 100, y: 200, frame: 0 }]);
+    });
   });
 });

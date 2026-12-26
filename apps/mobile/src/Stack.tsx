@@ -42,6 +42,7 @@ import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditS
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
 import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen";
+import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
@@ -151,7 +152,16 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
+import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
+import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
+import {
+  WorkflowSettingsBranchRouteScreen,
+  WorkflowSettingsChoicesRouteScreen,
+  WorkflowSettingsModelRouteScreen,
+} from "./features/workflows/settings/WorkflowSettingsPickers";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -225,7 +235,12 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  WorkflowSettings: msg("Workflow settings"),
+  WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
+  WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
+  WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -664,6 +679,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: IssueEditScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
+    IssueNew: createNativeStackScreen({
+      screen: IssueNewScreen,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
     IssueLabels: createNativeStackScreen({
       screen: IssueLabelsScreen,
       options: SEARCH_SHEET_ROUTE,
@@ -809,6 +828,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
+    NeedsYouItem: createNativeStackScreen({
+      screen: NeedsYouItemRouteScreen,
+      linking: { path: "needs-you/:item" },
+      options: pageRoute(),
+    }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,
       linking: { path: "workflows/:environmentId/:runId" },
@@ -817,6 +841,30 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    WorkflowStart: createNativeStackScreen({
+      screen: WorkflowStartSheet,
+      options: sheetRoute({ detent: 0.6, androidFit: true }),
+    }),
+    WorkflowSettings: createNativeStackScreen({
+      screen: WorkflowSettingsRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsBrief: createNativeStackScreen({
+      screen: WorkflowSettingsBriefRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsModel: createNativeStackScreen({
+      screen: WorkflowSettingsModelRouteScreen,
+      options: THREAD_SETTINGS_ROUTE,
+    }),
+    WorkflowSettingsBranch: createNativeStackScreen({
+      screen: WorkflowSettingsBranchRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsChoices: createNativeStackScreen({
+      screen: WorkflowSettingsChoicesRouteScreen,
+      options: settingsPage(),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

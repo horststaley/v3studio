@@ -4,7 +4,7 @@ import { mSource, msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
 import type { MessageResolver } from "../../i18n/messages";
 
-function isWebUrl(url: string): boolean {
+export function isWebUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     return parsed.protocol === "https:" || parsed.protocol === "http:";

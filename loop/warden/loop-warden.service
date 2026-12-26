@@ -1,0 +1,62 @@
+# The loop's warden. See README.md here for installing it by hand.
+[Unit]
+Description=Loop warden: decides what the loop may do, and records why
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/loop-warden --socket /run/loop-warden/sock --policies /var/lib/loop-warden/policies --audit /var/lib/loop-warden/audit.log --config /var/lib/loop-warden/config.json
+Restart=on-failure
+RestartSec=2s
+
+User=loop-warden
+Group=loop-warden
+UMask=0077
+# /run/loop-warden: the socket, which members of the loop-warden group may connect to.
+RuntimeDirectory=loop-warden
+RuntimeDirectoryMode=0750
+# /var/lib/loop-warden: policies, the audit log, the config, the GitHub App's key and the
+# V3 Studio token, for this user alone.
+StateDirectory=loop-warden
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+# The socket, and HTTPS to GitHub and V3 Studio for credentials and the gate.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+# GitHub's addresses aren't fixed, so no allow list; but no link-local address (where the
+# IPv4 cloud metadata services are) and not AWS's IPv6 one, which isn't link-local.
+IPAddressDeny=link-local multicast fd00:ec2::254
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap @clock @module
+SystemCallErrorNumber=EPERM
+
+# Bounds on what a flood of connections can take.
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,34 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question needs you"],
+        "other": [["count"], " questions need you"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "This project's dispatcher is on but not running: its run ended",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Turning it off and on in the loop's settings starts a new run."
+  ],
+  "d25bd9212e0711c1": [
+    "This project's dispatcher is on but not running: its run paused",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Resume the run from its page, or turn the dispatcher off and on in the loop's settings to start a new one."
+  ],
+  "2d5d62ad8e224d1b": "Questions this project's runs ask you",
+  "bc7fe2453e1828ba": "The project's dispatcher advises:",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
@@ -17184,15 +17214,7 @@
   "81166a3a6d78cf1e": ["Enter the ", ["field"], " first."],
   "0d38cd39d91bbb34": ["Toggle ", ["tracker"], " details"],
   "97b38194c60f3fc7": ["Disconnect ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
-    "Pick one or more ",
-    ["tracker"],
-    " ",
-    ["scope"],
-    "s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
-  ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
-  "08cbda46f4044edb": "Not bound",
   "de1ce76602af2a2d": "Another account",
   "27bc969b35a90c51": ["Connect a second ", ["tracker"], " workspace or user."],
   "88800e359e197493": ["For the new ", ["tracker"], " account."],
@@ -22219,8 +22241,6 @@
   "6e273cbecdaed47a": [["count"], " waiting on you"],
   "eea200a1bede92b3": [["count"], " waiting"],
   "417e75621733422e": [["count"], " answered"],
-  "63b544ca065ab8d5": "Hide skipped",
-  "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
   "db71c0643c33a4eb": "The picked run",
   "1a0156884c000be7": "The picked question",
   "e9a2106deb26d981": "Back to the list",
@@ -22397,7 +22417,6 @@
   "21e5f768537773a1": "What the run touched",
   "16001dc86b606203": "What happened",
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
-  "2b2b26d531b9208f": [["count"], " in parallel"],
   "fcec2af28d2309e2": [["count"], " running"],
   "d705a8ecb8581a52": "Asks you",
   "59242bf7656eda70": "Paused",
@@ -22427,7 +22446,6 @@
   "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
   "394a8e237a31f40e": "about to try again by itself",
   "00bca85ab38e38e2": "Why it paused",
-  "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
   "cd3a5d96dda4cc72": "Could not answer the question",
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "004c41aff9c97873": "Runs",
@@ -22533,7 +22551,6 @@
     }
   ],
   "3d9761e81798fcd8": "Resume",
-  "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
   "baafd874834e2074": "Go to decision",
   "5ff658b6115e1070": [
@@ -23460,5 +23477,334 @@
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
-  "8d152cc8a5489b5d": "Value"
+  "8d152cc8a5489b5d": "Value",
+  "50ae0e89d9005c59": [
+    "Pick one or more ",
+    ["tracker"],
+    " ",
+    ["scopes"],
+    " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
+  ],
+  "2d4542093559e164": "workflow settings projects models briefs reviewers runs",
+  "1e99d2ded339d734": "Discard your changes to this text?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Save without this blank?",
+        "other": ["Save without these ", ["count"], " blanks?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Your text leaves this out, so the agent won't be told:",
+  "482a43e2349044b5": "Save anyway",
+  "12385de315b73dba": "Blanks the app fills in",
+  "58fea0f43e194bb3": "Write one in the text and each run puts its own words there.",
+  "d8d7cef1907577d1": "Settings",
+  "d4bcd303dc164ab1": "Keep text",
+  "1bffaf4c4dd55e03": "Save",
+  "13aa942f138b3f01": "Edit",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " isn't saved yet. This text is kept in the form and saved with it."
+  ],
+  "959cc60e5e07e367": "This is not valid JSON.",
+  "b78f3a8693ba6fa5": "Start",
+  "e23ed4273edc44c1": ["Start ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Give the run its payload, as JSON. The workflow checks it before the run starts.",
+  "574f4b324660d781": "A new run of it starts now.",
+  "285d2d0940e99f45": "Payload, as JSON",
+  "7f3774703c608668": "Start",
+  "0f3534de486ff59c": "It can go on once its workflow's version is registered again.",
+  "67fb3b48416b6878": "Resume runs the failed step again; what finished before it is kept.",
+  "b3f775c8a0905f75": "It tries the failed step again by itself, or Resume tries it now.",
+  "3230883c1c63199c": "Show fewer steps",
+  "b7422276b454996f": "Show all steps",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Latest from the agent",
+  "4ba32a112c1a46d6": ["Automatic · ", ["triggers"]],
+  "9fc5e60fd4671257": "Run by themselves",
+  "853131dddd00a29b": [["service"], "'s rate limit was reached"],
+  "5247912f97d3b7bc": [["service"], " refused it: no permission"],
+  "f305972ea32de3f8": [["service"], " refused it: no permission (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " had a problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " didn't answer"],
+  "482d5f28f1a09e5f": [["count"], " steps at once"],
+  "7ba94d3765078e6a": "Asked to",
+  "1e93ad8292ff962d": "Resume starts the run again from where it stopped; what finished is kept.",
+  "42473bd332ae2a3b": "It tries again by itself, or Resume tries it now.",
+  "c037a1ccf18eab47": [["step"], " · failed"],
+  "73d9fb05b4ca49bd": [["step"], " · failed: ", ["reason"]],
+  "5c61461850239a1a": "Workflow settings could not be read",
+  "27dbf61897f2a0f6": "No workflow has settings",
+  "ad22a0e4e5000e69": "A workflow file that declares settings with T3.settings gets its form here.",
+  "1ce275e97ca6fa95": "Nothing was saved",
+  "985af7dd147add05": "Settings to show",
+  "cc059f86f0920d11": "Shared",
+  "2ca81cf2edfbd163": "Starts runs",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Save",
+        "one": ["Save ", ["changed"], " change"],
+        "other": ["Save ", ["changed"], " changes"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "seconds",
+  "3079611f0353811f": "minutes",
+  "54cfc941ce5eb384": "hours",
+  "aba3f673b73d9a9a": "days",
+  "ac3140520860ff19": "weeks",
+  "420d6223a90d1083": "Unit",
+  "81d6edcfb8f05e58": "Pick the project first.",
+  "4eca866525b47030": "Use the server's default",
+  "83557aa9b4d1c4a9": [["where"], "turned off"],
+  "25778e90bcffb8c0": [["where"], "added"],
+  "cf578c48e354b003": [["where"], "removed"],
+  "204a6ec18895c1dd": [["where"], "turned on"],
+  "a81c3a40131de70c": [["where"], ["title"], " edited"],
+  "33f26ea7b031bbfb": "none",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "History",
+  "2975b2af3046e1bc": "Loading workflow settings…",
+  "012f2f5b52c0cbed": "Shared",
+  "d7b0942fd3dc9dd3": "Off",
+  "3c3c91aede4cf36f": "On",
+  "645cda4bd651e224": [
+    "Runs under way (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") keep the settings they started with. A change applies to runs that start after you save."
+  ],
+  "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not connected. Your text stays here until it is."
+  ],
+  "9c0c1f026274ec40": "This text was changed on the server while you were editing. Saving replaces that change; Cancel shows it.",
+  "3e8b97d38d2c6ced": "Empty",
+  "d0c9adcdd0c84f44": "Saving settings",
+  "cdfa2c6d628d2e67": "Wait for the settings to finish saving before leaving.",
+  "f5d18d40a77209f1": "Leave without saving? Your changes to this text are lost.",
+  "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
+  "05f187fb9e8beda0": "Changed",
+  "58eedc0166d16a3e": "Read only",
+  "dfed4e8836eb9516": "A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.",
+  "ff2b1b3f373a3e9e": [
+    "Default: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Default: on",
+  "b1e72993a30d6743": "Default: off",
+  "a87212dee280b4c9": "None",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (not found)"
+  ],
+  "b22deab3a031b37c": "The saved value is not among the choices now. It stays until you pick another.",
+  "746590dd269a274e": "No labels",
+  "99425b3c1e3bc56c": "A saved label the tracker no longer lists stays until you take it off.",
+  "2681d6a48e7ed226": "The project isn't on this server, so its branches can't be listed.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not a branch of the project now. It stays until you pick another."
+  ],
+  "52907942889a7b58": "No model is set.",
+  "588086943b6ac521": "Use the server's default · Pick a model",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not on this server (not found)"
+  ],
+  "e017d356bebc3fe0": "Nothing was saved yet. The settings shown are the workflow's own.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Undo",
+  "b7a7d242d3a3f32f": "Settings",
+  "26d5e12afe2aea35": "Settings",
+  "82148bd9b30f6361": "milliseconds",
+  "e082466cc5345dcf": "No matches",
+  "89f3894a3a93c33b": "A saved choice this field no longer offers stays until you take it off.",
+  "4bdcd7a7e0a60909": "on",
+  "709c52f644d0a54d": "off",
+  "0d20e4ad54010fe6": "Pick a model",
+  "dba53c16b76c885d": [["view"], " · taken by the ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]],
+  "75ff4f50ae6b9bf4": "New issue",
+  "64b5c14d5a8933cd": "The issue could not be filed.",
+  "0985c6476cce7d11": ["Filed in ", ["target"], "."],
+  "88a7ffa18e532970": "Separated by commas",
+  "3ac8ed47fe50bd34": "Title",
+  "bcaa70bc48e8bf93": "File issue",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Edited ", ["count"], " issue"],
+        "other": ["Edited ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " issue"],
+        "other": ["Tried to edit ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edit an issue",
+  "54c1dec35c84331a": "Taken at an unknown commit",
+  "338400b91db413a5": ["Taken at an older commit, ", ["commit"]],
+  "a9a3344f015d0be8": "No step of this run took a picture.",
+  "008e855a5df2d382": "The run's pictures",
+  "a03f4118d6378001": "Taken while it was being built",
+  "d1e29b1e2b3d7e01": ["Taken while round ", ["round"], "'s points were being fixed"],
+  "8f884f76c9a89ee7": "Start from",
+  "154e77071bbb9c81": "The defaults",
+  "89e9e7823936e2fb": ["A copy of ", ["from"]],
+  "a618e5a51b11adb5": [
+    "Add ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5b564b208fc73c46": "Waiting",
+  "60bd4635e6f42da1": "Remove",
+  "13ce14553c9d0094": [
+    "Off until ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on the server lists it. Its read-only settings come from there too."
+  ],
+  "c984810134fa98b2": "It starts off. Pick its settings and save, then follow its checklist on the server. Read-only settings are never copied.",
+  "a437672b1e4954c5": "That name is taken.",
+  "54464d1b8a840457": "Letters, digits, dashes and underscores, starting with a letter or digit.",
+  "b886153a3cdc90e4": "Start from",
+  "07e218b0d6c395f7": "The defaults",
+  "1f3ba9d930ec9dd9": "Add",
+  "4c069cfee965a908": "Save it to see what it needs on the server.",
+  "d8007cf19d4f0a9e": "Before it can run",
+  "36fd0d2015ef155d": "Done",
+  "529164e82fbd355e": "To do",
+  "c960fec0d47e6536": "Check on the server",
+  "985cb9b4cadc73c1": "Open Needs you",
+  "a069b8e067b76254": "Waiting for you",
+  "e52ff4d88ae278ab": "The open card",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Approval",
+  "4063e95b7405a5b2": "Input",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
+  "782a38c756719220": "Needs you",
+  "ad5d0ff0c5b4309a": "Nothing needs you right now.",
+  "312568973a8e0cbc": "Needs you",
+  "022900589d616a01": "Could not send the answer.",
+  "b0c9e883d8069750": ["Answer to ", ["header"]],
+  "24054138f13bba1b": "Or write your own answer",
+  "5708eea1701027b1": "This thread waits for you. Its request is answered in the thread.",
+  "5536b6ffc0e02e95": "Send answer",
+  "ce5255daa2d6b367": ["Needs you, ", ["count"], " waiting"],
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " more workflow question waits that the server leaves out of this list."
+        ],
+        "other": [
+          ["count"],
+          " more workflow questions wait that the server leaves out of this list."
+        ]
+      }
+    ]
+  ],
+  "7fc2b3dc917cff5f": "yes",
+  "24ff13f684662c68": "no",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "0b2f41ab1f563681": "Step",
+  "9dcc6e2b130570c0": "Kind",
+  "630021a42115b76c": "Tries",
+  "4e0f3ec42e504470": "Detail",
+  "8bcb2174415df170": "Result",
+  "bcddd54f1e4f7f4d": "Hide runs with nothing to do",
+  "161ab1fed5798949": ["Show ", ["count"], " with nothing to do"],
+  "b98c20b1d8015a9d": "Hide details",
+  "5faa5776ef150126": "Show details",
+  "d509c491ab2fdf1c": "Tickets kept on this server. No project uses them yet.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets kept on this server. ", ["count"], " project uses them."],
+        "other": ["Tickets kept on this server. ", ["count"], " projects use them."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], " tickets"],
+  "49b8de7bdfa92248": "Uses another tracker",
+  "87a9651794cab027": ["Uses ", ["tracker"]],
+  "4a147e7e40cad2c2": "Don't use",
+  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Move ", ["project"], " from another tracker to ", ["to"], "?"],
+  "b341d46985ce0223": "Its tickets there stay, but the app and its workflows stop reading them.",
+  "b44e3cd358628687": ["Move ", ["project"], " from ", ["from"], " to ", ["to"], "?"],
+  "eb01d63420830579": "Its tickets stay on this server, but the app and its workflows stop reading them.",
+  "457b4902f7c65322": [
+    "Its ",
+    ["tracker"],
+    " tickets stay in ",
+    ["place"],
+    ", but the app and its workflows stop reading them."
+  ],
+  "284c4a2bdbe49ac0": "Move",
+  "40be9b1c063318b9": [
+    "Choose which projects keep their tickets in ",
+    ["tracker"],
+    ". The prefix starts each ticket's number, such as GEN-1000."
+  ],
+  "05cc69253c973f86": "Needs your answer",
+  "0c74d1bfbb308dbd": "Answer"
 }

@@ -1,0 +1,19 @@
+# The browser image's pinned versions, each with the digest of what is downloaded, checked
+# before anything of it is unpacked. Sourced by image/browser/Containerfile. Bumping the browser
+# is a change to these lines: Playwright's version names the Chrome headless shell it drives, in
+# its package's browsers.json, and the two move together.
+
+# Playwright's driver from npm (it has no dependencies), and its tarball's SHA-512 (npm's
+# integrity, as hex).
+PLAYWRIGHT_VERSION=1.66.1
+PLAYWRIGHT_SHA512=94fe5e7c097e8185a29c0c58e7bc3d366af1f38286e714f1c0d90ca7ec328041555c72cb8d222856a46a5b40e02652dc4ddaf8a8e2a3ca2c8c6f7b4b1f124102
+
+# The Chrome headless shell that Playwright version names, from Chrome for Testing's downloads
+# (where Playwright's own installer is sent), and the zip's SHA-256, taken when it was pinned:
+# Chrome for Testing publishes no digest of its own.
+CHROME_VERSION=161.0.8219.4
+CHROME_SHA256=5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430
+
+# The Ubuntu archive snapshot Chrome's libraries and the fonts are installed from, so a rebuild
+# gets the same packages. apt checks each against the snapshot's signed index.
+UBUNTU_SNAPSHOT=20261220T000000Z

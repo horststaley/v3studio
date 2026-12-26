@@ -41,6 +41,10 @@ import {
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
 import {
+  WorkflowPushCoordinator,
+  workflowPushSupported,
+} from "./features/needs-you/WorkflowPushCoordinator";
+import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
@@ -178,7 +182,8 @@ const appLinking = {
     DEFAULT_HOSTED_APP_URL,
   ],
   config: { initialRouteName: "Home" },
-  filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
+  filter: (url: string) =>
+    shouldHandleAppLink(url, hasCloudPublicConfig(), workflowPushSupported()),
   ...(Platform.OS === "android" && {
     subscribe(listener: (url: string) => void) {
       const subscription = Linking.addEventListener("url", ({ url }) => {
@@ -428,6 +433,7 @@ function AppContent() {
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
+      <WorkflowPushCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"

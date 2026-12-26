@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/workflows";
+import {
+  readWorkflowQuestion,
+  workflowRunState,
+  workflowRunTitle,
+} from "@t3tools/client-runtime/workflows";
 import type { WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -7,6 +11,7 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -24,18 +29,20 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
   const rows = useAtomValue(
     serverEnvironment.workflowRunsAboutEverywhere({ environmentIds, input: props.item }),
   );
+  const locale = useFormattingLocale();
   if (rows.length === 0) return null;
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>{gt`Workflow runs`}</PullRequestSectionHeading>
       {rows.map(({ environmentId, node }) => {
         const state = workflowRunState(node, m);
+        const title = workflowRunTitle(node.run, undefined, locale);
         const question = node.questions[0];
         return (
           <Pressable
             key={`${environmentId}:${node.run.runId}`}
             accessibilityRole="button"
-            accessibilityLabel={`${node.run.title}, ${state.word}`}
+            accessibilityLabel={`${title}, ${state.word}`}
             onPress={() =>
               navigation.dispatch(
                 StackActions.push("WorkflowRun", {
@@ -49,7 +56,7 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
             <WorkflowChip name={node.run.workflow} />
             <View className="min-w-0 flex-1">
               <Text className="text-sm" numberOfLines={2}>
-                {node.run.title}
+                {title}
               </Text>
               {question === undefined ? null : (
                 <Text className="text-2xs text-foreground-muted" numberOfLines={1}>

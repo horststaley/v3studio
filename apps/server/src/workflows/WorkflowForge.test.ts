@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   IssueTrackerKind,
+  type IssueUpdateInput,
   type OrchestrationProjectShell,
   ProjectId,
   type RepositoryIdentity,
@@ -137,7 +138,7 @@ const fakeGithubTracker: IssueTrackerApi = {
 
 const makeForge = (
   workspaceRoot: string,
-  listIssues?: IssueService.IssueService["Service"]["list"],
+  issueOverrides?: Partial<IssueService.IssueService["Service"]>,
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -173,12 +174,12 @@ const makeForge = (
         ),
       );
       const issuesLayer =
-        listIssues === undefined
+        issueOverrides === undefined
           ? issueServiceLayer
           : Layer.effect(
               IssueService.IssueService,
               Effect.map(IssueService.IssueService, (real) =>
-                IssueService.IssueService.of({ ...real, list: listIssues }),
+                IssueService.IssueService.of({ ...real, ...issueOverrides }),
               ),
             ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
@@ -186,6 +187,54 @@ const makeForge = (
       );
     }),
   );
+
+const issueReads: Array<{ readonly refresh?: boolean | undefined }> = [];
+const issueUpdates: Array<IssueUpdateInput> = [];
+const issueAnswers: Partial<IssueService.IssueService["Service"]> = {
+  update: (input) => Effect.sync(() => void issueUpdates.push(input)),
+  // One scope read, one that couldn't be, and more to read in the first. Labelled `clean`,
+  // every scope reads; `untooled`, a tracker has no credentials and says so only there.
+  list: (input) =>
+    Effect.succeed({
+      viewers: {},
+      trackers: input.labels?.includes("untooled")
+        ? [
+            {
+              tracker: IssueTrackerKind.make("linear"),
+              host: "linear.app",
+              projectCount: 1,
+              capabilities: null,
+              configured: false,
+              detail: "No Linear token",
+            },
+          ]
+        : [],
+      entries: [],
+      errors:
+        input.labels?.includes("clean") || input.labels?.includes("untooled")
+          ? []
+          : [{ projectId, projectTitle: "App", message: "The token expired" }],
+      nextCursors: input.cursors === undefined ? { "me/app": "page-2" } : {},
+    }),
+  // The project is bound to one GitHub repository.
+  projectScope: (id) =>
+    Effect.succeed({
+      projectId: id,
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+    }),
+  detail: (input) =>
+    Effect.sync(() => {
+      issueReads.push(input);
+      return {
+        title: "Minutes wrap",
+        url: "https://github.com/me/app/issues/3",
+        state: { category: "open", name: "Open" },
+      } as never;
+    }),
+};
+const forge = makeForge("/home/me/app", issueAnswers).pipe(Layer.provide(NodeServices.layer));
 
 it.effect("what a step does through the forge is kept against it, one key per thing", () =>
   Effect.gen(function* () {
@@ -297,6 +346,86 @@ it.effect("an issue listing missing a tracker scope says it is incomplete", () =
 
       current = { ...issueListResult, errors: [] };
       assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
-    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
+    }).pipe(Effect.provide(makeForge(workspaceRoot, { list: () => Effect.succeed(current) })));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a step reads an issue from the tracker, never from a recent shared read", () =>
+  Effect.gen(function* () {
+    const { issues } = yield* WorkflowForge.WorkflowForge;
+    issueReads.length = 0;
+    yield* issues.read({
+      projectId,
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+    });
+    assert.deepStrictEqual(
+      issueReads.map((input) => input.refresh),
+      [true],
+    );
+  }).pipe(Effect.provide(forge)),
+);
+
+it.effect("a step rewrites only the issue fields it names", () =>
+  Effect.gen(function* () {
+    const { issues } = yield* WorkflowForge.WorkflowForge;
+    issueUpdates.length = 0;
+    const issue = {
+      projectId,
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+    };
+    yield* issues.update(issue, { title: "Minutes wrap past the hour", labels: ["loop"] });
+    assert.deepStrictEqual(issueUpdates, [
+      { ...issue, title: "Minutes wrap past the hour", labels: ["loop"] },
+    ]);
+  }).pipe(Effect.provide(forge)),
+);
+
+it.effect(
+  "a step tells an issue of its project's own binding from one its account only reaches",
+  () =>
+    Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const issue = (tracker: string, scope: string) => ({
+        projectId,
+        tracker: IssueTrackerKind.make(tracker),
+        host: tracker === "github" ? "github.com" : "linear.app",
+        scope,
+        key: "3",
+      });
+      assert.isTrue(yield* issues.bound(issue("github", "Me/App")));
+      assert.isFalse(yield* issues.bound(issue("github", "me/other")));
+      assert.isFalse(yield* issues.bound(issue("linear", "me/app")));
+    }).pipe(Effect.provide(forge)),
+);
+
+it.effect("a step reads a listing a page at a time, and knows when a scope was left out", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    yield* Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const first = yield* issues.listPage({ project, labels: ["loop"] });
+      assert.deepStrictEqual(first, {
+        entries: [],
+        cursors: { "me/app": "page-2" },
+        complete: false,
+        incomplete: true,
+      });
+      const next = yield* issues.listPage({ project, cursors: first.cursors });
+      assert.isUndefined(next.cursors);
+      const read = (label: string) => issues.listPage({ project, labels: [label] });
+      assert.isTrue((yield* read("clean")).complete);
+      // A tracker without its tool or credentials read none of its scopes, which is no failed read:
+      // a trigger over the listing goes on.
+      const untooled = yield* read("untooled");
+      assert.isFalse(untooled.complete);
+      assert.isFalse(untooled.incomplete);
+    }).pipe(Effect.provide(makeForge(project, issueAnswers)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

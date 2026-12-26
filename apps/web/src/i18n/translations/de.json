@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Frage braucht dich"],
+        "other": [["count"], " Fragen brauchen dich"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf endete ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Aus- und wieder Einschalten in den Loop-Einstellungen startet einen neuen Lauf."
+  ],
+  "d25bd9212e0711c1": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf wurde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " angehalten. Setze den Lauf auf seiner Seite fort oder schalte den Dispatcher in den Loop-Einstellungen aus und wieder an, um einen neuen zu starten."
+  ],
+  "2d5d62ad8e224d1b": "Fragen, die dir die Läufe dieses Projekts stellen",
+  "bc7fe2453e1828ba": "Der Dispatcher des Projekts rät:",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
@@ -17471,15 +17499,7 @@
   "81166a3a6d78cf1e": ["Gib zuerst ", ["field"], " ein."],
   "0d38cd39d91bbb34": ["Details zu ", ["tracker"], " ein-/ausblenden"],
   "97b38194c60f3fc7": [["tracker"], " trennen"],
-  "0aa4351f9b03a0f4": [
-    "Wähle für jedes Projekt ein oder mehrere ",
-    ["scope"],
-    "s in ",
-    ["tracker"],
-    ". Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird."
-  ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
-  "08cbda46f4044edb": "Nicht zugeordnet",
   "de1ce76602af2a2d": "Weiteres Konto",
   "27bc969b35a90c51": ["Verbinde einen zweiten ", ["tracker"], "-Workspace oder -Nutzer."],
   "88800e359e197493": ["Für das neue ", ["tracker"], "-Konto."],
@@ -22586,8 +22606,6 @@
   "6e273cbecdaed47a": [["count"], " warten auf dich"],
   "eea200a1bede92b3": [["count"], " wartend"],
   "417e75621733422e": [["count"], " beantwortet"],
-  "63b544ca065ab8d5": "Übersprungene ausblenden",
-  "8ee0c7ef7b01eb58": [["count"], " übersprungene anzeigen"],
   "db71c0643c33a4eb": "Der gewählte Lauf",
   "1a0156884c000be7": "Die gewählte Frage",
   "e9a2106deb26d981": "Zurück zur Liste",
@@ -22767,7 +22785,6 @@
   "21e5f768537773a1": "Was die Ausführung berührt hat",
   "16001dc86b606203": "Was passiert ist",
   "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
-  "2b2b26d531b9208f": [["count"], " parallel"],
   "fcec2af28d2309e2": [["count"], " laufen"],
   "d705a8ecb8581a52": "Fragt dich",
   "59242bf7656eda70": "Pausiert",
@@ -22797,7 +22814,6 @@
   "47618e124a8c9437": ["versucht es in ", ["duration"], " von selbst erneut"],
   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
   "00bca85ab38e38e2": "Grund der Pause",
-  "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
   "cd3a5d96dda4cc72": "Die Frage konnte nicht beantwortet werden",
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
   "004c41aff9c97873": "Ausführungen",
@@ -22903,7 +22919,6 @@
     }
   ],
   "3d9761e81798fcd8": "Fortsetzen",
-  "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
   "bc1e0a2a0f1e9552": "Braucht dich",
   "baafd874834e2074": "Zur Entscheidung",
   "5ff658b6115e1070": [
@@ -23832,5 +23847,342 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
-  "8d152cc8a5489b5d": "Wert"
+  "8d152cc8a5489b5d": "Wert",
+  "50ae0e89d9005c59": [
+    "Wähle für jedes Projekt ein oder mehrere ",
+    ["scopes"],
+    " in ",
+    ["tracker"],
+    ". Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird."
+  ],
+  "2d4542093559e164": "workflow einstellungen projekte modelle anweisungen reviewer läufe",
+  "1e99d2ded339d734": "Deine Änderungen an diesem Text verwerfen?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ohne diesen Platzhalter speichern?",
+        "other": ["Ohne diese ", ["count"], " Platzhalter speichern?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "In deinem Text fehlt Folgendes, der Agent erfährt es also nicht:",
+  "482a43e2349044b5": "Trotzdem speichern",
+  "12385de315b73dba": "Platzhalter, die die App ausfüllt",
+  "58fea0f43e194bb3": "Schreib einen in den Text, und jeder Lauf setzt dort seinen eigenen Inhalt ein.",
+  "d8d7cef1907577d1": "Einstellungen",
+  "d4bcd303dc164ab1": "Text behalten",
+  "1bffaf4c4dd55e03": "Speichern",
+  "13aa942f138b3f01": "Bearbeiten",
+  "27c7a50648c9beda": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist noch nicht gespeichert. Dieser Text bleibt im Formular und wird damit gespeichert."
+  ],
+  "959cc60e5e07e367": "Das ist kein gültiges JSON.",
+  "b78f3a8693ba6fa5": "Starten",
+  "e23ed4273edc44c1": [["name"], " starten?"],
+  "0fc0b4fbacc16f67": "Gib der Ausführung ihren Payload als JSON. Der Workflow prüft ihn, bevor die Ausführung startet.",
+  "574f4b324660d781": "Eine neue Ausführung startet sofort.",
+  "285d2d0940e99f45": "Payload als JSON",
+  "7f3774703c608668": "Starten",
+  "0f3534de486ff59c": "Sie kann weiterlaufen, sobald die Version ihres Workflows wieder registriert ist.",
+  "67fb3b48416b6878": "Fortsetzen führt den fehlgeschlagenen Schritt erneut aus; was davor fertig wurde, bleibt erhalten.",
+  "b3f775c8a0905f75": "Sie versucht den fehlgeschlagenen Schritt von selbst erneut, oder Fortsetzen versucht es jetzt.",
+  "3230883c1c63199c": "Weniger Schritte anzeigen",
+  "b7422276b454996f": "Alle Schritte anzeigen",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Zuletzt vom Agenten",
+  "4ba32a112c1a46d6": ["Automatisch · ", ["triggers"]],
+  "9fc5e60fd4671257": "Laufen von selbst",
+  "853131dddd00a29b": ["Das Ratenlimit von ", ["service"], " ist erreicht"],
+  "5247912f97d3b7bc": [["service"], " hat abgelehnt: keine Berechtigung"],
+  "f305972ea32de3f8": [["service"], " hat abgelehnt: keine Berechtigung (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " hatte ein Problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " hat nicht geantwortet"],
+  "482d5f28f1a09e5f": [["count"], " Schritte gleichzeitig"],
+  "7ba94d3765078e6a": "Auftrag",
+  "1e93ad8292ff962d": "Fortsetzen startet den Lauf dort neu, wo er angehalten hat; was fertig wurde, bleibt erhalten.",
+  "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
+  "c037a1ccf18eab47": [["step"], " · fehlgeschlagen"],
+  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]],
+  "5c61461850239a1a": "Workflow-Einstellungen konnten nicht gelesen werden",
+  "27dbf61897f2a0f6": "Kein Workflow hat Einstellungen",
+  "ad22a0e4e5000e69": "Eine Workflow-Datei, die mit T3.settings Einstellungen deklariert, bekommt hier ihr Formular.",
+  "1ce275e97ca6fa95": "Nichts wurde gespeichert",
+  "985af7dd147add05": "Anzuzeigende Einstellungen",
+  "cc059f86f0920d11": "Gemeinsam",
+  "2ca81cf2edfbd163": "Startet Läufe",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Speichern",
+        "one": [["changed"], " Änderung speichern"],
+        "other": [["changed"], " Änderungen speichern"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "Sekunden",
+  "3079611f0353811f": "Minuten",
+  "54cfc941ce5eb384": "Stunden",
+  "aba3f673b73d9a9a": "Tage",
+  "ac3140520860ff19": "Wochen",
+  "420d6223a90d1083": "Einheit",
+  "81d6edcfb8f05e58": "Wähle zuerst das Projekt.",
+  "4eca866525b47030": "Standard des Servers verwenden",
+  "83557aa9b4d1c4a9": [["where"], "ausgeschaltet"],
+  "25778e90bcffb8c0": [["where"], "hinzugefügt"],
+  "cf578c48e354b003": [["where"], "entfernt"],
+  "204a6ec18895c1dd": [["where"], "eingeschaltet"],
+  "a81c3a40131de70c": [["where"], ["title"], " bearbeitet"],
+  "33f26ea7b031bbfb": "keine",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Verlauf",
+  "2975b2af3046e1bc": "Workflow-Einstellungen werden geladen…",
+  "012f2f5b52c0cbed": "Gemeinsam",
+  "d7b0942fd3dc9dd3": "Aus",
+  "3c3c91aede4cf36f": "An",
+  "645cda4bd651e224": [
+    "Laufende Läufe (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
+  ],
+  "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
+  "b0497bc15c4ddd4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht verbunden. Dein Text bleibt hier, bis die Verbindung steht."
+  ],
+  "9c0c1f026274ec40": "Dieser Text wurde auf dem Server geändert, während du ihn bearbeitet hast. Speichern ersetzt diese Änderung, „Abbrechen“ zeigt sie.",
+  "3e8b97d38d2c6ced": "Leer",
+  "d0c9adcdd0c84f44": "Einstellungen werden gespeichert",
+  "cdfa2c6d628d2e67": "Warte, bis die Einstellungen gespeichert sind, bevor du gehst.",
+  "f5d18d40a77209f1": "Ohne Speichern verlassen? Deine Änderungen an diesem Text gehen verloren.",
+  "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
+  "05f187fb9e8beda0": "Geändert",
+  "58eedc0166d16a3e": "Nur lesen",
+  "dfed4e8836eb9516": "Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
+  "ff2b1b3f373a3e9e": [
+    "Standard: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Standard: an",
+  "b1e72993a30d6743": "Standard: aus",
+  "a87212dee280b4c9": "Keine",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (nicht gefunden)"
+  ],
+  "b22deab3a031b37c": "Der gespeicherte Wert ist gerade nicht unter den Auswahlmöglichkeiten. Er bleibt, bis du einen anderen wählst.",
+  "746590dd269a274e": "Keine Labels",
+  "99425b3c1e3bc56c": "Ein gespeichertes Label, das der Tracker nicht mehr führt, bleibt, bis du es entfernst.",
+  "2681d6a48e7ed226": "Das Projekt ist nicht auf diesem Server, daher können seine Branches nicht aufgelistet werden.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist gerade kein Branch des Projekts. Er bleibt, bis du einen anderen wählst."
+  ],
+  "52907942889a7b58": "Kein Modell festgelegt.",
+  "588086943b6ac521": "Standard des Servers verwenden · Modell wählen",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht auf diesem Server (nicht gefunden)"
+  ],
+  "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Rückgängig",
+  "b7a7d242d3a3f32f": "Einstellungen",
+  "26d5e12afe2aea35": "Einstellungen",
+  "82148bd9b30f6361": "Millisekunden",
+  "e082466cc5345dcf": "Keine Treffer",
+  "89f3894a3a93c33b": "Eine gespeicherte Auswahl, die dieses Feld nicht mehr anbietet, bleibt, bis du sie entfernst.",
+  "4bdcd7a7e0a60909": "an",
+  "709c52f644d0a54d": "aus",
+  "0d20e4ad54010fe6": "Modell wählen",
+  "dba53c16b76c885d": [["view"], " · aufgenommen von ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [
+    ["view"],
+    " · aufgenommen von ",
+    ["role"],
+    " bei ",
+    ["commit"],
+    ", ",
+    ["when"]
+  ],
+  "75ff4f50ae6b9bf4": "Neues Issue",
+  "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
+  "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
+  "88a7ffa18e532970": "Durch Kommas getrennt",
+  "3ac8ed47fe50bd34": "Titel",
+  "bcaa70bc48e8bf93": "Issue anlegen",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Issue bearbeitet"],
+        "other": [["count"], " Issues bearbeitet"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Issue zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Issues zu bearbeiten"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Ein Issue bearbeiten",
+  "54c1dec35c84331a": "Bei einem unbekannten Commit aufgenommen",
+  "338400b91db413a5": ["Bei einem älteren Commit aufgenommen, ", ["commit"]],
+  "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
+  "008e855a5df2d382": "Bilder des Laufs",
+  "a03f4118d6378001": "Aufgenommen, während es gebaut wurde",
+  "d1e29b1e2b3d7e01": ["Aufgenommen, während die Punkte aus Runde ", ["round"], " behoben wurden"],
+  "8f884f76c9a89ee7": "Ausgehen von",
+  "154e77071bbb9c81": "Standardwerte",
+  "89e9e7823936e2fb": ["Eine Kopie von ", ["from"]],
+  "a618e5a51b11adb5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hinzufügen"
+  ],
+  "5b564b208fc73c46": "Wartet",
+  "60bd4635e6f42da1": "Entfernen",
+  "13ce14553c9d0094": [
+    "Aus, bis ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
+  ],
+  "c984810134fa98b2": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere, dann folge seiner Checkliste auf dem Server. Schreibgeschützte Einstellungen werden nie kopiert.",
+  "a437672b1e4954c5": "Dieser Name ist vergeben.",
+  "54464d1b8a840457": "Buchstaben, Ziffern, Bindestriche und Unterstriche, beginnend mit einem Buchstaben oder einer Ziffer.",
+  "b886153a3cdc90e4": "Ausgehen von",
+  "07e218b0d6c395f7": "Standardwerte",
+  "1f3ba9d930ec9dd9": "Hinzufügen",
+  "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
+  "d8007cf19d4f0a9e": "Bevor es laufen kann",
+  "36fd0d2015ef155d": "Erledigt",
+  "529164e82fbd355e": "Offen",
+  "c960fec0d47e6536": "Auf dem Server prüfen",
+  "985cb9b4cadc73c1": "„Braucht dich“ öffnen",
+  "a069b8e067b76254": "Wartet auf dich",
+  "e52ff4d88ae278ab": "Die geöffnete Karte",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Genehmigung",
+  "4063e95b7405a5b2": "Eingabe",
+  "703b05c595a6ff1e": "Wartet auf deine Genehmigung",
+  "5d535e73a72f02ae": "Wartet auf deine Antwort",
+  "782a38c756719220": "Braucht dich",
+  "ad5d0ff0c5b4309a": "Gerade braucht dich nichts.",
+  "312568973a8e0cbc": "Braucht dich",
+  "022900589d616a01": "Die Antwort konnte nicht gesendet werden.",
+  "b0c9e883d8069750": ["Antwort auf ", ["header"]],
+  "24054138f13bba1b": "Oder schreib deine eigene Antwort",
+  "5708eea1701027b1": "Dieser Thread wartet auf dich. Seine Anfrage wird im Thread beantwortet.",
+  "5536b6ffc0e02e95": "Antwort senden",
+  "ce5255daa2d6b367": ["Braucht dich, ", ["count"], " wartend"],
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " weitere Workflow-Frage wartet, die der Server nicht in diese Liste aufnimmt."
+        ],
+        "other": [
+          ["count"],
+          " weitere Workflow-Fragen warten, die der Server nicht in diese Liste aufnimmt."
+        ]
+      }
+    ]
+  ],
+  "7fc2b3dc917cff5f": "ja",
+  "24ff13f684662c68": "nein",
+  "4d76c55c33a91e34": [["count"], " weitere"],
+  "0b2f41ab1f563681": "Schritt",
+  "9dcc6e2b130570c0": "Art",
+  "630021a42115b76c": "Versuche",
+  "4e0f3ec42e504470": "Detail",
+  "8bcb2174415df170": "Ergebnis",
+  "bcddd54f1e4f7f4d": "Läufe ohne Arbeit ausblenden",
+  "161ab1fed5798949": [["count"], " ohne Arbeit anzeigen"],
+  "b98c20b1d8015a9d": "Details ausblenden",
+  "5faa5776ef150126": "Details anzeigen",
+  "d509c491ab2fdf1c": "Tickets auf diesem Server. Noch kein Projekt nutzt sie.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets auf diesem Server. ", ["count"], " Projekt nutzt sie."],
+        "other": ["Tickets auf diesem Server. ", ["count"], " Projekte nutzen sie."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], "-Tickets"],
+  "49b8de7bdfa92248": "Nutzt einen anderen Tracker",
+  "87a9651794cab027": [["tracker"], " wird genutzt"],
+  "4a147e7e40cad2c2": "Nicht nutzen",
+  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"],
+  "a190c5e279699f0b": [["project"], " von einem anderen Tracker zu ", ["to"], " verschieben?"],
+  "b341d46985ce0223": "Die Tickets bleiben dort, aber die App und ihre Workflows lesen sie nicht mehr.",
+  "b44e3cd358628687": [["project"], " von ", ["from"], " zu ", ["to"], " verschieben?"],
+  "eb01d63420830579": "Die Tickets bleiben auf diesem Server, aber die App und ihre Workflows lesen sie nicht mehr.",
+  "457b4902f7c65322": [
+    "Die ",
+    ["tracker"],
+    "-Tickets bleiben in ",
+    ["place"],
+    ", aber die App und ihre Workflows lesen sie nicht mehr."
+  ],
+  "284c4a2bdbe49ac0": "Verschieben",
+  "40be9b1c063318b9": [
+    "Wähle, welche Projekte ihre Tickets in ",
+    ["tracker"],
+    " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
+  ],
+  "05cc69253c973f86": "Braucht deine Antwort",
+  "0c74d1bfbb308dbd": "Antworten"
 }

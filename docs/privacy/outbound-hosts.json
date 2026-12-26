@@ -70,6 +70,12 @@
     "api.openai.com": {
       "audit": ["C4", "C8"]
     },
+    "api.push.apple.com": {
+      "audit": ["C21"]
+    },
+    "api.sandbox.push.apple.com": {
+      "audit": ["C21"]
+    },
     "api.securityscorecards.dev": {
       "audit": ["O2"]
     },

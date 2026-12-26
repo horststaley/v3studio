@@ -155,7 +155,130 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
   | { readonly type: "probe"; readonly x: number; readonly y: number }
-  | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
+  | { readonly type: "selectMenu"; readonly id: string; readonly index: number }
+  | PreviewStreamLoginRequest;
+
+export type PreviewStreamLoginFieldKind = "username" | "password" | "oneTimeCode";
+
+/**
+ * Sign-in from the viewer's own sheet. `loginSite` asks for the page's origin, which `login`
+ * then names: the server types only into a document still on it, and never submits.
+ * `loginPlace` types one value into the field under a tap, at page coordinates, on the frame
+ * the viewer counted as `frame` among the images this connection got.
+ */
+export type PreviewStreamLoginRequest =
+  | { readonly type: "loginSite"; readonly requestId: string }
+  | {
+      readonly type: "login";
+      readonly requestId: string;
+      readonly origin: string;
+      readonly username?: string;
+      readonly password?: string;
+      readonly oneTimeCode?: string;
+    }
+  | {
+      readonly type: "loginPlace";
+      readonly requestId: string;
+      readonly origin: string;
+      readonly kind: PreviewStreamLoginFieldKind;
+      readonly x: number;
+      readonly y: number;
+      readonly frame: number;
+      readonly value: string;
+    };
+
+/** The kind of field a tapped value went into. */
+export type PreviewStreamLoginPlacedField =
+  | "password"
+  | "email"
+  | "tel"
+  | "number"
+  | "text"
+  | "boxes";
+
+/** The server's answer to a sign-in request, which never carries a value. */
+export type PreviewStreamLoginResult =
+  | { readonly outcome: "site"; readonly origin: string | null }
+  | {
+      readonly outcome: "filled";
+      readonly filled: ReadonlyArray<PreviewStreamLoginFieldKind>;
+      /** Values their field took as other than they were (letters for a number field). */
+      readonly refused?: ReadonlyArray<PreviewStreamLoginFieldKind>;
+    }
+  | { readonly outcome: "noField" }
+  | {
+      readonly outcome: "placed";
+      readonly kind: PreviewStreamLoginFieldKind;
+      readonly field: PreviewStreamLoginPlacedField;
+    }
+  /** Nothing under the tap takes typing. */
+  | { readonly outcome: "notField" }
+  | { readonly outcome: "wrongField"; readonly field: "notPassword" | "newPassword" | "password" }
+  /** The page changed since the frame the tap was on. */
+  | { readonly outcome: "moved" }
+  /** The tapped field didn't take the value as it was. */
+  | { readonly outcome: "refused" }
+  /** `typed`: the page left as it was being filled, after a value went in. */
+  | { readonly outcome: "siteChanged"; readonly origin: string; readonly typed?: true }
+  | { readonly outcome: "crossSiteFrame"; readonly origin: string }
+  | { readonly outcome: "notInControl" }
+  | { readonly outcome: "failed" };
+
+const LOGIN_FIELD_KINDS: ReadonlyArray<PreviewStreamLoginFieldKind> = [
+  "username",
+  "password",
+  "oneTimeCode",
+];
+
+const PLACED_FIELDS: ReadonlyArray<PreviewStreamLoginPlacedField> = [
+  "password",
+  "email",
+  "tel",
+  "number",
+  "text",
+  "boxes",
+];
+
+const decodeLoginResult = (value: unknown): PreviewStreamLoginResult | null => {
+  if (typeof value !== "object" || value === null) return null;
+  const { outcome, origin, filled, refused, typed, kind, field } = value as Record<string, unknown>;
+  const kinds = (list: unknown) =>
+    Array.isArray(list) ? LOGIN_FIELD_KINDS.filter((each) => list.includes(each)) : [];
+  switch (outcome) {
+    case "site":
+      return origin === null || typeof origin === "string" ? { outcome, origin } : null;
+    case "filled": {
+      if (!Array.isArray(filled)) return null;
+      const turnedDown = kinds(refused);
+      return turnedDown.length > 0
+        ? { outcome, filled: kinds(filled), refused: turnedDown }
+        : { outcome, filled: kinds(filled) };
+    }
+    case "placed": {
+      const placedKind = LOGIN_FIELD_KINDS.find((each) => each === kind);
+      const placedField = PLACED_FIELDS.find((each) => each === field);
+      return placedKind && placedField ? { outcome, kind: placedKind, field: placedField } : null;
+    }
+    case "wrongField":
+      return field === "notPassword" || field === "newPassword" || field === "password"
+        ? { outcome, field }
+        : null;
+    case "siteChanged":
+      if (typeof origin !== "string") return null;
+      return typed === true ? { outcome, origin, typed } : { outcome, origin };
+    case "crossSiteFrame":
+      return typeof origin === "string" ? { outcome, origin } : null;
+    case "noField":
+    case "notField":
+    case "moved":
+    case "refused":
+    case "notInControl":
+    case "failed":
+      return { outcome };
+    default:
+      return null;
+  }
+};
 
 export interface PreviewStreamDownload {
   readonly fileName: string;
@@ -271,7 +394,8 @@ export interface PreviewStreamTarget {
 }
 
 export interface PreviewStreamEvents {
-  readonly onFrame: (jpeg: ArrayBuffer) => void;
+  /** `frame` counts the images this connection got, which a sign-in tap names. */
+  readonly onFrame: (jpeg: ArrayBuffer, frame: number) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
@@ -282,6 +406,7 @@ export interface PreviewStreamEvents {
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
   readonly onSelectMenu?: (menu: PreviewStreamSelectMenu | null) => void;
+  readonly onLogin?: (requestId: string, result: PreviewStreamLoginResult) => void;
   readonly onConnectedChange: (connected: boolean) => void;
   /** The upgrade was refused; refresh access and start a new client. */
   readonly onUnauthorized: () => void;
@@ -332,7 +457,7 @@ export function createPreviewStreamClient(
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
-  let pausedFrame: ArrayBuffer | null = null;
+  let pausedFrame: { readonly jpeg: ArrayBuffer; readonly frame: number } | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -355,6 +480,7 @@ export function createPreviewStreamClient(
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
+    let frames = 0;
     let hostSetup: PreviewStreamHostSetup | null = null;
     let unavailable: string | null = null;
     ws.addEventListener("open", () => {
@@ -370,8 +496,9 @@ export function createPreviewStreamClient(
         ws.send(ACK_MESSAGE);
         // An empty message is the server timing the link by its ack.
         if (event.data.byteLength === 0) return;
-        if (paused) pausedFrame = event.data;
-        else events.onFrame(event.data);
+        frames += 1;
+        if (paused) pausedFrame = { jpeg: event.data, frame: frames };
+        else events.onFrame(event.data, frames);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -404,6 +531,8 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        requestId,
+        result,
         message: reason,
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
@@ -451,6 +580,9 @@ export function createPreviewStreamClient(
         typeof sequence === "number"
       ) {
         events.onPointer?.({ phase, x, y, sequence });
+      } else if (type === "login" && typeof requestId === "string") {
+        const decoded = decodeLoginResult(result);
+        if (decoded) events.onLogin?.(requestId, decoded);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
@@ -549,7 +681,7 @@ export function createPreviewStreamClient(
       }
       const frame = pausedFrame;
       pausedFrame = null;
-      if (!nextPaused && frame) events.onFrame(frame);
+      if (!nextPaused && frame) events.onFrame(frame.jpeg, frame.frame);
     },
     setFrameCap: (nextWidth, nextHeight) => {
       nextWidth = Math.max(1, Math.round(nextWidth));
@@ -575,21 +707,22 @@ export function createPreviewStreamClient(
   };
 }
 
-export interface PreviewFramePainter {
-  readonly paint: (jpeg: ArrayBuffer) => void;
+export interface PreviewFramePainter<Tag = undefined> {
+  /** `tag` comes back to `onPainted` once this frame is the one on the canvas. */
+  readonly paint: (jpeg: ArrayBuffer, tag?: Tag) => void;
   readonly stop: () => void;
 }
 
 /** One decode at a time, keeping only the latest waiting frame for slow viewers. */
-export function createPreviewFramePainter(
+export function createPreviewFramePainter<Tag = undefined>(
   canvas: HTMLCanvasElement,
-  onPainted?: () => void,
-): PreviewFramePainter {
+  onPainted?: (tag?: Tag) => void,
+): PreviewFramePainter<Tag> {
   const context = canvas.getContext("2d");
   let stopped = false;
   let decoding = false;
-  let waiting: ArrayBuffer | null = null;
-  const draw = (jpeg: ArrayBuffer) => {
+  let waiting: { readonly jpeg: ArrayBuffer; readonly tag: Tag | undefined } | null = null;
+  const draw = (jpeg: ArrayBuffer, tag: Tag | undefined) => {
     decoding = true;
     void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
       .then((bitmap) => {
@@ -603,21 +736,21 @@ export function createPreviewFramePainter(
         }
         context.drawImage(bitmap, 0, 0);
         bitmap.close();
-        onPainted?.();
+        onPainted?.(tag);
       })
       .catch(() => undefined)
       .finally(() => {
         decoding = false;
         const next = waiting;
         waiting = null;
-        if (next && !stopped) draw(next);
+        if (next && !stopped) draw(next.jpeg, next.tag);
       });
   };
   return {
-    paint: (jpeg) => {
+    paint: (jpeg, tag) => {
       if (stopped) return;
-      if (decoding) waiting = jpeg;
-      else draw(jpeg);
+      if (decoding) waiting = { jpeg, tag };
+      else draw(jpeg, tag);
     },
     stop: () => {
       stopped = true;

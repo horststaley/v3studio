@@ -1,6 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  PeerLinkError,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -71,7 +76,14 @@ const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unkno
   Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: string) => {
+const peer = (
+  answers: Record<string, ReadonlyArray<unknown>>,
+  disabledByOrg?: string,
+  capabilities: Record<string, boolean> = { workflowRoles: true },
+  /** How resolving the link fails, in order, before it answers. */
+  resolveFailures: ReadonlyArray<PeerLinkError["reason"]> = [],
+) => {
+  const failures = [...resolveFailures];
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -91,7 +103,21 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
           }),
       }),
     ),
-    peerLinksLayer(disabledByOrg),
+    Layer.effect(
+      PeerLinks.PeerLinks,
+      Effect.map(PeerLinks.PeerLinks, (links) =>
+        PeerLinks.PeerLinks.of({
+          ...links,
+          resolve: () =>
+            Effect.suspend(() => {
+              const reason = failures.shift();
+              return reason === undefined
+                ? Effect.succeed({ capabilities } as never)
+                : Effect.fail(new PeerLinkError({ reason, message: `Link ${reason}.` }));
+            }),
+        }),
+      ),
+    ).pipe(Layer.provide(peerLinksLayer(disabledByOrg))),
   );
   return { calls, layer };
 };
@@ -123,6 +149,13 @@ const launched = {
   modelSelection: { provider: "codex", instanceId: "codex", model: "gpt-5" },
   runId: "turn-1",
   status: "running",
+};
+const sent = {
+  threadId: "thread-1",
+  messageId: "message-2",
+  runId: "turn-2",
+  status: "running",
+  delivery: "started",
 };
 const threadDetail = {
   threadId: "thread-1",
@@ -261,6 +294,68 @@ it.effect("starts a thread there by the project's folder, with the step's key as
   }),
 );
 
+it.effect("starts a step with a role only where the machine holds it to the role", () =>
+  Effect.gen(function* () {
+    const reviewer = { ...input, origin: { ...input.origin, role: "reviewer" as const } };
+    const answers = {
+      t3_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
+      t3_thread_launch: [launched],
+    };
+    const current = peer(answers);
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      current.layer,
+    );
+    assert.deepStrictEqual(current.calls.at(-1)?.arguments.workflowRun, {
+      environmentId: "env-a",
+      runId: "run-1",
+      workflow: "fix",
+      step: "write",
+      role: "reviewer",
+    });
+
+    const older = peer(answers, undefined, {});
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      older.layer,
+    );
+    assert.include(error.reason, 'cannot hold a step to its role "reviewer"');
+    assert.deepStrictEqual(older.calls, []);
+
+    // A machine out of reach for a while is asked again; a link that is gone is not.
+    const asleep = peer(answers, undefined, undefined, ["unreachable", "unreachable"]);
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      asleep.layer,
+    ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+    assert.equal(asleep.calls.at(-1)?.tool, "t3_thread_launch");
+    const gone = peer(answers, undefined, undefined, ["unknown_link", "unknown_link"]);
+    const goneError = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      gone.layer,
+    );
+    assert.include(goneError.reason, "Link unknown_link.");
+    assert.deepStrictEqual(gone.calls, []);
+
+    // A step with no role starts there as before.
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      older.layer,
+    );
+    assert.equal(older.calls.at(-1)?.tool, "t3_thread_launch");
+  }),
+);
+
 it.effect("registers a folder that is not a project there yet", () =>
   Effect.gen(function* () {
     for (const [projectPath, title] of [
@@ -290,6 +385,95 @@ it.effect("registers a folder that is not a project there yet", () =>
           ["t3_project_list", undefined],
           ["t3_project_create", title],
           ["t3_thread_launch", "p-new"],
+        ],
+      );
+    }
+  }),
+);
+
+it.effect("continues a thread there as this step, on a machine that can take the step", () =>
+  Effect.gen(function* () {
+    const there = peer({ t3_thread_send: [sent] }, undefined, {
+      workflowRoles: true,
+      workflowStepContinue: true,
+    });
+    const check = { runId: "run-1", workflow: "fix", step: "check", role: "reviewer" } as const;
+    const turn = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, origin: check, project: undefined, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(turn, { threadId: "thread-1", turnId: "turn-2", environment: "env-b" });
+    // The send names the step and the run, and where the run lives, so the machine there gives
+    // the thread to it only if this link started the thread for this run.
+    assert.deepStrictEqual(
+      there.calls.map((call) => [call.tool, call.arguments.threadId, call.arguments.workflowRun]),
+      [["t3_thread_send", "thread-1", { environmentId: "env-a", ...check }]],
+    );
+  }),
+);
+
+it.effect("refuses to continue a thread on an older machine, sending nothing", () =>
+  Effect.gen(function* () {
+    // It would ignore the step and run the turn as the step before.
+    const there = peer({ t3_thread_send: [sent] });
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: undefined, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    ).pipe(Effect.flip);
+    assert.include(error.reason, "cannot give thread thread-1 to this step");
+    assert.deepStrictEqual(there.calls, []);
+  }),
+);
+
+it.effect("asks the step's own thread there again for the result it owes", () =>
+  Effect.gen(function* () {
+    // A correction: the thread this step launched there, which already runs as this step. An
+    // older machine is asked as before; one that can take the step is told it, and checks it.
+    for (const capabilities of [
+      { workflowRoles: true },
+      { workflowRoles: true, workflowStepContinue: true },
+    ]) {
+      const there = peer({ t3_thread_send: [sent] }, undefined, capabilities);
+      const turn = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.start(
+            { ...input, project: undefined, thread: "thread-1", correction: true },
+            "env-b",
+            "workflow:c",
+            EnvironmentId.make("env-a"),
+          ),
+        ),
+        there.layer,
+      );
+      assert.deepStrictEqual(turn, {
+        threadId: "thread-1",
+        turnId: "turn-2",
+        environment: "env-b",
+      });
+      assert.deepStrictEqual(
+        there.calls.map((call) => [call.tool, call.arguments.threadId, call.arguments.workflowRun]),
+        [
+          [
+            "t3_thread_send",
+            "thread-1",
+            capabilities.workflowStepContinue === true
+              ? { environmentId: "env-a", ...input.origin }
+              : undefined,
+          ],
         ],
       );
     }

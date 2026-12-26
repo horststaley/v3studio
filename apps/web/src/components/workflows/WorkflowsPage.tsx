@@ -3,7 +3,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { EllipsisIcon, FileCode2Icon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -21,6 +21,7 @@ import {
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -32,8 +33,10 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WorkflowSettingsPage } from "./WorkflowSettingsPage";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
+import { WorkflowStartMenu } from "./WorkflowStartMenu";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
@@ -51,6 +54,11 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** The list to return to from a file, which always opens on its own server. */
   readonly definitions?: boolean | "all";
   readonly file?: string | undefined;
+  /** Show the workflows' settings instead of the runs, at `entry` when it names one. */
+  readonly settings?: boolean;
+  readonly entry?: string | undefined;
+  /** One of the settings' long texts, open on a page of its own. */
+  readonly brief?: string | undefined;
   /** Only what needs you, worked through as a queue, instead of every run. */
   readonly view?: "queue";
   /** The picked question's run shows in place of the question. */
@@ -100,7 +108,8 @@ export function WorkflowsPage() {
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
   const run = search.run === undefined || allServers ? {} : { run: search.run };
-  const editing = Boolean(search.definitions) || search.file !== undefined;
+  const settingsOpen = search.settings === true && !search.definitions;
+  const editing = Boolean(search.definitions) || search.file !== undefined || settingsOpen;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
   const runOpen = search.detail === "run";
@@ -147,6 +156,9 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+  // So does a brief, whose edited text is not lost while its server is away.
+  const settingsEnvironmentId =
+    environmentId ?? (search.brief === undefined || turnedOff ? null : asked);
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -201,6 +213,21 @@ export function WorkflowsPage() {
       environments.find((environment) => environment.environmentId === (environmentId ?? asked))
         ?.label ??
       environmentId);
+  const openSettings = (entry: string | null) =>
+    (search.settings === true ? select : go)({
+      ...env,
+      ...run,
+      settings: true,
+      ...(entry === null ? {} : { entry }),
+    });
+  const openBrief = (entry: string, brief: string | null) =>
+    (brief === null ? select : go)({
+      ...env,
+      ...run,
+      settings: true,
+      entry,
+      ...(brief === null ? {} : { brief }),
+    });
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
     environmentId === null || editing || search.pane === undefined
@@ -232,7 +259,7 @@ export function WorkflowsPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
+          <WorkspacePageHeader electron={isElectron} className="gap-2 border-b sm:gap-3">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
@@ -257,7 +284,21 @@ export function WorkflowsPage() {
                     <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                   </WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbItem current={search.file === undefined}>
-                    {search.file === undefined ? (
+                    {settingsOpen && search.brief !== undefined ? (
+                      <button
+                        type="button"
+                        onClick={() => openBrief(search.entry ?? "", null)}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <WorkspaceBreadcrumbText>
+                          <T context="a workflow's settings">Settings</T>
+                        </WorkspaceBreadcrumbText>
+                      </button>
+                    ) : settingsOpen ? (
+                      <h1 className="truncate">
+                        <T context="a workflow's settings">Settings</T>
+                      </h1>
+                    ) : search.file === undefined ? (
                       <h1 className="truncate">
                         <T context="workflow definition files">Definitions</T>
                       </h1>
@@ -299,6 +340,7 @@ export function WorkflowsPage() {
                 onValueChange={(value) => {
                   if (value === null) return;
                   if (value === "") select({ definitions: "all" });
+                  else if (settingsOpen) select({ env: value, settings: true });
                   else select(editing ? { env: value, definitions: true } : { env: value });
                 }}
               >
@@ -310,7 +352,7 @@ export function WorkflowsPage() {
                   <SelectValue>{serverLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {editing && (allServers || connected.length > 1) ? (
+                  {editing && !settingsOpen && (allServers || connected.length > 1) ? (
                     <SelectItem value="">{gt`All servers`}</SelectItem>
                   ) : null}
                   {connected.map((environment) => (
@@ -344,20 +386,75 @@ export function WorkflowsPage() {
               </ToggleGroup>
             )}
             {environmentId === null || editing ? null : (
+              <WorkflowStartMenu
+                key={environmentId}
+                environmentId={environmentId}
+                onStarted={(runId) => go({ ...env, run: runId })}
+              />
+            )}
+            {environmentId === null || editing ? null : (
               <Button
                 size="sm"
                 variant="outline"
+                className="max-sm:hidden"
+                aria-label={gt({ context: "a workflow's settings" })`Settings`}
+                onClick={() => openSettings(null)}
+              >
+                <SlidersHorizontalIcon />
+                <T context="a workflow's settings">Settings</T>
+              </Button>
+            )}
+            {environmentId === null || editing ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="max-sm:hidden"
                 aria-label={gt({ context: "workflow definition files" })`Definitions`}
                 onClick={() => openDefinitions(null)}
               >
                 <FileCode2Icon />
-                <span className="hidden sm:inline">
-                  <T context="workflow definition files">Definitions</T>
-                </span>
+                <T context="workflow definition files">Definitions</T>
               </Button>
             )}
+            {/* A phone-wide header has no room for both, so they share one menu there. */}
+            {environmentId === null || editing ? null : (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="sm:hidden"
+                      aria-label={gt`More`}
+                    />
+                  }
+                >
+                  <EllipsisIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem onClick={() => openSettings(null)}>
+                    <SlidersHorizontalIcon />
+                    <T context="a workflow's settings">Settings</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => openDefinitions(null)}>
+                    <FileCode2Icon />
+                    <T context="workflow definition files">Definitions</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            )}
           </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
+          {settingsOpen && settingsEnvironmentId !== null ? (
+            <WorkflowSettingsPage
+              key={settingsEnvironmentId}
+              environmentId={settingsEnvironmentId}
+              entry={search.entry ?? null}
+              brief={search.brief ?? null}
+              away={away}
+              onPickEntry={openSettings}
+              onOpenBrief={openBrief}
+            />
+          ) : editing && !settingsOpen && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
                 <p className="p-6 text-sm text-muted-foreground" role="status">

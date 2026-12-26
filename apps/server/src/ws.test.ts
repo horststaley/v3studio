@@ -13,7 +13,9 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  type AuthClientMetadata,
   AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
@@ -67,6 +69,8 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
+  type WorkflowRun,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -135,6 +139,8 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
+import * as Workflows from "./workflows/Workflows.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
 import {
   sameProvidersIgnoringCheckedAt,
@@ -5357,4 +5363,218 @@ it.effect(
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+const workflowRun: WorkflowRun = {
+  runId: "run-1",
+  workflow: "release",
+  version: 1,
+  title: "Release 1.2",
+  status: "paused",
+  detail: "build failed: exit 1",
+  result: null,
+  pauses: 1,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: "2026-11-01T00:00:00.000Z",
+  updatedAt: "2026-11-01T00:01:00.000Z",
+  endedAt: null,
+};
+const workflowStep: WorkflowStep = {
+  name: "build",
+  kind: "step",
+  status: "failed",
+  attempts: 2,
+  detail: "exit 1",
+  threadId: null,
+  environmentId: null,
+  result: null,
+  said: null,
+  startedAt: "2026-11-01T00:00:10.000Z",
+  endedAt: "2026-11-01T00:01:00.000Z",
+};
+
+/** A client for the workflow RPCs whose session holds `scopes`; `calls` records what reached the service. */
+const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<unknown>,
+  current: AuthClientMetadata = { label: "Pixel 9", deviceType: "mobile" },
+) {
+  const clientSession = (sessionId: string, client: AuthClientMetadata, isCurrent: boolean) => ({
+    sessionId: AuthSessionId.make(sessionId),
+    subject: sessionId,
+    scopes: [...scopes],
+    method: "browser-session-cookie" as const,
+    client,
+    issuedAt: DateTime.toUtc(TEST_DEFAULT_DATE),
+    expiresAt: DateTime.toUtc(TEST_DEFAULT_DATE),
+    lastConnectedAt: null,
+    connected: true,
+    current: isCurrent,
+  });
+  const services = Layer.mergeAll(
+    overrideService(EnvironmentAuth.EnvironmentAuth, {
+      // Another client's session beside this one: the answer names only the one that sent it.
+      listClientSessions: () =>
+        Effect.succeed([
+          clientSession("workflow-desktop", { label: "Desktop", deviceType: "desktop" }, false),
+          clientSession("workflow-test", current, true),
+        ]),
+    }),
+    WorkflowPictures.layer,
+    Layer.succeed(
+      Workflows.Workflows,
+      Workflows.Workflows.of({
+        ...Workflows.disabled,
+        get: (runId) =>
+          runId === workflowRun.runId
+            ? Effect.succeed({
+                run: workflowRun,
+                steps: [workflowStep],
+                references: [],
+                questions: [],
+              })
+            : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
+        answer: (runId, name, value, answeredBy) =>
+          Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
+        start: (workflow, input, options) =>
+          Effect.sync(
+            () => (
+              calls.push({ start: workflow, input, options }),
+              { runId: "run-2", created: true }
+            ),
+          ),
+        resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
+        cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
+      }),
+    ),
+  );
+  return yield* RpcTest.makeClient(Ws.WorkflowRunsWsRpcGroup).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Ws.layerWorkflowRunsWsRpc(AuthSessionId.make("workflow-test")).pipe(
+          Layer.provide(services),
+        ),
+        RpcAuthorization.layer([...scopes]),
+        RpcInstrumentation.makeRpcInstrumentationLayer({
+          userAgent: undefined,
+          surface: undefined,
+        }),
+      ),
+    ),
+  );
+});
+const layerWorkflowRpcTest = Layer.fresh(layerConfigSources);
+
+it.effect("a session that can only read sees a workflow run but cannot steer it", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient([AuthOrchestrationReadScope], calls);
+
+    assert.equal((yield* client[WS_METHODS.workflowsGet]({ runId: "run-1" })).run.runId, "run-1");
+    const refused = yield* Effect.all([
+      client[WS_METHODS.workflowsAnswer]({
+        runId: "run-1",
+        name: "approve",
+        asking: "asking-1",
+        choice: "yes",
+      }).pipe(Effect.flip),
+      client[WS_METHODS.workflowsStart]({ workflow: "release", idempotencyKey: "k" }).pipe(
+        Effect.flip,
+      ),
+      client[WS_METHODS.workflowsResume]({ runId: "run-1" }).pipe(Effect.flip),
+      client[WS_METHODS.workflowsCancel]({ runId: "run-1" }).pipe(Effect.flip),
+    ]);
+    assert.deepEqual(
+      refused.map((error) => error._tag),
+      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
+    );
+    assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("a session that steers runs starts one under a key of its own", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+    );
+
+    const started = yield* client[WS_METHODS.workflowsStart]({
+      workflow: "release",
+      payload: { version: "1.2" },
+      idempotencyKey: "tap-1",
+    });
+    yield* client[WS_METHODS.workflowsStart]({ workflow: "nightly", idempotencyKey: "tap-2" });
+    // JSON's null is a payload of its own, not a missing one.
+    yield* client[WS_METHODS.workflowsStart]({
+      workflow: "nullable",
+      payload: null,
+      idempotencyKey: "tap-3",
+    });
+    assert.equal(started.runId, "run-2");
+    // A client's key is set apart from those triggers use, so it cannot take a trigger's run,
+    // and the run is named for how it started, not by that key.
+    assert.deepEqual(calls, [
+      {
+        start: "release",
+        input: { version: "1.2" },
+        options: {
+          idempotencyKey: "client:tap-1",
+          title: "release, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+      {
+        start: "nightly",
+        input: {},
+        options: {
+          idempotencyKey: "client:tap-2",
+          title: "nightly, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+      {
+        start: "nullable",
+        input: null,
+        options: {
+          idempotencyKey: "client:tap-3",
+          title: "nullable, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("an app's answer to a workflow question records the session it was signed in as", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const app = yield* makeWorkflowClient(scopes, calls);
+    // A token issued with `auth session issue` is a bot's, whatever it is called.
+    const issued = yield* makeWorkflowClient(scopes, calls, {
+      label: "Pixel 9",
+      deviceType: "bot",
+    });
+
+    for (const client of [app, issued]) {
+      yield* client[WS_METHODS.workflowsAnswer]({
+        runId: "run-1",
+        name: "approve",
+        asking: "asking-1",
+        choice: "yes",
+      });
+    }
+    assert.deepEqual(
+      calls,
+      [{ label: "Pixel 9", sessionId: "workflow-test" }, { label: "Pixel 9" }].map(
+        (answeredBy) => ({
+          answer: ["run-1", "approve"],
+          value: { choice: "yes", asking: "asking-1" },
+          answeredBy,
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

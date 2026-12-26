@@ -272,6 +272,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { hasOwnProviderSession } from "../workflows/WorkflowAgents.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -847,6 +848,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.workflow-step.continue":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -2066,10 +2068,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
     readonly providerInstanceId: ProviderInstanceId;
     readonly threadId: ThreadId;
+    readonly thread: Pick<OrchestrationV2AppThread, "workflowRun">;
   }) =>
     input.adapter.getCapabilities().pipe(
       Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+        !hasOwnProviderSession({
+          driver: input.adapter.driver,
+          sharesSessions: capabilities.sessions.supportsMultipleProviderThreadsPerSession,
+          thread: input.thread,
+        })
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -2115,6 +2122,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    /** The whole session ends, not only this thread's part of a shared one. */
+    ending = false,
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
@@ -2122,7 +2131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(session)) return false;
     const runtime = session.value;
     const probes =
-      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+      (ending || !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession) &&
       runtime.hasPendingBackgroundWork !== undefined
         ? [runtime.hasPendingBackgroundWork]
         : providerThreads.flatMap((providerThread) =>
@@ -3545,6 +3554,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               adapter,
               providerInstanceId: queuedRun.providerInstanceId,
               threadId,
+              thread: projection.thread,
             }),
           ),
           Effect.mapError(
@@ -4349,6 +4359,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode: { type: "queue_after_active" },
         createdBy: message.createdBy,
         creationSource: message.creationSource,
+        ...(message.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
         ...(message.scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: message.scheduledTaskId }),
@@ -4844,7 +4855,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+        // A project's dispatcher is the owner's to find and talk to, so it is listed.
+        ...(command.workflowRun === undefined || command.workflowRun.role === "dispatcher"
+          ? {}
+          : { workflowStep: true }),
       },
       forkedFrom: null,
       createdAt: now,
@@ -7260,10 +7274,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
     // A fork the user sees as its own thread stays with its source's group, and an ungrouped
-    // source joins a new one with it. A side chat does not, nor does a fork of a thread that is
-    // deleted or listed under another, whose group may be stale. The source's lock is held here.
+    // source joins a new one with it. A side chat does not, nor does a step's fork, which is shown
+    // under its run, or a fork of a thread that is deleted or listed under another, whose group may
+    // be stale. The source's lock is held here.
     const groupsFork =
       command.sideChat !== true &&
+      command.workflowRun === undefined &&
       !sourceDeleted &&
       canShareGroup(sourceProjection.thread) &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
@@ -7289,6 +7305,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
         ...(group === undefined ? {} : { group }),
+        ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
@@ -7619,6 +7636,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
     readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
     readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
+    readonly fromSignedInApp?: OrchestrationV2ConversationMessage["fromSignedInApp"];
     readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
     readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
     readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
@@ -7772,6 +7790,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {}
             : { delegatedCompletion: input.delegatedCompletion }),
           ...(input.notification === undefined ? {} : { notification: input.notification }),
+          ...(input.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
           ...(input.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: input.scheduledTaskId }),
@@ -8048,6 +8067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             adapter: targetAdapter,
             providerInstanceId: input.modelSelection.instanceId,
             threadId: input.command.threadId,
+            thread: input.projection.thread,
           }),
         ));
       const targetProviderThreadBase: OrchestrationV2ProviderThread =
@@ -9334,6 +9354,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         attachments: command.attachments,
         createdBy: command.createdBy,
         creationSource: command.creationSource,
+        ...(command.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
         ...(command.scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: command.scheduledTaskId }),
@@ -9684,6 +9705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
+        ...(command.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
         ...(command.scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: command.scheduledTaskId }),
@@ -10012,6 +10034,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             adapter,
             providerInstanceId: modelSelection.instanceId,
             threadId: command.threadId,
+            thread: projection.thread,
           }),
         ));
       const providerThreadId =
@@ -10152,6 +10175,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
+        ...(command.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
         ...(command.scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: command.scheduledTaskId }),
@@ -10457,6 +10481,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           adapter,
           providerInstanceId: modelSelection.instanceId,
           threadId: command.threadId,
+          thread: projection.thread,
         }),
       ));
     const existingProviderSession = projection.providerSessions.find(
@@ -11024,6 +11049,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message: OrchestrationV2ConversationMessage = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
+      ...(command.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
       ...(command.scheduledTaskId === undefined
         ? {}
         : { scheduledTaskId: command.scheduledTaskId }),
@@ -12041,6 +12067,188 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  /** Names the step that continues a step's thread; see the command. */
+  const dispatchThreadWorkflowStepContinue = Effect.fn(
+    "orchestrationV2.dispatch.threadWorkflowStepContinue",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.workflow-step.continue" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    // Read under the thread's lock, so no send queues a turn between the checks and the change.
+    const { thread, runs, runtimeRequests, providerSessions, providerThreads } =
+      yield* loadProjectionForCommand(command, [
+        "runs",
+        "runtimeRequests",
+        "providerSessions",
+        "providerThreads",
+      ]);
+    const reject = (cause: string) =>
+      new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (thread.deletedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} is deleted.`,
+      });
+    }
+    // The send that follows would refuse it, leaving the thread changed for nothing.
+    if (thread.archivedAt !== null) {
+      return yield* reject(`Thread ${thread.id} is archived, so a step cannot continue it.`);
+    }
+    if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") {
+      return yield* reject(
+        `Thread ${thread.id} has moved to ${thread.handoff.label}, so a step cannot continue it here.`,
+      );
+    }
+    if (isProviderNativeSubagentThread(thread)) {
+      return yield* reject(
+        `Thread ${thread.id} is a provider's own subagent, so a step cannot continue it.`,
+      );
+    }
+    const origin = thread.workflowRun;
+    // A thread no step started is the owner's: its programs run as the owner, so no step may
+    // send it work.
+    if (origin === undefined) {
+      return yield* reject(
+        `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
+      );
+    }
+    // A linked environment's run may continue only a thread its own link started for that run,
+    // and only while it is still that run's: never the owner's, another link's or another run's.
+    if (
+      command.linkSessionId !== undefined &&
+      (thread.linkOrigin === undefined ||
+        thread.linkOrigin.sessionId !== command.linkSessionId ||
+        thread.linkOrigin.adopted === true ||
+        origin.environmentId !== command.environmentId ||
+        origin.runId !== command.runId ||
+        origin.workflow !== command.workflow)
+    ) {
+      return yield* reject(
+        `Thread ${thread.id} wasn't started by run ${command.runId} through this link, so that run cannot continue it.`,
+      );
+    }
+    // A Codex step's thread still on the instance's shared session (from before steps had their
+    // own) would reopen it, and that process never starts with a step: refused, for the step that
+    // has it too. Providers whose steps always share (OpenCode) stay there; no launcher boxes them.
+    const activeProviderThread = providerThreads.find(
+      (providerThread) => providerThread.id === thread.activeProviderThreadId,
+    );
+    if (
+      activeProviderThread !== undefined &&
+      hasOwnProviderSession({
+        driver: activeProviderThread.driver,
+        sharesSessions: true,
+        thread: { workflowRun: origin },
+      }) &&
+      activeProviderThread.providerSessionId ===
+        IdAllocator.derive.providerSession({
+          providerInstanceId: activeProviderThread.providerInstanceId,
+        })
+    ) {
+      return yield* reject(
+        `Thread ${thread.id} runs on its provider's shared session, which starts no step's program, so a step cannot continue it.`,
+      );
+    }
+    if (
+      origin.environmentId === command.environmentId &&
+      origin.runId === command.runId &&
+      origin.workflow === command.workflow &&
+      origin.step === command.step &&
+      origin.role === command.role
+    ) {
+      return;
+    }
+    const held = `step "${origin.step}" of run ${origin.runId}`;
+    // The step is the thread's, not each turn's: a turn still to start or still running would
+    // start its program as the new step.
+    if (threadHasUnfinishedWork({ runs, runtimeRequests: [] })) {
+      return yield* reject(
+        `Thread ${thread.id} still has a turn of ${held} queued or running, so another step cannot continue it yet.`,
+      );
+    }
+    // A question or approval still open is the step before's: answered, it would steer or start
+    // a turn as this step.
+    if (runtimeRequests.some((request) => request.status === "pending")) {
+      return yield* reject(
+        `Thread ${thread.id} still has a question or approval of ${held} open, so another step cannot continue it yet.`,
+      );
+    }
+    // The open sessions are detached below, which would end background agents or commands the
+    // step before left running after its turn.
+    const liveSessions = providerSessions.filter(
+      (session) => session.status !== "stopped" && session.status !== "error",
+    );
+    for (const session of liveSessions) {
+      if (yield* sessionHasBackgroundWork(session, providerThreads, true)) {
+        return yield* reject(
+          `Thread ${thread.id} still has background agents or commands of ${held} running, so another step cannot continue it yet.`,
+        );
+      }
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        // The step's role, not the thread's: its turns get the tools the step was declared with.
+        workflowRun: {
+          environmentId: command.environmentId,
+          runId: command.runId,
+          workflow: command.workflow,
+          step: command.step,
+          ...(command.role === undefined ? {} : { role: command.role }),
+        },
+        updatedAt: now,
+      },
+    });
+    // A session still open started its program, and got its MCP credential, as the step before.
+    // Ended, even a provider's shared one (a Codex step's own app-server), the next turn starts
+    // both afresh as this step. No turn is queued or running.
+    const detail = "Workflow step changed.";
+    for (const session of liveSessions) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "provider-session.detached",
+        threadId: command.threadId,
+        driver: session.driver,
+        providerInstanceId: session.providerInstanceId,
+        occurredAt: now,
+        payload: { providerSessionId: session.id, detachedAt: now, reason: detail },
+      });
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: {
+            type: "provider-session.detach",
+            providerSessionId: session.id,
+            detail,
+            endSession: true,
+          },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
+  });
 
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
@@ -14218,6 +14426,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
       createdBy: queuedMessage.createdBy,
       creationSource: queuedMessage.creationSource,
+      ...(queuedMessage.fromSignedInApp === true ? { fromSignedInApp: true as const } : {}),
       ...(queuedMessage.scheduledTaskId === undefined
         ? {}
         : { scheduledTaskId: queuedMessage.scheduledTaskId }),
@@ -14548,6 +14757,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    // Words another sender put in the owner's message are no longer only the owner's.
+    const { fromSignedInApp: _fromSignedInApp, ...edited } =
+      command.modelSelection === undefined ? queuedMessage : pinnedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -14556,7 +14768,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...edited,
+        ...(queuedMessage.fromSignedInApp === true && command.fromSignedInApp === true
+          ? { fromSignedInApp: true as const }
+          : {}),
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -19086,6 +19301,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
+      case "thread.workflow-step.continue":
+        yield* dispatchThreadWorkflowStepContinue(command, events, effects);
+        break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
         break;
@@ -19311,6 +19529,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A thread already this step's keeps its origin.
+          command.type === "thread.workflow-step.continue" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -19326,7 +19546,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // A step's continuation is refused for what ends (a turn, a question, background
+            // work), and each try has an id of its own, so a rejection would only be a dead row.
+            (cause._tag === "OrchestratorCommandRejectedError" &&
+              command.type === "thread.workflow-step.continue")
           ) {
             return yield* cause;
           }

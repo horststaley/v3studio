@@ -1,0 +1,78 @@
+{
+  "callers": [990],
+  "warden_socket": "/run/loop-warden/sock",
+  "run_dir": "/run/loop-proxy",
+  "log": "/var/lib/loop-proxy/log/hosts.log",
+  "projects": {
+    "owner/repo": "example"
+  },
+  "routes": {
+    "anthropic": {
+      "upstream": "https://api.anthropic.com",
+      "credential": {
+        "header": "x-api-key",
+        "file": "/var/lib/loop-proxy/credentials/anthropic"
+      },
+      "usage": {
+        "api": "anthropic",
+        "reserve_usd_micros": 2000000,
+        "prices": {
+          "example-model": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_write": 1250000,
+            "cache_write_1h": 2000000,
+            "cache_read": 100000,
+            "web_search": 10000
+          }
+        }
+      }
+    },
+    "openai": {
+      "upstream": "https://api.openai.com",
+      "credential": {
+        "header": "authorization",
+        "prefix": "Bearer ",
+        "file": "/var/lib/loop-proxy/credentials/openai"
+      },
+      "usage": {
+        "api": "openai",
+        "reserve_usd_micros": 2000000,
+        "prices": {
+          "example-model": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 100000,
+            "web_search": 10000
+          }
+        }
+      }
+    },
+    "github": {
+      "upstream": "https://github.com",
+      "session_credential": true,
+      "local_names": ["github.localhost"]
+    },
+    "github-api": {
+      "upstream": "https://api.github.com",
+      "session_credential": true,
+      "local_names": ["api.github.localhost"]
+    },
+    "npm": {
+      "upstream": "https://registry.npmjs.org"
+    },
+    "crates-index": {
+      "upstream": "https://index.crates.io",
+      "rewrite_urls": true
+    },
+    "crates": {
+      "upstream": "https://static.crates.io"
+    }
+  },
+  "allowlists": {
+    "example": {
+      "routes": ["anthropic", "openai", "github", "github-api", "npm", "crates-index", "crates"],
+      "studio_mcp": "http://127.0.0.1:3773/mcp"
+    }
+  }
+}
