@@ -1,4 +1,14 @@
 {
+  "d25bd9212e0711c1": [
+    "Projektets dispatcher är på men körs inte: dess körning pausades ",
+    { "i": 1, "v": "v" },
+    ". Återuppta körningen från dess sida, eller slå av och på dispatchern i loopens inställningar för att starta en ny."
+  ],
+  "fe1e9b1cce47ad2f": [
+    "Projektets dispatcher är på men har inte körts sedan ",
+    { "i": 1, "v": "v" },
+    ". Att slå av och på den i loopens inställningar startar en ny körning."
+  ],
   "2d5d62ad8e224d1b": "Frågor som det här projektets körningar ställer till dig",
   "bc7fe2453e1828ba": "Projektets dispatcher råder:",
   "58340a699c9ec941": "Sidochatt",
