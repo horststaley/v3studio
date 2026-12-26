@@ -5116,6 +5116,29 @@ it.effect("a step can show only while it runs, and link to the page it's about",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a link to anything but a web page is refused, saying what is wrong", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const linking = workflow(
+      "linking",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.Void },
+      () => step("open", { returns: Schema.Void, ...once }, link("ftp://proofs.example", "Proof")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("linking", {}, { idempotencyKey: "l1" });
+        const paused = yield* workflows.waitFor(runId, status("paused"));
+        assert.match(
+          paused.detail ?? "",
+          /link takes .*"ftp:\/\/proofs.example" is not a web address/,
+        );
+      }),
+      [linking],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it("a step's or a workflow's words that a file got wrong are refused, saying what is wrong", () => {
   const labelled = (label: unknown) => () =>
     step("x", { returns: Schema.Number, label: label as never }, Effect.succeed(1));

@@ -237,7 +237,7 @@ describe("how a result reads", () => {
     );
     // The merge question's title, which is cut at 200 characters, says how the run ended first.
     expect(mergeLine({ ...view, status: "OUT_OF_BUDGET" })).toBe(
-      "Aristotle: run ended out of budget; 0 proved, 1 refuted, 1 unresolved; 1 more maybe on an earlier version.",
+      "Aristotle: run ended out of budget; 1 refuted, 1 unresolved, 1 not checked again.",
     );
     // Even with long counts and a long ending, the whole line fits the title after its words.
     const of = (outcome: "proved" | "refuted" | "unresolved") =>
@@ -252,7 +252,7 @@ describe("how a result reads", () => {
       `Merge GEN-12345's PR? The gate needs your answer. ${longest}`.length,
     ).toBeLessThanOrEqual(200);
     expect(longest).toMatch(
-      /^Aristotle: run ended complete with errors; .*, 999 of them refuted\.$/,
+      /^Aristotle: run ended complete with errors; 999 refuted, 999 refuted earlier, .*\.$/,
     );
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, view);
     expect(comment).toContain("This proof continued the Aristotle project of an earlier one");
@@ -322,7 +322,7 @@ describe("how a proof reads in the Workflows tab", () => {
     ];
     const progress = progressOf(listed, [], AT);
     expect(waitingTitle(progress)).toBe(
-      "Aristotle is at work: 1 proved, 1 refuted, 1 unresolved and 1 still open",
+      "Aristotle is at work: 1 refuted, 1 unresolved, 1 proved, 1 still open",
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
       "At 14:10 UTC, of 4 properties: 1 proved, 1 refuted, 1 unresolved and 1 still open.",
@@ -360,6 +360,23 @@ describe("how a proof reads in the Workflows tab", () => {
       text: "No one answered Aristotle: “Why?”",
       points: ["Aristotle asked: Why?", expect.stringContaining("may leave what depends on it")],
     });
+    // One longer than a point goes on in the next ones, and loses nothing: here 4,000 and 9,000.
+    const long = ownerOutcome("why ".repeat(1_000), "so ".repeat(3_000)).points;
+    expect(long.every((point) => point.length <= 2_000)).toBe(true);
+    expect(long.join(" ").match(/why/g)).toHaveLength(1_000);
+    expect(long.join(" ").match(/\bso\b/g)).toHaveLength(3_000);
+    // The longest there can be still leaves its reason a place, and says it was cut.
+    const longest = answerOutcome(
+      "Opus",
+      "q".repeat(4_000),
+    )({
+      decision: "answer",
+      answer: "a".repeat(20_000),
+      why: "The ticket says so.",
+    }) as { points: ReadonlyArray<string> };
+    expect(longest.points.length).toBeLessThanOrEqual(12);
+    expect(longest.points.at(-1)).toBe("Why: The ticket says so.");
+    expect(longest.points.at(-2)).toMatch(/a…$/);
     // An answer that didn't get there says so.
     expect(["closed", "unsure", "unsent", "secret"].map(replyOutcome("Why?"))).toEqual([
       "Aristotle had stopped waiting for the answer to “Why?”",
@@ -371,7 +388,7 @@ describe("how a proof reads in the Workflows tab", () => {
 
   it("gives the counts, each property with its status, and the summary", () => {
     expect(resultOutcome(result)).toEqual({
-      text: "Aristotle finished: 1 of 3 properties proved, 1 refuted, 1 unresolved",
+      text: "Aristotle: 1 refuted, 1 unresolved, 1 proved",
       points: [
         "Refuted: no_overflow. Aristotle found: n = 2^31 - 1 overflows",
         "Unresolved: terminates. Why: the budget ran out first",
@@ -379,6 +396,29 @@ describe("how a proof reads in the Workflows tab", () => {
         "Aristotle's summary, with the assumptions its proofs rest on: Assumes n < 8.",
       ],
     });
+    // The longest summary the run keeps is shown to its end, where the assumptions may be.
+    const summary = `${"It holds. ".repeat(590)}Assumes n < 8.`;
+    const { points } = resultOutcome({ ...result, summary });
+    expect(points.every((point) => point.length <= 2_000)).toBe(true);
+    expect(
+      points
+        .join(" ")
+        .replaceAll(" …", " ")
+        .match(/It holds\./g),
+    ).toHaveLength(590);
+    expect(points.at(-1)).toMatch(/^….*Assumes n < 8\.$/);
+    // A refuted one that came without a reason says that, not nothing.
+    expect(
+      resultOutcome({ ...result, properties: [{ ...result.properties[1]!, why: "" }] }).points[0],
+    ).toBe("Refuted: no_overflow. Aristotle didn't say what it found; its page may.");
+    // What an earlier proof left counts apart, and its refutations still come before what's proved.
+    const [holds, fails] = [result.properties[0]!, result.properties[1]!];
+    expect(resultOutcome({ ...result, properties: [holds], earlier: [holds, fails] }).text).toBe(
+      "Aristotle: 1 refuted earlier, 1 proved, 1 not checked again",
+    );
+    expect(resultOutcome({ ...result, properties: [] }).text).toBe(
+      "Aristotle: no property has a result",
+    );
     // However many there are, twelve points name each kind apart.
     const of = (outcome: "proved" | "refuted" | "unresolved", length: number) =>
       Array.from({ length }, (_, n) => ({
@@ -411,7 +451,7 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(early.length).toBeGreaterThan(3);
     for (const status of early) {
       const { text, points } = resultOutcome({ ...result, status });
-      expect(text).not.toMatch(/^Aristotle finished:/);
+      expect(text).toMatch(/^(Stopped early|Ended with errors): 1 refuted, 1 unresolved, 1 proved/);
       expect(text).not.toContain(status);
       expect(points[0]).toMatch(/ It may have used credits\.$/);
     }

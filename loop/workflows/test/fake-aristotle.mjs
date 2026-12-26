@@ -262,7 +262,11 @@ if (command === "show") {
   const progress = task.script.progress?.[task.watches - 1];
   if (progress !== undefined) setProperties(state, task, progress);
   write(state);
-  const open = (task.script.questions ?? []).filter((question) => !(question.id in task.answers));
+  const open = (task.script.questions ?? []).filter(
+    (question) =>
+      !(question.id in task.answers) &&
+      !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
+  );
   if (open.length > 0) {
     print({
       project_id: task.project,

@@ -260,6 +260,8 @@ export interface FakeTask {
     readonly content: string;
     readonly suggestions?: ReadonlyArray<string>;
   }>;
+  /** After this many watches it goes on without the answers it still waits for. */
+  readonly goesOnAfter?: number;
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
   /**

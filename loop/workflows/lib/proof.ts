@@ -155,6 +155,40 @@ const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
   result.properties.filter((property) => property.outcome === outcome);
 
 /**
+ * How properties stand, as every line with counts says it: what is refuted first, since a row cuts
+ * a long line, and no zeros. `earlier` are those this proof hasn't checked again.
+ */
+export const counted = (stand: {
+  readonly refuted: number;
+  readonly unresolved: number;
+  readonly proved: number;
+  readonly open?: number;
+  readonly earlier?: ReadonlyArray<Property>;
+}) => {
+  const { refuted, unresolved, proved, open = 0, earlier = [] } = stand;
+  const before = earlier.filter((property) => property.outcome === "refuted").length;
+  return [
+    [refuted, "refuted"],
+    [before, "refuted earlier"],
+    [unresolved, "unresolved"],
+    [proved, "proved"],
+    [open, "still open"],
+    [earlier.length - before, "not checked again"],
+  ]
+    .flatMap(([number, how]) => (number === 0 ? [] : [`${number} ${how}`]))
+    .join(", ");
+};
+
+/** `counted` for how a run ended. */
+const countedResult = (result: View) => {
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const unresolved = result.properties.length - proved - refuted;
+  const said = counted({ refuted, unresolved, proved, earlier: result.earlier ?? [] });
+  return said === "" ? "no property has a result" : said;
+};
+
+/**
  * The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the
  * comment lists. `carried` are those first refuted at a head the PR moved past, which this proof
  * may not have checked again.
@@ -277,20 +311,11 @@ const capped = (body: string) =>
  * first, then the counts, and what may be on an earlier version, with no list of names.
  */
 export const mergeLine = (result: View) => {
-  const proved = ofOutcome(result, "proved").length;
-  const refuted = ofOutcome(result, "refuted").length;
-  const open = result.properties.length - proved - refuted;
-  const earlier = result.earlier ?? [];
-  const earlierRefuted = earlier.filter((property) => property.outcome === "refuted").length;
   const ended =
     result.status === "COMPLETE"
       ? ""
       : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
-  const before =
-    earlier.length === 0
-      ? ""
-      : `; ${earlier.length} more maybe on an earlier version${earlierRefuted === 0 ? "" : `, ${earlierRefuted} of them refuted`}`;
-  return `Aristotle: ${ended}${proved} proved, ${refuted} refuted, ${open} unresolved${before}.`;
+  return `Aristotle: ${ended}${countedResult(result)}.`;
 };
 
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */
@@ -498,13 +523,8 @@ const lasting = (ms: number) => {
 /** The wait's row while it runs: how far the proof was when the run last looked. */
 export const waitingTitle = (progress: ProofProgress | undefined) => {
   if (progress === undefined) return "Waiting for Aristotle";
-  const { proved, refuted, unresolved, open } = progress;
-  const said = listing([
-    ...(proved > 0 ? [`${proved} proved`] : []),
-    ...(refuted > 0 ? [`${refuted} refuted`] : []),
-    ...(unresolved > 0 ? [`${unresolved} unresolved`] : []),
-    ...(open > 0 ? [`${open} still open`] : []),
-  ]);
+  // The sheet says what an earlier proof left, which isn't this one's.
+  const said = counted({ ...progress, earlier: [] });
   return said === "" ? "Waiting for Aristotle" : `Aristotle is at work: ${said}`;
 };
 
@@ -546,10 +566,34 @@ export const watchOutcome = (watched: { readonly state: string }) =>
       ? "Aristotle's run ended"
       : "Aristotle is still working";
 
+/**
+ * `text` as at most `most` points, since the server cuts one that is longer: each but the first
+ * starts with "…", and the last ends with it if even they don't hold it all.
+ */
+const inPoints = (text: string, most: number): ReadonlyArray<string> => {
+  const points: Array<string> = [];
+  let rest = text.replace(/\s+/g, " ").trim();
+  while (rest !== "") {
+    const lead = points.length === 0 ? "" : "…";
+    if (lead.length + rest.length <= POINT) return [...points, `${lead}${rest}`];
+    if (points.length === most - 1) return [...points, `${lead}${clipped(rest, POINT - 1)}`];
+    // At the last space, unless that leaves the point near empty.
+    const space = rest.lastIndexOf(" ", POINT - 1);
+    const end = space > POINT / 2 ? space : POINT - 1;
+    points.push(`${lead}${rest.slice(0, end)}`);
+    rest = rest.slice(end).trimStart();
+  }
+  return points;
+};
+
 /** A question and its answer as one entry. Who answered comes first, as a row cuts a long line. */
 const asking = (question: string, who: string, points: ReadonlyArray<string>) => ({
   text: `${who} answered Aristotle: “${clipped(question, LINE)}”`,
-  points: [`Aristotle asked: ${question}`, ...points.map(scrub)],
+  points: [
+    ...inPoints(`Aristotle asked: ${question}`, 3),
+    // The answer, then its reason if it has one.
+    ...points.flatMap((point, index) => inPoints(scrub(point), index === 0 ? 6 : 3)),
+  ],
 });
 
 export const answerTitle = (who: string) => `${who} is answering Aristotle`;
@@ -592,20 +636,34 @@ export const replyOutcome = (question: string) => (sent: string) => {
   }
 };
 
-/** How a run that didn't simply complete ended, by its status. */
-const EARLY: Readonly<Record<string, readonly [string, string]>> = {
+/**
+ * How a run that didn't simply complete ended, by its status: what its row starts with, what the
+ * row adds after the counts, and the whole of it.
+ */
+const EARLY: Readonly<Record<string, readonly [string, string, string]>> = {
   COMPLETE_WITH_ERRORS: [
-    "Aristotle finished with errors",
+    "Ended with errors",
+    "",
     "Aristotle finished with errors, so what it left open may be for that.",
   ],
   OUT_OF_BUDGET: [
-    "Aristotle ran out of its budget",
+    "Stopped early",
+    " (out of budget)",
     "It stopped early: the run's budget or your credits ran out.",
   ],
-  FAILED: ["Aristotle's run failed", "It stopped early: the run failed on Aristotle's side."],
-  CANCELED: ["The run was cancelled", "It stopped early: someone cancelled the run on Aristotle."],
+  FAILED: [
+    "Stopped early",
+    " (the run failed)",
+    "It stopped early: the run failed on Aristotle's side.",
+  ],
+  CANCELED: [
+    "Stopped early",
+    " (cancelled)",
+    "It stopped early: someone cancelled the run on Aristotle.",
+  ],
   PAUSED: [
-    "Aristotle paused the run",
+    "Stopped early",
+    " (paused)",
     "It stopped early: the run is paused on Aristotle, where only you can continue it.",
   ],
 };
@@ -642,7 +700,7 @@ const propertyPoints = (result: Result, room: number) => {
     (property) => property.outcome !== "proved" && property.outcome !== "refuted",
   );
   const refutedPoint = (property: Property) =>
-    `Refuted: ${property.name}${property.why === "" ? "" : `. Aristotle found: ${property.why}`}`;
+    `Refuted: ${property.name}. ${property.why === "" ? "Aristotle didn't say what it found; its page may." : `Aristotle found: ${property.why}`}`;
   if (result.properties.length <= room) {
     return [
       ...refuted.map(refutedPoint),
@@ -676,16 +734,9 @@ const propertyPoints = (result: Result, room: number) => {
  * have used credits, each property with its status, and Aristotle's own summary.
  */
 export const resultOutcome = (result: View) => {
-  const total = result.properties.length;
-  const proved = ofOutcome(result, "proved").length;
-  const refuted = ofOutcome(result, "refuted").length;
   const early = EARLY[result.status];
   const earlier = result.earlier ?? [];
-  const counts =
-    total === 0
-      ? "no property of this proof"
-      : `${proved} of ${count(total, "property", "properties")} proved, ${refuted} refuted, ${total - proved - refuted} unresolved`;
-  const before = early === undefined ? [] : [`${early[1]} It may have used credits.`];
+  const before = early === undefined ? [] : [`${early[2]} It may have used credits.`];
   const after = [
     ...(earlier.length === 0
       ? []
@@ -700,10 +751,13 @@ export const resultOutcome = (result: View) => {
         ]),
     ...(result.summary.trim() === ""
       ? []
-      : [`Aristotle's summary, with the assumptions its proofs rest on: ${result.summary}`]),
+      : inPoints(
+          `Aristotle's summary, with the assumptions its proofs rest on: ${result.summary}`,
+          4,
+        )),
   ];
   return {
-    text: `${early?.[0] ?? "Aristotle finished"}: ${counts}`,
+    text: `${early?.[0] ?? "Aristotle"}: ${countedResult(result)}${early?.[1] ?? ""}`,
     points: [...before, ...propertyPoints(result, POINTS - before.length - after.length), ...after],
   };
 };

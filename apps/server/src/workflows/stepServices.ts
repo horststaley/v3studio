@@ -323,7 +323,8 @@ export const forStep = (
 
 /**
  * Keep a web page the running step is about, which the step and its run then link to as `title`.
- * Only for a person to read: a link that can't be kept never fails the step.
+ * Only for a person to read, so one that can't be kept never fails the step; an address that isn't
+ * a web page's is the workflow file's own mistake, and does.
  */
 export const link = (url: string, title: string): Effect.Effect<void, never, InStep> =>
   Effect.suspend(() => noteReference({ ...subjectReference("link", url), title }));

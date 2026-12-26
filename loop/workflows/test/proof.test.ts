@@ -241,7 +241,7 @@ describe("proving a PR with Aristotle", () => {
     expect(comment).toContain("**Refuted**:\nNone.");
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H1}`)!
       .request as { title: string };
-    expect(merge.title).toContain("Aristotle: 1 proved, 0 refuted, 0 unresolved.");
+    expect(merge.title).toContain("Aristotle: 1 proved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     keyNowhere(ended);
   });
@@ -550,7 +550,7 @@ describe("proving a PR with Aristotle", () => {
     // refutation isn't sent back again.
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/2");
     expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle: 1 proved, 0 refuted, 0 unresolved; 2 more maybe on an earlier version, 1 of them refuted.",
+      "Aristotle: 1 refuted earlier, 1 proved, 1 not checked again.",
     );
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
@@ -801,9 +801,7 @@ describe("proving a PR with Aristotle", () => {
       "proof/1/ask",
       `merge/${H1}`,
     ]);
-    expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "Aristotle: 0 proved, 1 refuted, 0 unresolved.",
-    );
+    expect(asked(ended.world, `merge/${H1}`).title).toContain("Aristotle: 1 refuted.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
 
@@ -870,9 +868,7 @@ describe("proving a PR with Aristotle", () => {
     expect(fix.prompt).toContain(
       "Aristotle first refuted it at an earlier head the pull request moved past",
     );
-    expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle: 1 proved, 1 refuted, 0 unresolved.",
-    );
+    expect(asked(ended.world, `merge/${H2}`).title).toContain("Aristotle: 1 refuted, 1 proved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 
@@ -927,7 +923,7 @@ describe("proving a PR with Aristotle", () => {
     // H2's proof of round 1's refutation, untouched at H3, reads as maybe earlier; H2's own
     // refutation, never sent back, counts at H3 and reaches the builder.
     expect(asked(ended.world, `merge/${H3}`).title).toContain(
-      "Aristotle: 1 proved, 1 refuted, 0 unresolved; 1 more maybe on an earlier version.",
+      "Aristotle: 1 refuted, 1 proved, 1 not checked again.",
     );
     const fix = ended.world.turns.find((turn) => turn.step.startsWith("fix/"))!;
     expect(fix.prompt).toContain("The property ring_pop_in_bounds doesn't hold");
@@ -1278,7 +1274,7 @@ const withoutProgress = () => {
     ],
     [
       "const read = { ...watched, waited: Duration.toMillis(took), given: ms };",
-      "return { ...watched, waited: Duration.toMillis(took) };",
+      "const { url: _, ...old } = { url: null, ...watched }; return { ...old, waited: Duration.toMillis(took) };",
     ],
   ];
   const before = cuts.reduce(
@@ -1366,7 +1362,7 @@ describe("what the Workflows tab shows of a proof", () => {
       "Asks you whether to prove it",
       "Aristotle started the proof of src/ring.c",
       "Opus answered Aristotle: “May head start at 8? [removed]”",
-      "Aristotle finished: 1 of 3 properties proved, 1 refuted, 1 unresolved",
+      "Aristotle: 1 refuted, 1 unresolved, 1 proved",
     ]);
     const start = named(ended, "proof/1/start");
     expect(start.task).toBe("Prove 1 property of src/ring.c");
@@ -1384,8 +1380,8 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(waits.map((step) => step.title)).toEqual([
       "Waiting for Aristotle",
       "Aristotle is at work: 2 still open",
-      "Aristotle is at work: 1 proved and 2 still open",
-      "Aristotle is at work: 1 proved and 2 still open",
+      "Aristotle is at work: 1 proved, 2 still open",
+      "Aristotle is at work: 1 proved, 2 still open",
     ]);
     expect(waits.every((step) => step.bookkeeping === true)).toBe(true);
     expect(waits[0]!.taskPoints).toEqual(["No numbers from Aristotle yet."]);
@@ -1440,7 +1436,7 @@ describe("what the Workflows tab shows of a proof", () => {
     keyNowhere(ended);
   });
 
-  it("a question the owner answered, or no one did, is one entry too", async () => {
+  it("a question the owner answered is one entry too", async () => {
     const ended = await runTicket(
       proving({
         script: [
@@ -1470,7 +1466,7 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(rows(ended).slice(3)).toEqual([
       "You answered Aristotle: “On a full ring, overwrite or refuse?”",
       "You answered Aristotle: “Is data ever freed?”",
-      "Aristotle finished: 1 of 1 property proved, 0 refuted, 0 unresolved",
+      "Aristotle: 1 proved",
     ]);
     expect(named(ended, "proof/1/owner/1").points).toEqual([
       "Aristotle asked: On a full ring, overwrite or refuse?",
@@ -1480,6 +1476,41 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(named(ended, "proof/1/owner/2").points![1]).toBe(
       "You, the owner, answered: Refuse the push.",
     );
+  });
+
+  it("a question no one answers in time is one entry that says so", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            ...proved(),
+            questions: [{ id: "q-1", content: "Is data ever freed?" }],
+            goesOnAfter: 1,
+          },
+        ],
+        project: {
+          prove: { wait: "1 hour", watch: "1 second" },
+          timeouts: {
+            dispatch: "1 hour",
+            build: "1 hour",
+            review: "1 hour",
+            question: "5 seconds",
+          },
+        },
+        agent: (turn) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "owner", answer: "Never.", why: "The ticket doesn't say." }
+            : undefined,
+        answer: (name) =>
+          name === "proof/1/ask" ? "Prove it" : name === "proof/1/owner/1" ? null : undefined,
+      }),
+    );
+    const asked = named(ended, "proof/1/owner/1");
+    expect(asked.outcome).toBe("No one answered Aristotle: “Is data ever freed?”");
+    expect(asked.points![0]).toBe("Aristotle asked: Is data ever freed?");
+    expect(asked.points![1]).toMatch(/^No one answered, so Aristotle goes on without one/);
+    expect(commands(ended.world)).not.toContain("answer");
+    expect(ended.run.status).toBe("completed");
   });
 
   it("keeps the last numbers with their time while Aristotle doesn't answer, and goes on", async () => {
@@ -1496,7 +1527,7 @@ describe("what the Workflows tab shows of a proof", () => {
     const [first, ...later] = ended.steps
       .filter((step) => /^proof\/1\/watch\/[234]$/.test(step.name))
       .map(({ title, taskPoints }) => ({ title, taskPoints }));
-    expect(first!.title).toBe("Aristotle is at work: 1 proved and 1 still open");
+    expect(first!.title).toBe("Aristotle is at work: 1 proved, 1 still open");
     expect(later).toEqual([first, first]);
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
@@ -1530,6 +1561,7 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(wait.taskPoints).toContain(
       "Not counted: 1 other property of the project, as an earlier proof left it.",
     );
+    expect(named(ended, "proof/2/result").outcome).toBe("Aristotle: 1 proved, 1 not checked again");
     expect(named(ended, "proof/2/result").points).toEqual([
       "Proved: push_in_bounds",
       "Not checked again, so maybe on an earlier version of the code: init_zeroes (proved)",
@@ -1552,9 +1584,7 @@ describe("what the Workflows tab shows of a proof", () => {
       }),
     );
     const result = named(ended, "proof/1/result");
-    expect(result.outcome).toBe(
-      "Aristotle ran out of its budget: 1 of 2 properties proved, 0 refuted, 1 unresolved",
-    );
+    expect(result.outcome).toBe("Stopped early: 1 unresolved, 1 proved (out of budget)");
     expect(result.points![0]).toBe(
       "It stopped early: the run's budget or your credits ran out. It may have used credits.",
     );
