@@ -282,7 +282,7 @@ describe("the ticket run", () => {
     const stuck = ended.steps.find((step) => step.name === "stuck/3");
     expect(stuck?.title).toBe("Out of review rounds");
     expect(stuck?.request).toMatchObject({
-      data: { body: "GPT: review/2/second found a problem" },
+      data: { body: "```\nGPT: review/2/second found a problem\n```" },
     });
     expect(merges(ended.world)).toEqual([]);
   });
@@ -362,7 +362,7 @@ describe("the ticket run", () => {
       kind: "stuck",
       data: {
         body: expect.stringMatching(
-          /^Before the latest fix:\n\nGPT: review\/2\/second found a problem$/,
+          /^Before the latest fix:\n\n```\nGPT: review\/2\/second found a problem\n```$/,
         ),
       },
     });
@@ -1490,7 +1490,7 @@ describe("when reviews don't settle", () => {
       data: {
         body:
           "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
-          "The latest, which go to the builder next:\n\nGPT: review/5/second point 1\nGPT: review/5/second point 2",
+          "The latest, which go to the builder next:\n\n```\nGPT: review/5/second point 1\nGPT: review/5/second point 2\n```",
       },
     });
     const said = "```text\nLeave the docs out of it.\n```";

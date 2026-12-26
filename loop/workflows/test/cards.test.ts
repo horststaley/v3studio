@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { mergeBody, mergeQuestion, mergeWords, permitBody, pickupPolicy } from "../lib/cards.ts";
+import { spelled, written } from "../lib/briefs.ts";
+import {
+  mergeBody,
+  mergeQuestion,
+  mergeWords,
+  named,
+  paths,
+  permitBody,
+  pickupPolicy,
+} from "../lib/cards.ts";
 import { NOT_LOOKED_LINE, PHONE_LINE } from "../lib/decide.ts";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -33,6 +42,12 @@ describe("the merge question", () => {
     expect(long.title).not.toContain("12 proved");
     expect(long.approves).toBe(`${approves} 2 small points. ${why}`);
   });
+  it("spells out what wouldn't show in why it's asked", () => {
+    const why = `No proof: "src/a\u202eb.c": a name the cards can't show. ${"More. ".repeat(40)}`;
+    const { title, approves } = mergeWords({ ticket: "GEN-7", why });
+    expect(title).toContain('"src/a<U+202E>b.c"');
+    expect(approves).toContain('"src/a<U+202E>b.c"');
+  });
   it("names a full commit id", () => {
     expect(mergeBody("owner/repo#7", "main", HEAD.slice(0, 7))).toBeUndefined();
     expect(mergeBody("owner/repo#7", "main", HEAD.toUpperCase())).toBeUndefined();
@@ -54,5 +69,36 @@ describe("the permit question", () => {
     ).toBeUndefined();
     expect(permitBody("permit (principal, action, resource); // **x**")).toBeUndefined();
     expect(permitBody("permit (principal, action, resource); // ‮")).toBeUndefined();
+  });
+});
+
+describe("an agent's words on a card", () => {
+  it("stay as written, in a block no line of theirs closes", () => {
+    const text = "Do it.\n\n[//]: # (a note)\n<!-- another -->\n````\n[here](https://example.com)";
+    expect(written(text)).toBe(`\`\`\`\`\`\n${text}\n\`\`\`\`\``);
+    const runs = "` ".repeat(200_000);
+    expect(written(runs)).toBe(`\`\`\`\n${runs}\n\`\`\``);
+  });
+  it("spell out characters that wouldn't show", () => {
+    expect(written("a\u202eb\u200bc\u{e0041}d")).toBe("```\na<U+202E>b<U+200B>c<U+E0041>d\n```");
+    expect(spelled("p\u200ddf a\u034fb \u3164 x\ufe01 é\ufe00\ufe01 a\u2028b")).toBe(
+      "p<U+200D>df a<U+034F>b <U+3164> x<U+FE01> é\ufe00<U+FE01> a<U+2028>b",
+    );
+    // What stands beside a joiner or a selector counts as writing only when it shows itself.
+    expect(spelled("\u2028\u200d中 中\u200c\u2800 \u2028\ufe0f \u0085\u200d中")).toBe(
+      "<U+2028><U+200D>中 中<U+200C><U+2800> <U+2028><U+FE0F> <U+0085><U+200D>中",
+    );
+  });
+  it("show a file name of a run under way that the rule for names would refuse now", () => {
+    expect(paths(["src/a.c", "src/\u202ea.c", "src/`b`.c"])).toBe(
+      "`src/a.c`, `src/<U+202E>a.c`, `src/<U+0060>b<U+0060>.c`",
+    );
+    // The title gives a proof's only file the same way.
+    expect(named("src/`b\u202e.c")).toBe("src/<U+0060>b<U+202E>.c");
+  });
+  it("keep tabs, line ends, emoji and the joiners and selectors writing needs", () => {
+    const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+    const text = `a\tb\r\n👩🏽\u200d💻 ❤\ufe0f\u200d🔥 1\ufe0f\u20e3 é ${persian} 葛\u{e0100}城市`;
+    expect(spelled(text)).toBe(text);
   });
 });

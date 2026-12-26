@@ -69,6 +69,12 @@ describe("a project's dispatcher proposing and starting", () => {
               body: "Prices on the product page include tax.",
             });
             expect(asked.status).toBe("waiting");
+            const { questions } = yield* workflows.get(asked.runId);
+            expect(questions[0]?.request).toMatchObject({
+              data: {
+                body: "```\nShow prices with tax\n\nPrices on the product page include tax.\n```",
+              },
+            });
             told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
             // The watcher tells the dispatcher how its proposal ended.
             yield* w.watch;

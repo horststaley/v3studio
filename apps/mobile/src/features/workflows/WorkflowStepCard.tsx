@@ -46,6 +46,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentThreadDetails } from "../../state/threads";
+import { plain } from "./plainText.logic";
 import { WorkflowStepPictures } from "./WorkflowStepPictures";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
@@ -55,9 +56,6 @@ export function reportFailure(title: string, result: AtomCommandResult<unknown, 
     Dialog.alert(title, atomCommandFailureMessage(result, m));
   });
 }
-
-/** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
-export const plain = (text: string) => text.replace(/\*\*|__|`/g, "");
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
   return (

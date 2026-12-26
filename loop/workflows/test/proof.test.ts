@@ -192,6 +192,10 @@ describe("proving a PR with Aristotle", () => {
     expect(asked(ended.world, "proof/1/ask").data.body).toContain(
       "It starts a new Aristotle project: it's the run's first proof.",
     );
+    // The builder's words are in blocks of their own, and the loop's line stands outside them.
+    expect(asked(ended.world, "proof/1/ask").data.body).toMatch(
+      /^To prove, in `src\/ring\.c`:\n```\n- [^`]+\n```\n(\nSent with them, unchanged: (`[^`]+`(, )?)+\.\n)?\nWhy:\n```\n[^`]+\n```\n\nIt starts/,
+    );
     const merge = ended.world.answered[1]!.request as { title: string };
     expect(merge.title).toContain("You skipped the proof.");
   });
@@ -698,7 +702,7 @@ describe("proving a PR with Aristotle", () => {
     );
     expect(ended.run.status).toBe("completed");
     expect(asked(ended.world, "proof/2/ask").data.body).toContain(
-      "It starts a new Aristotle project: the last one holds src/ring.h, which this proof doesn't send, and Aristotle never deletes a file.",
+      "It starts a new Aristotle project: the last one holds `src/ring.h`, which this proof doesn't send, and Aristotle never deletes a file.",
     );
     const fake = ended.world.aristotle()!;
     expect(commands(ended.world)).toEqual(["submit", "show", "submit", "show"]);

@@ -384,6 +384,17 @@ Before a project turns it on, the server's machine needs:
 
 A project whose agents run in a linked `environment` can't turn it on.
 
+## What the cards show
+
+An agent's words that your answer acts on (a plan, a proposed ticket, what to prove and why, a
+question the proof asks, the reviewers' points when reviews don't settle) are in a fenced block: on the web Markdown and HTML in them show as text,
+and the phone shows the same text without the block. The loop's own words around them stay outside the block.
+In the block, in a card's title and in a proof question's choices, a character no app draws, or
+one that reorders the text beside it, is spelled out, as `<U+202E>`. One that writing or emoji
+need stays: a joiner within an emoji or a script such as Persian, or a variation selector right
+after what it changes. A
+proof takes no file whose name the cards couldn't show.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
