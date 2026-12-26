@@ -209,7 +209,7 @@ const retry = Effect.fn("dispatch.retry")(function* (
   if (spent !== undefined || SPENDING_REFUSED.test(found.run.detail ?? "")) {
     const name = (spent ?? failed[0]!).name;
     return yield* invalid(
-      `Not retried: step "${name}" failed because the project has spent all the owner allows it today, so it would fail again. This didn't use one of its ${RETRIES} retries. It can go again once the owner raises the limit, or after midnight UTC.`,
+      `Not retried: step "${name}" failed because the project has spent all the owner allows it today, so it would fail again. This didn't use one of its ${RETRIES} retries. Once the owner raises the limit, or after midnight UTC, the owner can resume it.`,
     );
   }
   const key = retriesKey(projectId, runId);

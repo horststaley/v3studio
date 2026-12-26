@@ -20,13 +20,28 @@ const forge = WorkflowForge.layer.pipe(
       Layer.mock(IssueService.IssueService)({
         comment: () => Effect.void,
         update: (input) => Effect.sync(() => void issueUpdates.push(input)),
-        // One scope read, one that couldn't be, and more to read in the first.
+        // One scope read, one that couldn't be, and more to read in the first. Labelled `clean`,
+        // every scope reads; `untooled`, a tracker has no credentials and says so only there.
         list: (input) =>
           Effect.succeed({
             viewers: {},
-            trackers: [],
+            trackers: input.labels?.includes("untooled")
+              ? [
+                  {
+                    tracker: "linear",
+                    host: "linear.app",
+                    projectCount: 1,
+                    capabilities: null,
+                    configured: false,
+                    detail: "No Linear token",
+                  },
+                ]
+              : [],
             entries: [],
-            errors: [{ projectId, projectTitle: "App", message: "The token expired" }],
+            errors:
+              input.labels?.includes("clean") || input.labels?.includes("untooled")
+                ? []
+                : [{ projectId, projectTitle: "App", message: "The token expired" }],
             nextCursors: input.cursors === undefined ? { "me/app": "page-2" } : {},
           } as never),
         // The project is bound to one GitHub repository.
@@ -181,5 +196,9 @@ it.effect("a step reads a listing a page at a time, and knows when a scope was l
     });
     const next = yield* issues.listPage({ project: "/home/me/app", cursors: first.cursors });
     assert.isUndefined(next.cursors);
+    const read = (label: string) => issues.listPage({ project: "/home/me/app", labels: [label] });
+    assert.isTrue((yield* read("clean")).complete);
+    // A tracker without its tool or credentials read none of its scopes.
+    assert.isFalse((yield* read("untooled")).complete);
   }).pipe(Effect.provide(forge)),
 );

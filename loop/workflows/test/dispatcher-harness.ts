@@ -82,6 +82,8 @@ export const world = (
     readonly batch?: number;
     /** How often, at most, the tracker is read for ready tickets, in milliseconds. */
     readonly trackerEvery?: number;
+    /** How the tracker keeps a body it is given; as given by default. */
+    readonly keeps?: (body: string) => string;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
@@ -221,13 +223,14 @@ export const world = (
       create: (input) =>
         Effect.sync(() => {
           const key = `GEN-${1900 + tracker.size + 1}`;
-          file({ key, title: input.title, body: input.body ?? "", labels: input.labels ?? [] });
+          const body = (options.keeps ?? String)(input.body ?? "");
+          file({ key, title: input.title, body, labels: input.labels ?? [] });
           return { key, displayKey: key, url: urlOf(key) } as never;
         }),
       update: (address, change) =>
         Effect.map(found(address), (ticket) => {
           if (change.title !== undefined) ticket.title = change.title;
-          if (change.body !== undefined) ticket.body = change.body;
+          if (change.body !== undefined) ticket.body = (options.keeps ?? String)(change.body);
           if (change.labels !== undefined) ticket.labels = change.labels;
         }),
     },

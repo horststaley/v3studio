@@ -273,13 +273,15 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
   changes it, with the project's labels; a change is made only if the ticket is still the
   project's and open when the owner answers, and still reads as it did when the card asked, so
-  an edit made while it waited isn't overwritten. The Yes is kept under
-  `loop/dispatcher/<project>/approved/` with the ticket's address and its exact title and body.
+  an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
+  filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
+  and its exact title and body, and only if the tracker keeps exactly the text the owner saw.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
   key once it ends).
-- starts a ticket's run, as a `loop-dispatcher-start` run, one at a time, checking in the same
+- starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
+  start that pauses gives its place back, and checks again when it resumes), checking in the same
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
   its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
   and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the

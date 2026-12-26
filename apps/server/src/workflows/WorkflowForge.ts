@@ -532,7 +532,9 @@ export const layer = Layer.effect(
           return {
             entries: result.entries,
             cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
-            complete: result.errors.length === 0,
+            // A tracker without its tool or credentials reads none of its scopes either.
+            complete:
+              result.errors.length === 0 && result.trackers.every((tracker) => tracker.configured),
           };
         }),
         list: Effect.fn("WorkflowForge.issues.list")(function* (query) {

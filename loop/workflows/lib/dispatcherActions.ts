@@ -7,7 +7,7 @@ import { dispatchersOf, type Loop, readProject } from "./projects.ts";
 import { GOING, going, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
-const { workflow, step, ask, stop, start, store, issues } = T3;
+const { workflow, step, ask, stop, start, store, issues, within } = T3;
 type Issue = typeof T3.Issue.Type;
 /** The ticket workflow, which a start runs. */
 type TicketWorkflow = Parameters<
@@ -82,7 +82,12 @@ export const approvedNow = (name: string, issue: Issue) =>
   Effect.flatMap(approvalOf(name, issue).get, (approval) =>
     Option.isNone(approval)
       ? Effect.succeed(false)
-      : Effect.map(issues.read(issue), (now) => matches(approval.value, now)),
+      : // A ticket that can't be read now isn't known to read as approved: a permit, or the
+        // owner, decides instead.
+        issues.read(issue).pipe(
+          Effect.map((now) => matches(approval.value, now)),
+          Effect.orElseSucceed(() => false),
+        ),
   );
 
 const cut = (text: string, max: number) =>
@@ -228,7 +233,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
               }),
             );
       if (before?.unfit != null) return yield* stop(before.unfit);
-      const text = { title: proposal.title, body: proposal.body };
+      // Trimmed before the card shows it, as a tracker keeps it: the owner approves what is filed.
+      const text = { title: proposal.title.trim(), body: proposal.body.trim() };
       const answer = yield* ask("proposal", {
         kind: "proposal",
         title: cut(
@@ -350,9 +356,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           text: `${changing === undefined ? "Filed, but not approved" : "Not changed"}: ${written.refused}`,
         };
       }
-      // The tracker may trim the text it keeps; anything more and the Yes isn't for what it holds.
-      const asApproved =
-        written.title.trim() === text.title.trim() && written.body.trim() === text.body.trim();
+      // Exactly as the owner saw it: a tracker that changed the text, even trimming it, holds text
+      // the Yes wasn't for, so a start then needs a permit or the owner's answer.
+      const asApproved = written.title === text.title && written.body === text.body;
       yield* step(
         "approved",
         { returns: Schema.Void, label: kept },
@@ -372,7 +378,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       return {
         text: asApproved
           ? `${did} ${written.displayKey}, approved`
-          : `${did} ${written.displayKey}, but it now reads otherwise, so it isn't approved`,
+          : `${did} ${written.displayKey}, but the tracker keeps its text otherwise than the owner saw it, so it isn't approved`,
       };
     }),
   );
@@ -389,79 +395,83 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         /** The ticket, by its web address. */
         ticket: Schema.String,
       }),
-      // One at a time, so two starts never both find a place under the owner's number.
-      concurrency: 1,
     },
     Effect.fn(function* (asked, run) {
       if ((yield* acting(asked)) === null) {
         return yield* stop("Only a project's dispatcher, while it is on, starts its runs");
       }
-      // Checked and started in one step: run again after a restart, it checks again.
-      const done = yield* step(
-        "start",
-        {
-          returns: Schema.Union([
-            Schema.Struct({ started: Schema.String }),
-            Schema.Struct({ refused: Schema.String }),
-          ]),
-          label: { title: "Checking the owner allows it, and starting the ticket's run" },
-        },
-        Effect.gen(function* () {
-          // The owner's settings as they are now: a start resumed later checks them again.
-          const who = yield* actingNow(asked.projectId);
-          if (who === null) return { refused: OFF };
-          const detail = yield* issues.read({ project: who.project, url: asked.ticket });
-          const issue: Issue = yield* asIssue(detail);
-          const refused = yield* unfit(who, asked.ticket, detail);
-          if (refused !== undefined) return { refused };
-          // With the loop's labels the owner set.
-          const labels = new Set(detail.labels.map((label) => label.name));
-          if (!who.labels.every((label) => labels.has(label))) {
-            return {
-              refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
-            };
-          }
-          const p = yield* readProject(loop, who.name);
-          const approved = yield* approvedAsItReads(who.name, issue, detail);
-          const permitted =
-            approved ||
-            (yield* (
-              warden
-                .allows(p.warden, {
-                  run: run.id,
-                  principal: ticketWorkflow,
-                  action: "run_workflow",
-                  repo: p.repo,
-                })
-                // A warden that can't be asked permits nothing.
-                .pipe(Effect.orElseSucceed(() => false))
-            ));
-          if (!permitted) {
-            return {
-              refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
-            };
-          }
-          const key = keys.ticketRun(who.name, issue);
-          const goingNow = yield* goingRuns(who.name, who.project);
-          if (goingNow.some((one) => one.key === key)) {
-            return { refused: `${detail.displayKey}'s run is already going` };
-          }
-          if (goingNow.length >= who.runs) {
-            return {
-              refused: `${goingNow.length} runs are going, the owner's number is ${who.runs}: wait for one to end`,
-            };
-          }
-          const started = yield* start(
-            ticket,
-            { project: who.name, issue },
-            { key, subject: issue },
-          );
-          // Its key's run ended before: a ticket's run starts once.
-          if (!started.created) {
-            return { refused: `${detail.displayKey}'s run has already run and ended` };
-          }
-          return { started: issue.displayKey };
-        }),
+      // Checked and started in one step: run again after a restart, it checks again. One of the
+      // project's at a time, so two never both find a place under the owner's number. A start
+      // that pauses gives its place back, so it holds up no later one, and checks again on resume.
+      const done = yield* within(
+        `loop-dispatcher-start/${asked.projectId}`,
+        { limit: 1 },
+        step(
+          "start",
+          {
+            returns: Schema.Union([
+              Schema.Struct({ started: Schema.String }),
+              Schema.Struct({ refused: Schema.String }),
+            ]),
+            label: { title: "Checking the owner allows it, and starting the ticket's run" },
+          },
+          Effect.gen(function* () {
+            // The owner's settings as they are now: a start resumed later checks them again.
+            const who = yield* actingNow(asked.projectId);
+            if (who === null) return { refused: OFF };
+            const detail = yield* issues.read({ project: who.project, url: asked.ticket });
+            const issue: Issue = yield* asIssue(detail);
+            const refused = yield* unfit(who, asked.ticket, detail);
+            if (refused !== undefined) return { refused };
+            // With the loop's labels the owner set.
+            const labels = new Set(detail.labels.map((label) => label.name));
+            if (!who.labels.every((label) => labels.has(label))) {
+              return {
+                refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
+              };
+            }
+            const p = yield* readProject(loop, who.name);
+            const approved = yield* approvedAsItReads(who.name, issue, detail);
+            const permitted =
+              approved ||
+              (yield* (
+                warden
+                  .allows(p.warden, {
+                    run: run.id,
+                    principal: ticketWorkflow,
+                    action: "run_workflow",
+                    repo: p.repo,
+                  })
+                  // A warden that can't be asked permits nothing.
+                  .pipe(Effect.orElseSucceed(() => false))
+              ));
+            if (!permitted) {
+              return {
+                refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
+              };
+            }
+            const key = keys.ticketRun(who.name, issue);
+            const goingNow = yield* goingRuns(who.name, who.project);
+            if (goingNow.some((one) => one.key === key)) {
+              return { refused: `${detail.displayKey}'s run is already going` };
+            }
+            if (goingNow.length >= who.runs) {
+              return {
+                refused: `${goingNow.length} runs are going, the owner's number is ${who.runs}: wait for one to end`,
+              };
+            }
+            const started = yield* start(
+              ticket,
+              { project: who.name, issue },
+              { key, subject: issue },
+            );
+            // Its key's run ended before: a ticket's run starts once.
+            if (!started.created) {
+              return { refused: `${detail.displayKey}'s run has already run and ended` };
+            }
+            return { started: issue.displayKey };
+          }),
+        ),
       );
       return "refused" in done
         ? { text: `Not started: ${done.refused}` }

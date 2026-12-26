@@ -106,6 +106,33 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(picked).toEqual(["GEN-1901 Show prices with tax"]);
   });
 
+  it("approves nothing the tracker keeps otherwise than the owner saw it", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { keeps: (body) => body.replaceAll("\n\n", "\n") });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.\n\nKeep the rest.",
+            });
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+            const stored = yield* workflows.stored("loop/dispatcher/example/approved/");
+            expect(stored).toEqual([]);
+          }),
+        );
+      }),
+    );
+    expect(told).toMatch(
+      /^Filed GEN-\d+, but the tracker keeps its text otherwise than the owner saw it/,
+    );
+  });
+
   it("files nothing on a No, or on a Yes from no app the owner signed in to", async () => {
     const w = world({ runs: 2, wakes: 6 });
     const told: Array<string | null> = [];
