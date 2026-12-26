@@ -1,7 +1,8 @@
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
+import type * as NodeOS from "node:os";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
 const LOCAL_ADDRESSES = new NodeNet.BlockList();
@@ -65,28 +66,43 @@ const embeddedIPv4 = (address: string) => {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
 
-const ownAddresses = () => {
+const ownAddresses = (networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>) => {
   const own = new NodeNet.BlockList();
-  for (const entry of Object.values(NodeOS.networkInterfaces()).flat()) {
+  for (const entry of Object.values(networkInterfaces()).flat()) {
     if (entry) own.addAddress(entry.address, entry.family === "IPv6" ? "ipv6" : "ipv4");
   }
   return own;
 };
 
-const isLocal = (address: string, family: number): boolean => {
+const isLocal = (
+  address: string,
+  family: number,
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+): boolean => {
   const type = family === 6 ? "ipv6" : "ipv4";
-  if (LOCAL_ADDRESSES.check(address, type) || ownAddresses().check(address, type)) return true;
+  if (
+    LOCAL_ADDRESSES.check(address, type) ||
+    ownAddresses(networkInterfaces).check(address, type)
+  ) {
+    return true;
+  }
   const embedded = family === 6 ? embeddedIPv4(address) : undefined;
-  return embedded !== undefined && isLocal(embedded, 4);
+  return embedded !== undefined && isLocal(embedded, 4, networkInterfaces);
 };
 
 // Connect only to checked addresses to prevent DNS rebinding.
-const publicAddresses = async (host: string, fakeIpHosts: Map<string, string>) => {
+const publicAddresses = async (
+  host: string,
+  fakeIpHosts: Map<string, string>,
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+) => {
   const addresses = NodeNet.isIP(host)
     ? [{ address: host, family: NodeNet.isIP(host) }]
     : await NodeDnsPromises.lookup(host, { all: true, verbatim: true }).catch(() => []);
   if (addresses.length === 0) return undefined;
-  const local = addresses.some(({ address, family }) => isLocal(address, family));
+  const local = addresses.some(({ address, family }) =>
+    isLocal(address, family, networkInterfaces),
+  );
   if (!local) return addresses;
   const fake =
     !NodeNet.isIP(host) &&
@@ -128,8 +144,11 @@ const readRequest = (data: Buffer) => {
  * Covers requests Chrome's Local Network Access misses, including speculation prefetches.
  * Without `allowRemote` it refuses every connection and records the hosts it refused.
  */
-export const makePublicProxy = (options: { readonly allowRemote: boolean }) =>
-  Effect.acquireRelease(
+export const makePublicProxy = Effect.fn("makePublicProxy")(function* (options: {
+  readonly allowRemote: boolean;
+}) {
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+  return yield* Effect.acquireRelease(
     Effect.callback<
       {
         readonly server: NodeNet.Server;
@@ -181,7 +200,7 @@ export const makePublicProxy = (options: { readonly allowRemote: boolean }) =>
             early.push(chunk);
           };
           client.on("data", holdEarly);
-          void publicAddresses(request.host, fakeIpHosts).then((addresses) => {
+          void publicAddresses(request.host, fakeIpHosts, networkInterfaces).then((addresses) => {
             if (client.destroyed) return;
             client.off("data", holdEarly);
             if (addresses === undefined) return refuse(client, 2);
@@ -231,5 +250,6 @@ export const makePublicProxy = (options: { readonly allowRemote: boolean }) =>
       return { port, fakeIpHosts, refusedHosts };
     }),
   );
+});
 
 export const publicProxy = makePublicProxy({ allowRemote: true });

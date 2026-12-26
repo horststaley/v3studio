@@ -11,7 +11,7 @@ import {
   getClientSettingsHydratedSnapshot,
   subscribeClientSettingsHydration,
 } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { needsYou } from "~/state/needsYou";
 import { environmentPresentations } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
@@ -54,6 +54,7 @@ function withAnnouncedLock<T>(run: () => T): Promise<T> {
 export function startNeedsYouNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
+  m: MessageResolver,
 ): () => void {
   const shown = new Map<string, { notification?: Notification; toastId?: ToastId }>();
   // Claimed in this tab, so storage that can't be written still announces each question once.

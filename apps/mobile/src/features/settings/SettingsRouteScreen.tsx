@@ -37,12 +37,13 @@ import {
 } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { openSettings } from "./settings-navigation";
-import { filterSettingsSections } from "./settings-search";
+import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { settingsConnections } from "./SettingsRouteScreen.logic";
 import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
 import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
+import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -112,7 +113,7 @@ export function SettingsListScreen(props: {
   );
 }
 
-type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
+type SettingsListRow = ComponentProps<typeof SettingsRow> & SettingsSearchRow;
 
 interface SettingsListSection {
   readonly title?: string;
@@ -121,7 +122,6 @@ interface SettingsListSection {
 
 function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
-  const navigation = useNavigation();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
   const accountLabel = !isLoaded
@@ -135,7 +135,7 @@ function ConfiguredSettingsRouteScreen() {
     label: gt`T3 Account`,
     value: accountLabel,
     disabled: !isLoaded,
-    onPress: () => navigation.navigate("SettingsAuth"),
+    onPress: openAccount,
   });
 
   return <SettingsList connections={connections} />;

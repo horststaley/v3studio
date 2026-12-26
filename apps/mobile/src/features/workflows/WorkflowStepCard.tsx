@@ -29,12 +29,12 @@ import {
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, Var, useGT, useMessages } from "gt-react-native";
+import { getMessages, T, Var, useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -51,7 +51,9 @@ import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  Dialog.alert(title, String(squashAtomCommandFailure(result)));
+  void getMessages().then((m) => {
+    Dialog.alert(title, atomCommandFailureMessage(result, m));
+  });
 }
 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */

@@ -13,7 +13,7 @@ import {
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
@@ -38,7 +38,7 @@ export function useNowMs(): number {
 }
 
 export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs());
+  return formatRelativeTimeLabel(value, useNowMs(), useMessages());
 }
 
 /**
@@ -52,6 +52,7 @@ export function WorkflowStepPictures(props: {
   readonly at?: string | null | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const nowMs = useNowMs();
   const { pictures, picturesRefused } = props.beat;
   const urls = useAssetUrls(
@@ -69,7 +70,7 @@ export function WorkflowStepPictures(props: {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {pictures.map((picture, index) => {
             const url = urls[index] ?? null;
-            const when = formatRelativeTimeLabel(picture.takenAt, nowMs);
+            const when = formatRelativeTimeLabel(picture.takenAt, nowMs, m);
             return (
               <figure key={picture.attachmentId} className="min-w-0">
                 {url === null ? (

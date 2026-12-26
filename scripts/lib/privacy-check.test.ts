@@ -152,7 +152,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (Android)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "telemetryEnabled = false",
         "telemetryEnabled = true",
       ),
@@ -162,7 +162,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs' telemetry turned on in a patch",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "telemetryEnabled = false)\n",
         "telemetryEnabled = false)\n+        if (BuildConfig.DEBUG) options.telemetryEnabled = true\n",
       ),
@@ -172,12 +172,12 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (iOS)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
@@ -329,7 +329,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
   },
   {
     what: "MUSE_NO_AUTO_UPDATE=1 on Muse sessions",
-    change: [drop("packages/provider-muse/src/server/sdk.ts", `MUSE_NO_AUTO_UPDATE: "1",`)],
+    change: [
+      drop("packages/provider-muse/src/server/capabilities.ts", `MUSE_NO_AUTO_UPDATE: "1",`),
+    ],
   },
   {
     what: "Firebase Messaging's delivery metrics to Firelog off on Android",
@@ -376,9 +378,19 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the server's T3 Connect config switch set off",
     change: [
       edit(
-        "apps/server/src/cloud/publicConfig.ts",
+        "apps/server/src/cloud/hasCloudPublicConfig.ts",
         "export const hasCloudPublicConfig = false;",
         "export const hasCloudPublicConfig = Boolean(process.env.T3CODE_RELAY_URL);",
+      ),
+    ],
+  },
+  {
+    what: "the server's T3 Connect switch defined anywhere but its own module",
+    change: [
+      edit(
+        "apps/server/src/cloud/publicConfig.ts",
+        "export { hasCloudPublicConfig };",
+        "export const hasCloudPublicConfig = buildTimeRelayUrl.length > 0;",
       ),
     ],
   },
@@ -505,8 +517,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/server/src/binCli.ts",
-        "...(cloudEnabled ? [connectCommand] : []),",
-        "connectCommand,",
+        "    ...(cloudEnabled\n      ? [",
+        "    ...(true\n      ? [",
       ),
     ],
   },
@@ -910,6 +922,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the server's hourly update staging switched off",
+    change: [
+      edit(
+        "apps/server/src/cloud/selfUpdate.ts",
+        "const STAGES_UPDATES_IN_BACKGROUND = false;",
+        "const STAGES_UPDATES_IN_BACKGROUND = true;",
+      ),
+    ],
+  },
+  {
     what: "the fork as the CLI's release repository",
     change: [
       edit("packages/shared/src/cliRelease.ts", `"horststaley/v3studio"`, `"pingdotgg/t3code"`),
@@ -1211,7 +1233,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "MUSE_NO_AUTO_UPDATE=1 on Muse sessions",
     change: [
       edit(
-        "packages/provider-muse/src/server/sdk.ts",
+        "packages/provider-muse/src/server/capabilities.ts",
         `MUSE_NO_AUTO_UPDATE: "1",`,
         `// MUSE_NO_AUTO_UPDATE: "1",`,
       ),
@@ -1253,7 +1275,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (Android)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "+        val options = ClerkConfigurationOptions(",
         "+        // val options = ClerkConfigurationOptions(",
       ),
@@ -1265,7 +1287,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `"@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch`,
+        `"@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch`,
         `"@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch`,
       ),
     ],
@@ -1274,7 +1296,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (iOS)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@1.0.0.patch",
+        "patches/@clerk__expo-native-components@1.1.3.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
@@ -1342,8 +1364,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n`,
-        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n` +
+        `  "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch\n`,
+        `  "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch\n` +
           `  "@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch\n`,
       ),
     ],
@@ -1357,8 +1379,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n`,
-        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n` +
+        `  "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch\n`,
+        `  "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch\n` +
           `# The next release, pinned while it settles.\n` +
           `  "@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch\n`,
       ),
@@ -3010,8 +3032,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/server/src/server.ts",
-        "      Layer.provideMerge(AgentMcpServers.layer),\n",
-        `      Layer.provideMerge(AgentMcpServers.layer),\n${line}`,
+        "      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),\n",
+        `      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),\n${line}`,
       ),
     ],
   })),
@@ -3365,8 +3387,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/updates/updatesTestHarness.ts",
-        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
-        "    }).pipe(Effect.andThen(Effect.sync(() => (refreshInput.checkForUpdates ||= true)))),",
+        "      }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "      }).pipe(Effect.andThen(Effect.sync(() => (refreshInput.checkForUpdates ||= true)))),",
       ),
     ],
   },
@@ -3420,8 +3442,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/electron/ElectronUpdater.ts",
-        "      try: () => autoUpdater.checkForUpdates(),",
-        "      try: () => refreshProviders({ input: { checkForUpdates: true } }),",
+        "          return autoUpdater.checkForUpdates();\n        // AppImageUpdater",
+        "          return refreshProviders({ input: { checkForUpdates: true } });\n        // AppImageUpdater",
       ),
     ],
   },
@@ -3440,8 +3462,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/updates/updatesTestHarness.ts",
-        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
-        "    }).pipe(Effect.andThen(client.refreshProviders({ input: { checkForUpdates: true } }))),",
+        "      }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "      }).pipe(Effect.andThen(client.refreshProviders({ input: { checkForUpdates: true } }))),",
       ),
     ],
   },
@@ -3467,8 +3489,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/electron/ElectronUpdater.ts",
-        "  checkForUpdates: Effect.suspend(() => {",
-        "  checkAgents: rpc.refreshProviders({ checkForUpdates: true }),\n  checkForUpdates: Effect.suspend(() => {",
+        '  checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {',
+        '  checkAgents: rpc.refreshProviders({ checkForUpdates: true }),\n  checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {',
       ),
     ],
   },
@@ -3488,8 +3510,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/updates/updatesTestHarness.ts",
-        "    checkForUpdates: Effect.sync(() => {",
-        "    checkAgents: client.refreshProviders({ checkForUpdates: true }),\n    checkForUpdates: Effect.sync(() => {",
+        "    checkForUpdates: () =>\n",
+        "    checkAgents: client.refreshProviders({ checkForUpdates: true }),\n    checkForUpdates: () =>\n",
       ),
     ],
   },
@@ -3881,7 +3903,7 @@ describe("privacy guards", () => {
   });
 
   it("skip a block comment that a patch adds at the start of its lines", () => {
-    const patch = "patches/@clerk__expo-native-components@1.0.0.patch";
+    const patch = "patches/@clerk__expo-native-components@1.1.3.patch";
     const line =
       "+        val options = ClerkConfigurationOptions(proxyUrl = proxyUrl, telemetryEnabled = false)\n";
     assert.lengthOf(
@@ -4355,7 +4377,8 @@ describe("isShippedSource", () => {
 describe("lockfilePackages", () => {
   it("reads every document's packages", () => {
     const packages = lockfilePackages(readRepo("pnpm-lock.yaml")!);
-    assert.isTrue(packages.has("@pnpm/exe"));
+    // The package manager's own document, before the importers' one.
+    assert.isTrue(packages.has("pnpm"));
     assert.isTrue(packages.has("effect"));
   });
 
@@ -4522,6 +4545,7 @@ describe("syncReport", () => {
           'const { fetch: requiredFetch } = require("undici");',
           "requiredFetch(url);",
           'import { fetch as undiciFetch } from "undici";',
+          "Socket.layerWebSocket(url.toString(), { headers });",
           "",
         ].join("\n"),
       );
@@ -4612,6 +4636,10 @@ describe("syncReport", () => {
       assert.include(report, "`apps/server/src/a.ts:28` `httpGet(endpoint);");
       assert.include(report, "`apps/server/src/a.ts:30` `await undiciFetch(endpoint);");
       assert.include(report, "`apps/server/src/a.ts:32` `requiredFetch(url);");
+      assert.include(
+        report,
+        "`apps/server/src/a.ts:34` `Socket.layerWebSocket(url.toString(), { headers });",
+      );
       assert.include(report, "**T3CODE_MOVED_FROM_SCRIPT** `apps/server/src/a.ts:26`");
       assert.include(report, "**mirror.vendor.io** (not listed yet)");
       assert.notInclude(report, "kept.vendor.io");
