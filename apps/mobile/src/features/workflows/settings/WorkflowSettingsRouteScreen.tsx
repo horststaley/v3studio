@@ -34,7 +34,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
+import {
+  ENVIRONMENT_MACHINE_SYMBOLS,
+  EnvironmentMachineSymbol,
+} from "../../../components/EnvironmentMachineSymbol";
 import { RelativeTime } from "../../../components/RelativeTime";
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -46,6 +49,7 @@ import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
 import { useEnvironments } from "../../../state/environments";
+import { saveMobilePreferences } from "../../../state/preferences";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -54,7 +58,6 @@ import { useWorkspaceMenusInPage } from "../../layout/workspace/useSystemWorkspa
 import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
-import { useRememberWorkflowSettingsServer } from "../useWorkflowSettingsOpener";
 import { FieldControl, type FieldTarget } from "./WorkflowSettingsFields";
 import {
   basisOf,
@@ -84,6 +87,11 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
   const leaving = useSettingsLeaving(environmentId, groups);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the forms' drafts go with the screen, so the next visit starts from the server's values
   useEffect(() => () => forgetSettingsDrafts(environmentId), [environmentId]);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the server on screen as the last used; a tap can still be cancelled by the unsaved-changes prompt
+  useEffect(() => {
+    void savePreferences({ workflowSettingsEnvironmentId: environmentId });
+  }, [environmentId, savePreferences]);
   const confirmLeaving = (leave: () => void) => {
     if (leaving === null) return leave();
     if (leaving === "saving") {
@@ -108,15 +116,10 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
   const { environments } = useEnvironments();
   const servers = workflowSettingsServers(environments);
   const server = environments.find((entry) => entry.environmentId === environmentId);
-  const remember = useRememberWorkflowSettingsServer();
   const switchTo = (next: EnvironmentId) =>
-    confirmLeaving(() => {
-      remember(next);
-      navigation.setParams({ environmentId: next });
-    });
+    confirmLeaving(() => navigation.setParams({ environmentId: next }));
   const canSwitch = servers.some((entry) => entry.environmentId !== environmentId);
-  const machineSymbol =
-    ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(server?.serverConfig ?? null)];
+  const machineKind = resolveEnvironmentMachineKind(server?.serverConfig ?? null);
   const serverMenu: AppBarMenu = {
     title: gt`Environment`,
     icon: "line.3.horizontal.decrease",
@@ -132,29 +135,29 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
     })),
   };
   const menusInPage = useWorkspaceMenusInPage();
+  const serverLabel = server?.label ?? serverMenu.title;
   const serverName =
-    environments.length <= 1 || !server ? null : menusInPage && canSwitch ? (
+    menusInPage && canSwitch ? (
       <View className="flex-row">
         <ListMenuPill
-          label={server.label}
-          accessibilityLabel={gt`${{ label: serverMenu.title }}, ${{ value: server.label }}`}
-          selectionIcon={machineSymbol}
+          label={serverLabel}
+          accessibilityLabel={gt`${{ label: serverMenu.title }}, ${{ value: serverLabel }}`}
+          selectionIcon={ENVIRONMENT_MACHINE_SYMBOLS[machineKind]}
           items={serverMenu.items}
         />
       </View>
-    ) : (
+    ) : environments.length > 1 && server ? (
       <View className="flex-row items-center gap-2 px-1">
-        <SymbolView
-          name={machineSymbol}
+        <EnvironmentMachineSymbol
+          kind={machineKind}
           size={18}
           tintColorClassName="accent-foreground-muted"
-          type="monochrome"
         />
         <Text className="min-w-0 flex-1 text-base text-foreground-muted" numberOfLines={1}>
           {server.label}
         </Text>
       </View>
-    );
+    ) : null;
   return (
     <SettingsScreen
       title={gt`Workflow settings`}
