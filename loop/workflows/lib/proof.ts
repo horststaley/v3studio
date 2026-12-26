@@ -3,7 +3,7 @@
 import type { Property, Result, Standing } from "./aristotle.ts";
 import { quoted } from "./briefs.ts";
 import type { ProofProgress, ProofReply } from "./schemas.ts";
-import { count } from "./words.ts";
+import { count, REFUTED_LISTED } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
 const SOURCES = /\.(c|cc|cpp|cxx|c\+\+|rs|v|sv)$/i;
@@ -275,7 +275,7 @@ export const resultLine = (result: View) => {
 };
 
 /** Each list on the PR's comment keeps to this many properties, and each why to this long. */
-const LISTED = { properties: 25, why: 300 };
+const LISTED = { properties: REFUTED_LISTED, why: 300 };
 
 /** A list that keeps the comment well under GitHub's 65,536 characters, however long the run. */
 const listed = (properties: ReadonlyArray<Property>, withWhy: boolean) => {
@@ -390,6 +390,7 @@ export const olderComment = (
 export const offerTitle = (who: string) => `${who} is looking for something to prove`;
 export const offerTask = (pr: number, head: string) =>
   `Say whether part of pull request #${pr} at ${head.slice(0, 7)} is worth proving`;
+/** What the builder offered, scrubbed: its own words, before the check of what would be sent. */
 export const offerOutcome =
   (who: string) =>
   (offer: {
@@ -400,8 +401,7 @@ export const offerOutcome =
   }) =>
     offer.worth
       ? {
-          text: `${who} offered ${count(offer.properties.length, "property", "properties")} of ${offer.files.join(", ")} to prove`,
-          // The builder's own words, before the check of what would go to Aristotle.
+          text: `${who} offered ${count(offer.properties.length, "property", "properties")} of ${scrub(offer.files.join(", "))} to prove`,
           points: inFull(offer.properties.map(scrub), POINTS),
         }
       : `${who} found nothing worth proving: ${scrub(offer.why)}`;
@@ -663,6 +663,16 @@ export const refutedLater = (
     : pull.head !== head
       ? "The pull request moved on, so what Aristotle refuted didn't go back to the builder"
       : undefined;
+
+/** What the check of the offer found, whose paths and kinds are named as the builder gave them. */
+export const checkedOutcome = (
+  read:
+    | { readonly state: "ok" }
+    | { readonly state: "refused"; readonly problems: ReadonlyArray<string> },
+) =>
+  read.state === "refused"
+    ? { text: "Some files can't go to Aristotle", points: read.problems.map(scrub) }
+    : "Nothing among them that can't go";
 
 /** How sending an answer went; `answered` needs no line of its own. */
 export const replyOutcome = (question: string) => (sent: string) => {

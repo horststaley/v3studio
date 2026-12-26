@@ -5,6 +5,7 @@ import "./globals.ts";
 import { ENDED } from "../lib/aristotle.ts";
 import {
   answerOutcome,
+  checkedOutcome,
   contentProblems,
   mergeLine,
   ownerOutcome,
@@ -360,12 +361,18 @@ describe("how a proof reads in the Workflows tab", () => {
 
   it("never shows what the builder offered with text shaped like a secret in it", () => {
     const token = `ghp_${"a1B2".repeat(10)}`;
-    const offer = { files: ["src/a.c"], properties: [`${token} never leaks`], why: `Has ${token}` };
+    const path = `src/${token}.c`;
+    const offer = { files: [path], properties: [`${token} never leaks`], why: `Has ${token}` };
     for (const worth of [true, false]) {
       const said = JSON.stringify(offerOutcome("The builder")({ ...offer, worth }));
       expect(said).toContain("[removed]");
       expect(said).not.toContain(token);
     }
+    // The check that then refuses it names the path.
+    const problems = pathProblems([path, `${token}.txt`], [], [path]);
+    const said = JSON.stringify(checkedOutcome({ state: "refused", problems }));
+    expect(said).toContain("[removed]");
+    expect(said).not.toContain(token);
   });
 
   it("says why what it refuted didn't go back to the builder", () => {

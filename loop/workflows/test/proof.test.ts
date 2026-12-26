@@ -1274,8 +1274,9 @@ const withoutProgress = () => {
     ],
     [
       "const read = { ...watched, waited: Duration.toMillis(took), given: ms };",
-      "const { url: _, ...old } = { url: null, ...watched }; return { ...old, waited: Duration.toMillis(took) };",
+      "const { url: _, ...old } = { url: null, ...watched }; const read = { ...old, waited: Duration.toMillis(took) };",
     ],
+    ["const listed = yield* aristotle.standing(ctx.config, sent.project);", "const listed = null;"],
   ];
   const before = cuts.reduce(
     (source, [now, then]) => {

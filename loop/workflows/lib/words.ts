@@ -98,6 +98,9 @@ export const ARISTOTLE = "Aristotle";
 const refutations = (why: SendBack) =>
   why.kind === "review" && why.findings.every((finding) => finding.reviewer === ARISTOTLE);
 
+/** The most refuted properties the builder gets as a point each: one more point counts the rest. */
+export const REFUTED_LISTED = 25;
+
 /** What a builder sent back was asked to fix: the reviewers' points, by who made each. */
 export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
   why.kind === "ci"
@@ -106,7 +109,7 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
       ? `Merge ${why.base} into the branch and resolve the conflict`
       : {
           text: refutations(why)
-            ? `Fix what Aristotle refuted (${count(why.findings.length, "property", "properties")})`
+            ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
             : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
           points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
         };
@@ -136,7 +139,7 @@ export const fixOutcome =
     const more = points.length - (POINTS_SHOWN - 1);
     const answered = answers.filter((answer) => answer !== undefined).length;
     return {
-      text: `${pushed} and answered ${refutations(why) ? count(answered, "refuted property", "refuted properties") : count(answered, "point", "points")}`,
+      text: `${pushed} and answered ${refutations(why) && why.findings.length <= REFUTED_LISTED ? count(answered, "refuted property", "refuted properties") : count(answered, "point", "points")}`,
       points:
         points.length <= POINTS_SHOWN
           ? points

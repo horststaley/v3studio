@@ -562,10 +562,7 @@ const prove = Effect.fn("prove")(function* (
       label: {
         title: "Checking what would go to Aristotle",
         group,
-        outcome: (read) =>
-          read.state === "refused"
-            ? { text: "Some files can't go to Aristotle", points: read.problems }
-            : "Nothing among them that can't go",
+        outcome: proof.checkedOutcome,
         bookkeeping: (read) => read.state === "ok",
       },
     },
