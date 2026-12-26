@@ -737,6 +737,9 @@ jobs:
           systemd-analyze verify "$unit"
           systemd-analyze security --offline=yes --threshold=25 "$unit"
 
+      - name: Check the egress proxy's log fills only its own room
+        run: sudo LOOP_BOX_CI=1 loop/boxes/tests/log-room.sh
+
       # The image tests build the agent image for each role, downloading its pinned tools.
       - name: Build, lint and test the box launcher and the agent image
         working-directory: loop/boxes
@@ -748,7 +751,7 @@ jobs:
           cargo build --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --no-fail-fast
-          shellcheck -x setup.sh image/git-credential-loop tests/browser-vm.sh
+          shellcheck -x setup.sh proxy/log-room.sh image/git-credential-loop tests/browser-vm.sh tests/log-room.sh
           bash setup.sh --dry-run "$USER" > /dev/null
 
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners

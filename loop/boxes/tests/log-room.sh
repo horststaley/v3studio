@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Tries proxy/log-room.sh for real, with the proxy's own unit around a program that fills the log.
+# It makes the proxy's user and folders on this machine, so only CI's throwaway one runs it.
+set -euo pipefail
+if [[ ${LOOP_BOX_CI:-} != 1 || $EUID -ne 0 || -e /var/lib/loop-proxy ]]; then
+  echo "log-room.sh (test): only for CI, as root, on a machine with no loop-proxy" >&2
+  exit 2
+fi
+proxy=$(cd "$(dirname "${BASH_SOURCE[0]}")/../proxy" && pwd)
+state=/var/lib/loop-proxy
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+groupadd --system loop-warden
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-proxy
+install -d -m 0700 -o loop-proxy -g loop-proxy "$state" "$state/log" /run/loop-proxy
+echo '{"before":true}' >"$state/log/hosts.log"
+
+# The proxy's unit as it is, but for what it runs, which fills the log and stops.
+sed -e 's/^Type=.*/Type=oneshot/' -e 's/^Restart=.*/Restart=no/' \
+  -e "s|^ExecStart=.*|ExecStart=/bin/sh -c 'cat /dev/zero >> $state/log/hosts.log'|" \
+  "$proxy/loop-proxy.service" >/etc/systemd/system/loop-proxy.service
+systemctl daemon-reload
+systemctl start loop-proxy && fail "the proxy started with its log on no filesystem of its own"
+[[ $(stat -c %s "$state/log/hosts.log") -lt 100 ]] || fail "it wrote before its log had room"
+systemctl reset-failed loop-proxy || true
+
+"$proxy/log-room.sh"
+mountpoint -q "$state/log" || fail "the log isn't on a filesystem of its own"
+[[ $(stat -c '%U %a' "$state/log") == "loop-proxy 700" ]] || fail "the log's folder isn't the proxy's"
+grep -q before "$state/log.before/hosts.log" || fail "the log from before is gone"
+
+free() { df --output=avail -k /var/lib | tail -1; }
+before=$(free)
+systemctl start loop-proxy && fail "the log never filled"
+said=$(journalctl --unit loop-proxy --no-pager | tail -20)
+[[ $said == *"No space left on device"* ]] || fail "it stopped for another reason: $said"
+(($(df --output=avail -k "$state/log" | tail -1) < 10 * 1024)) || fail "the log has room left"
+size=$(stat -c %s "$state/log/hosts.log")
+((size > 3 << 30 && size < 4 << 30)) || fail "the log filled at $size bytes"
+# Journal lines and the like may take a little; the log took none.
+((before - $(free) < 100 * 1024)) || fail "the log took room from the machine's own filesystem"
+
+# Run again it changes nothing, and after a restart of the machine the unit mounts the log itself.
+"$proxy/log-room.sh"
+[[ $(stat -c %s "$state/log/hosts.log") == "$size" ]] || fail "run again, it changed the log"
+systemctl stop "$(systemd-escape --path --suffix=mount "$state/log")"
+systemctl reset-failed loop-proxy || true
+systemctl start loop-proxy && fail "the log never filled, mounted again"
+mountpoint -q "$state/log" || fail "the proxy's unit didn't mount its log"
+echo "log-room.sh: passed"

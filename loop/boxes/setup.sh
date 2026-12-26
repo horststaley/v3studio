@@ -248,11 +248,12 @@ else
   printf 'd /run/loop-proxy 2710 %s %s -\n' "$PROXY" "$AGENT" >/etc/tmpfiles.d/loop-proxy.conf
 fi
 run systemd-tmpfiles --create /etc/tmpfiles.d/loop-proxy.conf
+# Its log's own filesystem first: the unit below doesn't start without it.
+run "$here/proxy/log-room.sh"
 run install -m 0755 -o root -g root "$proxy_bin" /usr/local/bin/loop-proxy
 run install -m 0644 -o root -g root "$here/proxy/loop-proxy.service" \
   /etc/systemd/system/loop-proxy.service
-run install -d -m 0700 -o "$PROXY" -g "$PROXY" /var/lib/loop-proxy /var/lib/loop-proxy/log \
-  /var/lib/loop-proxy/credentials
+run install -d -m 0700 -o "$PROXY" -g "$PROXY" /var/lib/loop-proxy /var/lib/loop-proxy/credentials
 if ((dry)) || [[ ! -e /var/lib/loop-proxy/config.json ]]; then
   run install -m 0600 -o "$PROXY" -g "$PROXY" "$here/proxy/config.example.json" \
     /var/lib/loop-proxy/config.json

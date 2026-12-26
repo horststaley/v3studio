@@ -184,7 +184,8 @@ What it holds to:
 - **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
   of the box's ticket, the host, port and route, and why. The line is written before anything is
   reached, and a request whose line can't be written reaches nothing. A model request has a
-  second line (`usage`) once its reservation is settled (see "Model routes and spending").
+  second line (`usage`) once its reservation is settled (see "Model routes and spending"). The
+  log has 4 GiB of its own; see "The log's room" for what happens when it's full.
 - **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the box's session does: no read
@@ -648,7 +649,7 @@ It makes the `loop-callers` group, the `loop-agent` user (no shell, no password,
 `loop-callers` and `loop-warden`, and stops if `loop-callers` holds anyone else; sets the owner's home to mode 0750; lets `loop-agent`'s systemd
 user instance run without a login and hands it the memory and pids cgroup controllers (restarting
 it if it was already running without them, which stops the boxes it runs); sets the
-disk quota; installs the launcher, its links
+disk quota; gives the proxy's log its own filesystem; installs the launcher, its links
 (`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config with the owner's uid
 (if none is there; it says so if an existing config names another) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
 unit. It's safe to run again.
@@ -680,6 +681,30 @@ folders only root can change; the setup makes it 0700. For ext4 that is the `usr
 option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the
 setup only sets the limit, and says so when quotas are off. A box writes nothing of the
 owner's.
+
+### The log's room
+
+The proxy's log, `/var/lib/loop-proxy/log/hosts.log`, is on a filesystem of its own: a 4 GiB
+image, `/var/lib/loop-proxy-log.img`, whose room is taken when the setup makes it
+(`proxy/log-room.sh`). So the log can't fill the machine's disk, and a full disk can't stop the
+log. A line is about 200 bytes, so there is room for some 20 million. The proxy's unit mounts it
+and doesn't start without it. A log from before is kept in `/var/lib/loop-proxy/log.before`; the
+setup asks you to stop a running proxy before it moves one.
+
+When it's full, boxes stall rather than run unrecorded: a request whose line can't be written is
+answered 503, "can't log the request", and reaches nothing, and no new box gets a socket. Every
+line written stays, but for the last, which may be cut short. What's lost is the lines the proxy
+only adds: a refusal's, a session's end, and the `usage` line of a model request already under
+way. Its charge isn't lost, as the ledger is the warden's log, on the machine's own disk.
+
+The proxy never empties its log, so look at its room now and then
+(`df -h /var/lib/loop-proxy/log`). To make room, once no box runs:
+
+```sh
+sudo systemctl stop loop-proxy
+sudo mv /var/lib/loop-proxy/log/hosts.log SOMEWHERE   # or remove it
+sudo systemctl start loop-proxy
+```
 
 ## Cleanup and the health check
 
@@ -808,6 +833,9 @@ config in a test folder:
   leaves access only until the token's end; a restarted warden's refusal ends the session at the
   next renewal; and the warden is told each session's end, with its last token. No log line
   holds a token.
+- `tests/log-room.sh`, on CI's machine alone, as root: the proxy's unit doesn't start until its log
+  has a filesystem of its own; then a program run as that unit fills the log, and the machine's own
+  disk keeps its room; run again, the script changes nothing; and the unit mounts the log itself.
 
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and
 say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub's Ubuntu runner,
