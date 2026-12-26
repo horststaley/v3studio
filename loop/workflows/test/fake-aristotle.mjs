@@ -53,7 +53,6 @@ const taskJson = (task, status) => ({
   agent_task_id: task.id,
   project_id: task.project,
   status,
-  created_at: task.created,
   last_updated_at: task.updated,
   // One an answer set going again keeps its last closing reply for a while.
   output_summary:
@@ -94,11 +93,10 @@ const newTask = (s, project, prompt) => {
     },
     answers: {},
     watches: 0,
-    created: now(),
+    updated: now(),
     events: [],
     ended: false,
   };
-  task.updated = task.created;
   project.tasks.push(task);
   return task;
 };
@@ -302,8 +300,11 @@ if (command === "show") {
   const open = openOf(task);
   // Only a conversation project's `show` still gives the questions once it has ended, and then
   // without its properties: a project with tasks ends as if it had asked nothing.
+  // Nor does it after a cancel, an error or a usage limit.
   const { conversation } = state.projects.find((each) => each.id === task.project);
-  if (open.length > 0 && (!endsAsking || conversation)) {
+  const asksOn =
+    conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
+  const ask = () => {
     print({
       project_id: task.project,
       task: endsAsking
@@ -319,13 +320,18 @@ if (command === "show") {
       })),
     });
     process.exit(10);
-  }
+  };
+  // It asks only as the first watch's time runs out.
+  const late = task.script.asksLate === true && task.watches === 1;
+  if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
   const holding =
-    (task.script.hold === true || task.again === true) &&
-    (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch);
+    late ||
+    ((task.script.hold === true || task.again === true) &&
+      (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
     // Runs until the wait's time ends it, as the CLI's --non-interactive wait does.
     process.on("SIGTERM", () => {
+      if (late) ask();
       print({
         project_id: task.project,
         task: taskJson(task, "IN_PROGRESS"),
@@ -383,7 +389,6 @@ if (command === "questions" && !args.includes("--answer")) {
       (each.script.questions ?? []).map((question) => ({
         question_id: question.id,
         content: question.content,
-        created_at: each.created,
         state:
           question.id in each.answers
             ? "ANSWERED"

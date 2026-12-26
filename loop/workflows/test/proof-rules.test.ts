@@ -587,7 +587,7 @@ describe("how a proof reads in the Workflows tab", () => {
       summary: "It holds. ".repeat(590),
       properties: Array.from({ length: 60 }, (_, n) => ({
         ...result.properties[n % 3]!,
-        name: `p_${n}`,
+        name: `p_${n}_`,
       })),
       earlier: [result.properties[0]!],
       left: Array.from({ length: 9 }, (_, n) => `question ${n}?`),
@@ -595,7 +595,7 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(full.length).toBeLessThanOrEqual(12);
     const said = full.join(" ");
     for (let n = 0; n < 9; n++) expect(said).toContain(`question ${n}?`);
-    for (let n = 0; n < 60; n++) expect(said).toContain(`p_${n}`);
+    for (let n = 0; n < 60; n++) expect(said).toContain(`p_${n}_`);
     expect(said).toContain("Aristotle found: ");
   });
 

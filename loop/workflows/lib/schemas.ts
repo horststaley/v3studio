@@ -174,11 +174,13 @@ export const ProofResult = Schema.Struct({
   left: Schema.optional(Schema.Array(Schema.String)),
 });
 
-/** A continued project before the send: its tasks, and its properties as they stood. */
+/** A continued project before the send: its tasks, and its properties and questions as they stood. */
 export const ProofBefore = Schema.NullOr(
   Schema.Struct({
     tasks: Schema.Array(Schema.String),
     properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+    /** The ids of its questions with no answer; absent when Aristotle didn't list them. */
+    questions: Schema.optional(Schema.Array(Schema.String)),
   }),
 );
 

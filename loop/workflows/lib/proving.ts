@@ -386,7 +386,10 @@ const planFor = Effect.fn("planFor")(function* (
     Effect.gen(function* () {
       const tasks = yield* aristotle.taskIds(ctx.config, last.project);
       const properties = yield* aristotle.propertiesOf(ctx.config, last.project);
-      return tasks === null || properties === null ? null : { tasks, properties };
+      const questions = yield* aristotle.openIds(ctx.config, last.project, last.task);
+      return tasks === null || properties === null
+        ? null
+        : { tasks, properties, ...(questions === null ? {} : { questions }) };
     }),
   );
   if (before === null) {
@@ -494,11 +497,12 @@ const timed = Effect.fn("timed")(function* (
   ctx: Proving,
   sent: Sent,
   before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  earlier: ReadonlyArray<string> | null,
   ms: number,
 ) {
   yield* onPage(sent.url);
   const [took, watched] = yield* Effect.timed(
-    aristotle.watch(ctx.config, sent.project, sent.task, ms),
+    aristotle.watch(ctx.config, sent.project, sent.task, ms, earlier),
   );
   const read = { ...watched, waited: Duration.toMillis(took), given: ms };
   if (read.state === "ended") return read;
@@ -724,6 +728,7 @@ const prove = Effect.fn("prove")(function* (
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const before = to.kind === "continue" ? to.before.properties : [];
+  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
@@ -749,7 +754,7 @@ const prove = Effect.fn("prove")(function* (
           bookkeeping: SHOWS ? { onceDone: true } : true,
         },
       },
-      timed(ctx, sent, before, most(watchMs)),
+      timed(ctx, sent, before, earlier, most(watchMs)),
     );
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
@@ -915,8 +920,11 @@ const prove = Effect.fn("prove")(function* (
                 }),
               ),
         );
-        // No answer reaches it any more: the next watch takes its result.
-        if (went === "ended") break;
+        if (went === "ended") {
+          // The next watch takes its result, also where the wait has just run out.
+          waited = 0;
+          break;
+        }
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.

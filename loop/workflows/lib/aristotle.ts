@@ -618,34 +618,48 @@ const standOf = (reply: Record<string, unknown> | undefined) => {
     : "working";
 };
 
-/** What an ended task asked since its prompt and got no answer to; none when the CLI doesn't say. */
-const leftOpen = async (
+/** The questions of the task with no answer, or null when the CLI doesn't list them. */
+const openQuestions = async (
   config: AristotleConfig,
   project: string,
   task: string | null,
   signal: AbortSignal,
-): Promise<ReadonlyArray<string>> => {
-  const reply = json(
-    await exec(config, ["questions", project, ...taskArgs(task), "--json"], LOOK_MS, signal),
+) => {
+  const exit = await exec(
+    config,
+    ["questions", project, ...taskArgs(task), "--json"],
+    LOOK_MS,
+    signal,
   );
-  const asked = field(reply, "questions");
-  // A conversation project lists every prompt's questions, and its task starts at the latest one.
-  const began = Date.parse(text(field(field(reply, "task"), "created_at")));
-  return (Array.isArray(asked) ? asked : [])
-    .filter(
-      (question) =>
-        ["PENDING", "UNANSWERED"].includes(text(field(question, "state"))) &&
-        !(Date.parse(text(field(question, "created_at"))) < began),
-    )
-    .map(questionText);
+  const asked = field(json(exit), "questions");
+  if (!Array.isArray(asked)) return null;
+  return asked
+    .filter((question) => ["PENDING", "UNANSWERED"].includes(text(field(question, "state"))))
+    .map((question) => ({
+      id: text(field(question, "question_id")),
+      content: questionText(question),
+    }));
 };
 
+/** The ids of the questions `task` leaves open now; null when the CLI doesn't list them. */
+export const openIds = (config: AristotleConfig, project: string, task: string | null) =>
+  attempt(
+    async (signal) =>
+      (await openQuestions(config, project, task, signal))?.map(({ id }) => id) ?? null,
+  );
+
 /**
- * Follows the task for at most `ms`: it returns at once when Aristotle waits on questions or the
- * task ends, and otherwise says it's still running. A task that ended counts as ended whatever it
- * left unanswered. It only reads, so running it again is safe.
+ * Follows the task for at most `ms`, only reading: it returns at once when Aristotle waits on
+ * questions or the task ends, whatever that left unanswered. `earlier` are the questions open before
+ * this proof, null if unknown: a conversation project lists every prompt's, with none told apart.
  */
-export const watch = (config: AristotleConfig, project: string, task: string | null, ms: number) =>
+export const watch = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  ms: number,
+  earlier: ReadonlyArray<string> | null = [],
+) =>
   attempt(async (signal): Promise<Watched> => {
     const exit = await exec(
       config,
@@ -699,8 +713,19 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     }
     const listed = field(reply, "properties");
     if (ENDED.has(status) && Array.isArray(listed)) {
-      const left = await leftOpen(config, project, task, signal);
-      return { state: "ended", result: resultOf(reply, listed, left) };
+      const open = await openQuestions(config, project, task, signal);
+      const left =
+        earlier === null && task === project
+          ? []
+          : (open ?? []).filter(({ id }) => earlier?.includes(id) !== true);
+      return {
+        state: "ended",
+        result: resultOf(
+          reply,
+          listed,
+          left.map(({ content }) => content),
+        ),
+      };
     }
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
     // (`task` null, as after a submit that couldn't list it, however the wait ended): look again

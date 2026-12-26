@@ -404,6 +404,31 @@ describe("proving a PR with Aristotle", () => {
     },
   );
 
+  it("takes the result of a proof that ended while asking, also where the wait has run out", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: {
+          conversation: "new",
+          script: [{ ...proved(), questions: OPEN, endsAsking: 1, asksLate: true }],
+        },
+        prove: { wait: "1 second", watch: "1 second" },
+        agent: (turn) =>
+          turn.step.startsWith("proof/1/answer/")
+            ? { decision: "answer", answer: "Leave it.", why: "The ticket says so." }
+            : undefined,
+        // A later watch may run out on a slow machine; the one that learned of the end never asks.
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : /^proof\/1\/late\/([2-9]|\d\d)$/.test(name)
+              ? "Wait on"
+              : undefined,
+      }),
+    );
+    expect(leftAlone(ended)).toBe("Aristotle: 1 proved, 2 questions unanswered");
+    expect(steps(ended)).not.toContain("proof/1/late/1");
+  });
+
   it("answers a proof that only stopped halfway to wait for the answer", async () => {
     const ended = await runTicket(
       proving({

@@ -104,6 +104,29 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("says what a proof left open, less the questions an earlier one did", () =>
+    Effect.gen(function* () {
+      const questions = [{ id: "q-1", content: "Why?" }];
+      const result = { ...proved.result!, status: "OUT_OF_BUDGET" };
+      for (const [conversation, earlier, left] of [
+        [true, [], ["Why?"]],
+        [true, ["q-1"], undefined],
+        // Unknown what was open before: nothing is said rather than another proof's question.
+        [true, null, undefined],
+        [false, null, ["Why?"]],
+      ] as const) {
+        const run = yield* started(
+          [{ result, questions, endsAsking: 0 }],
+          conversation ? { conversation: "new" } : {},
+        );
+        expect(yield* aristotle.openIds(run.config, run.project, run.task)).toEqual(["q-1"]);
+        const { config, project, task } = run;
+        const watched = yield* aristotle.watch(config, project, task, 5000, earlier);
+        expect(watched.state === "ended" && watched.result.left).toEqual(left);
+      }
+    }),
+  );
+
   it.live("looks again and answers nothing while it can't tell whether the proof finished", () =>
     Effect.gen(function* () {
       for (const looks of ["limited", "unread"] as const) {
