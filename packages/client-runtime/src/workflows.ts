@@ -1191,8 +1191,11 @@ interface SectionSpan {
   readonly now: string | null;
   readonly startMs: number;
   readonly endMs: number;
-  /** When its latest step started. */
+  /** Its latest step, and when that started. */
+  readonly latest: string;
   readonly latestMs: number;
+  /** A step of it was under way when the run was cancelled. */
+  readonly cut: boolean;
 }
 
 /**
@@ -1202,7 +1205,7 @@ interface SectionSpan {
  * in one, which only a step shown between them ends. With `all`, every step is a beat in none.
  */
 export function buildWorkflowTimeline(input: {
-  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt">;
+  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt" | "status">;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
@@ -1226,10 +1229,10 @@ export function buildWorkflowTimeline(input: {
   const beats: WorkflowBeat[] = [];
   let hidden = 0;
   const sections = new Map<string, SectionSpan>();
-  // The section the last step shown is in, and one that only steps left out have started since: it
-  // begins with them once a step shown is in it too, and else they end nothing.
+  // The section the last step shown is in, and those that only steps left out have started since:
+  // one begins with them once a step shown is in it too, and else they end nothing.
   let section: SectionStart = NO_SECTION;
-  let ahead: SectionStart = NO_SECTION;
+  let ahead: ReadonlyArray<SectionStart> = [];
   let quick: WorkflowStep[] = [];
   const flush = () => {
     if (quick.length === 0) return;
@@ -1256,10 +1259,10 @@ export function buildWorkflowTimeline(input: {
     const label = all ? null : workflowText(step.section, TITLE_SHOWN);
     if (label !== null) {
       const own =
-        [section, ahead].find((one) => one.label === label && one.group === group) ??
+        [section, ...ahead].find((one) => one.label === label && one.group === group) ??
         ({ name: step.name, label, group } satisfies SectionStart);
-      if (shows) [section, ahead] = [own, NO_SECTION];
-      else if (own !== section) ahead = own;
+      if (shows) [section, ahead] = [own, []];
+      else if (own !== section && !ahead.includes(own)) ahead = [...ahead, own];
       const before = sections.get(own.name);
       sections.set(own.name, {
         label,
@@ -1271,10 +1274,13 @@ export function buildWorkflowTimeline(input: {
             : (before?.now ?? null),
         startMs: Math.min(stepStart, before?.startMs ?? stepStart),
         endMs: Math.max(stepStart, stepEnd, before?.endMs ?? stepEnd),
+        latest: step.name,
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
+        cut:
+          before?.cut === true || (step.status === "running" && input.run.status === "cancelled"),
       });
     } else if (shows) {
-      [section, ahead] = [NO_SECTION, NO_SECTION];
+      [section, ahead] = [NO_SECTION, []];
     }
     if (!shows) {
       hidden += 1;
@@ -1514,7 +1520,7 @@ function folded(
 
 function sectionOf(
   name: string,
-  { label, stopped, now, startMs, endMs, latestMs }: SectionSpan,
+  { label, stopped, now, startMs, endMs, latest, latestMs, cut }: SectionSpan,
   rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
 ): WorkflowFeedSection {
   const beats = workflowFeedBeats(rows);
@@ -1523,8 +1529,7 @@ function sectionOf(
   const failed =
     now === null
       ? beats.findLast(
-          (beat) =>
-            beat.status === "failed" && (beat.endMs > latestMs || beat.startMs === latestMs),
+          (beat) => beat.status === "failed" && (beat.endMs > latestMs || beat.name === latest),
         )
       : undefined;
   const asks =
@@ -1538,7 +1543,7 @@ function sectionOf(
     rows,
     state: asks ? "asks" : now !== null ? "working" : failed !== undefined ? "failed" : "done",
     now,
-    outcome: now === null && failed === undefined ? (last?.outcome ?? null) : null,
+    outcome: now === null && failed === undefined && !cut ? (last?.outcome ?? null) : null,
     failed: failed ?? null,
     startMs,
     endMs,

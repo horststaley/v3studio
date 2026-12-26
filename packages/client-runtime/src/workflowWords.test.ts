@@ -1037,6 +1037,18 @@ describe("a section, folded into one row", () => {
     expect(lines(sectionsOf(feedOf([sent, watch(1, 4, null, "Waiting")], ended))[0])[0]).toBe(
       "done",
     );
+    // Nor as what its last step shown came to, when the one cut short isn't shown.
+    const cut = [sent, { ...watch(1, 4, null, "Waiting"), bookkeeping: true }];
+    const words = cut.map((one) => ({ ...one, sectionStopped }));
+    expect(lines(sectionsOf(feedOf(words, ended))[0])[1]).toBe(sectionStopped);
+  });
+
+  it("a failure it went on after in the same moment is not how it ended", () => {
+    const broke = { ...sent, name: "try", status: "failed", detail: "no box" } as const;
+    const now = { startedAt: at(4), endedAt: at(4) };
+    const steps = [sent, { ...broke, ...now }, { ...result(4, "Recovered"), ...now }];
+    expect(lines(sectionsOf(feedOf(steps))[0]).slice(0, 2)).toEqual(["done", "Recovered"]);
+    expect(lines(sectionsOf(feedOf(steps.slice(0, 2)))[0])[0]).toBe("failed");
   });
 
   it("two in one run are two rows, also with the same words", () => {
@@ -1078,6 +1090,15 @@ describe("a section, folded into one row", () => {
       const feed = feedOf([sent, other, watch(2, 9, null, "Waiting")]);
       expect(sectionsOf(feed).map((one) => [one.name, one.rows.length])).toEqual([["start", 2]]);
     }
+    // It can be the first of a section with another's hidden step after it.
+    const next = { section: "Saving" };
+    const ahead = [
+      sent,
+      hidden({ name: "b/1", ...next }),
+      hidden({ name: "c/1", section: "Else" }),
+      { ...result(9, "Saved"), ...next },
+    ];
+    expect(sectionsOf(feedOf(ahead)).map((one) => one.name)).toEqual(["start", "b/1"]);
     // Its first step shows while it runs and is left out once done: the row keeps its name, so it
     // doesn't close under its reader, and its time.
     const [running] = sectionsOf(feedOf([yes, watch(1, 4, null, "Waiting")]));
