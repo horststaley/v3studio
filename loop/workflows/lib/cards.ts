@@ -61,6 +61,7 @@ const chosen = <C extends string>(
 export interface AskLabel {
   readonly title?: string;
   readonly group?: string;
+  readonly section?: string | { readonly text: string; readonly stopped?: string };
 }
 
 const cut = (text: string, max: number) =>
@@ -476,7 +477,13 @@ export const proofLost = (
   Effect.map(
     T3.ask(name, {
       kind: "proofLost",
-      ...(label === undefined ? {} : { label }),
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Send again"
+            ? "Sending it once more"
+            : "Went on without the proof, which may have started and used credits",
+      },
       title: cut(
         `${asked.ticket}'s proof may have started, but Aristotle doesn't show it. Send it again?`,
         200,

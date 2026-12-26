@@ -698,6 +698,8 @@ export interface Ended {
     readonly points?: ReadonlyArray<string>;
     readonly group?: string;
     readonly together?: string;
+    readonly section?: string;
+    readonly sectionStopped?: string;
     readonly bookkeeping?: boolean;
   }>;
   /** What the run touched, and which steps did. */

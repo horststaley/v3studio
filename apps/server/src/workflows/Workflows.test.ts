@@ -5215,6 +5215,7 @@ const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
             title: `Waiting for a go ${words}`,
             task: { text: `Wait for a go ${words}`, points: ["Say yes", ""] },
             together: "The go",
+            section: { text: `Going ${words}`, stopped: `Stopped ${words}` },
             outcome: () => `Went ${words}`,
           },
         });
@@ -5276,8 +5277,8 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
         // What it was asked to do shows from its start, with its points.
         const go = waiting.steps.find((one) => one.name === "go");
         assert.deepStrictEqual(
-          [go?.task, go?.taskPoints, go?.together],
-          ["Wait for a go now", ["Say yes"], "The go"],
+          [go?.task, go?.taskPoints, go?.together, go?.section, go?.sectionStopped],
+          ["Wait for a go now", ["Say yes"], "The go", "Going now", "Stopped now"],
         );
         // The list's progress names the step the run is on in its words.
         const watched = listed.runs.find((one) => one.runId === runId);
@@ -5419,6 +5420,11 @@ it("a step's or a workflow's words that a file got wrong are refused, saying wha
   expect(labelled({ bookkeeping: { oncedone: true } })).toThrow(/does not take `oncedone`/);
   expect(labelled({ outcome: "Merged" })).toThrow(/`outcome` must be a function/);
   expect(labelled({ together: 2 })).toThrow(/`together` must be a string/);
+  expect(labelled({ section: 2 })).toThrow(/`section` must be a string, or \{ text, stopped \}/);
+  expect(labelled({ section: null })).toThrow(/`section` must be a string/);
+  expect(labelled({ section: { stopped: "It stopped" } })).toThrow(/`section` must be a string/);
+  expect(labelled({ section: { text: "x", ended: "y" } })).toThrow(/does not take `ended`/);
+  expect(labelled({ section: { text: "Checking it" } })).not.toThrow();
   expect(labelled({ task: 3 })).toThrow(/`task` must be a string, or \{ text, points \}/);
   expect(labelled({ task: { text: "Fix", points: [1] } })).toThrow(/`task` must be a string/);
   expect(labelled({ task: { text: "Fix", point: ["a.ts:1: off"] } })).toThrow(

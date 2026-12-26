@@ -90,10 +90,12 @@ import {
   workflowBeatText,
   workflowCommitUrl,
   workflowFailureCause,
+  workflowFeedBeats,
   workflowFeedHeadings,
   workflowNameLabel,
   workflowRunTitle,
   workflowSaidStart,
+  workflowSectionText,
   workflowShortCommit,
   workflowStepCommits,
   workflowStepDetails,
@@ -109,6 +111,7 @@ import {
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
+  type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
@@ -311,6 +314,8 @@ export function WorkflowRunFeed({
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
   const [busy, setBusy] = useState(false);
+  // The sections someone opened, by name: kept here, so they stay as left while the run goes on.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const target = { environmentId, input: { runId: run.runId } };
   // The loading view and the timeline each draw a question's card, so a reason typed while the
   // steps load is kept here rather than in the card that is about to be replaced.
@@ -378,9 +383,7 @@ export function WorkflowRunFeed({
           all,
         });
   const feed = timeline === null ? null : buildWorkflowFeed(timeline);
-  const beats = (feed ?? []).flatMap((row) =>
-    row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
-  );
+  const beats = workflowFeedBeats(feed ?? []);
   // A question is told where it was asked. One whose step is not in the list yet still shows.
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
@@ -719,6 +722,14 @@ export function WorkflowRunFeed({
               focus={picked !== null && keys.has(picked) ? picked : null}
               current={shown}
               onPick={pick}
+              opened={opened}
+              onFold={(section) =>
+                setOpened((current) => {
+                  const next = new Set(current);
+                  if (!next.delete(section)) next.add(section);
+                  return next;
+                })
+              }
               loose={loose}
               paused={pausedApart}
               end={ended ? endWord : null}
@@ -1022,6 +1033,101 @@ function TimelineRow({
   );
 }
 
+/** A part of the run as one line, with what it is doing under its name. A click opens its steps. */
+function SectionRow({
+  environmentId,
+  section,
+  open,
+  enters,
+  draw,
+  selected,
+  current,
+  onFold,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly section: WorkflowFeedSection;
+  readonly open: boolean;
+  readonly enters: boolean;
+  readonly draw: boolean;
+  /** Folded, it stands for the step in it that is picked, or that the pane shows. */
+  readonly selected: boolean;
+  readonly current: boolean;
+  readonly onFold: () => void;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const { name, under } = workflowSectionText(section, m);
+  const live = section.state === "asks" || section.state === "working";
+  const took = section.endMs - section.startMs;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-current={selected}
+      className={cn(
+        "group/row relative flex w-full min-w-0 cursor-pointer items-start gap-2.5 py-1.5 pe-2 text-left",
+        enters ? "motion-safe:animate-step-in" : null,
+      )}
+      onClick={onFold}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 start-6 end-0 rounded-lg",
+          selected ? "bg-accent" : "group-hover/row:bg-accent/60",
+        )}
+      />
+      <StepMark
+        tone={section.state === "asks" ? "input" : section.state}
+        pulse={enters}
+        draw={draw}
+      />
+      {/* Both lines wrap: folded, this row is all there is to read of its steps. */}
+      <span className="relative min-w-0 flex-1 break-words">
+        <span
+          className={cn(
+            "block text-sm",
+            live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
+          )}
+        >
+          {name}
+        </span>
+        {under === null ? null : (
+          <span
+            className={cn(
+              "block text-xs",
+              section.state === "failed" ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {under}
+          </span>
+        )}
+        {/* Opened, the agents' own rows say it. */}
+        {open
+          ? null
+          : workflowFeedBeats([section]).map((beat) =>
+              beat.kind === "agent" && beat.status === "running" ? (
+                <SectionAgentAsks key={beat.name} environmentId={environmentId} beat={beat} />
+              ) : null,
+            )}
+      </span>
+      {section.state === "asks" ? (
+        <span className={cn("relative shrink-0 text-xs leading-5", VERB_TONE.input)}>
+          <T context="the workflow run waits on a person">Needs you</T>
+        </span>
+      ) : null}
+      <span className="relative min-w-12 shrink-0 text-right text-xs leading-5 text-muted-foreground tabular-nums">
+        {workflowStepTime(live ? wholeSeconds(took) : took, m, locale)}
+      </span>
+      <span aria-hidden className="relative grid h-5 w-3 shrink-0 place-items-center">
+        <ChevronRightIcon
+          className={cn("size-3 text-muted-foreground", open ? "rotate-90" : null)}
+        />
+      </span>
+    </button>
+  );
+}
+
 /** The rail beside a row: from the row above to this mark, and on to the next unless it is last. */
 function Rail({ first, last }: { readonly first: boolean; readonly last: boolean }) {
   return (
@@ -1091,6 +1197,8 @@ function WorkflowTimeline({
   nowMs,
   focus,
   onPick,
+  opened,
+  onFold,
   loose,
   paused,
   end,
@@ -1106,6 +1214,9 @@ function WorkflowTimeline({
   readonly nowMs: number;
   readonly focus: string | null;
   readonly onPick: (key: string) => void;
+  /** The names of the sections that are open. */
+  readonly opened: ReadonlySet<string>;
+  readonly onFold: (section: string) => void;
   /** Questions whose step is not in the list yet. */
   readonly loose: ReadonlyArray<WorkflowQuestion>;
   /** The run is paused, and not at a step that failed. */
@@ -1145,13 +1256,8 @@ function WorkflowTimeline({
       openedAtMs={openedAtMs}
     />
   );
-  const items: Array<{
-    readonly key: string;
-    readonly body: ReactNode;
-    /** Its steps hang off a branch, which carries the rail past them. */
-    readonly branch?: boolean;
-  }> = [];
-  for (const row of rows) {
+  const items: TimelineItem[] = [];
+  const addRow = (items: TimelineItem[], row: WorkflowFeedRow) => {
     const heading = headings.get(row);
     if (heading !== undefined) {
       items.push({
@@ -1188,7 +1294,36 @@ function WorkflowTimeline({
           />
         ),
       });
-      continue;
+      return;
+    }
+    if (row.kind === "section") {
+      const open = opened.has(row.name);
+      const steps = workflowFeedBeats([row]).map((beat) => `step:${beat.name}`);
+      const inside: TimelineItem[] = [];
+      if (open) for (const each of row.rows) addRow(inside, each);
+      items.push({
+        key: `section:${row.name}`,
+        body: (
+          <>
+            <SectionRow
+              environmentId={environmentId}
+              section={row}
+              open={open}
+              enters={row.startMs > openedAtMs}
+              draw={row.state === "done" && row.endMs > openedAtMs}
+              selected={!open && focus !== null && steps.includes(focus)}
+              current={!open && current !== null && steps.includes(current)}
+              onFold={() => onFold(row.name)}
+            />
+            {open ? (
+              <ol className="ms-5">
+                <TimelineItems items={inside} live={false} />
+              </ol>
+            ) : null}
+          </>
+        ),
+      });
+      return;
     }
     if (row.kind === "together") {
       const running = row.beats.filter((beat) => beat.status === "running").length;
@@ -1275,10 +1410,11 @@ function WorkflowTimeline({
           </>
         ),
       });
-      continue;
+      return;
     }
     items.push({ key: row.name, body: beatRow(row) });
-  }
+  };
+  for (const row of rows) addRow(items, row);
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
     items.push({
@@ -1338,15 +1474,7 @@ function WorkflowTimeline({
   return (
     <nav aria-label={gt`Steps so far`} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
       <ol>
-        {items.map((item, index) => (
-          <li key={item.key} className="relative">
-            <Rail
-              first={index === 0}
-              last={item.branch === true || (index === items.length - 1 && !live)}
-            />
-            {item.body}
-          </li>
-        ))}
+        <TimelineItems items={items} live={live} />
       </ol>
       {live ? (
         <div className="flex items-start gap-2.5">
@@ -1383,6 +1511,71 @@ const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => 
   }
   return "working";
 };
+
+interface TimelineItem {
+  readonly key: string;
+  readonly body: ReactNode;
+  /** Its steps hang off a branch, which carries the rail past them. */
+  readonly branch?: boolean;
+}
+
+/** Rows on one rail, which goes on past the last one while more may come. */
+const TimelineItems = ({
+  items,
+  live,
+}: {
+  readonly items: ReadonlyArray<TimelineItem>;
+  readonly live: boolean;
+}) =>
+  items.map((item, index) => (
+    <li key={item.key} className="relative">
+      <Rail
+        first={index === 0}
+        last={item.branch === true || (index === items.length - 1 && !live)}
+      />
+      {item.body}
+    </li>
+  ));
+
+/** What an agent at work needs from a person: its own question or approval, as the workflow's do. */
+function useAgentAsks(
+  beat: WorkflowBeat,
+  liveStatus: ReturnType<typeof selectWorkflowAgentLiveStatus>,
+) {
+  const gt = useGT();
+  if (beat.kind !== "agent" || beat.status !== "running") return null;
+  return liveStatus === "input"
+    ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
+    : liveStatus === "approval"
+      ? gt`waits for your approval`
+      : null;
+}
+
+/** The same on its section's row, which stands for it while folded. */
+function SectionAgentAsks({
+  environmentId,
+  beat,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly beat: WorkflowBeat;
+}) {
+  const thread =
+    beat.thread === null
+      ? null
+      : scopeThreadRef(
+          beat.thread.environmentId === null
+            ? environmentId
+            : EnvironmentId.make(beat.thread.environmentId),
+          ThreadId.make(beat.thread.threadId),
+        );
+  const asks = useAgentAsks(
+    beat,
+    useQuietThreadShellSelector(thread, selectWorkflowAgentLiveStatus),
+  );
+  return asks === null ? null : (
+    <span className={cn("block text-xs", VERB_TONE.input)}>{asks}</span>
+  );
+}
 
 function WorkflowBeatRow({
   environmentId,
@@ -1439,15 +1632,7 @@ function WorkflowBeatRow({
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
-  // An agent's own approval or question needs a person as much as the workflow's does.
-  const agentAsks =
-    beat.kind === "agent" && under
-      ? liveStatus === "input"
-        ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-        : liveStatus === "approval"
-          ? gt`waits for your approval`
-          : null
-      : null;
+  const agentAsks = useAgentAsks(beat, liveStatus);
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;

@@ -1147,6 +1147,8 @@ export interface WorkflowBeat {
   readonly group: string | null;
   /** What it and the steps that run at once with it are called together, such as "2 reviews". */
   readonly together: string | null;
+  /** The section it is in, by that section's `name`; null outside one and among all steps. */
+  readonly section: string | null;
   /** Its workflow marked it bookkeeping, shown only among all steps unless it went wrong. */
   readonly bookkeeping: boolean;
   readonly status: WorkflowStep["status"];
@@ -1188,15 +1190,32 @@ export interface WorkflowTimeline {
   readonly endMs: number;
   /** How many bookkeeping steps it leaves out; all steps show them. */
   readonly hidden: number;
+  /** Its sections, by name: what their steps say together, those it leaves out included. */
+  readonly sections: ReadonlyMap<string, SectionSpan>;
+}
+
+interface SectionSpan {
+  readonly label: string;
+  readonly stopped: string | null;
+  readonly now: string | null;
+  readonly startMs: number;
+  readonly endMs: number;
+  /** Its step that ended last, the later one of two at once. */
+  readonly last: string;
+  /** A step of it was under way when the run ended, by a stop or a cancel. */
+  readonly cut: boolean;
+  /** Its step that the run is paused on, whatever is under way beside it. */
+  readonly pausedOn: string | null;
 }
 
 /**
  * A run's steps as its story: what was titled, took time or involved someone is a beat; quick steps
  * between beats fold into one row; bookkeeping is left out unless it failed or is stuck; an invoked
- * run stands for the steps that started and awaited it. With `all`, every step is a beat.
+ * run stands for the steps that started and awaited it. Steps in a row under the same section are
+ * in one, which only a step shown between them ends. With `all`, every step is a beat in none.
  */
 export function buildWorkflowTimeline(input: {
-  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt">;
+  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt" | "status" | "detail">;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
@@ -1219,6 +1238,11 @@ export function buildWorkflowTimeline(input: {
   const rows: WorkflowTimelineRow[] = [];
   const beats: WorkflowBeat[] = [];
   let hidden = 0;
+  const sections = new Map<string, SectionSpan>();
+  // The section the last step shown is in, and those that only steps left out have started since:
+  // one begins with them once a step shown is in it too, and else they end nothing.
+  let section: SectionStart = NO_SECTION;
+  let ahead: ReadonlyArray<SectionStart> = [];
   let quick: WorkflowStep[] = [];
   const flush = () => {
     if (quick.length === 0) return;
@@ -1240,7 +1264,45 @@ export function buildWorkflowTimeline(input: {
     const childRun = step.kind === "wait" ? (childByStep.get(step.name) ?? null) : null;
     const title = workflowStepTitle(step);
     const bookkeeping = step.bookkeeping === true;
-    if (!all && !workflowStepShown(step, nowMs)) {
+    const shows = all || workflowStepShown(step, nowMs);
+    const group = workflowText(step.group, GROUP_SHOWN);
+    const label = all ? null : workflowText(step.section, TITLE_SHOWN);
+    if (label !== null) {
+      const own =
+        [section, ...ahead].find((one) => one.label === label && one.group === group) ??
+        ({ name: step.name, label, group } satisfies SectionStart);
+      if (shows) [section, ahead] = [own, []];
+      else if (own !== section && !ahead.includes(own)) ahead = [...ahead, own];
+      const before = sections.get(own.name);
+      // One still marked under way in a run that ended went on until then at most.
+      const until = Math.max(stepStart, step.endedAt === null ? endMs : stepEnd);
+      sections.set(own.name, {
+        label,
+        stopped: workflowText(step.sectionStopped, TITLE_SHOWN) ?? before?.stopped ?? null,
+        // What the step under way that started last says; nothing is once the run has ended.
+        now:
+          step.status === "running" && input.run.endedAt === null
+            ? (title ?? untitledStepLabel(step))
+            : (before?.now ?? null),
+        startMs: Math.min(stepStart, before?.startMs ?? stepStart),
+        endMs: Math.max(until, before?.endMs ?? until),
+        last: before === undefined || until >= before.endMs ? step.name : before.last,
+        cut:
+          before?.cut === true ||
+          (step.status === "running" &&
+            input.run.endedAt !== null &&
+            input.run.status !== "completed"),
+        pausedOn:
+          input.run.status === "paused" &&
+          step.status === "failed" &&
+          workflowPausedBy(input.run.detail, step.name, step.detail)
+            ? step.name
+            : (before?.pausedOn ?? null),
+      });
+    } else if (shows) {
+      [section, ahead] = [NO_SECTION, []];
+    }
+    if (!shows) {
       hidden += 1;
       continue;
     }
@@ -1251,7 +1313,8 @@ export function buildWorkflowTimeline(input: {
       // Words a quick row has no room for: what it was asked, the points under its outcome, and
       // the heading or the name it shares with steps beside it.
       typeof step.task === "string" ||
-      workflowText(step.group, GROUP_SHOWN) !== null ||
+      group !== null ||
+      label !== null ||
       workflowText(step.together, GROUP_SHOWN) !== null ||
       (step.status !== "running" && (step.points?.length ?? 0) > 0) ||
       (step.kind !== "step" && step.kind !== "queue") ||
@@ -1277,8 +1340,9 @@ export function buildWorkflowTimeline(input: {
       points,
       task,
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
-      group: workflowText(step.group, GROUP_SHOWN),
+      group,
       together: workflowText(step.together, GROUP_SHOWN),
+      section: label === null ? null : section.name,
       bookkeeping,
       status: step.status,
       attempts: step.attempts,
@@ -1312,8 +1376,17 @@ export function buildWorkflowTimeline(input: {
     startMs,
     endMs: Math.max(endMs, ...beats.map((beat) => beat.endMs), startMs + 1),
     hidden,
+    sections,
   };
 }
+
+/** A section by its first step, and the words and heading that make it one. */
+interface SectionStart {
+  readonly name: string;
+  readonly label: string;
+  readonly group: string | null;
+}
+const NO_SECTION: SectionStart = { name: "", label: "", group: null };
 
 /** When a beat stops overlapping what starts after it: one still under way never does. */
 const openEnd = (beat: WorkflowBeat) =>
@@ -1368,14 +1441,43 @@ export interface WorkflowTogether {
   readonly beats: ReadonlyArray<WorkflowBeat>;
 }
 
-export type WorkflowFeedRow = WorkflowTimelineRow | WorkflowTogether;
+/** Steps in a row that are one part of the run: one row, folded until someone opens it. */
+export interface WorkflowFeedSection {
+  readonly kind: "section";
+  /** Its first step's name, which stays the same as it grows. */
+  readonly name: string;
+  /** What its workflow calls it, such as "Checking the release". */
+  readonly label: string;
+  /** What its workflow calls it now that it failed or was cut short, when it says; else null. */
+  readonly stopped: string | null;
+  /** The heading it sits under, as its steps do. */
+  readonly group: string | null;
+  /** What it shows once opened. */
+  readonly rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>;
+  /**
+   * `asks` while a question in it waits on a person, whatever else goes on; `failed` when its last
+   * step failed and nothing in it is under way, or the run is paused on one.
+   */
+  readonly state: "asks" | "working" | "failed" | "done";
+  /** What its latest step under way says, bookkeeping included; null once none is or it failed. */
+  readonly now: string | null;
+  /** What it came to, in the words of the last step shown; null until then or without any. */
+  readonly outcome: string | null;
+  /** The step it failed at. */
+  readonly failed: WorkflowBeat | null;
+  /** From its first step's start to its last one's end or its failure, or now while under way. */
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+export type WorkflowFeedRow = WorkflowTimelineRow | WorkflowTogether | WorkflowFeedSection;
 
 /**
  * The timeline as it is read: beats that overlapped become one row, so two reviewers at once look
- * like two reviewers at once and not like one after the other.
+ * like two reviewers at once and not like one after the other, and each section becomes one too.
  */
 export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<WorkflowFeedRow> {
-  const rows: WorkflowFeedRow[] = [];
+  const rows: Array<WorkflowTimelineRow | WorkflowTogether> = [];
   let together: WorkflowBeat[] = [];
   let until = 0;
   const flush = () => {
@@ -1389,12 +1491,12 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
       rows.push(row);
       continue;
     }
-    // Steps at once share a row only under the same heading, so each keeps its own.
+    // Steps at once share a row only under the same heading and section, so each keeps its own.
     if (
       together.length > 0 &&
       row.parallel &&
       row.startMs < until &&
-      together.every((beat) => beat.group === row.group)
+      together.every((beat) => beat.group === row.group && beat.section === row.section)
     ) {
       together.push(row);
       until = Math.max(until, openEnd(row));
@@ -1405,8 +1507,95 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
     until = openEnd(row);
   }
   flush();
-  return rows;
+  return folded(rows, timeline.sections);
 }
+
+/** `rows` with the rows of each section as one. */
+function folded(
+  rows: ReadonlyArray<WorkflowTimelineRow | WorkflowTogether>,
+  sections: WorkflowTimeline["sections"],
+): ReadonlyArray<WorkflowFeedRow> {
+  const made: WorkflowFeedRow[] = [];
+  let inside: Array<WorkflowBeat | WorkflowTogether> = [];
+  const nameOf = (row: WorkflowTimelineRow | WorkflowTogether | undefined) =>
+    row === undefined || row.kind === "quick"
+      ? null
+      : row.kind === "together"
+        ? (row.beats[0]?.section ?? null)
+        : row.section;
+  for (const [index, row] of rows.entries()) {
+    const name = nameOf(row);
+    const span = name === null ? undefined : sections.get(name);
+    if (row.kind === "quick" || name === null || span === undefined) {
+      made.push(row);
+      continue;
+    }
+    inside.push(row);
+    if (nameOf(rows[index + 1]) === name) continue;
+    made.push(sectionOf(name, span, inside));
+    inside = [];
+  }
+  return made;
+}
+
+function sectionOf(
+  name: string,
+  span: SectionSpan,
+  rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
+): WorkflowFeedSection {
+  const { label, stopped, startMs, endMs, cut, pausedOn } = span;
+  const beats = workflowFeedBeats(rows);
+  const last = beats.at(-1);
+  const asks =
+    span.now !== null && beats.some((beat) => beat.kind === "ask" && beat.status === "running");
+  // A failure the workflow caught, with the section going on after it, is not how it ended.
+  const failed = asks
+    ? undefined
+    : (beats.find((beat) => beat.name === pausedOn) ??
+      (span.now === null
+        ? beats.find((beat) => beat.status === "failed" && beat.name === span.last)
+        : undefined));
+  const now = failed === undefined ? span.now : null;
+  return {
+    kind: "section",
+    name,
+    label,
+    stopped: cut || failed !== undefined ? stopped : null,
+    group: last?.group ?? null,
+    rows,
+    state: asks ? "asks" : now !== null ? "working" : failed !== undefined ? "failed" : "done",
+    now,
+    outcome: now === null && failed === undefined && !cut ? (last?.outcome ?? null) : null,
+    failed: failed ?? null,
+    startMs,
+    // A paused run goes on no more from its failure, whatever beside it is or was under way.
+    endMs: failed !== undefined && failed.name === pausedOn ? failed.endMs : endMs,
+  };
+}
+
+/** "Kimi: 3 of 8 read" as "3 of 8 read" under a line that starts with "Kimi " already. */
+const withoutLead = (text: string | null, above: string) => {
+  const end = text?.indexOf(": ") ?? -1;
+  return text !== null && end > 0 && above.startsWith(`${text.slice(0, end)} `)
+    ? text.slice(end + 2)
+    : text;
+};
+
+/**
+ * The lines a section's row says: what it came to once it ended, else what it is, with its latest
+ * step or why it failed under that.
+ */
+export const workflowSectionText = (
+  section: Pick<WorkflowFeedSection, "label" | "stopped" | "now" | "outcome" | "failed">,
+  resolve: M = mSource,
+): { readonly name: string; readonly under: string | null } => ({
+  name: section.outcome ?? section.stopped ?? section.label,
+  under:
+    section.failed === null
+      ? withoutLead(section.now, section.label)
+      : (workflowFailureCause(section.failed.detail, resolve) ??
+        workflowOneLine(section.failed.detail ?? workflowBeatText(section.failed))),
+});
 
 /**
  * What steps that ran at the same time are called on their row: what their workflow calls them
@@ -1448,9 +1637,19 @@ export function workflowFeedHeadings(
   return headings;
 }
 
-/** The steps of a feed that take a place in the run's flow: every beat, in order. */
-const beatsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
-  rows.flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]));
+/** The steps of a feed that take a place in the run's flow: every beat, in order, folded or not. */
+export const workflowFeedBeats = (
+  rows: ReadonlyArray<WorkflowFeedRow>,
+): ReadonlyArray<WorkflowBeat> =>
+  rows.flatMap((row) =>
+    row.kind === "quick"
+      ? []
+      : row.kind === "together"
+        ? row.beats
+        : row.kind === "section"
+          ? workflowFeedBeats(row.rows)
+          : [row],
+  );
 
 /**
  * The step a paused run stopped at: the last that failed, unless the run went on after it, since
@@ -1467,7 +1666,8 @@ export function workflowPausedBeat(
   detail?: string | null,
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
-  const failures = beatsOf(rows).filter((beat) => beat.status === "failed");
+  const beats = workflowFeedBeats(rows);
+  const failures = beats.filter((beat) => beat.status === "failed");
   const failed =
     detail === undefined
       ? failures.at(-1)
@@ -1476,10 +1676,8 @@ export function workflowPausedBeat(
   if (failed === undefined) return null;
   // The reason names it: that is where the run paused, whatever started beside it.
   if (detail !== undefined) return failed;
-  const wentOn = rows.some((row) =>
-    row.kind === "together"
-      ? row.beats.some((beat) => beat !== failed && beat.startMs >= failed.endMs)
-      : row !== failed && row.startMs >= failed.endMs,
+  const wentOn = [...beats, ...rows.filter((row) => row.kind === "quick")].some(
+    (row) => row !== failed && row.startMs >= failed.endMs,
   );
   return wentOn ? null : failed;
 }
@@ -1497,7 +1695,7 @@ export function workflowFlowFocus(input: {
   /** The run's own detail: a paused run's reason, which names its step. */
   readonly detail?: string | null;
 }): string | null {
-  const beats = beatsOf(input.rows);
+  const beats = workflowFeedBeats(input.rows);
   const asked = input.questions[0];
   if (asked !== undefined) {
     const at = beats.find(
