@@ -18,9 +18,10 @@ useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-pr
 install -d -m 0700 -o loop-proxy -g loop-proxy "$state" "$state/log" /run/loop-proxy
 echo '{"before":true}' >"$state/log/hosts.log"
 
-# The proxy's unit as it is, but for what it runs, which fills the log and stops.
+# The proxy's unit as it is, but for what it runs, which fills the log and stops. Each block is on
+# the disk before the next: written any faster, they pass the unit's MemoryMax and it is killed.
 sed -e 's/^Type=.*/Type=oneshot/' -e 's/^Restart=.*/Restart=no/' \
-  -e "s|^ExecStart=.*|ExecStart=/bin/sh -c 'cat /dev/zero >> $state/log/hosts.log'|" \
+  -e "s|^ExecStart=.*|ExecStart=/bin/dd if=/dev/zero of=$state/log/hosts.log bs=16M oflag=append,dsync conv=notrunc|" \
   "$proxy/loop-proxy.service" >/etc/systemd/system/loop-proxy.service
 systemctl daemon-reload
 systemctl start loop-proxy && fail "the proxy started with its log on no filesystem of its own"

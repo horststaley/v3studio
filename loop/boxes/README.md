@@ -691,11 +691,12 @@ log. A line is about 200 bytes, so there is room for some 20 million. The proxy'
 and doesn't start without it. A log from before is kept in `/var/lib/loop-proxy/log.before`; the
 setup asks you to stop a running proxy before it moves one.
 
-When it's full, boxes stall rather than run unrecorded: a request whose line can't be written is
-answered 503, "can't log the request", and reaches nothing, and no new box gets a socket. Every
-line written stays, but for the last, which may be cut short. What's lost is the lines the proxy
-only adds: a refusal's, a session's end, and the `usage` line of a model request already under
-way. Its charge isn't lost, as the ledger is the warden's log, on the machine's own disk.
+When it's full, boxes stall rather than run unrecorded: a request the proxy would allow, but whose
+line can't be written, is answered 503, "can't log the request", and reaches nothing, and no new
+box gets a socket. A request it refuses gets the same answer as ever. Every line written stays,
+but for the last, which may be cut short. What's lost is the lines the proxy only adds: a
+refusal's, a session's end, and the `usage` line of a model request already under way. Its charge
+isn't lost, as the ledger is the warden's log, on the machine's own disk.
 
 The proxy never empties its log, so look at its room now and then
 (`df -h /var/lib/loop-proxy/log`). To make room, once no box runs:
