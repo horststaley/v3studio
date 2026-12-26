@@ -12934,6 +12934,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar los entornos y proyectos de los ajustes",
+  "369cba381b0f0245": "Filtrar ajustes por entorno",
+  "b0f41e2bcd24d382": "Filtrar ajustes por proyecto",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13843,7 +13845,6 @@
     ["name"],
     ". Actívalos en sus Ajustes → Experimentos, desde la app de escritorio o web."
   ],
-  "e9d379e782a2a9a5": "¿Ajustes del flujo de trabajo de qué servidor?",
   "959cc60e5e07e367": "Esto no es JSON válido.",
   "86425552e2cde1bd": "Iniciar una ejecución",
   "b78f3a8693ba6fa5": "Iniciar",

@@ -12730,6 +12730,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reorder ", ["item"]],
   "cad1b4daa85f3b10": "Filter settings environments and projects",
+  "369cba381b0f0245": "Filter settings by environment",
+  "b0f41e2bcd24d382": "Filter settings by project",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13627,7 +13629,6 @@
     ["name"],
     ". Turn them on in its Settings → Labs, on the desktop or web app."
   ],
-  "e9d379e782a2a9a5": "Workflow settings on which server?",
   "959cc60e5e07e367": "This is not valid JSON.",
   "86425552e2cde1bd": "Start a run",
   "b78f3a8693ba6fa5": "Start",

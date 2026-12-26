@@ -17,6 +17,7 @@ import {
 } from "../../../native/v5-workspace-context";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
+import { workspaceHeaderButtons } from "./workspace-header-buttons";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { isWorkspacePageTab, shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
@@ -47,8 +48,7 @@ export function WorkspaceToolbar(props: {
   const bottomSearch = duoSearch && sidebarTabs !== "picker";
   const compose = useWorkspaceCompose();
   // The folded Duo has no tab dock, so compose sits in the list's bar.
-  const nativeToolbarCompose =
-    deviceType === "duo-folded" && compose !== null && activeNewTask === null;
+  const foldedCompose = deviceType === "duo-folded" && activeNewTask === null;
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const focused = useIsFocused();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
@@ -149,6 +149,7 @@ export function WorkspaceToolbar(props: {
     deviceType === "duo-unfolded" && bottomSearch && searchVisible && compose !== null;
   const composeButton = (
     <Toolbar.Button
+      key="compose"
       identifier="workspace-compose"
       accessibilityLabel={compose?.label}
       icon="square.and.pencil"
@@ -156,27 +157,60 @@ export function WorkspaceToolbar(props: {
       separateBackground
     />
   );
-  const headerComposeButton =
-    compose !== null &&
+  const headerCompose =
     !isDuoDevice(deviceType) &&
     !(deviceType === "pad" && layout.usesSplitView) &&
     sidebarTabs !== "picker" &&
-    !floatingTabs ? (
-      <Toolbar.Button
-        accessibilityLabel={compose.label}
-        icon="square.and.pencil"
-        onPress={compose.onPress}
-      />
-    ) : null;
-  const searchButton = foldedSearch ? (
-    <Toolbar.Button
-      identifier="workspace-search"
-      accessibilityLabel={searchVisible ? gt`Close search` : searchLabel}
-      icon={searchVisible ? "xmark" : "magnifyingglass"}
-      onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
-      separateBackground
-    />
-  ) : null;
+    !floatingTabs;
+  const headerMenu = workspace.settingsOpen ? settingsMenu : null;
+  const headerButtons = workspaceHeaderButtons({
+    deviceType,
+    searching: tab.searchMode !== "resting",
+    menu: headerMenu !== null,
+    compose: compose !== null && (foldedCompose || headerCompose),
+    search: !NATIVE_LIQUID_GLASS_SUPPORTED && !workspace.settingsOpen,
+  });
+  const headerButton = (button: (typeof headerButtons)[number]) => {
+    switch (button) {
+      case "menu":
+        return headerMenu && createNativeHeaderMenu(headerMenu);
+      case "compose":
+        return foldedCompose ? (
+          composeButton
+        ) : (
+          <Toolbar.Button
+            key="compose"
+            accessibilityLabel={compose?.label}
+            icon="square.and.pencil"
+            onPress={compose?.onPress}
+          />
+        );
+      case "search":
+        return (
+          <Toolbar.Button
+            key="search"
+            identifier={foldedSearch ? "workspace-search" : undefined}
+            accessibilityLabel={searchLabel}
+            icon="magnifyingglass"
+            onPress={focusSearch}
+            separateBackground={foldedSearch}
+          />
+        );
+      case "closeSearch":
+        return (
+          <Toolbar.Button
+            key="search"
+            identifier="workspace-search"
+            accessibilityLabel={gt`Close search`}
+            icon="xmark"
+            onPress={() => searchRef.current?.cancelSearch()}
+            separateBackground
+          />
+        );
+      case "gap":
+        return <Toolbar.Spacer key="gap" width={8} />;
+    }
+  };
   return (
     <>
       <NativeStackScreenOptions
@@ -232,29 +266,7 @@ export function WorkspaceToolbar(props: {
         }}
       />
       {/* UIKit lays trailing items out from the edge inward. */}
-      {workspace.settingsOpen ? (
-        <Toolbar placement="right">
-          {searchButton}
-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {createNativeHeaderMenu(settingsMenu)}
-          {nativeToolbarCompose ? composeButton : null}
-          {headerComposeButton}
-        </Toolbar>
-      ) : (
-        <Toolbar placement="right">
-          {searchButton}
-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {nativeToolbarCompose ? composeButton : null}
-          {headerComposeButton}
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
-            <Toolbar.Button
-              accessibilityLabel={searchLabel}
-              icon="magnifyingglass"
-              onPress={focusSearch}
-            />
-          )}
-        </Toolbar>
-      )}
+      <Toolbar placement="right">{headerButtons.map(headerButton)}</Toolbar>
       <Toolbar placement="bottom">
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}

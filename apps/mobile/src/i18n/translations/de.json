@@ -12969,6 +12969,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": [["item"], " neu anordnen"],
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
+  "369cba381b0f0245": "Einstellungen nach Umgebung filtern",
+  "b0f41e2bcd24d382": "Einstellungen nach Projekt filtern",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13877,7 +13879,6 @@
     ["name"],
     " aus. Schalte sie in der Desktop- oder Web-App unter seinen Einstellungen → Labs ein."
   ],
-  "e9d379e782a2a9a5": "Workflow-Einstellungen auf welchem Server?",
   "959cc60e5e07e367": "Das ist kein gültiges JSON.",
   "86425552e2cde1bd": "Ausführung starten",
   "b78f3a8693ba6fa5": "Starten",

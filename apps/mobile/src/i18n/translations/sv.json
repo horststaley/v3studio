@@ -12811,6 +12811,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Ändra ordning på ", ["item"]],
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
+  "369cba381b0f0245": "Filtrera inställningar efter miljö",
+  "b0f41e2bcd24d382": "Filtrera inställningar efter projekt",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13700,7 +13702,6 @@
     ["name"],
     ". Slå på dem under dess Inställningar → Labs, i skrivbords- eller webbappen."
   ],
-  "e9d379e782a2a9a5": "Arbetsflödesinställningar på vilken server?",
   "959cc60e5e07e367": "Det här är inte giltig JSON.",
   "86425552e2cde1bd": "Starta en körning",
   "b78f3a8693ba6fa5": "Starta",

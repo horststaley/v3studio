@@ -8,6 +8,7 @@ import {
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -30,7 +31,10 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
-import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import {
+  SettingsEnvironmentFilterPills,
+  useSettingsEnvironmentMenu,
+} from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { openSettings } from "./settings-navigation";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
@@ -181,6 +185,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
+  const menusInPage = useWorkspaceMenusInPage();
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections(
     // The Workflows tab is listed above the pages then, so its settings need a name of their own.
@@ -197,6 +202,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
         contentContainerClassName="gap-4 px-5 pt-4"
@@ -209,6 +215,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 18, workspace?.bottomClearance ?? 0),
         }}
       >
+        {menusInPage ? <SettingsEnvironmentFilterPills /> : null}
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>

@@ -13988,6 +13988,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Zmień kolejność ", ["item"]],
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
+  "369cba381b0f0245": "Filtruj ustawienia według środowiska",
+  "b0f41e2bcd24d382": "Filtruj ustawienia według projektu",
   "2cc08647bf57a097": [
     [
       "count",
@@ -14951,7 +14953,6 @@
     ["name"],
     ". Włącz je w jego Ustawieniach → Laboratorium, w aplikacji desktopowej lub webowej."
   ],
-  "e9d379e782a2a9a5": "Ustawienia przepływów pracy na którym serwerze?",
   "959cc60e5e07e367": "To nie jest poprawny JSON.",
   "86425552e2cde1bd": "Rozpocznij uruchomienie",
   "b78f3a8693ba6fa5": "Uruchom",

@@ -12930,6 +12930,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
+  "369cba381b0f0245": "Filtrar configurações por ambiente",
+  "b0f41e2bcd24d382": "Filtrar configurações por projeto",
   "2cc08647bf57a097": [
     [
       "count",
@@ -13831,7 +13833,6 @@
     ["name"],
     ". Ative-os nas Configurações → Labs dele, no app desktop ou web."
   ],
-  "e9d379e782a2a9a5": "Configurações do fluxo de trabalho de qual servidor?",
   "959cc60e5e07e367": "Isto não é um JSON válido.",
   "86425552e2cde1bd": "Iniciar uma execução",
   "b78f3a8693ba6fa5": "Iniciar",
