@@ -997,13 +997,9 @@ describe("a section, folded into one row", () => {
     const steps = [sent, watch(1, 4, 11, "Waiting"), result(11, early), after];
     expect(readFeed(feedOf(steps))).toEqual(["## Round 1", `+ ${early}`, "Merging"]);
     expect(lines(sectionsOf(feedOf(steps))[0])).toEqual(["done", early, null, 8.5]);
-    // Its last step gave no words: it reads as what it is.
-    expect(lines(sectionsOf(feedOf([{ ...sent, outcome: undefined }, after]))[0])).toEqual([
-      "done",
-      CHECKING,
-      null,
-      1,
-    ]);
+    // Its last step gave no words: it reads as what it is, and not as stopped.
+    const quiet = { ...sent, outcome: undefined, sectionStopped: "The check stopped" };
+    expect(lines(sectionsOf(feedOf([quiet, after]))[0])).toEqual(["done", CHECKING, null, 1]);
   });
 
   it("a failure in it shows on its row, and the run is found paused there", () => {

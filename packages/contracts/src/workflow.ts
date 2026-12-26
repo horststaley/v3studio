@@ -157,7 +157,10 @@ export const WorkflowStep = Schema.Struct({
    * until it is opened.
    */
   section: Schema.optional(Schema.String),
-  /** What its section reads as once it stopped without a result, so it doesn't say it goes on. */
+  /**
+   * What its section reads as once it failed, or its run stopped partway through it, so it doesn't
+   * say it goes on.
+   */
   sectionStopped: Schema.optional(Schema.String),
   /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
   bookkeeping: Schema.optional(Schema.Boolean),

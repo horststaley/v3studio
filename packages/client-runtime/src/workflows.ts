@@ -1439,7 +1439,7 @@ export interface WorkflowFeedSection {
   readonly name: string;
   /** What its workflow calls it, such as "Checking the release". */
   readonly label: string;
-  /** What its workflow calls it once it stopped without an outcome, when it says. */
+  /** What its workflow calls it now that it failed or was cut short, when it says; else null. */
   readonly stopped: string | null;
   /** The heading it sits under, as its steps do. */
   readonly group: string | null;
@@ -1551,7 +1551,7 @@ function sectionOf(
     kind: "section",
     name,
     label,
-    stopped,
+    stopped: cut || failed !== undefined ? stopped : null,
     group: last?.group ?? null,
     rows,
     state: asks ? "asks" : now !== null ? "working" : failed !== undefined ? "failed" : "done",
@@ -1580,7 +1580,7 @@ export const workflowSectionText = (
   section: Pick<WorkflowFeedSection, "label" | "stopped" | "now" | "outcome" | "failed">,
   resolve: M = mFallback,
 ): { readonly name: string; readonly under: string | null } => ({
-  name: section.outcome ?? (section.now === null ? section.stopped : null) ?? section.label,
+  name: section.outcome ?? section.stopped ?? section.label,
   under:
     section.failed === null
       ? withoutLead(section.now, section.label)

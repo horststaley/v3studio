@@ -30,7 +30,7 @@ export interface StepLabel<A = unknown> {
   /**
    * The part of the run it belongs to, in words: "Checking the release". Steps in a row under the
    * same section are one row, folded until someone opens it. `stopped` is what that row says once
-   * it stopped without an outcome: "The check of the release stopped".
+   * it failed, or the run stopped partway through it: "The check of the release stopped".
    */
   readonly section?: string | { readonly text: string; readonly stopped?: string };
   /**
