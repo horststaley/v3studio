@@ -951,7 +951,9 @@ its destination; entries don't repeat that.
   **GEN-182** uses `expo-notifications` on iOS again, for workflow questions sent by the user's own
   server, not a relay ([C21](#c21-workflow-question-notifications-through-apple)): the app asks for
   permission and fetches a device token only when the user turns that switch on, and again
-  after turning it off, to have each server forget it.
+  after turning it off, to have each server forget it. Since GEN-202, iPhone and iPad builds
+  without Connect list that switch's page in Settings and open the `settings/notifications` link;
+  Android still does neither.
 
 #### C4. Model providers
 
