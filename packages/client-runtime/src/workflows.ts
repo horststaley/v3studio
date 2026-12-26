@@ -1194,7 +1194,7 @@ interface SectionSpan {
   /** Its latest step, and when that started. */
   readonly latest: string;
   readonly latestMs: number;
-  /** A step of it was under way when the run was cancelled. */
+  /** A step of it was under way when the run ended, by a stop or a cancel. */
   readonly cut: boolean;
   /** Its step that the run is paused on, whatever is under way beside it. */
   readonly pausedOn: string | null;
@@ -1284,7 +1284,10 @@ export function buildWorkflowTimeline(input: {
         latest: step.name,
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
         cut:
-          before?.cut === true || (step.status === "running" && input.run.status === "cancelled"),
+          before?.cut === true ||
+          (step.status === "running" &&
+            input.run.endedAt !== null &&
+            input.run.status !== "completed"),
         pausedOn:
           input.run.status === "paused" &&
           step.status === "failed" &&
@@ -1563,8 +1566,8 @@ function sectionOf(
     outcome: now === null && failed === undefined && !cut ? (last?.outcome ?? null) : null,
     failed: failed ?? null,
     startMs,
-    // What is still marked under way beside a failure goes on no more.
-    endMs: failed !== undefined && span.now !== null ? failed.endMs : endMs,
+    // A paused run goes on no more from its failure, whatever beside it is or was under way.
+    endMs: failed !== undefined && failed.name === pausedOn ? failed.endMs : endMs,
   };
 }
 
