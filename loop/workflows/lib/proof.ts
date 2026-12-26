@@ -723,16 +723,16 @@ const EARLY: Readonly<Record<string, readonly [string, string, string]>> = {
   ],
 };
 /** Aristotle's names for why a property has no result, as `aristotlelib` has them, in words. */
-const UNRESOLVED: Readonly<Record<string, string>> = {
-  OUT_OF_BUDGET: "the budget ran out first",
-  SYSTEM_ERROR: "an error on Aristotle's side",
-  PROOF_CHECK_FAILED: "its proof didn't hold up when Aristotle checked it",
-  INCOMPLETE: "it was still open when the run ended",
-  CANCELED: "the run was cancelled first",
-  STATEMENT_CHECK_FAILED: "Aristotle couldn't state it in a form that checks",
-  UNKNOWN: "",
-};
-const whyOf = (property: Property) => UNRESOLVED[property.why] ?? property.why;
+const UNRESOLVED: ReadonlyMap<string, string> = new Map([
+  ["OUT_OF_BUDGET", "the budget ran out first"],
+  ["SYSTEM_ERROR", "an error on Aristotle's side"],
+  ["PROOF_CHECK_FAILED", "its proof didn't hold up when Aristotle checked it"],
+  ["INCOMPLETE", "it was still open when the run ended"],
+  ["CANCELED", "the run was cancelled first"],
+  ["STATEMENT_CHECK_FAILED", "Aristotle couldn't state it in a form that checks"],
+  ["UNKNOWN", ""],
+]);
+const whyOf = (property: Property) => UNRESOLVED.get(property.why) ?? property.why;
 
 /** `names` in at most `most` points: as many as those hold, and then how many more. */
 const named = (lead: string, names: ReadonlyArray<string>, most: number): ReadonlyArray<string> => {

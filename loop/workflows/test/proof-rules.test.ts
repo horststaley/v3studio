@@ -479,6 +479,11 @@ describe("how a proof reads in the Workflows tab", () => {
         "Aristotle's summary, with the assumptions its proofs rest on: Assumes n < 8.",
       ],
     });
+    // A reason that isn't one of Aristotle's names reads as it is, whatever it is.
+    const odd = { ...result.properties[2]!, outcome: "unresolved" as const, why: "constructor" };
+    expect(resultOutcome({ ...result, properties: [odd] })).toMatchObject({
+      points: [`Unresolved: ${odd.name}. Why: constructor`, expect.any(String)],
+    });
     // The longest summary the run keeps is shown to its end, where the assumptions may be.
     const summary = `${"It holds. ".repeat(590)}Assumes n < 8.`;
     const { points } = resultOutcome({ ...result, summary });
