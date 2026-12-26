@@ -453,25 +453,36 @@ describe("proving a PR with Aristotle", () => {
     );
   });
 
-  /** The workflow as it was before an ended proof counted as ended with a question open. */
-  const answeringEnded = () => {
+  const MARKS = '{ ...read, looks: "once" as const }';
+
+  /** The workflow in a folder of its own, with each text of a file in `lib` as it was before. */
+  const olderVersion = (
+    changes: ReadonlyArray<readonly [file: string, now: string, before: string]>,
+  ) => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
     const here = NodePath.join(import.meta.dirname, "..");
     NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
     NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
-    const path = NodePath.join(folder, "lib", "aristotle.ts");
-    const source = NodeFS.readFileSync(path, "utf8");
-    const now = 'if (WORKING.has(status)) return { state: "asked", questions };';
-    if (!source.includes(now)) throw new Error(`aristotle.ts no longer has ${now}`);
-    NodeFS.writeFileSync(path, source.replace(now, 'return { state: "asked", questions };'));
-    // Nor did its watches say that the next one looks before the owner is asked to wait on.
-    const loop = NodePath.join(folder, "lib", "proving.ts");
-    const marks = "{ ...read, looks: true as const }";
-    const proving = NodeFS.readFileSync(loop, "utf8");
-    if (!proving.includes(marks)) throw new Error(`proving.ts no longer has ${marks}`);
-    NodeFS.writeFileSync(loop, proving.replace(marks, "read"));
+    for (const [file, now, before] of changes) {
+      const path = NodePath.join(folder, "lib", file);
+      const source = NodeFS.readFileSync(path, "utf8");
+      if (!source.includes(now)) throw new Error(`${file} no longer has ${now}`);
+      NodeFS.writeFileSync(path, source.replace(now, before));
+    }
     return folder;
   };
+
+  /** The workflow as it was before an ended proof counted as ended with a question open. */
+  const answeringEnded = () =>
+    olderVersion([
+      [
+        "aristotle.ts",
+        'if (WORKING.has(status)) return { state: "asked", questions };',
+        'return { state: "asked", questions };',
+      ],
+      // Nor did its watches say that the next one looks before the owner is asked to wait on.
+      ["proving.ts", MARKS, "read"],
+    ]);
 
   it.each([
     ["ended while the owner is asked", 1, false],
@@ -584,6 +595,45 @@ describe("proving a PR with Aristotle", () => {
     const answers = ended.world.turns.filter((turn) => turn.step.startsWith("proof/1/answer/"));
     expect(answers.length).toBeGreaterThan(2);
     expect(answers.length).toBeLessThan(60);
+  });
+
+  it("asks nothing new of a run whose older version put the wait off at every question", async () => {
+    const before = olderVersion([["proving.ts", MARKS, "{ ...read, looks: true as const }"]]);
+    try {
+      const at = "proof/1/owner/7";
+      const ended = await runTicket(
+        proving({
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at },
+          aristotle: { script: [{ ...proved(), asksAnew: 60 }] },
+          prove: { wait: "1 second", watch: "1 second" },
+          agent: (turn) =>
+            turn.step.startsWith("proof/1/answer/")
+              ? {
+                  decision: turn.step === "proof/1/answer/7" ? "owner" : "answer",
+                  answer: "No.",
+                  why: "The ticket says so.",
+                }
+              : undefined,
+          answer: (name) =>
+            name === "proof/1/ask"
+              ? "Prove it"
+              : name === at
+                ? "Recommended"
+                : name.startsWith("proof/1/late/")
+                  ? "Go on without it"
+                  : undefined,
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      // The question it was waiting on comes first; the wait's own comes from a later watch.
+      const asked = ended.world.answered.map((answer) => answer.name);
+      const late = asked.filter((name) => name.startsWith("proof/1/late/"));
+      expect(late).toHaveLength(1);
+      expect(Number(late[0]!.split("/").at(-1))).toBeGreaterThan(7);
+      expect(asked.indexOf(at)).toBeLessThan(asked.indexOf(late[0]!));
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 
   it("goes on with a run that an older version asked whether to wait on", async () => {

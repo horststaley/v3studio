@@ -508,7 +508,7 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "ended") return read;
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
   const listed = yield* aristotle.standing(ctx.config, sent.project);
-  const going = read.state === "asked" ? { ...read, looks: true as const } : read;
+  const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
   return listed === null
     ? going
     : { ...going, progress: proof.progressOf(listed, before, yield* nowIso) };
@@ -929,11 +929,13 @@ const prove = Effect.fn("prove")(function* (
           break;
         }
       }
-      if (watched.looks === true && fresh.length > 0 && waited >= waitMs && !looked) {
+      const once: boolean = watched.looks === "once" && waited >= waitMs && !looked;
+      if (fresh.length > 0 && (once || watched.looks === true)) {
         // It may have ended meanwhile, so the next watch looks before the owner is asked: once a
-        // wait, or a proof that goes on asking would never reach them.
-        waited = Math.max(0, waitMs - quietMs);
-        looked = true;
+        // wait, or a proof that goes on asking would never reach them. A watch of the version
+        // before did so every time, and counts as it did then.
+        waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+        looked ||= once;
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.
