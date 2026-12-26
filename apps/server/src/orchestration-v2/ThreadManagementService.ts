@@ -121,7 +121,15 @@ export function withCreationProvenance(
       const { workflowRun: _workflowRun, ...rest } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      // Only the server says a message came from an app the owner signed in to.
+      const { fromSignedInApp: _fromSignedInApp, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
+    case "queued-run.edit": {
+      const { fromSignedInApp: _fromSignedInApp, ...rest } = command;
+      return rest;
+    }
     case "runtime-request.respond":
     case "thread.merge_back":
     case "delegated_task.request":
@@ -129,6 +137,25 @@ export function withCreationProvenance(
     default:
       return command;
   }
+}
+
+/**
+ * A message sent from an app the owner signed in to says so, as a workflow answer keeps its
+ * session: `sentBy` names a session only for a signed-in app, never a command-line token. A
+ * guest's message the owner lets through, or a schedule's, is neither's. An edit of a queued
+ * message says so too, since the message keeps the mark only when the owner's app edits it.
+ */
+export function fromSignedInApp(
+  command: OrchestrationV2Command,
+  sentBy: { readonly sessionId?: string },
+): OrchestrationV2Command {
+  if (sentBy.sessionId === undefined) return command;
+  if (command.type === "queued-run.edit") return { ...command, fromSignedInApp: true };
+  return command.type === "message.dispatch" &&
+    command.guestMessageId === undefined &&
+    command.scheduledTaskId === undefined
+    ? { ...command, fromSignedInApp: true }
+    : command;
 }
 
 function existingThreadIdsForCommand(

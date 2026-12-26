@@ -72,6 +72,7 @@ import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
+  type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
@@ -3096,6 +3097,24 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+/**
+ * Who sends a request, as a workflow answer and a settings save keep it. The label names the
+ * device to others; a session only a signed-in app has: a token issued from the command line is
+ * a bot's.
+ */
+const sessionSignedInAs = (
+  serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
+  sessionId: AuthSessionId,
+) =>
+  serverAuth.listClientSessions(sessionId).pipe(
+    Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+    Effect.orElseSucceed(() => undefined),
+    Effect.map((client) => ({
+      label: EnvironmentAuth.clientSessionLabel(client),
+      ...(client === undefined || client.deviceType === "bot" ? {} : { sessionId }),
+    })),
+  );
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
 }) =>
@@ -3112,6 +3131,21 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const signedInAs = sessionSignedInAs(
+        yield* EnvironmentAuth.EnvironmentAuth,
+        currentSession.sessionId,
+      );
+      // Who sends a message or a queued edit, only into a dispatcher's thread: there alone it
+      // matters that the owner's app sent it, and other threads don't read the sessions per send.
+      const ownerMaySend = (command: OrchestrationV2Command) =>
+        command.type === "message.dispatch" || command.type === "queued-run.edit"
+          ? threadManagement.getThreadShell(command.threadId).pipe(
+              Effect.map((shell) => shell?.workflowRun?.role === "dispatcher"),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((dispatcher) => (dispatcher ? signedInAs : Effect.succeed({}))),
+            )
+          : Effect.succeed({});
       return OrchestrationDispatchWsRpcGroup.of({
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
@@ -3131,18 +3165,22 @@ export const layerOrchestrationDispatchWsRpc = (options: {
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
-            Effect.andThen(
+            Effect.andThen(ownerMaySend(command)),
+            Effect.flatMap((sentBy) =>
               startup
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.fromSignedInApp(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          }),
+                          sentBy,
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3255,24 +3293,6 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
 // The service's messages are built from its own attributes, so they are safe to send.
 const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
   new WorkflowRequestError({ message: error.message });
-
-/**
- * Who sends a request, as a workflow answer and a settings save keep it. The label names the
- * device to others; a session only a signed-in app has: a token issued from the command line is
- * a bot's.
- */
-const sessionSignedInAs = (
-  serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
-  sessionId: AuthSessionId,
-) =>
-  serverAuth.listClientSessions(sessionId).pipe(
-    Effect.map((sessions) => sessions.find((session) => session.current)?.client),
-    Effect.orElseSucceed(() => undefined),
-    Effect.map((client) => ({
-      label: EnvironmentAuth.clientSessionLabel(client),
-      ...(client === undefined || client.deviceType === "bot" ? {} : { sessionId }),
-    })),
-  );
 
 export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
   WorkflowRunsWsRpcGroup.toLayer(

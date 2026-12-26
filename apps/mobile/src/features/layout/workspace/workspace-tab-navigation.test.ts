@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   workspaceSelectionsIn,
+  workspaceTabColumns,
   workspaceTabNavigationState,
   workspaceTabPage,
 } from "./workspace-tab-navigation";
@@ -107,6 +108,16 @@ describe("opening a workspace tab", () => {
     selections = workspaceSelectionsIn(away.routes, selections);
     const back = workspaceTabNavigationState(away, "threads", selections, columnsAvailable);
     expect(back.routes.at(-1)).toMatchObject({ key: "thread", params: thread.params });
+  });
+
+  it("opens Threads on its list without columns, from another tab or a thread, and tapped twice", () => {
+    const phone = { columns: workspaceTabColumns("ios", "threads", false), check: available };
+    const shown = workspaceSelectionsIn([home, thread], {});
+    for (const routes of [[home], [home, settings], [home, pullRequest], [home, thread]]) {
+      const once = workspaceTabNavigationState({ routes }, "threads", shown, phone);
+      expect(names(once)).toEqual(["Home"]);
+      expect(names(workspaceTabNavigationState(once, "threads", shown, phone))).toEqual(["Home"]);
+    }
   });
 
   it("reopens a draft the tab showed after its last chat, until another chat opens", () => {

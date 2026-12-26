@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   ProjectId,
   type RepositoryIdentity,
+  ThreadId,
   WorkflowRunStepNames,
   WorkflowRunStepRead,
 } from "@t3tools/contracts";
@@ -103,10 +104,15 @@ const steps = [
 ];
 
 /** The workflow origin of a thread `step` of `runId` started, with `role`. */
-const origin = (runId: string, name: string, role?: "builder" | "reviewer") => ({
+const origin = (
+  runId: string,
+  name: string,
+  role?: "builder" | "reviewer" | "dispatcher",
+  workflow = "loop",
+) => ({
   environmentId: EnvironmentId.make("env-1"),
   runId,
-  workflow: "loop",
+  workflow,
   step: name,
   ...(role === undefined ? {} : { role }),
 });
@@ -241,6 +247,8 @@ const list = WorkflowHttp.makeStepLister(runDetail);
 const read = WorkflowHttp.makeStepReader({
   run: runDetail,
   thread: (threadId) => Effect.succeed(threads[threadId] ?? null),
+  ownerTurn: () => Effect.succeed(true),
+  dispatcherOn: () => Effect.succeed(true),
   projectRoot: (projectId) => Effect.succeed(projectId === "project-1" ? "/work/repo" : null),
   repositoryIdentity: () =>
     Effect.succeed(
@@ -302,11 +310,210 @@ describe("makeStepReader", () => {
       const broken = WorkflowHttp.makeStepReader({
         run: () => Effect.succeed({ run, steps }),
         thread: () => Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "x" })),
+        ownerTurn: () => Effect.succeed(false),
+        dispatcherOn: () => Effect.succeed(true),
         projectRoot: () => Effect.succeed(null),
         repositoryIdentity: () => Effect.succeed(null),
       });
       // A failure past the run is the read's, not a missing run.
       expect((yield* Effect.flip(broken("run-1", "build"))).reason).toBe("failed");
+    }),
+  );
+});
+
+describe("a dispatcher's step while the owner's turn runs", () => {
+  const dispatcherRun: WorkflowRun = { ...run, runId: "run-d", workflow: "loop-dispatcher" };
+  const wakes = [
+    step("wake/1/0", { status: "completed", threadId: "thread-d" }),
+    step("wake/2/0", { status: "completed", threadId: "thread-d" }),
+  ];
+  const reader = (options: {
+    readonly owner: Effect.Effect<boolean, Workflows.WorkflowRunNotFoundError>;
+    readonly run?: Partial<WorkflowRun>;
+    readonly role?: "builder" | "dispatcher";
+    readonly on?: Effect.Effect<boolean, Workflows.WorkflowRunNotFoundError>;
+  }) =>
+    WorkflowHttp.makeStepReader({
+      run: () => Effect.succeed({ run: { ...dispatcherRun, ...options.run }, steps: wakes }),
+      thread: () =>
+        Effect.succeed({
+          projectId: ProjectId.make("project-1"),
+          workflowRun: origin("run-d", "wake/2/0", options.role ?? "dispatcher", "loop-dispatcher"),
+        }),
+      ownerTurn: () => options.owner,
+      dispatcherOn: (projectId) =>
+        projectId === "project-1" ? (options.on ?? Effect.succeed(true)) : Effect.succeed(false),
+      projectRoot: () => Effect.succeed("/work/project-1"),
+      repositoryIdentity: () => Effect.succeed(null),
+    });
+  const status = (
+    options: Parameters<typeof reader>[0],
+    name = "wake/2/0",
+  ): Effect.Effect<string, WorkflowHttp.WorkflowStepReadError> =>
+    Effect.map(reader(options)("run-d", name), (found) => found.step.status);
+
+  it.effect("reads its latest step as running while a turn the owner started runs", () =>
+    Effect.gen(function* () {
+      expect(yield* status({ owner: Effect.succeed(true) })).toBe("running");
+      // As the same role in the same project: the turn gets no more than its wakes do.
+      const found = yield* reader({ owner: Effect.succeed(true) })("run-d", "wake/2/0");
+      expect([found.role, found.project]).toEqual([
+        "dispatcher",
+        { id: "project-1", repository: null },
+      ]);
+      // Waiting for news between wakes is live too.
+      expect(yield* status({ owner: Effect.succeed(true), run: { status: "waiting" } })).toBe(
+        "running",
+      );
+    }),
+  );
+
+  it.effect("leaves the step as it ended otherwise", () =>
+    Effect.gen(function* () {
+      // No turn of the owner's, as an agent's, a schedule's or a token's message starts.
+      expect(yield* status({ owner: Effect.succeed(false) })).toBe("completed");
+      // A read that fails can't tell who started the turn.
+      expect(
+        yield* status({
+          owner: Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "run-d" })),
+        }),
+      ).toBe("completed");
+      // The dispatcher turned off or ended: its run is no longer live.
+      for (const ended of ["cancelled", "completed", "paused"] as const) {
+        expect(yield* status({ owner: Effect.succeed(true), run: { status: ended } })).toBe(
+          "completed",
+        );
+      }
+      // Another role, another workflow, or an earlier wake than the thread's latest.
+      expect(yield* status({ owner: Effect.succeed(true), role: "builder" })).toBe("completed");
+      expect(yield* status({ owner: Effect.succeed(true), run: { workflow: "loop" } })).toBe(
+        "completed",
+      );
+      expect(yield* status({ owner: Effect.succeed(true) }, "wake/1/0")).toBe("completed");
+      // Turned off in the settings while no watcher runs yet to cancel the run, or a read of
+      // them that fails.
+      expect(yield* status({ owner: Effect.succeed(true), on: Effect.succeed(false) })).toBe(
+        "completed",
+      );
+      expect(
+        yield* status({
+          owner: Effect.succeed(true),
+          on: Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "run-d" })),
+        }),
+      ).toBe("completed");
+    }),
+  );
+});
+
+describe("watchedIn", () => {
+  const project = ProjectId.make("project-1");
+  const now = 10 * 60_000;
+  const watched = (key: string, value: Record<string, unknown>) => [{ key, value }] as never;
+
+  it("is on only while the watcher looked at that project within the last few minutes", () => {
+    const at = "loop/dispatcher/shop/watched/";
+    expect(
+      WorkflowHttp.watchedIn(
+        watched(at, { project: "project-1", looked: now - 60_000 }),
+        project,
+        now,
+      ),
+    ).toBe(true);
+    for (const stored of [
+      // Not looked at lately: turned off, gone from the machine file, or no watcher runs.
+      watched(at, { project: "project-1", looked: now - 4 * 60_000 }),
+      // Moved to another project, or another key of the dispatcher's.
+      watched(at, { project: "project-2", looked: now }),
+      watched("loop/dispatcher/shop/runs/", { project: "project-1", looked: now }),
+      watched(at, { project: "project-1" }),
+    ]) {
+      expect(WorkflowHttp.watchedIn(stored, project, now)).toBe(false);
+    }
+    expect(WorkflowHttp.watchedIn([], project, now)).toBe(false);
+  });
+});
+
+describe("dispatcherOnIn", () => {
+  const saved = (entries: Record<string, { on: boolean; values: Record<string, unknown> }>) =>
+    new Map([["loop", { version: 1, values: { shared: {}, entries } }]]) as Parameters<
+      typeof WorkflowHttp.dispatcherOnIn
+    >[0];
+  const project = ProjectId.make("project-1");
+
+  it("is on only for an entry that is on, with its dispatcher on, for that project", () => {
+    expect(
+      WorkflowHttp.dispatcherOnIn(
+        saved({ a: { on: true, values: { project: "project-1", dispatcher: true } } }),
+        project,
+      ),
+    ).toBe(true);
+    for (const entry of [
+      { on: false, values: { project: "project-1", dispatcher: true } },
+      { on: true, values: { project: "project-1", dispatcher: false } },
+      { on: true, values: { project: "project-1" } },
+      { on: true, values: { project: "project-2", dispatcher: true } },
+    ]) {
+      expect(WorkflowHttp.dispatcherOnIn(saved({ a: entry }), project)).toBe(false);
+    }
+    expect(WorkflowHttp.dispatcherOnIn(new Map(), project)).toBe(false);
+  });
+});
+
+describe("ownerTurnOf", () => {
+  const runOf = (status: string, fields: Record<string, unknown> = {}) => ({
+    id: "run-a",
+    ordinal: 2,
+    status,
+    userMessageId: "message-1",
+    ...fields,
+  });
+  const message = (id: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    role: "user",
+    createdBy: "user",
+    creationSource: "web",
+    ...fields,
+  });
+  const turn = (runs: ReadonlyArray<unknown>, messages: ReadonlyArray<unknown>) =>
+    WorkflowHttp.ownerTurnOf(
+      {
+        getThreadRecords: ((_threadId: unknown, fields: ReadonlyArray<string>) =>
+          Effect.succeed(fields.includes("runs") ? { runs } : { messages })) as never,
+      },
+      ThreadId.make("thread-d"),
+    );
+  const owners = message("message-1", { fromSignedInApp: true });
+
+  it.effect("is the owner's when the owner's signed-in app started the turn", () =>
+    Effect.gen(function* () {
+      expect(yield* turn([runOf("running")], [owners])).toBe(true);
+      // The agent's reply in it changes nothing.
+      expect(
+        yield* turn([runOf("running")], [owners, message("reply", { role: "assistant" })]),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("is no one's turn but the owner's own: no token, agent, schedule or old message", () =>
+    Effect.gen(function* () {
+      // Started by a message no signed-in app sent: a command-line token's, an agent's thread
+      // tools', a schedule's, or one stored before messages said so.
+      for (const sent of [
+        message("message-1"),
+        message("message-1", { createdBy: "agent", creationSource: "mcp" }),
+        message("message-1", { scheduledTaskId: "task-1" }),
+      ]) {
+        expect(yield* turn([runOf("running")], [sent])).toBe(false);
+      }
+      // An agent's steer into the owner's turn ends it as the owner's, and makes no new one.
+      expect(
+        yield* turn(
+          [runOf("running")],
+          [owners, message("steer", { createdBy: "agent", creationSource: "mcp" })],
+        ),
+      ).toBe(false);
+      // No turn running.
+      expect(yield* turn([], [owners])).toBe(false);
     }),
   );
 });
