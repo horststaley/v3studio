@@ -1,8 +1,8 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result, Standing } from "./aristotle.ts";
+import type { Property, Result, Standing, Stands } from "./aristotle.ts";
 import { quoted } from "./briefs.ts";
-import type { ProofProgress, ProofReply } from "./schemas.ts";
+import type { ProofMissing, ProofProgress, ProofReply } from "./schemas.ts";
 import { count, REFUTED_LISTED } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
@@ -382,17 +382,60 @@ export const resultComment = (
     ].join("\n"),
   );
 
+/**
+ * What a proof not of its head ran on: its project's `older` files, whatever reached a `new`
+ * project, or `unread` when Aristotle never said what the project holds.
+ */
+export type RanOn = "older" | "new" | "unread";
+
+/** What the merge question says of such a proof. */
+export const olderLine = (on: RanOn) =>
+  on === "unread"
+    ? "No proof: Aristotle didn't say whether it has this head's files, and the run may have used credits."
+    : on === "new"
+      ? "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits."
+      : "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
+
+/** ...and its step. */
+export const olderOutcome = (on: RanOn) =>
+  on === "unread"
+    ? "Aristotle didn't say whether it has this head's files, and it may have used credits"
+    : on === "new"
+      ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
+      : "Aristotle ran on its project's older files, which may have used credits";
+
+/** Whether a proof the run stopped following still worked when it last looked. */
+export const standsLine = (stands: Stands) =>
+  stands === "working"
+    ? "That proof was still working at the last look."
+    : stands === "ended"
+      ? "That proof had ended by the last look."
+      : "Aristotle didn't say whether that proof is still working.";
+
+/** What the check of a head's files on Aristotle came to. */
+export const confirmedOutcome = (missing: typeof ProofMissing.Type) =>
+  missing === null
+    ? "Aristotle has them"
+    : typeof missing === "string"
+      ? { text: "Aristotle doesn't show them", points: [missing] }
+      : {
+          text: missing.unread
+            ? "Aristotle didn't say whether it has them"
+            : "Aristotle doesn't show them",
+          points: [missing.why, standsLine(missing.stands)],
+        };
+
 /** The PR's comment on a run Aristotle may have started without the head's files. */
 export const olderComment = (
   at: { readonly head: string; readonly files: ReadonlyArray<string>; readonly ticket: string },
   why: string,
-  fresh = false,
+  on: RanOn = "older",
 ) =>
   capped(
     [
-      `${at.ticket}'s proof didn't reach ${at.files.join(", ")} at ${at.head}: ${why}.`,
+      `${at.ticket}'s proof ${on === "unread" ? "can't be confirmed to have reached" : "didn't reach"} ${at.files.join(", ")} at ${at.head}: ${why}.`,
       "",
-      `Aristotle may have run on ${fresh ? "what reached its new project" : "its project's older files"} instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.`,
+      `Aristotle may have run on ${on === "older" ? "its project's older files" : on === "new" ? "what reached its new project" : "other files"} instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.`,
     ].join("\n"),
   );
 

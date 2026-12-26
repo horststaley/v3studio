@@ -240,8 +240,11 @@ export interface Scenario {
     readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
     readonly dropUploads?: boolean;
-    /** A proxy refuses every `download`, so nothing reads back. */
-    readonly downloadRefused?: boolean;
+    /**
+     * How each `download` goes, the last for every later one too: the project's files as `sent` or
+     * as they were `before`, or no answer, `refused` by a proxy, rate `limited` or `cut` off.
+     */
+    readonly downloads?: ReadonlyArray<"sent" | "before" | "refused" | "limited" | "cut">;
     /** The CLI's dry run finds nothing it would send (exit 2). */
     readonly dryRunRefused?: boolean;
     /** A conversation project's first watch after a continue still shows its last run. */

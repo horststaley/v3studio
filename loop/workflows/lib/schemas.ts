@@ -207,6 +207,24 @@ export const ProofStarted = Schema.Union([
   Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
 ]);
 
+/**
+ * Why a head's files weren't confirmed on Aristotle, or null when they were. A plain reason is
+ * from a check that didn't wait, as every one was before they looked again.
+ */
+export const ProofMissing = Schema.NullOr(
+  Schema.Union([
+    Schema.String,
+    Schema.Struct({
+      why: Schema.String,
+      /** Aristotle never said, at the last look, what the project holds. */
+      unread: Schema.Boolean,
+      /** Whether the proof still worked at the last look, and its page if that gave it. */
+      stands: Schema.Literals(["working", "ended", "unknown"]),
+      url: Schema.NullOr(Schema.String),
+    }),
+  ]),
+);
+
 /** How far a proof was when a watch looked: how many of its properties stood where. */
 export const ProofProgress = Schema.Struct({
   proved: Schema.Number,
