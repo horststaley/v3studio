@@ -170,13 +170,17 @@ export const ProofResult = Schema.Struct({
   summary: Schema.String,
   url: Schema.NullOr(Schema.String),
   properties: Schema.Array(Property),
+  /** What it asked and got no answer to; absent from a result before it was kept. */
+  left: Schema.optional(Schema.Array(Schema.String)),
 });
 
-/** A continued project before the send: its tasks, and its properties as they stood. */
+/** A continued project before the send: its tasks, and its properties and questions as they stood. */
 export const ProofBefore = Schema.NullOr(
   Schema.Struct({
     tasks: Schema.Array(Schema.String),
     properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+    /** The ids of its questions with no answer; absent when Aristotle didn't list them. */
+    questions: Schema.optional(Schema.Array(Schema.String)),
   }),
 );
 
@@ -231,6 +235,11 @@ export const ProofWatched = Schema.Union([
         suggestions: Schema.Array(Schema.String),
       }),
     ),
+    /**
+     * Marks a watch by the version that looks at the proof again before it asks whether to wait
+     * on, so a run in flight that asked after an older watch does so on its replay too.
+     */
+    looks: Schema.optional(Schema.Literal(true)),
     ...watchedFor,
     progress,
   }),

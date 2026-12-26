@@ -137,6 +137,7 @@ const answerBrief = (
     "Change nothing, commit nothing, push nothing and comment nothing.",
     "Answer from the ticket and the code: submit `decision` `answer`, `answer` in plain English, and `why` in a sentence.",
     "When the question is a design decision the ticket leaves open, never guess it: submit `decision` `owner`, `answer` your recommendation, and `why`, what the ticket leaves open. The owner decides.",
+    "Never ask Aristotle to fix or change the code, in an answer or a recommendation: it has only a copy, so nothing it changes reaches the pull request. When it asks whether to, tell it to leave the code and check it as it is. A fix is the builder's, from the properties Aristotle refutes.",
     "Put no credential, or text shaped like one, in the answer: it goes to Aristotle's service, and the run refuses it.",
   ]);
 
@@ -190,7 +191,7 @@ type Plan =
       readonly earlier: Sent;
       /**
        * The project before this proof: its tasks, which a lost reply's lookup compares with, and
-       * its properties, which tell this proof's results from those an earlier one left.
+       * its properties and open questions, which tell this proof's from those an earlier one left.
        */
       readonly before: NonNullable<typeof ProofBefore.Type>;
     };
@@ -385,7 +386,10 @@ const planFor = Effect.fn("planFor")(function* (
     Effect.gen(function* () {
       const tasks = yield* aristotle.taskIds(ctx.config, last.project);
       const properties = yield* aristotle.propertiesOf(ctx.config, last.project);
-      return tasks === null || properties === null ? null : { tasks, properties };
+      const questions = yield* aristotle.openIds(ctx.config, last.project, last.task);
+      return tasks === null || properties === null
+        ? null
+        : { tasks, properties, ...(questions === null ? {} : { questions }) };
     }),
   );
   if (before === null) {
@@ -493,19 +497,21 @@ const timed = Effect.fn("timed")(function* (
   ctx: Proving,
   sent: Sent,
   before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  earlier: ReadonlyArray<string> | null,
   ms: number,
 ) {
   yield* onPage(sent.url);
   const [took, watched] = yield* Effect.timed(
-    aristotle.watch(ctx.config, sent.project, sent.task, ms),
+    aristotle.watch(ctx.config, sent.project, sent.task, ms, earlier),
   );
   const read = { ...watched, waited: Duration.toMillis(took), given: ms };
   if (read.state === "ended") return read;
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
   const listed = yield* aristotle.standing(ctx.config, sent.project);
+  const going = read.state === "asked" ? { ...read, looks: true as const } : read;
   return listed === null
-    ? read
-    : { ...read, progress: proof.progressOf(listed, before, yield* nowIso) };
+    ? going
+    : { ...going, progress: proof.progressOf(listed, before, yield* nowIso) };
 });
 
 /**
@@ -723,6 +729,7 @@ const prove = Effect.fn("prove")(function* (
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const before = to.kind === "continue" ? to.before.properties : [];
+  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
@@ -748,7 +755,7 @@ const prove = Effect.fn("prove")(function* (
           bookkeeping: SHOWS ? { onceDone: true } : true,
         },
       },
-      timed(ctx, sent, before, most(watchMs)),
+      timed(ctx, sent, before, earlier, most(watchMs)),
     );
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
@@ -885,20 +892,27 @@ const prove = Effect.fn("prove")(function* (
             );
         const reply = text === undefined ? "" : proof.sendable(text);
         if (reply.trim() === "") continue;
-        yield* step(
+        const went = yield* step(
           name(`reply/${n}`),
           {
-            returns: Schema.Literals(["answered", "closed", "unsure", "unsent", "refused"]),
+            returns: Schema.Literals([
+              "answered",
+              "closed",
+              "unsure",
+              "unsent",
+              "refused",
+              "ended",
+            ]),
             label: {
               title: "Sending the answer to Aristotle",
               ...inProof,
               outcome: proof.replyOutcome(open.content),
-              bookkeeping: (went) => went === "answered",
+              bookkeeping: (sentReply) => sentReply === "answered",
             },
           },
           proof.secretsIn(reply).length > 0
             ? Effect.succeed("refused" as const)
-            : aristotle.answer(ctx.config, sent.project, open.id, reply).pipe(
+            : aristotle.answerWorking(ctx.config, sent.project, sent.task, open.id, reply).pipe(
                 // Surely not sent, as when rate limited: sending it again can't send it twice.
                 Effect.repeat({
                   schedule: Schedule.spaced(RESEND),
@@ -907,6 +921,15 @@ const prove = Effect.fn("prove")(function* (
                 }),
               ),
         );
+        if (went === "ended") {
+          // The next watch takes its result, also where the wait has just run out.
+          waited = 0;
+          break;
+        }
+      }
+      if (watched.looks === true && fresh.length > 0) {
+        // It may have ended meanwhile, so the next watch looks before the owner is asked.
+        waited = Math.min(waited, Math.max(0, waitMs - quietMs));
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.

@@ -54,9 +54,29 @@ const taskJson = (task, status) => ({
   project_id: task.project,
   status,
   last_updated_at: task.updated,
+  // One an answer set going again keeps its last closing reply for a while.
   output_summary:
-    status === "IN_PROGRESS" || status === "QUEUED" ? "" : (task.script.result?.summary ?? ""),
+    status === "IN_PROGRESS" || status === "QUEUED"
+      ? task.again === true
+        ? task.script.result.summary
+        : ""
+      : (task.script.result?.summary ?? ""),
 });
+/** The task's questions with no answer, less those it went on without. */
+const openOf = (task) =>
+  (task.script.questions ?? []).filter(
+    (question) =>
+      !(question.id in task.answers) &&
+      !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
+  );
+/** Whether it has ended with its questions open, which its next watch or look then finds. */
+const endedAsking = (task) =>
+  task.script.endsAsking !== undefined &&
+  task.watches >= task.script.endsAsking &&
+  task.again !== true;
+/** A conversation project's task that stopped halfway for an answer: it reads COMPLETE. */
+const waitingJson = (task) => ({ ...taskJson(task, "COMPLETE"), output_summary: null });
+const waits = (task) => task.script.stopsToWait === true && openOf(task).length > 0;
 const allTasks = (s) => s.projects.flatMap((project) => project.tasks);
 // A conversation project's one task has the project's id, and later prompts keep it: the newest
 // with an id is the one it names.
@@ -235,13 +255,26 @@ if (command === "show" && !args.includes("--non-interactive")) {
     process.stderr.write("--limit must be between 0 and 100\n");
     process.exit(2);
   }
+  // Rate limited, with nothing on stdout.
+  if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
+  if (endedAsking(task)) {
+    end(state, task);
+    write(state);
+  }
+  const limit = Number(option("--limit") ?? 0);
   print({
     project_id: project.id,
-    task: taskJson(task, task.ended ? task.script.result.status : "IN_PROGRESS"),
-    events: option("--limit") === undefined ? [] : task.events.slice(-Number(option("--limit"))),
-    properties: project.properties ?? [],
+    task: waits(task)
+      ? waitingJson(task)
+      : taskJson(
+          task,
+          task.ended && task.again !== true ? task.script.result.status : "IN_PROGRESS",
+        ),
+    web_url: page(project.id),
+    events: limit === 0 ? [] : task.events.slice(-limit),
+    properties: state.looks === "unread" ? null : (project.properties ?? []),
   });
   process.exit(0);
 }
@@ -258,19 +291,26 @@ if (command === "properties") {
 }
 if (command === "show") {
   const task = taskById(state, option("--task"));
+  const endsAsking = endedAsking(task);
   task.watches++;
   const progress = task.script.progress?.[task.watches - 1];
   if (progress !== undefined) setProperties(state, task, progress);
+  if (endsAsking) end(state, task);
   write(state);
-  const open = (task.script.questions ?? []).filter(
-    (question) =>
-      !(question.id in task.answers) &&
-      !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
-  );
-  if (open.length > 0) {
+  const open = openOf(task);
+  // Once ended, only a conversation project that completed still gives its questions, and then
+  // without its properties. Any other end reads as if nothing had been asked.
+  const { conversation } = state.projects.find((each) => each.id === task.project);
+  const asksOn =
+    conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
+  const ask = () => {
     print({
       project_id: task.project,
-      task: taskJson(task, "IN_PROGRESS"),
+      task: endsAsking
+        ? taskJson(task, task.script.result.status)
+        : waits(task)
+          ? waitingJson(task)
+          : taskJson(task, "IN_PROGRESS"),
       questions: open.map((question) => ({
         question_id: question.id,
         content: question.content,
@@ -279,13 +319,18 @@ if (command === "show") {
       })),
     });
     process.exit(10);
-  }
+  };
+  // It asks only as the first watch's time runs out.
+  const late = task.script.asksLate === true && task.watches === 1;
+  if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
   const holding =
-    task.script.hold === true &&
-    (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch);
+    late ||
+    ((task.script.hold === true || task.again === true) &&
+      (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
     // Runs until the wait's time ends it, as the CLI's --non-interactive wait does.
     process.on("SIGTERM", () => {
+      if (late) ask();
       print({
         project_id: task.project,
         task: taskJson(task, "IN_PROGRESS"),
@@ -330,12 +375,46 @@ if (command === "show") {
     process.exit(result.status === "COMPLETE" ? 0 : 1);
   }
 }
+if (command === "questions" && !args.includes("--answer")) {
+  if (state.looks === "limited") process.exit(6);
+  const project = state.projects.find((each) => each.id === args[1]);
+  const task = taskById(state, option("--task"));
+  // A conversation project lists every prompt's, and says PENDING of each without an answer.
+  const asking = project.conversation ? project.tasks : [task];
+  print({
+    project_id: project.id,
+    task: taskJson(task, task.ended ? task.script.result.status : "IN_PROGRESS"),
+    questions: asking.flatMap((each) =>
+      (each.script.questions ?? []).map((question) => ({
+        question_id: question.id,
+        content: question.content,
+        state:
+          question.id in each.answers
+            ? "ANSWERED"
+            : !openOf(each).includes(question)
+              ? "IGNORED"
+              : task.ended && !project.conversation
+                ? "UNANSWERED"
+                : "PENDING",
+      })),
+    ),
+  });
+  process.exit(0);
+}
 if (command === "questions") {
   const [id, ...rest] = option("--answer").split("=");
   const task = allTasks(state).find((each) =>
     (each.script.questions ?? []).some((question) => question.id === id),
   );
   if (task === undefined || task.script.closed === true) process.exit(4);
+  if (task.ended) {
+    if (!state.projects.find((each) => each.id === task.project).conversation) {
+      process.stderr.write("The run has ended, so no answer can reach Aristotle now.\n");
+      process.exit(4);
+    }
+    // An answer sets a conversation project's proof going again, for more credits.
+    task.again = true;
+  }
   if (task.script.answers === "lost") process.exit(7);
   if (task.script.answers === "interrupted") process.exit(130);
   if (task.script.answers === "limited") {

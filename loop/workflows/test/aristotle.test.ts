@@ -16,7 +16,7 @@ const proved: FakeTask = {
 /** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
 const started = Effect.fn("started")(function* (
   script: ReadonlyArray<FakeTask>,
-  options: { readonly lookupLimited?: boolean; readonly downloadRefused?: boolean } = {},
+  options: Omit<Parameters<typeof installAristotle>[1], "script"> = {},
 ) {
   const folder = yield* Effect.acquireRelease(
     Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-aristotle-"))),
@@ -43,6 +43,101 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(yield* watch).toEqual({ state: "running" });
       const again = yield* watch;
       expect(again.state === "ended" && again.result.properties.map((p) => p.name)).toEqual(["p"]);
+    }),
+  );
+
+  it.live("tells a finished proof with a question open from one that waits for the answer", () =>
+    Effect.gen(function* () {
+      const kept = { name: "p", outcome: "proved" };
+      for (const [status, summary, properties, stands] of [
+        ["COMPLETE", "All done.", [kept, { name: "q", outcome: "refuted" }], "ended"],
+        // Every property decided, with no closing reply.
+        ["COMPLETE", "", [kept, { name: "q", outcome: "unresolved" }], "ended"],
+        // One the CLI doesn't know the outcome of: then the closing reply tells.
+        ["COMPLETE", "All done.", [kept, { name: "q", outcome: "unknown" }], "ended"],
+        ["COMPLETE", "", [kept, { name: "q", outcome: "unknown" }], "asked"],
+        ["COMPLETE", "I asked.", [kept, { name: "q", outcome: "in_progress" }], "asked"],
+        ["COMPLETE", "I asked.", [], "asked"],
+        ["COMPLETE_WITH_ERRORS", "", [], "ended"],
+      ] as const) {
+        const run = yield* started(
+          [
+            {
+              result: { status, summary, properties },
+              questions: [{ id: "q-1", content: "Why?" }],
+              endsAsking: 0,
+            },
+          ],
+          { conversation: "new" },
+        );
+        const watched = yield* aristotle.watch(run.config, run.project, run.task, 5000);
+        expect([status, summary, properties, watched.state]).toEqual([
+          status,
+          summary,
+          properties,
+          stands,
+        ]);
+        if (watched.state === "ended") expect(watched.result.left).toEqual(["Why?"]);
+        // An answer goes by the same rule.
+        const { config, project, task } = run;
+        expect(yield* aristotle.answerWorking(config, project, task, "q-1", "So.")).toBe(
+          stands === "ended" ? "ended" : "answered",
+        );
+      }
+    }),
+  );
+
+  it.live("counts no proof as finished by its old reply and results once it works again", () =>
+    Effect.gen(function* () {
+      const questions = ["q-1", "q-2"].map((id) => ({ id, content: `${id}?` }));
+      const result = { ...proved.result!, summary: "All done." };
+      const run = yield* started([{ result, questions, endsAsking: 0 }], { conversation: "new" });
+      const watch = aristotle.watch(run.config, run.project, run.task, 1000);
+      expect((yield* watch).state).toBe("ended");
+      // As someone answering on Aristotle's page would, or this workflow before it checked.
+      expect(yield* aristotle.answer(run.config, run.project, "q-1", "So.")).toBe("answered");
+      expect(yield* watch).toMatchObject({ state: "asked", questions: [{ id: "q-2" }] });
+      const { config, project, task } = run;
+      expect(yield* aristotle.answerWorking(config, project, task, "q-2", "So.")).toBe("answered");
+      expect((yield* watch).state).toBe("running");
+    }),
+  );
+
+  it.live("says what a proof left open, less the questions an earlier one did", () =>
+    Effect.gen(function* () {
+      const questions = [{ id: "q-1", content: "Why?" }];
+      const result = { ...proved.result!, status: "OUT_OF_BUDGET" };
+      for (const [conversation, earlier, left] of [
+        [true, [], ["Why?"]],
+        [true, ["q-1"], undefined],
+        // Unknown what was open before: nothing is said rather than another proof's question.
+        [true, null, undefined],
+        [false, null, ["Why?"]],
+      ] as const) {
+        const run = yield* started(
+          [{ result, questions, endsAsking: 0 }],
+          conversation ? { conversation: "new" } : {},
+        );
+        expect(yield* aristotle.openIds(run.config, run.project, run.task)).toEqual(["q-1"]);
+        const { config, project, task } = run;
+        const watched = yield* aristotle.watch(config, project, task, 5000, earlier);
+        expect(watched.state === "ended" && watched.result.left).toEqual(left);
+      }
+    }),
+  );
+
+  it.live("looks again and answers nothing while it can't tell whether the proof finished", () =>
+    Effect.gen(function* () {
+      for (const looks of ["limited", "unread"] as const) {
+        const run = yield* started(
+          [{ ...proved, questions: [{ id: "q-1", content: "Why?" }], endsAsking: 0 }],
+          { conversation: "new", looks },
+        );
+        const { config, project, task } = run;
+        expect(yield* aristotle.watch(config, project, task, 5000)).toEqual({ state: "running" });
+        expect(yield* aristotle.answerWorking(config, project, task, "q-1", "So.")).toBe("unsent");
+        expect(run.read()!.projects[0]!.tasks[0]!.answers).toEqual({});
+      }
     }),
   );
 
