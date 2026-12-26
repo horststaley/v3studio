@@ -430,9 +430,20 @@ const filesLine = (files: ReadonlyArray<string>) => {
   return listing(more === 0 ? named : [...named, count(more, "more file", "more files")]);
 };
 
-/** What the proof's steps are together, as its one row reads until its result. */
-export const provingTitle = (files: ReadonlyArray<string>) =>
-  clipped(`Aristotle is proving ${filesLine(files)}`, 120);
+/**
+ * What the proof's steps are together, as its one row reads until its result, and once a step
+ * failed and the proof isn't followed any more. "Stopped" goes first where the files are long.
+ */
+export const provingSection = (files: ReadonlyArray<string>) => {
+  const stopped = `Aristotle's proof of ${filesLine(files)} stopped`;
+  return {
+    text: clipped(`Aristotle is proving ${filesLine(files)}`, 120),
+    stopped:
+      stopped.length <= 120
+        ? stopped
+        : clipped(`Stopped: Aristotle's proof of ${filesLine(files)}`, 120),
+  };
+};
 
 /** What Aristotle is asked to prove: the files, and each property, which opens with a tap. */
 export const proveTask = (offered: Offered) => {

@@ -970,6 +970,13 @@ describe("a section, folded into one row", () => {
     ]);
   });
 
+  it("doesn't repeat under its name who the latest step names first", () => {
+    const under = (title: string) => lines(sectionsOf(feedOf([watch(1, 4, null, title)]))[0])[2];
+    expect(under("Checking: 12 ok, 36 open")).toBe("12 ok, 36 open");
+    expect(under("Check: 12 ok")).toBe("Check: 12 ok");
+    expect(under("Asks you: ship it?")).toBe("Asks you: ship it?");
+  });
+
   it("with an open question: it asks, and the question is still found by its step", () => {
     const asks = step("owner/1", "ask", at(9), null, { title: "Asks you to answer", ...inside });
     const feed = feedOf([offer, yes, sent, watch(1, 4, 9, "Waiting"), asks]);
@@ -1011,6 +1018,17 @@ describe("a section, folded into one row", () => {
     expect(lines(sectionsOf(feed)[0])).toEqual(["failed", CHECKING, "the box is gone", 7]);
     expect(workflowPausedBeat(feed, "paused", paused.detail)?.name).toBe("watch/2");
     expect(workflowPausedBeat(feed, "paused")?.name).toBe("watch/2");
+    // With words for it, a row that stopped doesn't read as if it still went on.
+    const sectionStopped = "The check of the release stopped";
+    const worded = [sent, broke].map((one) => ({ ...one, sectionStopped }));
+    expect(lines(sectionsOf(feedOf(worded, paused))[0])).toEqual([
+      "failed",
+      sectionStopped,
+      "the box is gone",
+      7,
+    ]);
+    const going = [sent, watch(1, 4, null, "Waiting")].map((one) => ({ ...one, sectionStopped }));
+    expect(lines(sectionsOf(feedOf(going))[0])[1]).toBe(CHECKING);
     // One the workflow went on after, also by a step that isn't shown, is not how it ended.
     const wentOn = [sent, broke, watch(3, 10, 11, "Waiting")];
     expect(lines(sectionsOf(feedOf(wentOn))[0])[0]).toBe("done");

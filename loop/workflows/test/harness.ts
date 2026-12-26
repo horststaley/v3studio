@@ -699,6 +699,7 @@ export interface Ended {
     readonly group?: string;
     readonly together?: string;
     readonly section?: string;
+    readonly sectionStopped?: string;
     readonly bookkeeping?: boolean;
   }>;
   /** What the run touched, and which steps did. */

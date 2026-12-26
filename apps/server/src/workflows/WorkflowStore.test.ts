@@ -893,19 +893,21 @@ it.effect("a database whose labels are from before sections gets them, and keeps
         taskPoints: [],
         together: null,
         section: "Checking the release",
+        sectionStopped: "The check stopped",
         bookkeeping: false,
       };
       yield* started(store, "r1");
       yield* store.stepStarted("r1", "before", "step", label);
       yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section`;
+      yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section_stopped`;
       const again = yield* WorkflowStore.make;
       yield* again.stepStarted("r1", "after", "step", label);
       const steps = yield* again.steps("r1");
       assert.deepStrictEqual(
-        steps.map(({ name, title, section }) => [name, title, section]),
+        steps.map((step) => [step.name, step.title, step.section, step.section_stopped]),
         [
-          ["before", "Building it", null],
-          ["after", "Building it", "Checking the release"],
+          ["before", "Building it", null, null],
+          ["after", "Building it", "Checking the release", "The check stopped"],
         ],
       );
     }),

@@ -1187,6 +1187,7 @@ export interface WorkflowTimeline {
 
 interface SectionSpan {
   readonly label: string;
+  readonly stopped: string | null;
   readonly now: string | null;
   readonly startMs: number;
   readonly endMs: number;
@@ -1259,6 +1260,7 @@ export function buildWorkflowTimeline(input: {
       const before = sections.get(section.name);
       sections.set(section.name, {
         label,
+        stopped: workflowText(step.sectionStopped, TITLE_SHOWN) ?? before?.stopped ?? null,
         // What the step under way that started last says; nothing is once the run has ended.
         now:
           step.status === "running" && input.run.endedAt === null
@@ -1411,6 +1413,8 @@ export interface WorkflowFeedSection {
   readonly name: string;
   /** What its workflow calls it, such as "Checking the release". */
   readonly label: string;
+  /** What its workflow calls it once it stopped without an outcome, when it says. */
+  readonly stopped: string | null;
   /** The heading it sits under, as its steps do. */
   readonly group: string | null;
   /** What it shows once opened. */
@@ -1501,7 +1505,7 @@ function folded(
 
 function sectionOf(
   name: string,
-  { label, now, startMs, endMs, latestMs }: SectionSpan,
+  { label, stopped, now, startMs, endMs, latestMs }: SectionSpan,
   rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
 ): WorkflowFeedSection {
   const beats = workflowFeedBeats(rows);
@@ -1520,6 +1524,7 @@ function sectionOf(
     kind: "section",
     name,
     label,
+    stopped,
     group: last?.group ?? null,
     rows,
     state: asks ? "asks" : now !== null ? "working" : failed !== undefined ? "failed" : "done",
@@ -1531,18 +1536,26 @@ function sectionOf(
   };
 }
 
+/** "Kimi: 3 of 8 read" as "3 of 8 read" under a line that starts with "Kimi " already. */
+const withoutLead = (text: string | null, above: string) => {
+  const end = text?.indexOf(": ") ?? -1;
+  return text !== null && end > 0 && above.startsWith(`${text.slice(0, end)} `)
+    ? text.slice(end + 2)
+    : text;
+};
+
 /**
  * The lines a section's row says: what it came to once it ended, else what it is, with its latest
  * step or why it failed under that.
  */
 export const workflowSectionText = (
-  section: Pick<WorkflowFeedSection, "label" | "now" | "outcome" | "failed">,
+  section: Pick<WorkflowFeedSection, "label" | "stopped" | "now" | "outcome" | "failed">,
   resolve: M = mFallback,
 ): { readonly name: string; readonly under: string | null } => ({
-  name: section.outcome ?? section.label,
+  name: section.outcome ?? (section.now === null ? section.stopped : null) ?? section.label,
   under:
     section.failed === null
-      ? section.now
+      ? withoutLead(section.now, section.label)
       : (workflowFailureCause(section.failed.detail, resolve) ??
         workflowOneLine(section.failed.detail ?? workflowBeatText(section.failed))),
 });

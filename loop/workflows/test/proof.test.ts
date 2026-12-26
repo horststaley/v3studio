@@ -1280,7 +1280,7 @@ const withoutProgress = () => {
   const path = NodePath.join(folder, "lib", "proving.ts");
   const cuts: ReadonlyArray<readonly [string, string]> = [
     ['const SHOWS = typeof T3.link === "function";', "const SHOWS = false;"],
-    ['const label = { section: "A proof" };', 'const label = { sections: "A proof" };'],
+    ["const label = { section: {", "const label = { sections: {"],
     [
       "return { ...started, at: yield* nowIso };",
       "const { url: _, ...old } = started; return old;",
@@ -1322,7 +1322,7 @@ describe("what the Workflows tab shows of a proof", () => {
     const inside = ended.steps.filter((step) => step.section !== undefined);
     const own = inside.filter((step) => step.name.startsWith(`proof/${round}/`));
     return {
-      words: [...new Set(own.map((step) => step.section))],
+      words: [...new Set(own.flatMap((step) => [step.section, step.sectionStopped]))],
       steps: own.map((step) => step.name.replace(`proof/${round}/`, "")),
       elsewhere: inside.filter((step) => !step.name.startsWith("proof/")),
     };
@@ -1423,7 +1423,7 @@ describe("what the Workflows tab shows of a proof", () => {
     // From the owner's yes to its result it's one row; the offer, the question before it and what
     // comes after are their own.
     expect(folds(ended)).toEqual({
-      words: ["Aristotle is proving src/ring.c"],
+      words: ["Aristotle is proving src/ring.c", "Aristotle's proof of src/ring.c stopped"],
       steps: expect.arrayContaining(["start", "watch/1", "answer/1", "answer/1/kept", "result"]),
       elsewhere: [],
     });

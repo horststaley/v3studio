@@ -61,7 +61,7 @@ const chosen = <C extends string>(
 export interface AskLabel {
   readonly title?: string;
   readonly group?: string;
-  readonly section?: string;
+  readonly section?: string | { readonly text: string; readonly stopped?: string };
 }
 
 const cut = (text: string, max: number) =>

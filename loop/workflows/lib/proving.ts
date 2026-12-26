@@ -52,7 +52,7 @@ const SHOWS = typeof T3.link === "function";
  */
 const FOLDS = (() => {
   try {
-    const label = { section: "A proof" };
+    const label = { section: { text: "A proof", stopped: "It stopped" } };
     return Effect.isEffect(step("folds", { returns: Schema.Void, label }, Effect.void));
   } catch {
     return false;
@@ -612,7 +612,7 @@ const prove = Effect.fn("prove")(function* (
   const pause = (most: string) => Duration.millis(Math.min(Duration.toMillis(span(most)), watchMs));
 
   // From the owner's yes on, every step is part of the proof's one row.
-  const inProof = { group, ...(FOLDS ? { section: proof.provingTitle(offer.files) } : {}) };
+  const inProof = { group, ...(FOLDS ? { section: proof.provingSection(offer.files) } : {}) };
   const asks = {
     ...inProof,
     task: proof.proveTask(offer),
@@ -932,7 +932,10 @@ const older = Effect.fn("older")(function* (
   why: string,
   fresh: boolean,
   url: string | null,
-  inProof: { readonly group: string; readonly section?: string },
+  inProof: {
+    readonly group: string;
+    readonly section?: { readonly text: string; readonly stopped: string };
+  },
 ) {
   yield* step(
     stepName,
@@ -975,7 +978,10 @@ const ended = Effect.fn("ended")(function* (
   offer: proof.Offered,
   sent: Sent,
   result: proof.View,
-  inProof: { readonly group: string; readonly section?: string },
+  inProof: {
+    readonly group: string;
+    readonly section?: { readonly text: string; readonly stopped: string };
+  },
 ) {
   yield* step(
     stepName,
