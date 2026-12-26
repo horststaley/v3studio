@@ -90,9 +90,8 @@ describe("Aristotle's CLI, as the client reads it", () => {
   it.live("counts no proof as finished by its old reply and results once it works again", () =>
     Effect.gen(function* () {
       const questions = ["q-1", "q-2"].map((id) => ({ id, content: `${id}?` }));
-      const run = yield* started([{ ...proved, questions, endsAsking: 0 }], {
-        conversation: "new",
-      });
+      const result = { ...proved.result!, summary: "All done." };
+      const run = yield* started([{ result, questions, endsAsking: 0 }], { conversation: "new" });
       const watch = aristotle.watch(run.config, run.project, run.task, 1000);
       expect((yield* watch).state).toBe("ended");
       // As someone answering on Aristotle's page would, or this workflow before it checked.

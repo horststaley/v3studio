@@ -508,9 +508,10 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "ended") return read;
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
   const listed = yield* aristotle.standing(ctx.config, sent.project);
+  const going = read.state === "asked" ? { ...read, looks: true as const } : read;
   return listed === null
-    ? read
-    : { ...read, progress: proof.progressOf(listed, before, yield* nowIso) };
+    ? going
+    : { ...going, progress: proof.progressOf(listed, before, yield* nowIso) };
 });
 
 /**
@@ -925,6 +926,10 @@ const prove = Effect.fn("prove")(function* (
           waited = 0;
           break;
         }
+      }
+      if (watched.looks === true && fresh.length > 0) {
+        // It may have ended meanwhile, so the next watch looks before the owner is asked.
+        waited = Math.min(waited, Math.max(0, waitMs - quietMs));
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.

@@ -341,18 +341,15 @@ describe("proving a PR with Aristotle", () => {
     { id: "q-1", content: "May I fix ring_push?", suggestions: ["Fix it"] },
     { id: "q-2", content: "Is data ever freed?" },
   ];
-  /** What a run did with a proof that ended with `OPEN` unanswered. */
-  const leftAlone = (ended: Awaited<ReturnType<typeof runTicket>>) => {
+  /** What a run did with a proof that ended with `open` unanswered. */
+  const leftAlone = (ended: Awaited<ReturnType<typeof runTicket>>, open = OPEN) => {
     expect(ended.run.status).toBe("completed");
     expect(commands(ended.world)).not.toContain("questions");
     const task = ended.world.aristotle()!.projects[0]!.tasks[0]!;
     expect([task.answers, task.again]).toEqual([{}, undefined]);
     const result = ended.steps.find((step) => step.name === "proof/1/result")!;
     expect(result.points).toEqual(
-      expect.arrayContaining([
-        "Not answered: May I fix ring_push?",
-        "Not answered: Is data ever freed?",
-      ]),
+      expect.arrayContaining(open.map(({ content }) => `Not answered: ${content}`)),
     );
     return result.outcome;
   };
@@ -404,7 +401,7 @@ describe("proving a PR with Aristotle", () => {
     },
   );
 
-  it("takes the result of a proof that ended while asking, also where the wait has run out", async () => {
+  it("takes the result of a proof that ended while the answer was written, as the wait ran out", async () => {
     const ended = await runTicket(
       proving({
         aristotle: {
@@ -467,6 +464,12 @@ describe("proving a PR with Aristotle", () => {
     const now = 'if (!ENDED.has(status)) return { state: "asked", questions };';
     if (!source.includes(now)) throw new Error(`aristotle.ts no longer has ${now}`);
     NodeFS.writeFileSync(path, source.replace(now, 'return { state: "asked", questions };'));
+    // Nor did its watches say that the next one looks before the owner is asked to wait on.
+    const loop = NodePath.join(folder, "lib", "proving.ts");
+    const marks = "{ ...read, looks: true as const }";
+    const proving = NodeFS.readFileSync(loop, "utf8");
+    if (!proving.includes(marks)) throw new Error(`proving.ts no longer has ${marks}`);
+    NodeFS.writeFileSync(loop, proving.replace(marks, "read"));
     return folder;
   };
 
@@ -509,6 +512,62 @@ describe("proving a PR with Aristotle", () => {
         "proof/1/offer",
         "proof/1/answer/1",
       ]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  /** A proof that ends while the owner leaves its question unanswered, as the wait runs out. */
+  const unanswered = (upgrade?: Scenario["upgrade"]) =>
+    runTicket(
+      proving({
+        ...(upgrade === undefined ? {} : { upgrade }),
+        aristotle: {
+          conversation: "new",
+          script: [{ ...proved(), questions: OPEN.slice(0, 1), endsAsking: 1, asksLate: true }],
+        },
+        project: {
+          prove: { wait: "1 second", watch: "1 second" },
+          timeouts: {
+            dispatch: "1 hour",
+            build: "1 hour",
+            review: "1 hour",
+            question: "5 seconds",
+          },
+        },
+        agent: (turn) =>
+          turn.step.startsWith("proof/1/answer/")
+            ? { decision: "owner", answer: "Leave it.", why: "The ticket doesn't say." }
+            : undefined,
+        // A later watch may run out on a slow machine; the one that asked is always followed by a look.
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : name === "proof/1/owner/1"
+              ? null
+              : name === "proof/1/late/1"
+                ? "Go on without it"
+                : name.startsWith("proof/1/late/")
+                  ? "Wait on"
+                  : undefined,
+      }),
+    );
+
+  it("takes the result of a proof that ended while the owner didn't answer, as the wait ran out", async () => {
+    const ended = await unanswered();
+    expect(leftAlone(ended, OPEN.slice(0, 1))).toBe("Aristotle: 1 proved, 1 question unanswered");
+    expect(steps(ended)).not.toContain("proof/1/late/1");
+    expect(steps(ended)).not.toContain("proof/1/reply/1");
+  });
+
+  it("goes on with a run that an older version asked whether to wait on", async () => {
+    const before = answeringEnded();
+    try {
+      const at = "proof/1/late/1";
+      const ended = await unanswered({ from: NodePath.join(before, "ticket.ts"), at });
+      expect(ended.run.status).toBe("completed");
+      expect(steps(ended)).toContain(at);
+      expect(steps(ended)).not.toContain("proof/1/watch/2");
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });
     }
