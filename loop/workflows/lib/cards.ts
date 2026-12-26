@@ -129,6 +129,29 @@ export const permit = (
 };
 
 /**
+ * The merge question's title, and what its yes approves, which gives `why` whole when the title
+ * has no room for all of it: the proof's counts come last there.
+ */
+export const mergeWords = (asked: {
+  readonly ticket: string;
+  readonly why: string;
+  readonly note?: string;
+}) => {
+  const whole = `Merge ${asked.ticket}'s PR? ${asked.why}`;
+  const title = cut(whole, 200);
+  return {
+    title,
+    approves: [
+      "CI passed and both reviewers approved this head. Merge it once the gate passes.",
+      asked.note ?? "",
+      title === whole ? "" : asked.why,
+    ]
+      .filter((part) => part !== "")
+      .join(" "),
+  };
+};
+
+/**
  * The merge question for one head, under the name the warden reads. `merge` for the owner's
  * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR. The apps
  * show the run's pictures on it, each marked when taken at a commit other than `head`.
@@ -150,16 +173,14 @@ export const merge = (
 ) => {
   const body = mergeBody(asked.pr, asked.base, asked.head);
   if (body === undefined) return Effect.succeed("unaskable" as const);
+  const words = mergeWords(asked);
   return Effect.map(
     T3.ask(mergeQuestion(asked.head), {
       kind: "merge",
       ...(label === undefined ? {} : { label }),
-      title: cut(`Merge ${asked.ticket}'s PR? ${asked.why}`, 200),
+      title: words.title,
       choices: [
-        {
-          value: "Merge",
-          description: `CI passed and both reviewers approved this head. Merge it once the gate passes.${asked.note === undefined || asked.note === "" ? "" : ` ${asked.note}`}`,
-        },
+        { value: "Merge", description: words.approves },
         { value: "Hold", description: "Don't merge it; the run stops." },
       ],
       data: {

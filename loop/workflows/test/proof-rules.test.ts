@@ -398,8 +398,8 @@ describe("how a proof reads in the Workflows tab", () => {
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
       "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
-      "That last changed at 13:05 UTC.",
-      "The run had taken 2 days 4 hours by then.",
+      "By then the run had taken 2 days 4 hours.",
+      "The numbers last changed at 13:05 UTC.",
     ]);
     // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
@@ -441,7 +441,7 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(ownerOutcome("Why?", "Because.").text).toBe("You answered Aristotle: “Why?”");
     expect(ownerOutcome("Why?", undefined)).toEqual({
       text: "No one answered Aristotle: “Why?”",
-      points: ["Aristotle asked: Why?", expect.stringContaining("may leave what depends on it")],
+      points: ["Aristotle asked: Why?", expect.stringContaining("may go on without an answer")],
     });
     // One longer than a point goes on in the next ones, and loses nothing: here 4,000 and 9,000.
     const long = ownerOutcome("why ".repeat(1_000), "so ".repeat(3_000)).points;

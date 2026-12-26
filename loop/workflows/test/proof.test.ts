@@ -1388,8 +1388,8 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(waits[0]!.taskPoints).toEqual(["No numbers from Aristotle yet."]);
     expect(waits[2]!.taskPoints).toEqual([
       expect.stringMatching(/^At \d\d:\d\d UTC, of 3 properties: 1 proved, 2 still open\.$/),
-      expect.stringMatching(/^That last changed at .*\d\d:\d\d UTC\.$/),
-      expect.stringMatching(/^The run had taken .+ by then\.$/),
+      expect.stringMatching(/^By then the run had taken .+\.$/),
+      expect.stringMatching(/^The numbers last changed at .*\d\d:\d\d UTC\.$/),
     ]);
     expect(named(ended, "proof/1/result").points).toEqual([
       "Refuted: push_in_bounds. Aristotle found: head = 8 writes data[8] [removed]",
@@ -1507,7 +1507,9 @@ describe("what the Workflows tab shows of a proof", () => {
     const asked = named(ended, "proof/1/owner/1");
     expect(asked.outcome).toBe("No one answered Aristotle: “Is data ever freed?”");
     expect(asked.points![0]).toBe("Aristotle asked: Is data ever freed?");
-    expect(asked.points![1]).toMatch(/^No one answered, so Aristotle goes on without one/);
+    expect(asked.points![1]).toMatch(
+      /^No one answered here\. Aristotle may go on without an answer/,
+    );
     // Nothing went to Aristotle in the owner's name: `questions` is the command that answers.
     expect(commands(ended.world)).not.toContain("questions");
     expect(ended.run.status).toBe("completed");

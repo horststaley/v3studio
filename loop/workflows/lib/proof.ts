@@ -559,8 +559,8 @@ export const waitingTask = (
       total === 0
         ? `At ${clock(at, at)}, Aristotle listed no property of this proof yet.`
         : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`,
-      ...(changed === null ? [] : [`That last changed at ${clock(changed, at)}.`]),
-      ...(ran >= 0 ? [`The run had taken ${lasting(ran)} by then.`] : []),
+      ...(ran >= 0 ? [`By then the run had taken ${lasting(ran)}.`] : []),
+      ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
       ...(earlier === 0
         ? []
         : [
@@ -649,7 +649,7 @@ export const answerOutcome = (who: string, question: string) => (reply: ProofRep
 export const ownerOutcome = (question: string, answer: string | undefined) =>
   answer === undefined || sendable(answer).trim() === ""
     ? asking(question, "No one", [
-        "No one answered, so Aristotle goes on without one and may leave what depends on it unresolved.",
+        "No one answered here. Aristotle may go on without an answer, and leave what depends on it unresolved.",
       ])
     : asking(question, "You", [`You, the owner, answered: ${answer}`]);
 
