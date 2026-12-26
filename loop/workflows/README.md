@@ -274,11 +274,12 @@ store. Each new thread starts from that file.
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
 role, box, repo and daily limit: while it runs, the step the warden reads (`GET
 /api/workflows/runs/<run>/steps/<step>`) reads as running, so the box keeps its access; the run's
-page still shows the step as it ended. It counts only while that dispatcher's run is live, for its
-thread's latest step, and only for a turn a message from an app you signed in to started, with no
+page still shows the step as it ended. It counts only while that dispatcher's run is live and the
+loop's saved settings have its dispatcher on, for its thread's latest step, and only for a turn a message from an app you signed in to started, with no
 other message added to it: a message from a command-line token, an agent's thread tools, a schedule
 or a guest, or one stored before messages said where they came from, starts no turn of yours, and
-an agent's steer into your turn ends it as yours. A read that fails counts as no turn of yours.
+an agent's steer into your turn ends it as yours, as another sender's edit of your queued message
+does. A read that fails counts as no turn of yours.
 What you write lets it answer and act within what it may already do: it is never a Yes to start a
 ticket, which stays on the card.
 

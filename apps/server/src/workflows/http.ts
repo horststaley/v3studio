@@ -30,7 +30,9 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
+import type { Stored } from "./settings.ts";
 import * as Workflows from "./Workflows.ts";
+import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /**
  * The repo a checkout pushes to: `origin` when it names another repo, as the identity prefers
@@ -104,6 +106,8 @@ export interface WorkflowStepSources<E> {
    * started, with nothing added to it since but such messages.
    */
   readonly ownerTurn: (threadId: ThreadId) => Effect.Effect<boolean, E>;
+  /** Whether the loop's saved settings have the project's dispatcher on now. */
+  readonly dispatcherOn: (projectId: ProjectId) => Effect.Effect<boolean, E>;
   readonly projectRoot: (projectId: ProjectId) => Effect.Effect<string | null, E>;
   readonly repositoryIdentity: (
     workspaceRoot: string,
@@ -114,6 +118,17 @@ const isRunNotFound = Schema.is(Workflows.WorkflowRunNotFoundError);
 
 /** The workflow whose steps run a project's dispatcher, the one role a turn of the owner's keeps. */
 const DISPATCHER_WORKFLOW = "loop-dispatcher";
+/** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
+const LOOP_SETTINGS = "loop";
+
+/**
+ * Whether an entry of the loop's saved settings is on with its dispatcher on for `projectId`.
+ * Read here, not from the run: one turned off ends its run only when the watcher next looks.
+ */
+export const dispatcherOnIn = (saved: ReadonlyMap<string, Stored>, projectId: ProjectId) =>
+  Object.values(saved.get(LOOP_SETTINGS)?.values.entries ?? {}).some(
+    (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
+  );
 
 /** Reads one step of one run, with its thread's project and that project's push repo. */
 export const makeStepReader =
@@ -162,6 +177,8 @@ export const makeStepReader =
         role === "dispatcher" &&
         detail.run.workflow === DISPATCHER_WORKFLOW &&
         (detail.run.status === "running" || detail.run.status === "waiting") &&
+        project !== null &&
+        (yield* sources.dispatcherOn(project.id).pipe(Effect.orElseSucceed(() => false))) &&
         (yield* sources
           .ownerTurn(ThreadId.make(step.threadId))
           .pipe(Effect.orElseSucceed(() => false)));
@@ -231,6 +248,7 @@ export const layerStepReader = Layer.effect(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const settings = yield* WorkflowSettings.makeStore;
     const here = yield* ServerEnvironment.ServerEnvironment.pipe(
       Effect.flatMap((environment) => environment.getEnvironmentId),
     );
@@ -246,6 +264,8 @@ export const layerStepReader = Layer.effect(
         thread: (threadId) =>
           threads.getThreadShell(threadId).pipe(Effect.map((shell) => stepThread(shell, here))),
         ownerTurn: (threadId) => ownerTurnOf(threads, threadId),
+        dispatcherOn: (projectId) =>
+          Effect.map(settings.latest, (saved) => dispatcherOnIn(saved, projectId)),
         projectRoot: (projectId) =>
           projects
             .getById(projectId)
