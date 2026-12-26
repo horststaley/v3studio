@@ -378,10 +378,13 @@ A project whose agents run in a linked `environment` can't turn it on.
 
 ## What the cards show
 
-An agent's words that a Yes acts on (a plan, a proposed ticket, what to prove and why) are in a
-fenced block, as the agent wrote them: on the web Markdown and HTML in them show as text, and the
-phone shows the same text without the block. A character no app draws, or one that reorders the
-text beside it, is spelled out, as `<U+202E>`. The loop's own words stay outside the block.
+An agent's words that your answer acts on (a plan, a proposed ticket, what to prove and why, a
+question the proof asks) are in a fenced block, as the agent wrote them: on the web Markdown and
+HTML in them show as text, and the phone shows the same text without the block. The loop's own
+words stay outside the block. There, in a card's title and in a proof question's choices, a
+character no app draws, or one that reorders the text beside it, is spelled out, as `<U+202E>`;
+one that joins letters or emoji, as Persian writing and many emoji need, stays. A proof takes no
+file whose name the cards couldn't show.
 
 ## Setting it up
 

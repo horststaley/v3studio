@@ -373,7 +373,7 @@ const planFor = Effect.fn("planFor")(function* (
   if (gone.length > 0) {
     return {
       kind: "fresh",
-      why: `It starts a new Aristotle project: the last one holds ${gone.join(", ")}, which this proof doesn't send, and Aristotle never deletes a file.`,
+      why: `It starts a new Aristotle project: the last one holds ${cards.paths(gone)}, which this proof doesn't send, and Aristotle never deletes a file.`,
     } satisfies Plan;
   }
   const before = yield* step(

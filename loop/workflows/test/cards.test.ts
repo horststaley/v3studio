@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
+import { spelled } from "../lib/briefs.ts";
 import {
   mergeBody,
   mergeQuestion,
@@ -68,10 +69,18 @@ describe("an agent's words on a card", () => {
   it("stay as written, in a block no line of theirs closes", () => {
     const text = "Do it.\n\n[//]: # (a note)\n<!-- another -->\n````\n[here](https://example.com)";
     expect(written(text)).toBe(`\`\`\`\`\`\n${text}\n\`\`\`\`\``);
+    const runs = "` ".repeat(200_000);
+    expect(written(runs)).toBe(`\`\`\`\n${runs}\n\`\`\``);
   });
-  it("spell out characters no app shows, and keep tabs, line ends and emoji", () => {
+  it("spell out characters that wouldn't show", () => {
     expect(written("a\u202eb\u200bc\u{e0041}d")).toBe("```\na<U+202E>b<U+200B>c<U+E0041>d\n```");
-    const plain = "a\tb\r\n👩‍💻 é ✔️";
-    expect(written(plain)).toBe(`\`\`\`\n${plain}\n\`\`\``);
+    expect(spelled("p\u200ddf a\u034fb \u3164 x\ufe01 é\ufe00\ufe01 a\u2028b")).toBe(
+      "p<U+200D>df a<U+034F>b <U+3164> x<U+FE01> é\ufe00<U+FE01> a<U+2028>b",
+    );
+  });
+  it("keep tabs, line ends, emoji and the joiners and selectors writing needs", () => {
+    const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+    const text = `a\tb\r\n👩🏽\u200d💻 ❤\ufe0f\u200d🔥 1\ufe0f\u20e3 é ${persian} 葛\u{e0100}城市`;
+    expect(spelled(text)).toBe(text);
   });
 });

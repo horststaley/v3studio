@@ -3,7 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
-import { fenced } from "./briefs.ts";
+import { fenced, spelled } from "./briefs.ts";
 import { startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
@@ -68,21 +68,15 @@ export interface AskLabel {
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
-// Characters no app draws, or that reorder the ones beside them. Tabs, line ends and the joiner
-// inside an emoji stay.
-const UNSEEN = /(?![\t\n\r\u200d])[\p{Cc}\p{Cf}\u{e0100}-\u{e01ef}]/gu;
-
 /**
  * An agent's words on a card, as it wrote them: the web shows a fenced block's text as it is, and
- * the phone drops the fence. A character neither would show is spelled out, as `<U+202E>`.
+ * the phone drops the fence.
  */
-export const written = (text: string) =>
-  fenced(
-    text.replace(
-      UNSEEN,
-      (found) => `<U+${found.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`,
-    ),
-  );
+export const written = (text: string) => fenced(spelled(text));
+
+/** Paths in a sentence of a card's body. `pathProblems` lets through no name with a backtick. */
+export const paths = (names: ReadonlyArray<string>) =>
+  names.map((name) => `\`${name}\``).join(", ");
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
@@ -100,7 +94,7 @@ export const pickup = (
     T3.ask(name, {
       kind: "pickup",
       ...(label === undefined ? {} : { label }),
-      title: cut(`Pick up ${asked.ticket}, ${asked.title}?`, 200),
+      title: cut(`Pick up ${asked.ticket}, ${spelled(asked.title)}?`, 200),
       choices: [
         { value: "Build", description: `Build it in ${asked.repo} and open a PR.` },
         {
@@ -359,11 +353,11 @@ export const prove = (
         pr: asked.pr,
         head: asked.head,
         body: [
-          `To prove, in ${asked.files.join(", ")}:`,
+          `To prove, in ${paths(asked.files)}:`,
           written(bullets(asked.properties)),
           ...(asked.context.length === 0
             ? []
-            : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
+            : ["", `Sent with them, unchanged: ${paths(asked.context)}.`]),
           "",
           "Why:",
           written(asked.why),
@@ -426,16 +420,16 @@ export const proofQuestion = (
         outcome: outcome === undefined ? () => undefined : (answer) => outcome(saying(answer)),
       },
       title: cut(
-        `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
+        `Aristotle asks about ${asked.ticket}: ${spelled(asked.question.replace(/\s+/g, " "))}`,
         200,
       ),
       choices: [
-        ...offered.map((text, index) => ({ value: values[index]!, description: text })),
+        ...offered.map((text, index) => ({ value: values[index]!, description: spelled(text) })),
         { value: "Answer", description: "Type your own answer.", requireReason: true },
       ],
       data: {
         ticket: asked.ticket,
-        body: `${asked.question}\n\nWhy it's yours: ${asked.why}`,
+        body: `${written(asked.question)}\n\nWhy it's yours:\n${written(asked.why)}`,
       },
       timeout: asked.timeout,
     }),

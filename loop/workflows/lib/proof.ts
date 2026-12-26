@@ -1,7 +1,7 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
 import type { Property, Result, Standing } from "./aristotle.ts";
-import { quoted } from "./briefs.ts";
+import { quoted, spelled } from "./briefs.ts";
 import type { ProofProgress, ProofReply } from "./schemas.ts";
 import { count, REFUTED_LISTED } from "./words.ts";
 
@@ -86,6 +86,9 @@ export const pathProblems = (
       /[\x00-\x1f\x7f]/.test(path)
     ) {
       return [`${JSON.stringify(path)}: not a path inside the repo`];
+    }
+    if (path.includes("`") || spelled(path) !== path) {
+      return [`${JSON.stringify(path)}: a name the cards can't show as written`];
     }
     if (CREDENTIAL_NAMES.test(path)) return [`${path}: named like a file that holds a credential`];
     if (!SOURCES.test(path) && !HEADERS.test(path) && !BUILD.test(path)) {

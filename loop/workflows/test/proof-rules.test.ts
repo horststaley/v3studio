@@ -77,7 +77,7 @@ describe("what goes to Aristotle", () => {
   it("refuses by name: outside the repo, credential-shaped, other kinds, named twice", () => {
     expect(
       pathProblems(
-        ["src/ring.c", "../etc/passwd.c", "/abs/a.c", "src/./a.c"],
+        ["src/ring.c", "../etc/passwd.c", "/abs/a.c", "src/./a.c", "src/`a.c", "src/\u202ea.c"],
         [
           "src/.env",
           "id_rsa",
@@ -93,6 +93,8 @@ describe("what goes to Aristotle", () => {
       '"../etc/passwd.c": not a path inside the repo',
       '"/abs/a.c": not a path inside the repo',
       '"src/./a.c": not a path inside the repo',
+      '"src/`a.c": a name the cards can\'t show as written',
+      '"src/\u202ea.c": a name the cards can\'t show as written',
       "src/.env: named like a file that holds a credential",
       "id_rsa: named like a file that holds a credential",
       "certs/server.pem: named like a file that holds a credential",
