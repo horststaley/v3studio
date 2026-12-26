@@ -46,6 +46,18 @@ const WATCH_BEFORE = "20 minutes";
  * it. One without them, as before its update, runs the proof all the same and shows less.
  */
 const SHOWS = typeof T3.link === "function";
+/**
+ * Whether the server's labels take `section`, which folds a proof into one row: a label is checked
+ * as its step is made, and this one never runs. Without it a proof's steps are rows of their own.
+ */
+const FOLDS = (() => {
+  try {
+    const label = { section: { text: "A proof", stopped: "It stopped" } };
+    return Effect.isEffect(step("folds", { returns: Schema.Void, label }, Effect.void));
+  } catch {
+    return false;
+  }
+})();
 /** The link to a proof's page on Aristotle, on the run, its steps and the merge question. */
 const PAGE = "The proof on Aristotle";
 /** Links the running step to the proof's page, if its address is known. */
@@ -599,8 +611,10 @@ const prove = Effect.fn("prove")(function* (
   /** A wait of at most `most`, and never longer than a watch, as the project sets it. */
   const pause = (most: string) => Duration.millis(Math.min(Duration.toMillis(span(most)), watchMs));
 
+  // From the owner's yes on, every step is part of the proof's one row.
+  const inProof = { group, ...(FOLDS ? { section: proof.provingSection(offer.files) } : {}) };
   const asks = {
-    group,
+    ...inProof,
     task: proof.proveTask(offer),
     outcome: proof.startedOutcome(offer.files),
   };
@@ -617,7 +631,7 @@ const prove = Effect.fn("prove")(function* (
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
     for (let look = 1; look <= LOOKS && started.state === "unknown"; look++) {
       yield* sleep(`${stepName}/look/${look}/wait`, pause(LOOK_WAIT), {
-        label: { title: "Waiting before looking again", group, ...kept },
+        label: { title: "Waiting before looking again", ...inProof, ...kept },
       });
       started = yield* step(
         `${stepName}/look/${look}`,
@@ -644,7 +658,7 @@ const prove = Effect.fn("prove")(function* (
             : `Look on Aristotle at the project ${plan.earlier.project} for this proof's prompt`,
         timeout: question,
       },
-      { title: "Asks you whether to send it again", group },
+      { title: "Asks you whether to send it again", ...inProof },
     );
     if (!again) return { kind: "lost", why: LOST } satisfies Proven;
     // The run can't tell what the project holds now, so the send again starts a new one.
@@ -673,7 +687,7 @@ const prove = Effect.fn("prove")(function* (
         returns: Schema.NullOr(Schema.String),
         label: {
           title: "Checking Aristotle has this head's files",
-          group,
+          ...inProof,
           outcome: (why) =>
             why === null
               ? "Aristotle has them"
@@ -699,7 +713,7 @@ const prove = Effect.fn("prove")(function* (
       missing,
       to.kind === "fresh",
       sent.url,
-      group,
+      inProof,
     );
   }
   // A conversation project's one task keeps its id from run to run.
@@ -714,7 +728,11 @@ const prove = Effect.fn("prove")(function* (
   let waited = 0;
   let asked = 0;
   const quietMs = Duration.toMillis(pause(QUIET));
-  const quiet = { label: { title: "Waiting for Aristotle", group, ...kept } };
+  const quiet = (name: string) =>
+    sleep(name, pause(QUIET), {
+      // The same words as the watch before it, so the proof's row keeps its numbers meanwhile.
+      label: { title: proof.waitingTitle(progress), ...inProof, ...kept },
+    });
   for (let watch = 1; ; watch++) {
     const most = (ms: number) => Math.max(1000, Math.min(ms, waitMs - waited));
     const watched = yield* step(
@@ -724,7 +742,7 @@ const prove = Effect.fn("prove")(function* (
         label: {
           title: proof.waitingTitle(progress),
           task: proof.waitingTask(offer.files, progress, started.at),
-          group,
+          ...inProof,
           outcome: proof.watchOutcome,
           // The question or the result has its own entry, so a watch shows only while it runs.
           bookkeeping: SHOWS ? { onceDone: true } : true,
@@ -744,7 +762,7 @@ const prove = Effect.fn("prove")(function* (
     if (typeof page === "string") sent = pageSeen(sent, page);
     if (watched.state === "running" && watched.waited < given / 2) {
       // Back early with no news, as after an error reading the task: don't ask again at once.
-      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
+      yield* quiet(name(`watch/${watch}/wait`));
       waited += quietMs;
     }
     // Still the last run's result: this one hasn't shown yet, so it counts as running.
@@ -754,7 +772,7 @@ const prove = Effect.fn("prove")(function* (
       to.kind === "continue" &&
       !newer(watched.result.updated, to.earlier.updated);
     if (stale) {
-      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
+      yield* quiet(name(`watch/${watch}/wait`));
       waited += quietMs;
     }
     if (watched.state === "ended" && !stale) {
@@ -764,7 +782,7 @@ const prove = Effect.fn("prove")(function* (
               name("events"),
               {
                 returns: Schema.NullOr(Schema.Array(Schema.String)),
-                label: { title: "Reading what Aristotle's run changed", group, ...kept },
+                label: { title: "Reading what Aristotle's run changed", ...inProof, ...kept },
               },
               // Read again before going on without them: then only the stored marks tell.
               aristotle.changedBy(ctx.config, sent.project, sent.task).pipe(
@@ -787,7 +805,7 @@ const prove = Effect.fn("prove")(function* (
         offer,
         { ...sent, updated: watched.result.updated },
         view,
-        group,
+        inProof,
       );
       if (proof.refutedPoints(view).length === 0) return done;
       // A proof can take hours: send its refutations back only if the PR still stands at `head`.
@@ -810,7 +828,7 @@ const prove = Effect.fn("prove")(function* (
       const fresh = watched.questions.filter((open) => !handled.has(open.id));
       if (fresh.length === 0) {
         // Answered already, and Aristotle hasn't taken it in yet.
-        yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
+        yield* quiet(name(`watch/${watch}/wait`));
         waited += quietMs;
       }
       for (const open of fresh) {
@@ -829,7 +847,7 @@ const prove = Effect.fn("prove")(function* (
           label: {
             title: proof.answerTitle(ctx.builder),
             task: { text: "Answer Aristotle's question", points: [open.content] },
-            group,
+            ...inProof,
             outcome: proof.answerOutcome(ctx.builder, open.content),
             // The owner's answer is then the question's entry.
             ...(SHOWS
@@ -839,7 +857,7 @@ const prove = Effect.fn("prove")(function* (
         });
         yield* step(
           name(`answer/${n}/kept`),
-          { returns: Schema.Void, label: saved },
+          { returns: Schema.Void, label: { ...saved, ...inProof } },
           ctx.remember(replied.thread),
         );
         // As each would go: an empty answer is none, and the owner is asked instead.
@@ -861,7 +879,7 @@ const prove = Effect.fn("prove")(function* (
               },
               {
                 title: "Asks you to answer Aristotle",
-                group,
+                ...inProof,
                 outcome: (given) => proof.ownerOutcome(open.content, given),
               },
             );
@@ -873,7 +891,7 @@ const prove = Effect.fn("prove")(function* (
             returns: Schema.Literals(["answered", "closed", "unsure", "unsent", "refused"]),
             label: {
               title: "Sending the answer to Aristotle",
-              group,
+              ...inProof,
               outcome: proof.replyOutcome(open.content),
               bookkeeping: (went) => went === "answered",
             },
@@ -896,7 +914,7 @@ const prove = Effect.fn("prove")(function* (
       const on = yield* cards.proofLate(
         name(`late/${watch}`),
         { ticket: ctx.ticket.displayKey, waited: ctx.wait, timeout: question },
-        { title: "Asks you whether to wait on", group },
+        { title: "Asks you whether to wait on", ...inProof },
       );
       // Going on leaves the proof running: the loop never stops an Aristotle run.
       if (!on) return { kind: "left", sent } satisfies Proven;
@@ -914,7 +932,10 @@ const older = Effect.fn("older")(function* (
   why: string,
   fresh: boolean,
   url: string | null,
-  group: string,
+  inProof: {
+    readonly group: string;
+    readonly section?: { readonly text: string; readonly stopped: string };
+  },
 ) {
   yield* step(
     stepName,
@@ -922,7 +943,7 @@ const older = Effect.fn("older")(function* (
       returns: Schema.Void,
       label: {
         title: "Telling the pull request it's no proof of this head",
-        group,
+        ...inProof,
         outcome: () => ({
           text: fresh
             ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
@@ -957,7 +978,10 @@ const ended = Effect.fn("ended")(function* (
   offer: proof.Offered,
   sent: Sent,
   result: proof.View,
-  group: string,
+  inProof: {
+    readonly group: string;
+    readonly section?: { readonly text: string; readonly stopped: string };
+  },
 ) {
   yield* step(
     stepName,
@@ -965,7 +989,7 @@ const ended = Effect.fn("ended")(function* (
       returns: Schema.Void,
       label: {
         title: "Putting the result on the pull request",
-        group,
+        ...inProof,
         outcome: () => proof.resultOutcome(result),
       },
     },

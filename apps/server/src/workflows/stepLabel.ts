@@ -28,6 +28,12 @@ export interface StepLabel<A = unknown> {
   /** What steps under the same words that run at once are called together: "2 reviews". */
   readonly together?: string;
   /**
+   * The part of the run it belongs to, in words: "Checking the release". Steps in a row under the
+   * same section are one row, folded until someone opens it. `stopped` is what that row says once
+   * it failed, or the run stopped partway through it: "The check of the release stopped".
+   */
+  readonly section?: string | { readonly text: string; readonly stopped?: string };
+  /**
    * Bookkeeping a person need not follow, or what decides it from the step's value. As
    * `{ onceDone }` the step shows while it runs, and is bookkeeping only from its end.
    */
@@ -43,6 +49,8 @@ export interface LabelStart {
   readonly task: string | null;
   readonly taskPoints: ReadonlyArray<string>;
   readonly together: string | null;
+  readonly section: string | null;
+  readonly sectionStopped: string | null;
   readonly bookkeeping: boolean;
 }
 
@@ -53,7 +61,7 @@ export interface LabelEnd {
   readonly bookkeeping: boolean;
 }
 
-const LABEL_OPTIONS = ["title", "group", "task", "together", "bookkeeping", "outcome"];
+const LABEL_OPTIONS = ["title", "group", "task", "together", "section", "bookkeeping", "outcome"];
 
 /** Refuses a label a workflow file got wrong, as `checkOptions` does: the file is not type-checked. */
 export const checkLabel = (what: string, label: unknown) => {
@@ -62,7 +70,10 @@ export const checkLabel = (what: string, label: unknown) => {
     throw new Error(`${what}'s \`label\` must be an object such as { title: "Reads the ticket" }.`);
   }
   checkOptions(`${what}'s label`, label, LABEL_OPTIONS);
-  const { title, group, task, together, bookkeeping, outcome } = label as Record<string, unknown>;
+  const { title, group, task, together, section, bookkeeping, outcome } = label as Record<
+    string,
+    unknown
+  >;
   for (const [key, value] of [
     ["title", title],
     ["group", group],
@@ -70,6 +81,17 @@ export const checkLabel = (what: string, label: unknown) => {
   ] as const) {
     if (value !== undefined && typeof value !== "string") {
       throw new Error(`${what}'s label \`${key}\` must be a string.`);
+    }
+  }
+  if (section !== undefined && typeof section !== "string") {
+    if (typeof section === "object" && section !== null) {
+      checkOptions(`${what}'s label \`section\``, section, ["text", "stopped"]);
+    }
+    const { text, stopped } = (section ?? {}) as Record<string, unknown>;
+    if (typeof text !== "string" || (stopped !== undefined && typeof stopped !== "string")) {
+      throw new Error(
+        `${what}'s label \`section\` must be a string, or { text, stopped } with both strings.`,
+      );
     }
   }
   if (task !== undefined && typeof task !== "string") {
@@ -128,12 +150,15 @@ const lineAndPoints = (given: StepOutcome) => {
 export const labelStart = (label: StepLabel<never> | undefined): LabelStart | undefined => {
   if (label === undefined) return undefined;
   const task = lineAndPoints(label.task);
+  const section = typeof label.section === "string" ? { text: label.section } : label.section;
   return {
     title: label.title ?? null,
     group: label.group ?? null,
     task: task.text,
     taskPoints: task.points,
     together: label.together ?? null,
+    section: section?.text ?? null,
+    sectionStopped: section?.stopped ?? null,
     bookkeeping: label.bookkeeping === true || typeof label.bookkeeping === "function",
   };
 };
@@ -190,6 +215,8 @@ export const stepLabelFields = (row: StepRow) => {
     ...(points.length === 0 ? {} : { points }),
     ...(row.group_name === null ? {} : { group: row.group_name }),
     ...(row.together === null ? {} : { together: row.together }),
+    ...(row.section === null ? {} : { section: row.section }),
+    ...(row.section_stopped === null ? {} : { sectionStopped: row.section_stopped }),
     ...(row.bookkeeping === null || Number(row.bookkeeping) === 0 ? {} : { bookkeeping: true }),
   };
 };

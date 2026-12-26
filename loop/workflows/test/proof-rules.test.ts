@@ -411,7 +411,7 @@ describe("how a proof reads in the Workflows tab", () => {
     ];
     const progress = progressOf(listed, [], AT);
     expect(waitingTitle(progress)).toBe(
-      "Aristotle is at work: 1 refuted, 1 unresolved, 1 proved, 1 still open",
+      "Aristotle: 1 refuted, 1 unresolved, 1 proved, 1 still open",
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
       "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
@@ -421,14 +421,14 @@ describe("how a proof reads in the Workflows tab", () => {
     // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
     expect(waitingTitle(continued)).toBe(
-      "Aristotle is at work: 1 refuted, 1 unresolved, 1 still open, 1 not checked again",
+      "Aristotle: 1 refuted, 1 unresolved, 1 still open, 1 not checked again",
     );
     expect([continued.proved, continued.earlier]).toEqual([0, 1]);
     // One it refuted still shows on the row, also before this proof has a number of its own.
     const stands = progressOf(listed.slice(0, 2), [{ id: "1", mark: "refuted" }], AT);
-    expect(waitingTitle(stands)).toBe("Aristotle is at work: 1 refuted earlier, 1 proved");
+    expect(waitingTitle(stands)).toBe("Aristotle: 1 refuted earlier, 1 proved");
     const alone = progressOf([listed[1]!], [{ id: "1", mark: "refuted" }], AT);
-    expect(waitingTitle(alone)).toBe("Aristotle is at work: 1 refuted earlier");
+    expect(waitingTitle(alone)).toBe("Aristotle: 1 refuted earlier");
     expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
       "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
     );

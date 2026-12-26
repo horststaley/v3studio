@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowFeedBeats,
+  workflowSectionText,
   readWorkflowQuestion,
   workflowBeatText,
   workflowNameLabel,
@@ -106,8 +108,12 @@ const shownText = (
         lines.push(...row.steps.map((quick) => workflowStepText(quick)));
         continue;
       }
-      const beats = row.kind === "together" ? row.beats : [row];
+      const beats = workflowFeedBeats([row]);
       if (row.kind === "together") lines.push(workflowTogetherName(row.beats));
+      if (row.kind === "section") {
+        const { name, under } = workflowSectionText(row);
+        lines.push(name, row.label, under ?? "");
+      }
       for (const beat of beats) {
         lines.push(
           workflowBeatText(beat),
