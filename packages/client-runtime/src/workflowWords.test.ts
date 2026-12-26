@@ -1093,6 +1093,25 @@ describe("a section, folded into one row", () => {
     const steps = [sent, { ...broke, ...now }, { ...result(4, "Recovered"), ...now }];
     expect(lines(sectionsOf(feedOf(steps))[0]).slice(0, 2)).toEqual(["done", "Recovered"]);
     expect(lines(sectionsOf(feedOf(steps.slice(0, 2)))[0])[0]).toBe("failed");
+    // Nor one that ended while a step beside it, which ended later, was still under way.
+    const beside = step("work", "step", at(5), at(9), {
+      title: "Work",
+      outcome: "Worked",
+      ...inside,
+    });
+    const caught = { ...broke, startedAt: at(4), endedAt: at(6) };
+    expect(lines(sectionsOf(feedOf([sent, caught, beside]))[0]).slice(0, 2)).toEqual([
+      "done",
+      "Worked",
+    ]);
+    // The other way round, it is.
+    const late = { ...caught, endedAt: at(10) };
+    expect(lines(sectionsOf(feedOf([sent, late, beside]))[0])).toEqual([
+      "failed",
+      CHECKING,
+      "no box",
+      7,
+    ]);
   });
 
   it("two in one run are two rows, also with the same words", () => {

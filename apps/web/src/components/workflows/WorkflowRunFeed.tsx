@@ -1051,6 +1051,7 @@ function SectionRow({
     <button
       type="button"
       aria-expanded={open}
+      aria-current={selected}
       className={cn(
         "group/row relative flex w-full min-w-0 cursor-pointer items-start gap-2.5 py-1.5 pe-2 text-left",
         enters ? "motion-safe:animate-step-in" : null,

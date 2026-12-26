@@ -1191,9 +1191,8 @@ interface SectionSpan {
   readonly now: string | null;
   readonly startMs: number;
   readonly endMs: number;
-  /** Its latest step, and when that started. */
-  readonly latest: string;
-  readonly latestMs: number;
+  /** Its step that ended last, the later one of two at once. */
+  readonly last: string;
   /** A step of it was under way when the run ended, by a stop or a cancel. */
   readonly cut: boolean;
   /** Its step that the run is paused on, whatever is under way beside it. */
@@ -1266,6 +1265,8 @@ export function buildWorkflowTimeline(input: {
       if (shows) [section, ahead] = [own, []];
       else if (own !== section && !ahead.includes(own)) ahead = [...ahead, own];
       const before = sections.get(own.name);
+      // One still marked under way in a run that ended went on until then at most.
+      const until = Math.max(stepStart, step.endedAt === null ? endMs : stepEnd);
       sections.set(own.name, {
         label,
         stopped: workflowText(step.sectionStopped, TITLE_SHOWN) ?? before?.stopped ?? null,
@@ -1275,14 +1276,8 @@ export function buildWorkflowTimeline(input: {
             ? (title ?? untitledStepLabel(step))
             : (before?.now ?? null),
         startMs: Math.min(stepStart, before?.startMs ?? stepStart),
-        // One still marked under way in a run that ended went on until then at most.
-        endMs: Math.max(
-          stepStart,
-          step.endedAt === null ? endMs : stepEnd,
-          before?.endMs ?? stepStart,
-        ),
-        latest: step.name,
-        latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
+        endMs: Math.max(until, before?.endMs ?? until),
+        last: before === undefined || until >= before.endMs ? step.name : before.last,
         cut:
           before?.cut === true ||
           (step.status === "running" &&
@@ -1539,7 +1534,7 @@ function sectionOf(
   span: SectionSpan,
   rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
 ): WorkflowFeedSection {
-  const { label, stopped, startMs, endMs, latest, latestMs, cut, pausedOn } = span;
+  const { label, stopped, startMs, endMs, cut, pausedOn } = span;
   const beats = workflowFeedBeats(rows);
   const last = beats.at(-1);
   const asks =
@@ -1549,9 +1544,7 @@ function sectionOf(
     ? undefined
     : (beats.find((beat) => beat.name === pausedOn) ??
       (span.now === null
-        ? beats.findLast(
-            (beat) => beat.status === "failed" && (beat.endMs > latestMs || beat.name === latest),
-          )
+        ? beats.find((beat) => beat.status === "failed" && beat.name === span.last)
         : undefined));
   const now = failed === undefined ? span.now : null;
   return {
