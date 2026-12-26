@@ -19,7 +19,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `io.github.horststaley.v3studio.dev.${devBundleIdSuffix || "local"}`
   : "io.github.horststaley.v3studio";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["v3studio-dev"] : ["v3studio"];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

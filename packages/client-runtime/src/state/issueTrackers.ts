@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -73,14 +73,14 @@ function knownTrackerSentence(
   candidates: ReadonlyArray<string | Msg>,
   resolve: M,
 ): string {
-  const known = candidates.find((candidate) => mFallback(candidate) === english);
+  const known = candidates.find((candidate) => mSource(candidate) === english);
   return known === undefined ? english : resolve(known);
 }
 
 const SERVER_TRACKER_DETAILS = [msg("Issues cannot be browsed for this host yet.")];
 
 /** A tracker's `detail` from the issue list, translated when it is a fixed server line. */
-export function issueTrackerDetailText(detail: string, resolve: M = mFallback): string {
+export function issueTrackerDetailText(detail: string, resolve: M = mSource): string {
   return knownTrackerSentence(detail, SERVER_TRACKER_DETAILS, resolve);
 }
 
@@ -114,7 +114,7 @@ function issueTrackerBindingIsFor(
 export function issueTrackerSummary(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (!tracker.connected) {
     // Mid-sentence case, keeping an acronym: "personal API key", "API token".
@@ -291,7 +291,7 @@ export function issueTrackerProjectValue(
   picked: ReadonlyArray<string>,
   binding: IssueTrackerProjectBinding | undefined,
   accounts: ReadonlyArray<IssueTrackerConnection>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (picked.length > 0) {
     return picked
@@ -307,7 +307,7 @@ export function issueTrackerNoScopeChoice(
   tracker: IssueTrackerConnection,
   binding: IssueTrackerProjectBinding | undefined,
   accounts: ReadonlyArray<IssueTrackerConnection>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (tracker.builtIn === true) return resolve(msg({ context: "a project's tickets" })`Don't use`);
   const elsewhere = linkedElsewhere(tracker, binding, accounts);
@@ -318,7 +318,7 @@ export function issueTrackerNoScopeChoice(
 export function issueTrackerScopeChoice(
   tracker: IssueTrackerConnection,
   scope: { readonly key: string; readonly name: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return tracker.builtIn === true
     ? // The tracker's bare name: "tickets" sits in the sentence, as each language places it.
@@ -344,7 +344,7 @@ export function issueTrackerProjectChange(input: {
   readonly ask: { readonly title: string; readonly message: string } | null;
 } | null {
   const { tracker, picked, scopes, accounts } = input;
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   if (scopes.length === 0 && picked.length === 0) return null;
   const binding = issueTrackerBindingFor(tracker, picked, scopes);
   const elsewhere =

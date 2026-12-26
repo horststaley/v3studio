@@ -217,6 +217,7 @@ export const world = (
             .map(detailOf),
           cursors: undefined,
           complete: !unreadable,
+          incomplete: unreadable,
         }),
       read: (address) => Effect.map(found(address), detailOf),
       bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),

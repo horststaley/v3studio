@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -17,7 +18,17 @@ import {
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { plainLine } from "@t3tools/shared/String";
-import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
+import {
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  ordinal,
+  part as gtPart,
+  plural,
+} from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -37,14 +48,13 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { cn } from "../../lib/utils";
 import {
   useAssistantMessageText,
-  useQuietThreadShell,
+  useQuietThreadShellSelector,
   useQuietThreadVisibleTurnItems,
 } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
@@ -130,13 +140,15 @@ const revealOnMount = (element: HTMLElement | null) => {
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: String(squashAtomCommandFailure(result)),
-    }),
-  );
+  void getMessages().then((resolveMessage) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title,
+        description: atomCommandFailureMessage(result, resolveMessage),
+      }),
+    );
+  });
 }
 
 // A time still counting is told to the second: its tenths would only flicker.
@@ -1487,6 +1499,19 @@ function WorkflowTimeline({
   );
 }
 
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
+const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
+  if (shell?.hasPendingUserInput === true) return "input";
+  if (shell?.hasPendingApprovals === true) return "approval";
+  if (shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting") {
+    return "starting";
+  }
+  return "working";
+};
+
 interface TimelineItem {
   readonly key: string;
   readonly body: ReactNode;
@@ -1513,12 +1538,15 @@ const TimelineItems = ({
   ));
 
 /** What an agent at work needs from a person: its own question or approval, as the workflow's do. */
-function useAgentAsks(beat: WorkflowBeat, shell: ReturnType<typeof useQuietThreadShell>) {
+function useAgentAsks(
+  beat: WorkflowBeat,
+  liveStatus: ReturnType<typeof selectWorkflowAgentLiveStatus>,
+) {
   const gt = useGT();
-  if (beat.kind !== "agent" || beat.status !== "running" || shell === null) return null;
-  return shell.hasPendingUserInput
+  if (beat.kind !== "agent" || beat.status !== "running") return null;
+  return liveStatus === "input"
     ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-    : shell.hasPendingApprovals
+    : liveStatus === "approval"
       ? gt`waits for your approval`
       : null;
 }
@@ -1540,7 +1568,10 @@ function SectionAgentAsks({
             : EnvironmentId.make(beat.thread.environmentId),
           ThreadId.make(beat.thread.threadId),
         );
-  const asks = useAgentAsks(beat, useQuietThreadShell(thread));
+  const asks = useAgentAsks(
+    beat,
+    useQuietThreadShellSelector(thread, selectWorkflowAgentLiveStatus),
+  );
   return asks === null ? null : (
     <span className={cn("block text-xs", VERB_TONE.input)}>{asks}</span>
   );
@@ -1577,33 +1608,41 @@ function WorkflowBeatRow({
     beat.thread?.environmentId == null
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
-  const shell = useQuietThreadShell(
-    beat.thread === null
-      ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-  );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
   const under = beat.status === "running";
   const failed = beat.status === "failed";
   const said = workflowAgentSummary(beat).said;
+  const threadRef =
+    beat.kind === "agent" && beat.thread !== null
+      ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
+      : null;
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(
+    under || said === null ? threadRef : null,
+    selectShellModel,
+  );
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
+  );
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
-  const agentAsks = useAgentAsks(beat, shell);
+  const agentAsks = useAgentAsks(beat, liveStatus);
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
-  const model = shell === null ? null : formatModelSlugName(shell.modelSelection.model);
+  const model = modelSlug === null ? null : formatModelSlugName(modelSlug);
   const verb = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
     switch (beat.kind) {
       case "agent":
-        return shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
-          ? gt`starting`
-          : gt`working`;
+        return liveStatus === "starting" ? gt`starting` : gt`working`;
       case "ask":
         // Without its question it was just answered, and the step is about to say so.
         return asks
@@ -2214,15 +2253,22 @@ function WorkflowAgentCard({
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
   const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
+  const under = beat.status === "running";
   const threadRef =
     beat.thread === null
       ? null
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
-  const shell = useQuietThreadShell(threadRef);
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
-  const under = beat.status === "running";
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(threadRef, selectShellModel);
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
+  );
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   // Read only while it works: once done, what it said is the step's own.
   const latest = useLatestSaid(under && threadOpen.open !== "unavailable" ? threadRef : null);
   const length = formatDuration(elapsedOf(beat), m);
@@ -2230,15 +2276,15 @@ function WorkflowAgentCard({
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
   const liveWord = !under
     ? null
-    : shell?.hasPendingUserInput === true
+    : liveStatus === "input"
       ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-      : shell?.hasPendingApprovals === true
+      : liveStatus === "approval"
         ? gt`waits for your approval`
-        : shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
+        : liveStatus === "starting"
           ? gt`starting`
           : gt`working`;
   const sub = [
-    shell === null ? null : formatModelSlugName(shell.modelSelection.model),
+    modelSlug === null ? null : formatModelSlugName(modelSlug),
     liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,

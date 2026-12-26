@@ -2,6 +2,7 @@ import * as NodeModule from "node:module";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
+import { APP_SCHEME } from "@t3tools/shared/brand";
 import {
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
@@ -9,6 +10,7 @@ import {
   findStackRoute,
   restoreDraftLinkState,
   shouldHandleAppLink,
+  takeCachedAndroidNotificationPath,
   updateLinkedRoute,
 } from "./appLinking";
 
@@ -121,6 +123,44 @@ describe("consumeInitialAppURL", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("takeCachedAndroidNotificationPath", () => {
+  function cachedLinking(url: string | null) {
+    const linking = {
+      url,
+      getLinkingURL: () => linking.url,
+      clearInitialURL: vi.fn(() => {
+        linking.url = null;
+      }),
+    };
+    return linking;
+  }
+
+  it("opens a notification tap that arrived before navigation was ready, once", () => {
+    const linking = cachedLinking(`${APP_SCHEME}-preview://threads/env-1/thread-1`);
+
+    expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/env-1/thread-1");
+    expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
+    expect(linking.clearInitialURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves other cached links and a newer cached tap alone", () => {
+    const other = cachedLinking(`${APP_SCHEME}://pair?pairingUrl=x`);
+    expect(takeCachedAndroidNotificationPath(other)).toBeUndefined();
+
+    // T3 Code's own scheme is another app's.
+    const upstream = cachedLinking("t3code://threads/env-1/thread-1");
+    expect(takeCachedAndroidNotificationPath(upstream)).toBeUndefined();
+
+    const newer = cachedLinking(`${APP_SCHEME}://threads/env-1/thread-2`);
+    expect(
+      takeCachedAndroidNotificationPath(newer, `${APP_SCHEME}://threads/env-1/thread-1`),
+    ).toBeUndefined();
+    expect(other.clearInitialURL).not.toHaveBeenCalled();
+    expect(upstream.clearInitialURL).not.toHaveBeenCalled();
+    expect(newer.clearInitialURL).not.toHaveBeenCalled();
   });
 });
 

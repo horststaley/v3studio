@@ -1,7 +1,7 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { newIssueInput, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -19,6 +19,7 @@ export function IssueNewScreen({
 }: StaticScreenProps<{ readonly targets: ReadonlyArray<NewIssueTarget> }>) {
   const { targets } = route.params;
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const create = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const [targetIndex, setTargetIndex] = useState(0);
@@ -43,7 +44,7 @@ export function IssueNewScreen({
     inFlight.current = false;
     setBusy(false);
     if (!AsyncResult.isSuccess(result)) {
-      setError(issueCommandError(result) ?? gt`The issue could not be filed.`);
+      setError(issueCommandError(result, m) ?? gt`The issue could not be filed.`);
       return;
     }
     refreshIssueLists(target.environmentId);

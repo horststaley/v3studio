@@ -58,7 +58,7 @@ An installed (packaged) desktop app bundles `v3studio` and sets it up on first l
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). V3 Studio manages its own server runtime inside WSL automatically.
+Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). V3 Studio manages its own server runtime inside WSL automatically. With **WSL only** on, the `v3studio` command installs inside that distro, where it uses the same server and data as the app.
 
 ## Running beside T3 Code
 

@@ -27,6 +27,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 // A signed-in session that may read, without the HTTP fetch that loads a real one.
@@ -85,7 +86,12 @@ describe("refreshProviders", () => {
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       const runtime = Atom.runtime(
-        Layer.merge(
+        Layer.mergeAll(
+          // A refresh with no instance reads only these two.
+          Layer.succeed(EnvironmentServers.EnvironmentServers, {
+            subscription: {},
+            registrationToken: () => Effect.succeed(0),
+          } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
             run: (_environmentId, effect) =>
               Effect.provideService(

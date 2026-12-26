@@ -1,8 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -18,6 +17,7 @@ export function AutomaticUpdateChecksRow({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const m = useMessages();
   const bridge = window.desktopBridge;
   const [enabled, setEnabled] = useState(() => bridge?.getAutomaticUpdateChecks() === true);
   const [isSaving, setIsSaving] = useState(false);

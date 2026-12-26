@@ -148,8 +148,13 @@ export interface IssuePage {
   readonly entries: ReadonlyArray<Issue>;
   /** Passed back as `cursors` for the next page; undefined once every scope is read. */
   readonly cursors: IssueListCursors | undefined;
-  /** False when a scope couldn't be read, so the page may leave out what it holds. */
+  /**
+   * False when a scope couldn't be read, so the page may leave out what it holds: its read failed,
+   * or its tracker isn't set up here.
+   */
   readonly complete: boolean;
+  /** A scope's read failed, as `PullRequestPage` says it; a tracker not set up doesn't count. */
+  readonly incomplete: boolean;
 }
 export interface PullRequestQuery {
   readonly project: string;
@@ -163,6 +168,7 @@ export interface PullRequestQuery {
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
   readonly cursors: PullRequestListCursors | undefined;
+  readonly incomplete: boolean;
 }
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
@@ -499,6 +505,7 @@ export const layer = Layer.effect(
       return {
         entries: result.entries,
         cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
+        incomplete: result.errors.length > 0,
       };
     });
 
@@ -529,12 +536,13 @@ export const layer = Layer.effect(
         listPage: Effect.fn("WorkflowForge.issues.listPage")(function* (query) {
           const { cursors, ...rest } = query;
           const result = yield* listIssues(rest, cursors);
+          const incomplete = result.errors.length > 0;
           return {
             entries: result.entries,
             cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
             // A tracker without its tool or credentials reads none of its scopes either.
-            complete:
-              result.errors.length === 0 && result.trackers.every((tracker) => tracker.configured),
+            complete: !incomplete && result.trackers.every((tracker) => tracker.configured),
+            incomplete,
           };
         }),
         list: Effect.fn("WorkflowForge.issues.list")(function* (query) {
