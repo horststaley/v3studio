@@ -17,7 +17,6 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m } from "../../i18n/messages";
 import { isAppForeground, useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
@@ -131,7 +130,7 @@ function BrowserPreviewScreen({
   }, [focused, loaded, tabs.length, onClose]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
-    if (detail) Dialog.alert(m(msg("Picture in picture is unavailable")), detail);
+    if (detail) Dialog.alert(resolveMessage(msg("Picture in picture is unavailable")), detail);
   };
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
@@ -184,14 +183,18 @@ function BrowserPreviewScreen({
         return;
       if (!navigation.isFocused() || !isAppForeground()) return;
       Dialog.alert(
-        m(msg("Can't sign in here")),
+        resolveMessage(msg("Can't sign in here")),
         result.outcome === "site"
-          ? m(msg("This page has no site to sign in to, as with a blank or sandboxed page."))
+          ? resolveMessage(
+              msg("This page has no site to sign in to, as with a blank or sandboxed page."),
+            )
           : result.outcome === "notInControl"
-            ? m(msg("Take control of the tab to fill."))
+            ? resolveMessage(msg("Take control of the tab to fill."))
             : result.outcome === "notSent"
-              ? m(msg("The browser isn't connected, so nothing was sent."))
-              : m(msg("The browser didn't answer. Take control of the tab and try again.")),
+              ? resolveMessage(msg("The browser isn't connected, so nothing was sent."))
+              : resolveMessage(
+                  msg("The browser didn't answer. Take control of the tab and try again."),
+                ),
       );
     });
   };
@@ -221,8 +224,8 @@ function BrowserPreviewScreen({
             const url = normalizedOrNull(value);
             if (url === null)
               Dialog.alert(
-                m(msg("Could not open this address")),
-                m(msg("Enter an http or https URL.")),
+                resolveMessage(msg("Could not open this address")),
+                resolveMessage(msg("Enter an http or https URL.")),
               );
             else command({ type: "navigate", url });
           },

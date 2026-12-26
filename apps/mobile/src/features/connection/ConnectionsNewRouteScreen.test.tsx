@@ -109,6 +109,7 @@ vi.mock("../cloud/connectStart", () => ({
   startT3Connect: vi.fn(),
 }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudBuildConfig: () => false }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),

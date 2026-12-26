@@ -34,7 +34,11 @@ export const Route = createFileRoute("/_chat/workflows")({
     ...readWorkflowPane(raw.pane, raw.tab),
     ...(raw.view === "queue" ? { view: "queue" as const } : {}),
     ...(raw.view === "queue" && raw.detail === "run" ? { detail: "run" as const } : {}),
-    ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
+    ...(raw.definitions === "all"
+      ? { definitions: "all" as const }
+      : raw.definitions === true || raw.definitions === "true"
+        ? { definitions: true }
+        : {}),
     ...(raw.settings === true || raw.settings === "true" ? { settings: true } : {}),
     ...(typeof raw.entry === "string" ? { entry: raw.entry.slice(0, PARAM_MAX) } : {}),
     ...(typeof raw.brief === "string" ? { brief: raw.brief.slice(0, PARAM_MAX) } : {}),
