@@ -42,6 +42,12 @@ describe("the merge question", () => {
     expect(long.title).not.toContain("12 proved");
     expect(long.approves).toBe(`${approves} 2 small points. ${why}`);
   });
+  it("spells out what wouldn't show in why it's asked", () => {
+    const why = `No proof: "src/a\u202eb.c": a name the cards can't show. ${"More. ".repeat(40)}`;
+    const { title, approves } = mergeWords({ ticket: "GEN-7", why });
+    expect(title).toContain('"src/a<U+202E>b.c"');
+    expect(approves).toContain('"src/a<U+202E>b.c"');
+  });
   it("names a full commit id", () => {
     expect(mergeBody("owner/repo#7", "main", HEAD.slice(0, 7))).toBeUndefined();
     expect(mergeBody("owner/repo#7", "main", HEAD.toUpperCase())).toBeUndefined();

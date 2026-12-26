@@ -151,14 +151,16 @@ export const mergeWords = (asked: {
   readonly why: string;
   readonly note?: string;
 }) => {
-  const whole = `Merge ${asked.ticket}'s PR? ${asked.why}`;
+  // Why there's no proof may name a file as an agent did.
+  const why = spelled(asked.why);
+  const whole = `Merge ${asked.ticket}'s PR? ${why}`;
   const title = cut(whole, 200);
   return {
     title,
     approves: [
       "CI passed and both reviewers approved this head. Merge it once the gate passes.",
       asked.note ?? "",
-      title === whole ? "" : asked.why,
+      title === whole ? "" : why,
     ]
       .filter((part) => part !== "")
       .join(" "),
