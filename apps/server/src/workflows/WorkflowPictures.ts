@@ -308,13 +308,13 @@ export const make = Effect.gen(function* () {
       Effect.map(([row]) => ({ step: Number(row?.step ?? 0), run: Number(row?.run ?? 0) })),
       Effect.orDie,
     );
-  /** Whether the slot's step ended after the slot was given. */
+  /** Whether the slot's step ended after the slot was given, also when it has started again since. */
   const outlived = (slot: SlotRow) => {
     const given = DateTime.subtractDuration(DateTime.makeUnsafe(slot.expires_at), PICTURE_SLOT_TTL);
     return sql`
       SELECT 1 FROM workflow_steps
       WHERE run_id = ${slot.run_id} AND name = ${slot.step}
-        AND ended_at >= ${DateTime.formatIso(given)}
+        AND (ended_at >= ${DateTime.formatIso(given)} OR started_at > ${DateTime.formatIso(given)})
     `.pipe(
       Effect.map((rows) => rows.length > 0),
       Effect.orDie,

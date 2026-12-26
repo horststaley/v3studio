@@ -47,8 +47,12 @@ const withPictures = <A, E>(
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, ended_at TEXT)`;
         yield* sql`INSERT INTO workflow_runs VALUES ('run-1', NULL), ('run-2', NULL)`;
-        yield* sql`CREATE TABLE workflow_steps (run_id TEXT, name TEXT, ended_at TEXT)`;
-        yield* sql`INSERT INTO workflow_steps VALUES ('run-1', 'build', NULL)`;
+        yield* sql`CREATE TABLE workflow_steps (
+          run_id TEXT, name TEXT, started_at TEXT, ended_at TEXT
+        )`;
+        yield* sql`
+          INSERT INTO workflow_steps VALUES ('run-1', 'build', '1970-01-01T00:00:00.000Z', NULL)
+        `;
       }),
     );
     return yield* Effect.provide(
@@ -283,6 +287,7 @@ it.effect("keeps no picture sent to an address its step has ended since", () =>
       const sql = yield* SqlClient.SqlClient;
       const early = yield* slot();
       const slow = yield* slot();
+      const kept = yield* slot();
       yield* TestClock.adjust(Duration.minutes(1));
       const end = sql`UPDATE workflow_steps SET ended_at = '1970-01-01T00:01:00.000Z'`;
       // The step ends while its picture is still arriving.
@@ -303,6 +308,11 @@ it.effect("keeps no picture sent to an address its step has ended since", () =>
       );
       // The owner writes in the ended step's thread, and its agent takes one more.
       yield* TestClock.adjust(Duration.minutes(1));
+      assert.strictEqual((yield* send(yield* slot(), makePng(1, 1))).status, 201);
+      // The step runs again, which clears its end: only the addresses of this try work.
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* sql`UPDATE workflow_steps SET started_at = '1970-01-01T00:03:00.000Z', ended_at = NULL`;
+      assert.strictEqual((yield* send(kept, makePng(1, 1))).status, 410);
       assert.strictEqual((yield* send(yield* slot(), makePng(1, 1))).status, 201);
     }),
   ),
