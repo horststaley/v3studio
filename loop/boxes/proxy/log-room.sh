@@ -13,7 +13,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 unit=$(systemd-escape --path --suffix=mount "$LOG")
 
 if ! mountpoint -q "$LOG"; then
-  if systemctl is-active --quiet loop-proxy; then
+  # Also not one that is starting, or waiting to start again.
+  if [[ ! $(systemctl show --property ActiveState --value loop-proxy) =~ ^(inactive|failed)$ ]]; then
     echo "log-room.sh: the proxy's log moves to a filesystem of its own: once no box runs," \
       "systemctl stop loop-proxy, then run this again" >&2
     exit 1
@@ -24,10 +25,12 @@ if ! mountpoint -q "$LOG"; then
     rm -f "$IMAGE.new"
     (umask 077 && fallocate --length "$ROOM" "$IMAGE.new")
     mkfs.ext4 -q -m 0 "$IMAGE.new"
+    sync "$IMAGE.new"
     mv "$IMAGE.new" "$IMAGE"
   fi
   if [[ -e $LOG/hosts.log ]]; then
-    mv --no-target-directory "$LOG" "$LOG.before"
+    # One kept there already gets a number.
+    mv --backup=numbered --no-target-directory "$LOG" "$LOG.before"
     echo "log-room.sh: the log so far is in $LOG.before" >&2
   fi
 fi

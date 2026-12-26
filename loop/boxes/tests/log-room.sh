@@ -17,6 +17,18 @@ groupadd --system loop-warden
 useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-proxy
 install -d -m 0700 -o loop-proxy -g loop-proxy "$state" "$state/log" /run/loop-proxy
 echo '{"before":true}' >"$state/log/hosts.log"
+# As a setup cut short after it moved a log leaves one.
+install -d -m 0700 -o loop-proxy -g loop-proxy "$state/log.before"
+echo '{"earlier":true}' >"$state/log.before/hosts.log"
+
+# A proxy still starting may write to the log's folder: nothing moves until it's stopped.
+printf '[Service]\nType=oneshot\nExecStart=/bin/sleep 300\n' >/etc/systemd/system/loop-proxy.service
+systemctl daemon-reload
+systemctl start --no-block loop-proxy
+until [[ $(systemctl show --property ActiveState --value loop-proxy) == activating ]]; do sleep 0.1; done
+"$proxy/log-room.sh" && fail "it moved the log of a proxy that was starting"
+grep -q before "$state/log/hosts.log" || fail "it moved the log before it refused"
+systemctl stop loop-proxy
 
 # The proxy's unit as it is, but for what it runs, which fills the log and stops. Each block is on
 # the disk before the next: written any faster, they pass the unit's MemoryMax and it is killed.
@@ -32,6 +44,7 @@ systemctl reset-failed loop-proxy || true
 mountpoint -q "$state/log" || fail "the log isn't on a filesystem of its own"
 [[ $(stat -c '%U %a' "$state/log") == "loop-proxy 700" ]] || fail "the log's folder isn't the proxy's"
 grep -q before "$state/log.before/hosts.log" || fail "the log from before is gone"
+grep -q earlier "$state/log.before.~1~/hosts.log" || fail "the log kept earlier is gone"
 
 free() { df --output=avail -k /var/lib | tail -1; }
 before=$(free)

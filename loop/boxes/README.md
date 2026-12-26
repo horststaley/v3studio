@@ -689,7 +689,7 @@ image, `/var/lib/loop-proxy-log.img`, whose room is taken when the setup makes i
 (`proxy/log-room.sh`). So the log can't fill the machine's disk, and a full disk can't stop the
 log. A line is about 200 bytes, so there is room for some 20 million. The proxy's unit mounts it
 and doesn't start without it. A log from before is kept in `/var/lib/loop-proxy/log.before`; the
-setup asks you to stop a running proxy before it moves one.
+setup asks you to stop a proxy that runs or is starting before it moves one.
 
 When it's full, boxes stall rather than run unrecorded: a request the proxy would allow, but whose
 line can't be written, is answered 503, "can't log the request", and reaches nothing, and no new
