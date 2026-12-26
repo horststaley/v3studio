@@ -188,6 +188,34 @@ describe("needsYouItems", () => {
     expect(item).toMatchObject({ projectId: lumen, projectEnvironmentId: studio, subject: null });
   });
 
+  it("keeps an ordinary thread subject as it was, with no project", () => {
+    const [item] = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [
+              run("run-4", {
+                kind: "thread",
+                key: "elsewhere",
+                address: { threadId: "elsewhere" },
+                title: "",
+                url: null,
+              }),
+            ],
+            questions: [question("run-4")],
+          },
+        },
+      ],
+      threads: [shell("elsewhere", { projectId: quill })],
+    });
+    expect(item).toMatchObject({
+      projectId: null,
+      subject: { label: "thread", title: "", url: null },
+    });
+  });
+
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {
     const items = needsYouItems({
       workflows: [],

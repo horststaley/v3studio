@@ -77,18 +77,13 @@ function runSubject(run: WorkflowRun | null): {
 } {
   const reference = run?.subject;
   if (reference === undefined) return { subject: null, projectId: null };
-  // A thread is no chip of its own. A dispatcher's proposal, about its thread, names the project
-  // it was made for, which stays when the thread moves.
+  // A dispatcher's proposal is about its thread and names the project it was made for, which
+  // stays when the thread moves; its thread is no chip of its own. Other thread subjects keep theirs.
   if (workflowReferenceThreadId(reference) !== null) {
-    const address = reference.address;
-    const projectId =
-      typeof address === "object" && address !== null && !Array.isArray(address)
-        ? (address as { readonly projectId?: unknown }).projectId
-        : undefined;
-    return {
-      subject: null,
-      projectId: typeof projectId === "string" ? (projectId as ProjectId) : null,
-    };
+    const address = reference.address as { readonly projectId?: unknown };
+    if (typeof address.projectId === "string") {
+      return { subject: null, projectId: address.projectId as ProjectId };
+    }
   }
   const address = workflowReferenceIssue(reference) ?? workflowReferencePullRequest(reference);
   return {
