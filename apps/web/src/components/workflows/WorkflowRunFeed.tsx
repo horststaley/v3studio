@@ -1023,6 +1023,7 @@ function TimelineRow({
 
 /** A part of the run as one line, with what it is doing under its name. A click opens its steps. */
 function SectionRow({
+  environmentId,
   section,
   open,
   enters,
@@ -1031,6 +1032,7 @@ function SectionRow({
   current,
   onFold,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly section: WorkflowFeedSection;
   readonly open: boolean;
   readonly enters: boolean;
@@ -1086,6 +1088,11 @@ function SectionRow({
           >
             {under}
           </span>
+        )}
+        {workflowFeedBeats([section]).map((beat) =>
+          beat.kind === "agent" && beat.status === "running" ? (
+            <SectionAgentAsks key={beat.name} environmentId={environmentId} beat={beat} />
+          ) : null,
         )}
       </span>
       {section.state === "asks" ? (
@@ -1283,6 +1290,7 @@ function WorkflowTimeline({
         body: (
           <>
             <SectionRow
+              environmentId={environmentId}
               section={row}
               open={open}
               enters={row.startMs > openedAtMs}
@@ -1500,6 +1508,40 @@ const TimelineItems = ({
     </li>
   ));
 
+/** What an agent at work needs from a person: its own question or approval, as the workflow's do. */
+function useAgentAsks(beat: WorkflowBeat, shell: ReturnType<typeof useQuietThreadShell>) {
+  const gt = useGT();
+  if (beat.kind !== "agent" || beat.status !== "running" || shell === null) return null;
+  return shell.hasPendingUserInput
+    ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
+    : shell.hasPendingApprovals
+      ? gt`waits for your approval`
+      : null;
+}
+
+/** The same on its section's row, which stands for it while folded. */
+function SectionAgentAsks({
+  environmentId,
+  beat,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly beat: WorkflowBeat;
+}) {
+  const thread =
+    beat.thread === null
+      ? null
+      : scopeThreadRef(
+          beat.thread.environmentId === null
+            ? environmentId
+            : EnvironmentId.make(beat.thread.environmentId),
+          ThreadId.make(beat.thread.threadId),
+        );
+  const asks = useAgentAsks(beat, useQuietThreadShell(thread));
+  return asks === null ? null : (
+    <span className={cn("block text-xs", VERB_TONE.input)}>{asks}</span>
+  );
+}
+
 function WorkflowBeatRow({
   environmentId,
   beat,
@@ -1545,15 +1587,7 @@ function WorkflowBeatRow({
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
-  // An agent's own approval or question needs a person as much as the workflow's does.
-  const agentAsks =
-    beat.kind === "agent" && under && shell !== null
-      ? shell.hasPendingUserInput
-        ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-        : shell.hasPendingApprovals
-          ? gt`waits for your approval`
-          : null
-      : null;
+  const agentAsks = useAgentAsks(beat, shell);
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;

@@ -1435,7 +1435,7 @@ export interface WorkflowFeedSection {
   readonly state: "asks" | "working" | "failed" | "done";
   /** What its latest step under way says, bookkeeping included; null once none is. */
   readonly now: string | null;
-  /** What it came to, in its last step's words; null until then or when that step gave none. */
+  /** What it came to, in the words of the last step shown; null until then or without any. */
   readonly outcome: string | null;
   /** The step it failed at. */
   readonly failed: WorkflowBeat | null;
