@@ -55,6 +55,29 @@ describe("the Archimedes experiment", () => {
     expect(ended.calls.every((call) => !call.env.includes(SERVER_ONLY))).toBe(true);
   });
 
+  it.each([
+    [
+      "refuses the workflow's input",
+      { reads: 3 },
+      "The workflow and the pinned Archimedes commit don't match: the workflow speaks version 2 of the controller's files, and the controller at the pinned commit speaks version 3",
+    ],
+    [
+      "writes a version 1 decision",
+      { writes: 1 },
+      "The controller's decision: the workflow and the pinned Archimedes commit don't match: the workflow speaks version 2 of the controller's files, and the controller at the pinned commit speaks version 1",
+    ],
+  ] as const)(
+    "pauses before any agent or job, in plain words, when the controller %s",
+    async (_, controller, says) => {
+      const ended = await runExperiment({ script: { instant: true, controller } });
+      expect(ended.run.status).toBe("paused");
+      expect(ended.run.detail).toContain(says);
+      expect(step(ended, "decide/0")?.status).toBe("failed");
+      expect(ended.turns).toEqual([]);
+      expect(callsOf(ended, "trainer")).toEqual([]);
+    },
+  );
+
   it("finds its one job again after a restart between submitting it and reading its result", async () => {
     const ended = await runExperiment({
       script: {},

@@ -6,6 +6,7 @@ import {
 import {
   changedCount,
   fieldGroups,
+  firstLine,
   newEntry,
   newEntryProblem,
   pickedEntry,
@@ -29,10 +30,11 @@ import { usePreventRemove, useNavigation, type StaticScreenProps } from "@react-
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, Var } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../../components/RelativeTime";
+import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
@@ -143,8 +145,9 @@ function GroupForm({
   readonly group: WorkflowSettingsGroup;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { declaration } = group;
-  const { draft, update } = useSettingsDraft(environmentId, group);
+  const { draft, update, answer } = useSettingsDraft(environmentId, group);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
   // Taken in the handler itself: a second tap can land before the busy state renders.
@@ -170,7 +173,7 @@ function GroupForm({
 
   const fail = (error: unknown) => {
     if (isSettingsError(error)) {
-      update((current) => ({ ...current, problems: error.problems }));
+      answer((current) => ({ ...current, problems: error.problems }));
       Dialog.alert(gt`Nothing was saved`, error.message);
       return;
     }
@@ -179,29 +182,29 @@ function GroupForm({
   const saveNow = async () => {
     if (acting.current || busy || changed === 0) return;
     acting.current = true;
-    update((current) => ({ ...current, saving: true }));
+    update((current) => ({ ...current, saving: true, carried: null }));
     const result = await save({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values: draft.values },
     });
     acting.current = false;
     if (result._tag === "Failure") {
-      update((current) => ({ ...current, saving: false }));
+      answer((current) => ({ ...current, saving: false }));
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
-    update((current) => ({ ...current, saving: false, made: result.value.version, problems: [] }));
+    answer((current) => ({ ...current, saving: false, made: result.value.version, problems: [] }));
   };
   const undoNow = async (version: number) => {
     if (acting.current || busy) return;
     acting.current = true;
-    update((current) => ({ ...current, saving: true }));
+    update((current) => ({ ...current, saving: true, carried: null }));
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
     });
     acting.current = false;
-    update((current) => ({
+    answer((current) => ({
       ...current,
       saving: false,
       ...(result._tag === "Success" ? { made: result.value.version } : {}),
@@ -397,40 +400,42 @@ function GroupForm({
         </Text>
       ))}
 
-      {fieldGroups(fields).map(({ group: title, fields: grouped }) => (
-        <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
-          {grouped.map((field, index) => {
-            const target: FieldTarget = {
-              environmentId,
-              name: declaration.name,
-              entry: picked,
-              field: field.key,
-            };
-            return (
-              <FieldBlock
-                // Per entry, so a control's own state never carries over to another entry.
-                key={`${discards}/${picked ?? ""}/${field.key}`}
-                first={index === 0}
-                field={field}
-                value={values[field.key]}
-                saved={savedValues[field.key]}
-                problems={problemsAt(draft.problems, picked, field.key).map(
-                  (problem) => problem.message,
-                )}
-              >
-                <FieldControl
-                  target={target}
+      {fieldGroups(fields.filter((field) => field.kind !== "long-text")).map(
+        ({ group: title, fields: grouped }) => (
+          <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
+            {grouped.map((field, index) => {
+              const target: FieldTarget = {
+                environmentId,
+                name: declaration.name,
+                entry: picked,
+                field: field.key,
+              };
+              return (
+                <FieldBlock
+                  // Per entry, so a control's own state never carries over to another entry.
+                  key={`${discards}/${picked ?? ""}/${field.key}`}
+                  first={index === 0}
                   field={field}
                   value={values[field.key]}
-                  project={projectOf(field)}
-                  disabled={!canSave || busy || field.confirm}
-                  onChange={(value) => setValue(field.key, value)}
-                />
-              </FieldBlock>
-            );
-          })}
-        </SettingsSection>
-      ))}
+                  saved={savedValues[field.key]}
+                  problems={problemsAt(draft.problems, picked, field.key).map(
+                    (problem) => problem.message,
+                  )}
+                >
+                  <FieldControl
+                    target={target}
+                    field={field}
+                    value={values[field.key]}
+                    project={projectOf(field)}
+                    disabled={!canSave || busy || field.confirm}
+                    onChange={(value) => setValue(field.key, value)}
+                  />
+                </FieldBlock>
+              );
+            })}
+          </SettingsSection>
+        ),
+      )}
 
       <View className="gap-3">
         <Button
@@ -459,6 +464,33 @@ function GroupForm({
           }}
         />
       </View>
+
+      {fieldGroups(fields.filter((field) => field.kind === "long-text")).map(
+        ({ group: title, fields: grouped }) => (
+          <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
+            {grouped.map((field, index) => (
+              <BriefRow
+                key={field.key}
+                first={index === 0}
+                field={field}
+                value={values[field.key]}
+                changed={!sameValue(values[field.key], savedValues[field.key])}
+                problems={problemsAt(draft.problems, picked, field.key).map(
+                  (problem) => problem.message,
+                )}
+                onOpen={() =>
+                  navigation.navigate("WorkflowSettingsBrief", {
+                    environmentId,
+                    name: declaration.name,
+                    entry: picked,
+                    field: field.key,
+                  })
+                }
+              />
+            ))}
+          </SettingsSection>
+        ),
+      )}
 
       {group.outside === undefined ? null : (
         <Outside outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
@@ -579,6 +611,66 @@ function Outside({
   );
 }
 
+/** A long text as one row: its name, what it is for and its first line. It opens on its own page. */
+function BriefRow({
+  field,
+  value,
+  changed,
+  problems,
+  first,
+  onOpen,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly changed: boolean;
+  readonly problems: ReadonlyArray<string>;
+  readonly first: boolean;
+  readonly onOpen: () => void;
+}) {
+  const line = firstLine(value);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onOpen}
+      className={cn(
+        "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70",
+        first ? undefined : "border-t border-border-subtle",
+      )}
+    >
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text textRole="body" className="text-foreground">
+          {field.title}
+        </Text>
+        {changed ? (
+          <Text className="text-sm text-warning-foreground">
+            <T context="a setting edited and not saved yet">Changed</T>
+          </Text>
+        ) : null}
+        {field.confirm ? (
+          <Text className="text-sm text-foreground-muted">
+            <T context="a setting the app cannot change">Read only</T>
+          </Text>
+        ) : null}
+        {field.help ? <Text className="text-sm text-foreground-muted">{field.help}</Text> : null}
+        <Text className="text-sm text-foreground-secondary" numberOfLines={1}>
+          {line === "" ? <T context="a long text with nothing in it">Empty</T> : line}
+        </Text>
+        {problems.map((problem) => (
+          <Text key={problem} className="text-sm text-danger-foreground">
+            {problem}
+          </Text>
+        ))}
+      </View>
+      <SymbolView
+        name="chevron.right"
+        size={14}
+        tintColorClassName="accent-chevron"
+        type="monochrome"
+      />
+    </Pressable>
+  );
+}
+
 function FieldBlock({
   field,
   value,
@@ -611,7 +703,7 @@ function FieldBlock({
     });
   }
   if (field.help) notes.push({ key: "help", text: field.help });
-  if (shownDefault !== null && field.kind !== "long-text") {
+  if (shownDefault !== null) {
     notes.push({ key: "default", text: gt`Default: ${{ value: shownDefault }}` });
   } else if (field.kind === "switch" && field.default !== undefined) {
     notes.push({

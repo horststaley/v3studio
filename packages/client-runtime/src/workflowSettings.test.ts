@@ -4,17 +4,22 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   changedCount,
   fieldGroups,
+  firstLine,
   formKey,
+  lostBlanks,
   newEntry,
   newEntryProblem,
   pickedEntry,
   problemsAt,
+  savedAlone,
   branchNames,
   spanParts,
   spanText,
+  startingValues,
   valueText,
   waitingEntries,
   withEntry,
+  withField,
   withValue,
 } from "./workflowSettings.ts";
 
@@ -186,6 +191,92 @@ describe("editing a draft", () => {
     expect(pickedEntry(["api", "app"], "gone", true)).toBe("api");
     expect(pickedEntry(["api", "app"], null, true)).toBe("api");
     expect(pickedEntry([], null, true)).toBeNull();
+  });
+});
+
+describe("a brief", () => {
+  it("shows its first line with words on it", () => {
+    expect(firstLine("\n  \r\n  Build the ticket. \nThen stop.")).toBe("Build the ticket.");
+    expect(firstLine(" \n")).toBe("");
+    expect(firstLine(undefined)).toBe("");
+  });
+
+  it("knows the listed blanks an edit lost, however they are spaced", () => {
+    const brief = field("brief", "long-text", {
+      blanks: [
+        { name: "ticket.title", becomes: "The ticket's title" },
+        { name: "ticket.body", becomes: "The ticket's text" },
+        { name: "repo", becomes: "The repository" },
+      ],
+    });
+    const before = "Do {{ticket.title}}: {{ ticket.body }}";
+    expect(lostBlanks(brief, before, "Do {{ticket.title}}").map(({ name }) => name)).toEqual([
+      "ticket.body",
+    ]);
+    expect(lostBlanks(brief, before, "{{ticket.body}} {{ ticket.title }}")).toEqual([]);
+    // One it never had is not lost, and one no longer listed says nothing.
+    expect(lostBlanks(brief, "{{gone}}", "")).toEqual([]);
+  });
+});
+
+describe("saving one field of a form with other edits", () => {
+  const declaration: WorkflowSettingsDeclaration = {
+    name: "loop",
+    title: "Loop",
+    shared: [field("sweep", "span")],
+    fields: [field("rounds", "number"), field("brief", "long-text")],
+  };
+  const values = {
+    shared: { sweep: "1 hour" },
+    entries: {
+      api: { on: true, values: { rounds: 1, brief: "Old" } },
+      app: { on: true, values: { rounds: 3, brief: "Old" } },
+    },
+  };
+  const group = { declaration, values, version: 4 };
+
+  it("sends only that field, and makes the other edits again on the version it makes", () => {
+    const draft = {
+      shared: { sweep: "2 hours" },
+      entries: {
+        api: values.entries.api,
+        app: { on: false, values: { rounds: 5, brief: "Old" } },
+        docs: { on: false, values: { rounds: 2 } },
+      },
+    };
+    const alone = savedAlone(group, draft, "app", "brief", "New");
+    expect(alone.values).toEqual(withField(values, "app", "brief", "New"));
+    expect(alone.carried?.version).toBe(5);
+
+    // What the server lists then has this save, and another's change made meanwhile.
+    const listed = withField(alone.values, "api", "rounds", 9);
+    const next = startingValues({ ...group, version: 5, values: listed }, alone.carried);
+    expect(next).toEqual({
+      shared: { sweep: "2 hours" },
+      entries: {
+        api: { on: true, values: { rounds: 9, brief: "Old" } },
+        app: { on: false, values: { rounds: 5, brief: "New" } },
+        docs: { on: false, values: { rounds: 2 } },
+      },
+    });
+  });
+
+  it("keeps the edits, never the unsaved text, when files load again before the next version", () => {
+    const draft = withField(values, "app", "rounds", 5);
+    const { carried } = savedAlone(group, draft, "app", "brief", "New");
+    // The save failed, and the workflow's files then gave another entry's rounds.
+    const reloaded = withField(values, "api", "rounds", 9);
+    expect(startingValues({ ...group, values: reloaded }, carried)).toEqual(
+      withField(reloaded, "app", "rounds", 5),
+    );
+  });
+
+  it("carries nothing when nothing else was edited, or onto another version", () => {
+    expect(savedAlone(group, values, "app", "brief", "New").carried).toBeNull();
+    const draft = withField(values, null, "sweep", "2 hours");
+    const { carried } = savedAlone(group, draft, null, "sweep", "3 hours");
+    expect(startingValues({ ...group, version: 6 }, carried)).toBe(values);
+    expect(startingValues(group, null)).toBe(values);
   });
 });
 

@@ -2676,6 +2676,7 @@
   "6422aaf10e826a7a": "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
   "b35682794f0edef1": "Połączenia",
   "e629567149ce1724": "Konto T3",
+  "b43641ed4dc3539a": "Workflows",
   "d29aa6295b2ed960": "zaloguj się",
   "15368ca423bc9cd5": "wyloguj się",
   "d84e696bb1658803": "logowanie",
@@ -2772,6 +2773,12 @@
   "d35062d3bf8aee3b": "aktualizacje dostawców",
   "231fe0fdc5cf87a1": "ponowne uruchomienie",
   "75ae5b22718a4133": "zarządzaj środowiskami",
+  "5f7021677afdbfe7": "ustawienia przepływów pracy",
+  "c18bf1cc241b9f4a": "instrukcje",
+  "564b15b4714cef8f": "recenzenci",
+  "5a4824588f511bd9": "modele",
+  "ba6805312b0f0622": "projekty",
+  "08d8265599e385e6": "przebiegi",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "powiązane środowiska",
@@ -3820,6 +3827,7 @@
   "ae256243ff39801c": "Workflow wiąże agentów, kod, harmonogramy i pytania do Ciebie w jedno uruchomienie, które przeżywa restarty. Napisz go na swoim komputerze, w sekcji Workflows, a potem Definitions.",
   "4a5656545d7afcc7": "Wszystkie rodzaje",
   "4ac409f8bf70ce6e": "Inne",
+  "e9d379e782a2a9a5": "Ustawienia przepływów pracy na którym serwerze?",
   "3abbdc3094b1008f": "Przewodnik przeglądu",
   "05b8028688fb47d5": "Połącz się ponownie lub poproś kogoś z dostępem do zapisu o ponowienie.",
   "3fecff5649026a6e": "Napisanie przewodnika wymaga połączenia i dostępu do zapisu.",
@@ -14758,11 +14766,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Ustawienia przepływów pracy",
+  "3df2e56fc246af72": "Instrukcje",
   "e297ea9f42f1cde6": "Gałąź",
   "40454d4efae95caa": "Wybory",
-  "14dec6b00c100151": ["Ustawienia na ", ["environment"]],
-  "aa0937fd21569dcb": "Ustawienia",
-  "414e3f6e0e5b0df9": "Puste",
   "82148bd9b30f6361": "milisekundy",
   "4f1bf962db0f6499": "sekundy",
   "3079611f0353811f": "minuty",
@@ -14787,6 +14793,7 @@
     " nie jest teraz gałęzią projektu. Zostaje, dopóki nie wybierzesz innej."
   ],
   "52907942889a7b58": "Nie ustawiono modelu.",
+  "5c07d8f2e865bc06": "Niedostępny",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " nie ma na tym serwerze (nie znaleziono)"],
   "764e4eda5359cb6c": "Użyj domyślnego serwera",
   "4573ce0bfd2c892f": "Projektu nie ma na tym serwerze, więc nie można wyświetlić jego gałęzi.",
@@ -14801,6 +14808,23 @@
   "27dbf61897f2a0f6": "Żaden przepływ pracy nie ma ustawień",
   "ad22a0e4e5000e69": "Plik przepływu pracy, który deklaruje ustawienia przez T3.settings, ma tutaj swój formularz.",
   "1ce275e97ca6fa95": "Nic nie zostało zapisane",
+  "217692f6867e124d": "Tego ustawienia nie ma już w formularzu. Wróć do ustawień.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Zapisać bez tego symbolu zastępczego?",
+        "few": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "many": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "other": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "W Twoim tekście tego brakuje, więc agent się o tym nie dowie:",
+  "482a43e2349044b5": "Zapisz mimo to",
+  "b92d2b0e82ff4001": "Zachowaj tekst",
+  "9997e7130ebb9b78": "Zapisz",
   "ffff0edf7a09cc98": "Ustawienia dla",
   "cc059f86f0920d11": "Wspólne",
   "d2ed399c49f37145": [["name"], " (wyłączony)"],
@@ -14823,6 +14847,19 @@
   "0d090926f151eed5": "Cofnij",
   "f2b33d6152a1e2bb": "Zmienione",
   "af2c9663141e8b97": "Tylko odczyt. Zmiana tutaj łagodzi kontrolę, więc czeka na Twoje potwierdzenie w wardenie. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
+  "f480d45a2686f5a3": "Edytuj",
+  "12385de315b73dba": "Symbole zastępcze, które wypełnia aplikacja",
+  "58fea0f43e194bb3": "Wpisz jeden w tekście, a każdy przebieg wstawi tam własną treść.",
+  "72036b12d3314ae8": "Tego ustawienia już tu nie ma. Wróć, aby zobaczyć obecne ustawienia.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " nie jest połączony. Twój tekst zostanie tutaj do czasu połączenia."
+  ],
+  "9c0c1f026274ec40": "Ten tekst zmieniono na serwerze, gdy go edytowano. Zapisanie zastąpi tamtą zmianę, a „Anuluj” ją pokaże.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " nie jest jeszcze zapisany. Ten tekst zostaje w formularzu i zostanie zapisany razem z nim."
+  ],
   "9084b2a2c6b50f15": ["Domyślnie: ", ["value"]],
   "0e328ee93d34b41d": "Domyślnie: włączone",
   "a0682509427745f6": "Domyślnie: wyłączone",
@@ -14845,6 +14882,7 @@
     ") zachowują ustawienia, z którymi wystartowały. Zmiana dotyczy przebiegów uruchomionych po zapisaniu."
   ],
   "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
+  "3e8b97d38d2c6ced": "Pusty",
   "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
   "e017d356bebc3fe0": "Nic jeszcze nie zapisano. Pokazane ustawienia to ustawienia samego przepływu pracy.",
   "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
@@ -14904,6 +14942,8 @@
     " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
   ],
   "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze.",
+  "05f187fb9e8beda0": "Zmienione",
+  "58eedc0166d16a3e": "Tylko do odczytu",
   "325e7764724adb29": "Potrzebuje Ciebie",
   "022900589d616a01": "Nie udało się wysłać odpowiedzi.",
   "b0c9e883d8069750": ["Odpowiedź na: ", ["header"]],
@@ -15013,5 +15053,12 @@
     ["tracker"],
     ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Przenieś"
+  "284c4a2bdbe49ac0": "Przenieś",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Powiadamiaj mnie, gdy workflow potrzebuje mojej odpowiedzi",
+  "2cf1efe32569e7d3": "Każdy sparowany serwer wysyła je przez Apple: „Needs your answer” i nazwę projektu.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " nie może jeszcze wysyłać powiadomień: nie ma na nim klucza push."
+  ]
 }

@@ -2571,6 +2571,7 @@
   "6422aaf10e826a7a": "Evita que el equipo entre en reposo mientras los agentes trabajan. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
   "b35682794f0edef1": "Conexiones",
   "e629567149ce1724": "Cuenta de T3",
+  "b43641ed4dc3539a": "Flujos de trabajo",
   "d29aa6295b2ed960": "iniciar sesión",
   "15368ca423bc9cd5": "cerrar sesión",
   "d84e696bb1658803": "login",
@@ -2667,6 +2668,12 @@
   "d35062d3bf8aee3b": "actualizaciones de proveedores",
   "231fe0fdc5cf87a1": "reiniciar",
   "75ae5b22718a4133": "gestionar entornos",
+  "5f7021677afdbfe7": "ajustes del flujo de trabajo",
+  "c18bf1cc241b9f4a": "instrucciones",
+  "564b15b4714cef8f": "revisores",
+  "5a4824588f511bd9": "modelos",
+  "ba6805312b0f0622": "proyectos",
+  "08d8265599e385e6": "ejecuciones",
   "65be55ab7a5695a0": "Experimentos",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "entornos vinculados",
@@ -3696,6 +3703,7 @@
   "ae256243ff39801c": "Un flujo de trabajo une agentes, código, programaciones y preguntas para ti en una sola ejecución que sobrevive a los reinicios. Escribe uno en tu ordenador, en Flujos de trabajo y luego Definiciones.",
   "4a5656545d7afcc7": "Todos los tipos",
   "4ac409f8bf70ce6e": "Otras",
+  "e9d379e782a2a9a5": "¿Ajustes del flujo de trabajo de qué servidor?",
   "3abbdc3094b1008f": "Guía de revisión",
   "05b8028688fb47d5": "Vuelve a conectarte o pide a alguien con acceso de escritura que lo reintente.",
   "3fecff5649026a6e": "Para escribir una guía se necesita conexión y acceso de escritura.",
@@ -13666,11 +13674,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Ajustes del flujo de trabajo",
+  "3df2e56fc246af72": "Instrucciones",
   "e297ea9f42f1cde6": "Rama",
   "40454d4efae95caa": "Valores",
-  "14dec6b00c100151": ["Ajustes en ", ["environment"]],
-  "aa0937fd21569dcb": "Ajustes",
-  "414e3f6e0e5b0df9": "Vacío",
   "82148bd9b30f6361": "milisegundos",
   "4f1bf962db0f6499": "segundos",
   "3079611f0353811f": "minutos",
@@ -13695,6 +13701,7 @@
     " no es ahora una rama del proyecto. Se mantiene hasta que elijas otra."
   ],
   "52907942889a7b58": "No hay ningún modelo definido.",
+  "5c07d8f2e865bc06": "No disponible",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " no está en este servidor (no encontrado)"],
   "764e4eda5359cb6c": "Usar el predeterminado del servidor",
   "4573ce0bfd2c892f": "El proyecto no está en este servidor, así que no se pueden listar sus ramas.",
@@ -13709,6 +13716,21 @@
   "27dbf61897f2a0f6": "Ningún flujo de trabajo tiene ajustes",
   "ad22a0e4e5000e69": "Un archivo de flujo de trabajo que declara ajustes con T3.settings tiene aquí su formulario.",
   "1ce275e97ca6fa95": "No se guardó nada",
+  "217692f6867e124d": "Este ajuste ya no está en el formulario. Vuelve a los ajustes.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "¿Guardar sin este marcador?",
+        "other": ["¿Guardar sin estos ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Tu texto omite esto, así que el agente no lo sabrá:",
+  "482a43e2349044b5": "Guardar de todos modos",
+  "b92d2b0e82ff4001": "Conservar texto",
+  "9997e7130ebb9b78": "Guardar",
   "ffff0edf7a09cc98": "Ajustes de",
   "cc059f86f0920d11": "Compartido",
   "d2ed399c49f37145": [["name"], " (desactivado)"],
@@ -13729,6 +13751,19 @@
   "0d090926f151eed5": "Deshacer",
   "f2b33d6152a1e2bb": "Cambiado",
   "af2c9663141e8b97": "Solo lectura. Un cambio aquí relaja una comprobación, así que espera tu confirmación en el warden. Hasta que la app pueda pedirla, cámbialo en los archivos del flujo de trabajo en el servidor.",
+  "f480d45a2686f5a3": "Editar",
+  "12385de315b73dba": "Marcadores que rellena la app",
+  "58fea0f43e194bb3": "Escribe uno en el texto y cada ejecución pondrá ahí su propio contenido.",
+  "72036b12d3314ae8": "Este ajuste ya no está aquí. Vuelve atrás para ver los ajustes actuales.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " no está conectado. Tu texto se queda aquí hasta que lo esté."
+  ],
+  "9c0c1f026274ec40": "Este texto cambió en el servidor mientras lo editabas. Guardar reemplaza ese cambio; Cancelar lo muestra.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " aún no se ha guardado. Este texto se conserva en el formulario y se guarda con él."
+  ],
   "9084b2a2c6b50f15": ["Predeterminado: ", ["value"]],
   "0e328ee93d34b41d": "Predeterminado: activado",
   "a0682509427745f6": "Predeterminado: desactivado",
@@ -13751,6 +13786,7 @@
     ") conservan los ajustes con los que empezaron. Un cambio se aplica a las ejecuciones que empiecen después de guardar."
   ],
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
+  "3e8b97d38d2c6ced": "Vacío",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
   "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
   "64b5c14d5a8933cd": "No se pudo crear la incidencia.",
@@ -13806,6 +13842,8 @@
     " en el servidor lo incluya. Sus ajustes de solo lectura también vienen de ahí."
   ],
   "4c069cfee965a908": "Guárdalo para ver lo que necesita en el servidor.",
+  "05f187fb9e8beda0": "Cambiado",
+  "58eedc0166d16a3e": "Solo lectura",
   "325e7764724adb29": "Te necesitan",
   "022900589d616a01": "No se pudo enviar la respuesta.",
   "b0c9e883d8069750": ["Respuesta a ", ["header"]],
@@ -13885,5 +13923,12 @@
     ["tracker"],
     ". El prefijo encabeza el número de cada ticket, como GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Mover"
+  "284c4a2bdbe49ac0": "Mover",
+  "b43641ed4dc3539a": "Flujos de trabajo",
+  "279b85a503f38209": "Avísame cuando un flujo de trabajo necesite mi respuesta",
+  "2cf1efe32569e7d3": "Cada servidor emparejado la envía a través de Apple: «Needs your answer» y el nombre del proyecto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " aún no puede enviar notificaciones: no tiene configurada una clave de push."
+  ]
 }

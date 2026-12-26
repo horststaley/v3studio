@@ -20921,6 +20921,7 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "2d4542093559e164": "workflow settings projects models briefs reviewers runs",
   "b626808fb60dc6ad": "html render preview cdn scripts styles fonts images block privacy inline",
   "dfe998438f4bbf31": "chrome for testing headless shell install download google storage render",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
@@ -22389,6 +22390,26 @@
     " needs a reason."
   ],
   "5b89593fcd070edf": "may be stalled",
+  "1e99d2ded339d734": "Discard your changes to this text?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      { "one": "Save without this blank?", "other": ["Save without these ", ["count"], " blanks?"] }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Your text leaves this out, so the agent won't be told:",
+  "482a43e2349044b5": "Save anyway",
+  "12385de315b73dba": "Blanks the app fills in",
+  "58fea0f43e194bb3": "Write one in the text and each run puts its own words there.",
+  "d8d7cef1907577d1": "Settings",
+  "d4bcd303dc164ab1": "Keep text",
+  "1bffaf4c4dd55e03": "Save",
+  "13aa942f138b3f01": "Edit",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " isn't saved yet. This text is kept in the form and saved with it."
+  ],
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",
@@ -23157,6 +23178,15 @@
     ") keep the settings they started with. A change applies to runs that start after you save."
   ],
   "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " is not connected. Your text stays here until it is."
+  ],
+  "9c0c1f026274ec40": "This text was changed on the server while you were editing. Saving replaces that change; Cancel shows it.",
+  "3e8b97d38d2c6ced": "Empty",
+  "d0c9adcdd0c84f44": "Saving settings",
+  "cdfa2c6d628d2e67": "Wait for the settings to finish saving before leaving.",
+  "f5d18d40a77209f1": "Leave without saving? Your changes to this text are lost.",
   "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
   "05f187fb9e8beda0": "Changed",
   "58eedc0166d16a3e": "Read only",
@@ -23351,5 +23381,7 @@
     "Choose which projects keep their tickets in ",
     ["tracker"],
     ". The prefix starts each ticket's number, such as GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Needs your answer",
+  "0c74d1bfbb308dbd": "Answer"
 }

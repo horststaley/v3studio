@@ -2089,6 +2089,36 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
     );
 
+    it.effect("lists a superseded model only when the caller runs it or a search names it", () =>
+      Effect.gen(function* () {
+        const [codex, opencode] = catalog;
+        const providers = [
+          {
+            ...codex!,
+            models: codex!.models.map((entry) => ({
+              ...entry,
+              // The caller's thread names gpt-3 by its alias here, and gpt-4 is starred.
+              ...(entry.slug === "gpt-3" ? { slug: "gpt-3-full", aliases: ["gpt-3"] } : {}),
+              ...(["gpt-3", "gpt-4"].includes(entry.slug)
+                ? { isLegacy: false, isSuperseded: true }
+                : {}),
+            })),
+          },
+          opencode!,
+        ];
+        assert.deepEqual(listing(yield* capabilitiesWith(undefined, providers))[0], {
+          id: codexInstanceId,
+          models: ["gpt-6", "gpt-3-full", "my-alpha"],
+          omitted: 2,
+        });
+        assert.deepEqual(listing(yield* capabilitiesWith("gpt 4", providers))[0], {
+          id: codexInstanceId,
+          models: ["gpt-4"],
+          omitted: 0,
+        });
+      }),
+    );
+
     it.effect("search matches every word and caps each provider's matches", () =>
       Effect.gen(function* () {
         assert.deepEqual(listing(yield* capabilitiesWith("GPT 5")), [
@@ -3986,6 +4016,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: "peer-second" },
           },
           {
+            name: "change provider without a model skips a superseded model, starred or ordered first",
+            settings: {
+              favorites: [{ provider: peerId, model: "peer-older" }],
+              providerModelPreferences: {
+                [peerId]: { hiddenModels: [], modelOrder: ["peer-older", "peer-third"] },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: "peer-third" },
+          },
+          {
             name: "Antigravity model with a thinking suffix",
             target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high" },
             expected: {
@@ -4100,13 +4141,16 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
               {
                 ...providerSnapshot({ instanceId: peerId, driver, model: inherited.model }),
-                models: [inherited.model, "peer-second", "peer-third"].map((model) => ({
-                  slug: model,
-                  name: model,
-                  isCustom: false,
-                  capabilities: null,
-                  ...(model === "peer-second" ? { aliases: ["peer-second-previous"] } : {}),
-                })),
+                models: [inherited.model, "peer-second", "peer-third", "peer-older"].map(
+                  (model) => ({
+                    slug: model,
+                    name: model,
+                    isCustom: false,
+                    capabilities: null,
+                    ...(model === "peer-second" ? { aliases: ["peer-second-previous"] } : {}),
+                    ...(model === "peer-older" ? { isSuperseded: true } : {}),
+                  }),
+                ),
               },
               {
                 ...providerSnapshot({

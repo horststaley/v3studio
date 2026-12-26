@@ -21074,6 +21074,7 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
+  "2d4542093559e164": "arbetsflöde workflow inställningar projekt modeller instruktioner granskare körningar",
   "b626808fb60dc6ad": "html rendera förhandsvisning cdn skript stilar typsnitt bilder blockera integritet bädda in",
   "dfe998438f4bbf31": "chrome for testing headless skal installera ladda ner google storage rendera",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
@@ -22532,6 +22533,29 @@
     " kräver en anledning."
   ],
   "5b89593fcd070edf": "kan ha fastnat",
+  "1e99d2ded339d734": "Kasta dina ändringar i den här texten?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Spara utan den här platshållaren?",
+        "other": ["Spara utan de här ", ["count"], " platshållarna?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Din text saknar detta, så agenten får inte veta det:",
+  "482a43e2349044b5": "Spara ändå",
+  "12385de315b73dba": "Platshållare som appen fyller i",
+  "58fea0f43e194bb3": "Skriv en i texten så sätter varje körning in sitt eget innehåll där.",
+  "d8d7cef1907577d1": "Inställningar",
+  "d4bcd303dc164ab1": "Behåll texten",
+  "1bffaf4c4dd55e03": "Spara",
+  "13aa942f138b3f01": "Redigera",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " är inte sparat än. Den här texten finns kvar i formuläret och sparas med det."
+  ],
   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
   "4963c6955bddfb92": "Läser in tråden…",
   "11dd359b78813cb2": "Brödsmulor för arbetsflöden",
@@ -23301,6 +23325,15 @@
     ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
   ],
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " är inte ansluten. Din text finns kvar här tills den är det."
+  ],
+  "9c0c1f026274ec40": "Den här texten ändrades på servern medan du redigerade. Spara ersätter den ändringen, Avbryt visar den.",
+  "3e8b97d38d2c6ced": "Tom",
+  "d0c9adcdd0c84f44": "Sparar inställningarna",
+  "cdfa2c6d628d2e67": "Vänta tills inställningarna har sparats innan du lämnar.",
+  "f5d18d40a77209f1": "Lämna utan att spara? Dina ändringar i den här texten går förlorade.",
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
   "05f187fb9e8beda0": "Ändrad",
   "58eedc0166d16a3e": "Endast läsning",
@@ -23498,5 +23531,7 @@
     "Välj vilka projekt som har sina ärenden i ",
     ["tracker"],
     ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Behöver ditt svar",
+  "0c74d1bfbb308dbd": "Svara"
 }

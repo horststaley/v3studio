@@ -480,6 +480,13 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  PushQuestionInput,
+  PushQuestionResult,
+  PushRegisterInput,
+  PushRegisterResult,
+  PushUnregisterInput,
+} from "./push.ts";
+import {
   WorkflowSettingsChoices,
   WorkflowSettingsChoicesInput,
   WorkflowSettingsError,
@@ -700,6 +707,10 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+
+  pushRegister: "push.register",
+  pushUnregister: "push.unregister",
+  pushQuestion: "push.question",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -2576,6 +2587,23 @@ const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecyc
   stream: true,
 });
 
+const WsPushRegisterRpc = Rpc.make(WS_METHODS.pushRegister, {
+  payload: PushRegisterInput,
+  success: PushRegisterResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPushUnregisterRpc = Rpc.make(WS_METHODS.pushUnregister, {
+  payload: PushUnregisterInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsPushQuestionRpc = Rpc.make(WS_METHODS.pushQuestion, {
+  payload: PushQuestionInput,
+  success: PushQuestionResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
   success: WorkflowRunsUpdate,
@@ -2843,6 +2871,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
+  WsPushRegisterRpc,
+  WsPushUnregisterRpc,
+  WsPushQuestionRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

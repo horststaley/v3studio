@@ -33,6 +33,7 @@ export type SettingsPath =
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
+  | "/settings/workflows"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -65,6 +66,8 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
+  /** Shown when a connected environment has workflows on. */
+  readonly workflowsOnly?: boolean;
   readonly cloudOnly?: boolean;
   /** Shown before the user starts T3 Connect, which loads its config: the row offers Sign in. */
   readonly cloudBuildOnly?: boolean;
@@ -99,6 +102,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly hasWorkflowEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -115,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/workflows": msg("Workflows"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -165,6 +170,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
+      "/settings/workflows",
     ],
   },
   {
@@ -183,16 +189,24 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 ];
 
 /**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers,
+ * Tools when an environment has MCP servers to manage or the Labs gateway on, and Workflows when
+ * one has workflows on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
+  hasWorkflowEnvironment: boolean,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  const hidden = [
+    ...(hasSecretProvidersEnvironment ? [] : ["/settings/secrets"]),
+    ...(hasMcpGatewayEnvironment ? [] : ["/settings/tools"]),
+    ...(hasWorkflowEnvironment ? [] : ["/settings/workflows"]),
+  ];
+  const key = hidden.join();
+  const built = navGroupsByHidden.get(key) ?? navGroupsWithout(new Set(hidden));
+  navGroupsByHidden.set(key, built);
+  return built;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -202,12 +216,7 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
+const navGroupsByHidden = new Map<string, ReturnType<typeof navGroupsWithout>>();
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1276,6 +1285,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "workflows",
+    title: msg("Workflows"),
+    to: "/settings/workflows",
+    searchTerms: [msg("workflow settings projects models briefs reviewers runs")],
+    workflowsOnly: true,
+  },
+  {
     id: "agent-html-remote-content",
     title: msg("Agent HTML may load remote content"),
     to: "/settings/browser",
@@ -1751,6 +1767,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/workflows": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
@@ -1894,7 +1911,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.workflowsOnly || availability.hasWorkflowEnvironment === true),
   );
 }
 

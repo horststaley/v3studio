@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { changedCount, formKey } from "@t3tools/client-runtime/workflow-settings";
+import {
+  type CarriedEdits,
+  changedCount,
+  formKey,
+  startingValues,
+} from "@t3tools/client-runtime/workflow-settings";
 import type {
   EnvironmentId,
   WorkflowSettingsGroup,
@@ -22,6 +27,8 @@ export type SettingsDraft = {
   readonly saving: boolean;
   /** What the server found wrong with the last save. */
   readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
+  /** The form's edits while one of its texts is saved on its own: they come back on that version. */
+  readonly carried: CarriedEdits | null;
 };
 
 type Drafts = Readonly<Record<string, Readonly<Record<string, SettingsDraft>>>>;
@@ -36,22 +43,36 @@ export const busyOf = (draft: SettingsDraft, group: WorkflowSettingsGroup) =>
   draft.saving || (draft.made !== null && group.version < draft.made);
 
 // New values on the server, a version or what the files give, start the form again, as the
-// web page's form remounts. The entry shown stays.
+// web page's form remounts. The entry shown stays, and so does the wait for a save or its version.
 export const settled = (
   stored: SettingsDraft | undefined,
   group: WorkflowSettingsGroup,
 ): SettingsDraft => {
   const basis = basisOf(group);
+  const carried = stored?.carried ?? null;
+  const made = stored?.made ?? null;
   return stored?.basis === basis
     ? stored
     : {
         basis,
-        values: group.values,
-        made: null,
+        values: startingValues(group, carried),
+        made: made !== null && group.version < made ? made : null,
         entry: stored?.entry ?? null,
-        saving: false,
+        saving: stored?.saving ?? false,
         problems: [],
+        carried,
       };
+};
+
+/** The stored form with one change made. A new edit in it outdates the carried ones. */
+export const applied = (
+  stored: SettingsDraft | undefined,
+  group: WorkflowSettingsGroup,
+  change: (draft: SettingsDraft) => SettingsDraft,
+): SettingsDraft => {
+  const before = settled(stored, group);
+  const after = change(before);
+  return after.values === before.values ? after : { ...after, carried: null };
 };
 
 export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSettingsGroup) {
@@ -62,10 +83,21 @@ export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSe
     const mine = all[environmentId] ?? {};
     appAtomRegistry.set(draftsAtom, {
       ...all,
-      [environmentId]: { ...mine, [name]: change(settled(mine[name], group)) },
+      [environmentId]: { ...mine, [name]: applied(mine[name], group, change) },
     });
   };
-  return { draft, update };
+  // A save's answer goes to the form as it is by then: the group known here is the one that save
+  // began from, and settling on it would undo what came since.
+  const answer = (change: (draft: SettingsDraft) => SettingsDraft) => {
+    const all = appAtomRegistry.get(draftsAtom);
+    const stored = all[environmentId]?.[name];
+    if (stored === undefined) return;
+    appAtomRegistry.set(draftsAtom, {
+      ...all,
+      [environmentId]: { ...all[environmentId], [name]: change(stored) },
+    });
+  };
+  return { draft, update, answer };
 }
 
 /** What leaving the screen would cost: a save under way, or changes not saved. */

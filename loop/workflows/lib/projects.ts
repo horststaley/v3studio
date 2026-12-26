@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
+import { BLANKS } from "./briefs.ts";
 import { type WardenRead, wardenView } from "./outside.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
@@ -465,7 +466,7 @@ export const LOOP = {
     },
     dispatch: {
       kind: "model",
-      title: "Dispatcher",
+      title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
       optional: true,
       group: AGENTS,
@@ -473,7 +474,7 @@ export const LOOP = {
     timeout_dispatch: {
       kind: "span",
       title: "Planning",
-      help: "Longest the dispatcher may take",
+      help: "Longest the planner may take",
       default: "30 minutes",
       group: LIMITS,
     },
@@ -524,20 +525,23 @@ export const LOOP = {
     },
     brief_dispatch: {
       kind: "long-text",
-      title: "Dispatcher's brief",
-      help: "The template the dispatcher's prompt is filled in from",
+      title: "Planner's brief",
+      help: "Tells the agent that plans each ticket, or turns it down, what to do",
+      blanks: BLANKS.dispatch,
       group: BRIEFS,
     },
     brief_builder: {
       kind: "long-text",
       title: "Builder's brief",
-      help: "The template the builder's prompt is filled in from",
+      help: "Tells the agent that builds each change what to do",
+      blanks: BLANKS.builder,
       group: BRIEFS,
     },
     brief_reviewer: {
       kind: "long-text",
       title: "Reviewer's brief",
-      help: "The template each reviewer's prompt is filled in from",
+      help: "Tells each agent that reviews a pull request what to do",
+      blanks: BLANKS.reviewer,
       confirm: true,
       group: BRIEFS,
     },
@@ -572,9 +576,9 @@ export const LOOP = {
     dispatcher_model: {
       kind: "model",
       title: "Its model",
-      help: "Opus 5.5 with the builder's provider, unless you pick another.",
+      help: "Opus 5.6 with the builder's provider, unless you pick another.",
       optional: true,
-      empty: "Opus 5.5 with the builder's provider",
+      empty: "Opus 5.6 with the builder's provider",
       group: DISPATCHER,
     },
     dispatcher_runs: {
@@ -604,10 +608,10 @@ export const LOOP = {
     },
     brief_dispatcher: {
       kind: "long-text",
-      title: "Its brief",
+      title: "Project dispatcher's brief",
       help: "What you want from it, in your own words. Leave empty for the standard brief.",
       optional: true,
-      group: DISPATCHER,
+      group: BRIEFS,
     },
   },
   check: problems,
@@ -748,8 +752,8 @@ export const Dispatching = Schema.Struct({
 });
 export type Dispatching = typeof Dispatching.Type;
 
-/** Opus 5.5 on the builder's provider, for a dispatcher whose settings name no model. */
-const DISPATCHER_MODEL = "claude-opus-5-5";
+/** Opus 5.6 on the builder's provider, for a dispatcher whose settings name no model. */
+const DISPATCHER_MODEL = "claude-opus-5-6";
 
 /**
  * Each project's dispatcher as the watcher sees it: on only while the project and its dispatcher

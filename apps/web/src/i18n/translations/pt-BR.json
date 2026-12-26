@@ -21205,6 +21205,7 @@
   "4789486105d5b4aa": "modelo api chave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de threads mensagens de commit",
   "ba742ef27be1950e": "Intervalo de verificação de saúde",
   "17705d2a5c2f4986": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
+  "2d4542093559e164": "workflow configurações projetos modelos instruções revisores execuções",
   "b626808fb60dc6ad": "html renderizar pré-visualização cdn scripts estilos fontes imagens bloquear privacidade incorporar",
   "dfe998438f4bbf31": "chrome for testing headless shell instalar baixar google storage renderizar",
   "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
@@ -22696,6 +22697,29 @@
     " precisa de um motivo."
   ],
   "5b89593fcd070edf": "pode estar travada",
+  "1e99d2ded339d734": "Descartar suas alterações neste texto?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Salvar sem este marcador?",
+        "other": ["Salvar sem estes ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Seu texto deixa isto de fora, então o agente não será informado:",
+  "482a43e2349044b5": "Salvar mesmo assim",
+  "12385de315b73dba": "Marcadores que o app preenche",
+  "58fea0f43e194bb3": "Escreva um no texto e cada execução coloca ali o próprio conteúdo.",
+  "d8d7cef1907577d1": "Configurações",
+  "d4bcd303dc164ab1": "Manter texto",
+  "1bffaf4c4dd55e03": "Salvar",
+  "13aa942f138b3f01": "Editar",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " ainda não foi salvo. Este texto fica no formulário e é salvo com ele."
+  ],
   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
   "4963c6955bddfb92": "Carregando a thread…",
   "11dd359b78813cb2": "Trilha de navegação de workflows",
@@ -23466,6 +23490,15 @@
     ") mantêm as configurações com que começaram. Uma alteração vale para as execuções iniciadas depois de salvar."
   ],
   "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " não está conectado. Seu texto fica aqui até que esteja."
+  ],
+  "9c0c1f026274ec40": "Este texto foi alterado no servidor enquanto você editava. Salvar substitui essa alteração; Cancelar a mostra.",
+  "3e8b97d38d2c6ced": "Vazio",
+  "d0c9adcdd0c84f44": "Salvando as configurações",
+  "cdfa2c6d628d2e67": "Espere as configurações terminarem de salvar antes de sair.",
+  "f5d18d40a77209f1": "Sair sem salvar? Suas alterações neste texto serão perdidas.",
   "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
   "05f187fb9e8beda0": "Alterado",
   "58eedc0166d16a3e": "Somente leitura",
@@ -23662,5 +23695,7 @@
     "Escolha quais projetos guardam seus tickets no ",
     ["tracker"],
     ". O prefixo inicia o número de cada ticket, como GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Precisa da sua resposta",
+  "0c74d1bfbb308dbd": "Responder"
 }

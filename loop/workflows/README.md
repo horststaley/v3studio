@@ -348,7 +348,7 @@ Before a project turns it on, the server's machine needs:
 3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
    the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
 4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
-   one named, it is Opus 5.5 on the builder's instance.
+   one named, it is Opus 5.6 on the builder's instance.
 
 A project whose agents run in a linked `environment` can't turn it on.
 
@@ -357,12 +357,13 @@ A project whose agents run in a linked `environment` can't turn it on.
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
-The loop's settings are changed in the app: Workflows, then Settings. `ticket.ts` declares
-them with `T3.settings("loop", …)` (in `lib/projects.ts`), and the server keeps every version
-in its own database, with who saved it, a history and undo. Only a signed-in app can save
-them; an MCP client, a thread, a run or a token issued from the command line can't. A save
-is checked whole first, so a refused one changes nothing, and a run keeps the settings it
-started with.
+The loop's settings are changed in the app: Workflows, then Settings, or Settings, then
+Workflows. `ticket.ts` declares them with `T3.settings("loop", …)` (in `lib/projects.ts`), and
+the server keeps every version in its own database, with who saved it, a history and undo. Only
+a signed-in app can save them; an MCP client, a thread, a run or a token issued from the command
+line can't. A save is checked whole first, so a refused one changes nothing, and a run keeps the
+settings it started with. A brief's page there lists its blanks, such as `{{ticket.body}}`:
+`BLANKS` in `lib/briefs.ts` names them, beside the code that fills them in.
 
 `projects.json` next to `ticket.ts`, or the file `LOOP_PROJECTS` names, still holds what
 belongs to the machine (the warden, the GitHub App, the box command, each project's

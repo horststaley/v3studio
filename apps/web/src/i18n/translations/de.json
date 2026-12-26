@@ -21258,6 +21258,7 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "2d4542093559e164": "workflow einstellungen projekte modelle anweisungen reviewer läufe",
   "b626808fb60dc6ad": "html rendern vorschau cdn skripte stile schriften bilder blockieren datenschutz einbetten",
   "dfe998438f4bbf31": "chrome for testing headless shell installieren herunterladen google storage rendern",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
@@ -22759,6 +22760,29 @@
     " braucht eine Begründung."
   ],
   "5b89593fcd070edf": "hängt möglicherweise",
+  "1e99d2ded339d734": "Deine Änderungen an diesem Text verwerfen?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ohne diesen Platzhalter speichern?",
+        "other": ["Ohne diese ", ["count"], " Platzhalter speichern?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "In deinem Text fehlt Folgendes, der Agent erfährt es also nicht:",
+  "482a43e2349044b5": "Trotzdem speichern",
+  "12385de315b73dba": "Platzhalter, die die App ausfüllt",
+  "58fea0f43e194bb3": "Schreib einen in den Text, und jeder Lauf setzt dort seinen eigenen Inhalt ein.",
+  "d8d7cef1907577d1": "Einstellungen",
+  "d4bcd303dc164ab1": "Text behalten",
+  "1bffaf4c4dd55e03": "Speichern",
+  "13aa942f138b3f01": "Bearbeiten",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " ist noch nicht gespeichert. Dieser Text bleibt im Formular und wird damit gespeichert."
+  ],
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "4963c6955bddfb92": "Thread wird geladen…",
   "11dd359b78813cb2": "Workflows-Breadcrumb",
@@ -23531,6 +23555,15 @@
     ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
   ],
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " ist nicht verbunden. Dein Text bleibt hier, bis die Verbindung steht."
+  ],
+  "9c0c1f026274ec40": "Dieser Text wurde auf dem Server geändert, während du ihn bearbeitet hast. Speichern ersetzt diese Änderung, „Abbrechen“ zeigt sie.",
+  "3e8b97d38d2c6ced": "Leer",
+  "d0c9adcdd0c84f44": "Einstellungen werden gespeichert",
+  "cdfa2c6d628d2e67": "Warte, bis die Einstellungen gespeichert sind, bevor du gehst.",
+  "f5d18d40a77209f1": "Ohne Speichern verlassen? Deine Änderungen an diesem Text gehen verloren.",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "05f187fb9e8beda0": "Geändert",
   "58eedc0166d16a3e": "Nur lesen",
@@ -23733,5 +23766,7 @@
     "Wähle, welche Projekte ihre Tickets in ",
     ["tracker"],
     " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Braucht deine Antwort",
+  "0c74d1bfbb308dbd": "Antworten"
 }

@@ -2533,6 +2533,7 @@
   "6422aaf10e826a7a": "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
   "b35682794f0edef1": "Connections",
   "e629567149ce1724": "T3 Account",
+  "b43641ed4dc3539a": "Workflows",
   "d29aa6295b2ed960": "sign in",
   "15368ca423bc9cd5": "sign out",
   "d84e696bb1658803": "login",
@@ -2629,6 +2630,12 @@
   "d35062d3bf8aee3b": "provider updates",
   "231fe0fdc5cf87a1": "restart",
   "75ae5b22718a4133": "manage environments",
+  "5f7021677afdbfe7": "workflow settings",
+  "c18bf1cc241b9f4a": "briefs",
+  "564b15b4714cef8f": "reviewers",
+  "5a4824588f511bd9": "models",
+  "ba6805312b0f0622": "projects",
+  "08d8265599e385e6": "runs",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "linked environments",
@@ -3647,6 +3654,7 @@
   "ae256243ff39801c": "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
   "4a5656545d7afcc7": "All kinds",
   "4ac409f8bf70ce6e": "Other",
+  "e9d379e782a2a9a5": "Workflow settings on which server?",
   "3abbdc3094b1008f": "Review guide",
   "05b8028688fb47d5": "Reconnect or ask someone with write access to retry.",
   "3fecff5649026a6e": "Writing a guide requires a connection and write access.",
@@ -13454,11 +13462,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Workflow settings",
+  "3df2e56fc246af72": "Brief",
   "e297ea9f42f1cde6": "Branch",
   "40454d4efae95caa": "Choices",
-  "14dec6b00c100151": ["Settings on ", ["environment"]],
-  "aa0937fd21569dcb": "Settings",
-  "414e3f6e0e5b0df9": "Empty",
   "82148bd9b30f6361": "milliseconds",
   "4f1bf962db0f6499": "seconds",
   "3079611f0353811f": "minutes",
@@ -13483,6 +13489,7 @@
     " is not a branch of the project now. It stays until you pick another."
   ],
   "52907942889a7b58": "No model is set.",
+  "5c07d8f2e865bc06": "Unavailable",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " is not on this server (not found)"],
   "764e4eda5359cb6c": "Use the server's default",
   "4573ce0bfd2c892f": "The project isn't on this server, so its branches can't be listed.",
@@ -13497,6 +13504,18 @@
   "27dbf61897f2a0f6": "No workflow has settings",
   "ad22a0e4e5000e69": "A workflow file that declares settings with T3.settings gets its form here.",
   "1ce275e97ca6fa95": "Nothing was saved",
+  "217692f6867e124d": "This setting is no longer in the form. Go back to the settings.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      { "one": "Save without this blank?", "other": ["Save without these ", ["count"], " blanks?"] }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Your text leaves this out, so the agent won't be told:",
+  "482a43e2349044b5": "Save anyway",
+  "b92d2b0e82ff4001": "Keep text",
+  "9997e7130ebb9b78": "Save",
   "ffff0edf7a09cc98": "Settings for",
   "cc059f86f0920d11": "Shared",
   "d2ed399c49f37145": [["name"], " (off)"],
@@ -13517,6 +13536,19 @@
   "0d090926f151eed5": "Undo",
   "f2b33d6152a1e2bb": "Changed",
   "af2c9663141e8b97": "Read only. A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.",
+  "f480d45a2686f5a3": "Edit",
+  "12385de315b73dba": "Blanks the app fills in",
+  "58fea0f43e194bb3": "Write one in the text and each run puts its own words there.",
+  "72036b12d3314ae8": "This setting is no longer here. Go back to see the settings as they are now.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " is not connected. Your text stays here until it is."
+  ],
+  "9c0c1f026274ec40": "This text was changed on the server while you were editing. Saving replaces that change; Cancel shows it.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " isn't saved yet. This text is kept in the form and saved with it."
+  ],
   "9084b2a2c6b50f15": ["Default: ", ["value"]],
   "0e328ee93d34b41d": "Default: on",
   "a0682509427745f6": "Default: off",
@@ -13539,6 +13571,7 @@
     ") keep the settings they started with. A change applies to runs that start after you save."
   ],
   "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
+  "3e8b97d38d2c6ced": "Empty",
   "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
   "e017d356bebc3fe0": "Nothing was saved yet. The settings shown are the workflow's own.",
   "64b5c14d5a8933cd": "The issue could not be filed.",
@@ -13591,6 +13624,8 @@
     " on the server lists it. Its read-only settings come from there too."
   ],
   "4c069cfee965a908": "Save it to see what it needs on the server.",
+  "05f187fb9e8beda0": "Changed",
+  "58eedc0166d16a3e": "Read only",
   "325e7764724adb29": "Needs you",
   "022900589d616a01": "Could not send the answer.",
   "b0c9e883d8069750": ["Answer to ", ["header"]],
@@ -13670,5 +13705,9 @@
     ["tracker"],
     ". The prefix starts each ticket's number, such as GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Move"
+  "284c4a2bdbe49ac0": "Move",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Notify me when a workflow needs my answer",
+  "2cf1efe32569e7d3": "Each paired server sends it through Apple: \"Needs your answer\" and the project's name.",
+  "ddc5fbd1ce37826d": [["server"], " can't send notifications yet: no push key is set up on it."]
 }

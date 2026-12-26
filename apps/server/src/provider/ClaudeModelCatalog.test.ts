@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL_BY_PROVIDER,
+  type ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
@@ -8,6 +13,7 @@ import {
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
+  markSupersededClaudeModels,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
@@ -385,5 +391,106 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
+  });
+
+  it("names the 5.6 models by the short names, with medium effort and a 1M window", () => {
+    for (const [alias, slug] of [
+      ["opus", "claude-opus-5-6"],
+      ["sonnet", "claude-sonnet-5-6"],
+    ] as const) {
+      assert.strictEqual(resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, alias), slug);
+      const selection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: slug };
+      assert.strictEqual(
+        resolveClaudeCatalogContextWindowTokens(BUNDLED_CLAUDE_MODEL_CATALOG, selection),
+        1_000_000,
+      );
+      const effort = getClaudeCatalogModelCapabilities(
+        BUNDLED_CLAUDE_MODEL_CATALOG,
+        slug,
+      ).optionDescriptors?.find((descriptor) => descriptor.id === "effort");
+      assert.deepStrictEqual(
+        effort?.type === "select" && effort.options.find((option) => option.isDefault)?.id,
+        "medium",
+      );
+    }
+    assert.deepStrictEqual(
+      BUNDLED_CLAUDE_MODEL_CATALOG.models
+        .filter(({ model }) => model.isDefault)
+        .map(({ model }) => model.slug),
+      ["claude-opus-5-6"],
+    );
+    assert.strictEqual(
+      DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
+      "claude-opus-5-6",
+    );
+  });
+
+  it("marks every Opus and Sonnet but the newest listed as superseded", () => {
+    const bundled = BUNDLED_CLAUDE_MODEL_CATALOG.models.map(({ model }) => model);
+    const kept = (models: typeof bundled) =>
+      markSupersededClaudeModels(models)
+        .filter((model) => !model.isSuperseded)
+        .map((model) => model.slug);
+    const otherFamilies = bundled
+      .map((model) => model.slug)
+      .filter((slug) => !/opus|sonnet/.test(slug));
+    assert.deepStrictEqual(kept(bundled), [
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+      ...otherFamilies,
+    ]);
+
+    const model = (slug: string, extra: { isCustom?: boolean; isDefault?: boolean } = {}) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: null,
+      ...extra,
+    });
+    // The next release needs no change here; the default stays listed until the catalog moves it.
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-5-10"),
+        model("claude-opus-5-6", { isDefault: true }),
+        model("claude-opus-5-5"),
+        model("claude-sonnet-6[1m]"),
+        model("claude-sonnet-5-6"),
+        model("claude-sonnet-4-5-20250929"),
+      ]),
+      ["claude-opus-5-10", "claude-opus-5-6", "claude-sonnet-6[1m]"],
+    );
+    // A custom model neither supersedes nor is superseded.
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-9", { isCustom: true }),
+        model("claude-opus-5-6"),
+        model("claude-opus-4-1", { isCustom: true }),
+      ]),
+      ["claude-opus-9", "claude-opus-5-6", "claude-opus-4-1"],
+    );
+    // Bedrock and Vertex don't accept our ids, so only what they report supersedes their models.
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-5-6"),
+        model("us.anthropic.claude-opus-4-6-v1"),
+        model("claude-sonnet-5-6"),
+        model("claude-sonnet-4-5@20250929"),
+      ]),
+      [
+        "claude-opus-5-6",
+        "us.anthropic.claude-opus-4-6-v1",
+        "claude-sonnet-5-6",
+        "claude-sonnet-4-5@20250929",
+      ],
+    );
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-5-6"),
+        model("us.anthropic.claude-opus-5-10-v1:0"),
+        model("us.anthropic.claude-opus-4-6-v1[1m]"),
+        model("us.anthropic.claude-opus-4-5-20251101-v1:0"),
+      ]),
+      ["us.anthropic.claude-opus-5-10-v1:0"],
+    );
   });
 });

@@ -350,6 +350,56 @@ export function resolveClaudeModelsForVersion(
     .map((entry) => entry.model);
 }
 
+/** An Opus or Sonnet id, dated or not, as its family, version and whether it is a backend's own. */
+function parseClaudeModelLine(
+  slug: string,
+): { family: string; version: number; isBackendId: boolean } | undefined {
+  const wireModel = stripClaudeContextWindowSuffix(slug);
+  const firstPartyModel = stripClaudeBackendDecoration(wireModel);
+  const match = /^claude-(opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(firstPartyModel);
+  if (!match) return undefined;
+  return {
+    family: match[1]!,
+    version: Number(match[2]) * 100 + Number(match[3] ?? 0),
+    isBackendId: firstPartyModel !== wireModel,
+  };
+}
+
+/**
+ * Marks each Opus and Sonnet older than the newest listed, except the default new chats start on.
+ * Bedrock, Vertex and the like don't accept first-party ids, so only a newer model the backend
+ * itself reports supersedes one of theirs: the older one may be all that works there.
+ */
+export function markSupersededClaudeModels(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  const newest = new Map<string, number>();
+  for (const model of models) {
+    const line = model.isCustom ? undefined : parseClaudeModelLine(model.slug);
+    if (!line) continue;
+    for (const key of line.isBackendId ? [line.family, `backend ${line.family}`] : [line.family]) {
+      newest.set(key, Math.max(line.version, newest.get(key) ?? 0));
+    }
+  }
+  return models.map((model) => {
+    const line = model.isCustom || model.isDefault ? undefined : parseClaudeModelLine(model.slug);
+    const superseded =
+      line !== undefined &&
+      line.version < newest.get(line.isBackendId ? `backend ${line.family}` : line.family)!;
+    if (superseded === (model.isSuperseded === true)) return model;
+    const { isSuperseded: _stale, ...current } = model;
+    return superseded ? { ...current, isSuperseded: true } : current;
+  });
+}
+
+/** A list merged with saved or earlier rows can hold older Claude models that were never marked. */
+export function markSupersededProviderModels(
+  driver: ProviderDriverKind,
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  return driver === CLAUDE ? markSupersededClaudeModels(models) : models;
+}
+
 export function resolveClaudeUpdateRequiredModels(
   catalog: ClaudeModelCatalog,
   version: string | null | undefined,
