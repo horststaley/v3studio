@@ -428,14 +428,21 @@ const filesLine = (files: ReadonlyArray<string>) => {
 /** What Aristotle is asked to prove: the files, and each property, which opens with a tap. */
 export const proveTask = (offered: Offered) => {
   const { files, context, properties } = offered;
-  const about = [
-    ...(files.length > 1 ? inPoints(`The files: ${files.join(", ")}`, 2) : []),
-    ...(context.length > 0 ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, 2) : []),
+  const lists = (most: number) => [
+    ...(files.length > 1 ? inPoints(`The files: ${files.join(", ")}`, most) : []),
+    ...(context.length > 0
+      ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, most)
+      : []),
   ];
-  return {
-    text: `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`,
-    points: [...inFull(properties, POINTS - about.length), ...about],
-  };
+  const text = `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`;
+  // The lists take what room they need, unless a property would be cut for them.
+  for (let most = POINTS - 1; most > 1; most--) {
+    const about = lists(most);
+    const whole = wholeIn(properties, POINTS - about.length);
+    if (whole !== undefined) return { text, points: [...whole, ...about] };
+  }
+  const about = lists(2);
+  return { text, points: [...inFull(properties, POINTS - about.length), ...about] };
 };
 
 /** Whether and how a proof started. A `refused` one surely sent nothing. */
@@ -587,19 +594,26 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
 };
 
 /**
- * Each property whole, in at most `room` points: one each, and where they don't fit, the last ones
- * share points. Only more text than `room` points hold is cut, and then its last ends with "…".
+ * Each property whole in at most `room` points: one each, and where they don't fit, the last ones
+ * share points. Undefined when `room` points don't hold them.
  */
-const inFull = (properties: ReadonlyArray<string>, room: number): ReadonlyArray<string> => {
-  for (let own = properties.length; own >= 0; own--) {
+const wholeIn = (
+  properties: ReadonlyArray<string>,
+  room: number,
+): ReadonlyArray<string> | undefined => {
+  for (let own = Math.min(properties.length, room); own >= 0; own--) {
     const shared = own === properties.length ? "" : `Also: ${properties.slice(own).join("; ")}`;
     const points = [...properties.slice(0, own), shared].flatMap((text) =>
       inPoints(text, room + 1),
     );
     if (points.length <= room) return points;
   }
-  return inPoints(properties.join("; "), room);
+  return undefined;
 };
+
+/** `wholeIn`, or as much of them as `room` points hold, the last of which then ends with "…". */
+const inFull = (properties: ReadonlyArray<string>, room: number) =>
+  wholeIn(properties, room) ?? inPoints(properties.join("; "), room);
 
 /** A question and its answer as one entry. Who answered comes first, as a row cuts a long line. */
 const asking = (question: string, who: string, points: ReadonlyArray<string>) => ({
@@ -694,54 +708,69 @@ const UNRESOLVED: Readonly<Record<string, string>> = {
 };
 const whyOf = (property: Property) => UNRESOLVED[property.why] ?? property.why;
 
-/** `names` in one point, as many as it holds, and how many more. */
-const named = (lead: string, names: ReadonlyArray<string>) => {
-  let line = `${lead}: `;
-  for (const [index, name] of names.entries()) {
-    const next = `${index === 0 ? "" : ", "}${name}`;
-    if (line.length + next.length > POINT - 40) {
-      return `${line} and ${names.length - index} more, on Aristotle`;
-    }
-    line += next;
+/** `names` in at most `most` points: as many as those hold, and then how many more. */
+const named = (lead: string, names: ReadonlyArray<string>, most: number): ReadonlyArray<string> => {
+  if (names.length === 0) return [];
+  let shown = 0;
+  for (let length = lead.length; shown < names.length && length < most * POINT; shown++) {
+    length += names[shown]!.length + 2;
   }
-  return line;
+  for (; ; shown--) {
+    const more = names.length - shown;
+    const rest = more === 0 ? "" : ` and ${more} more, on Aristotle`;
+    const points = inPoints(`${lead}: ${names.slice(0, shown).join(", ")}${rest}`, most + 1);
+    if (points.length <= most || shown === 0) return points.slice(0, most);
+  }
 };
 
-/** Each of the properties with its status in at most `room` points: refuted, unresolved, proved. */
-const propertyPoints = (result: Result, room: number) => {
+/**
+ * Each of the properties with its status in at most `room` points: refuted, unresolved, proved.
+ * Those past the first few share points by name, where not all have room for one of their own.
+ */
+const propertyPoints = (result: Result, room: number): ReadonlyArray<string> => {
   const refuted = ofOutcome(result, "refuted");
   const proved = ofOutcome(result, "proved");
   const open = result.properties.filter(
     (property) => property.outcome !== "proved" && property.outcome !== "refuted",
   );
-  const refutedPoint = (property: Property) =>
-    `Refuted: ${property.name}. ${property.why === "" ? "Aristotle didn't say what it found; its page may." : `Aristotle found: ${property.why}`}`;
-  if (result.properties.length <= room) {
-    return [
-      ...refuted.map(refutedPoint),
-      ...open.map((property) => {
-        const why = whyOf(property);
-        return `Unresolved: ${property.name}${why === "" ? "" : `. Why: ${why}`}`;
-      }),
-      ...proved.map((property) => `Proved: ${property.name}`),
-    ];
-  }
-  // Three of the points hold the rest of each kind, by name alone.
-  const group = (lead: string, properties: ReadonlyArray<Property>) =>
-    properties.length === 0
-      ? []
-      : [
-          named(
-            lead,
-            properties.map((property) => property.name),
-          ),
-        ];
-  return [
-    ...refuted.slice(0, room - 3).map(refutedPoint),
-    ...group("Also refuted", refuted.slice(room - 3)),
-    ...group("Unresolved", open),
-    ...group("Proved", proved),
+  const each = [
+    ...refuted.map((property) => ({
+      name: property.name,
+      kind: "refuted",
+      says: `Refuted: ${property.name}. ${property.why === "" ? "Aristotle didn't say what it found; its page may." : `Aristotle found: ${property.why}`}`,
+    })),
+    ...open.map((property) => {
+      const why = whyOf(property);
+      const says = `Unresolved: ${property.name}${why === "" ? "" : `. Why: ${why}`}`;
+      return { name: property.name, kind: "unresolved", says };
+    }),
+    ...proved.map(({ name }) => ({ name, kind: "proved", says: `Proved: ${name}` })),
   ];
+  /** The groups of those after the first `own`, by name alone. */
+  const groups = (own: number) =>
+    ["refuted", "unresolved", "proved"].flatMap((kind) => {
+      const names = each.slice(own).flatMap((one) => (one.kind === kind ? [one.name] : []));
+      const also = each.slice(0, own).some((one) => one.kind === kind);
+      const lead = also ? `Also ${kind}` : `${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+      return names.length === 0 ? [] : [{ lead, names }];
+    });
+  // What Aristotle found of the first refuted ones is never given up for the names of others.
+  const kept = Math.min(refuted.length, room - 3);
+  for (let own = Math.min(each.length, room); own >= kept; own--) {
+    const points = [
+      ...each.slice(0, own).flatMap(({ says }) => inPoints(says, room + 1)),
+      ...groups(own).flatMap(({ lead, names }) =>
+        inPoints(`${lead}: ${names.join(", ")}`, room + 1),
+      ),
+    ];
+    if (points.length <= room) return points;
+  }
+  const points = each.slice(0, kept).flatMap(({ says }) => inPoints(says, 1));
+  for (const [index, { lead, names }] of groups(kept).entries()) {
+    const after = groups(kept).length - index - 1;
+    points.push(...named(lead, names, room - points.length - after));
+  }
+  return points;
 };
 
 /**
@@ -752,27 +781,25 @@ export const resultOutcome = (result: View) => {
   const early = EARLY[result.status];
   const earlier = result.earlier ?? [];
   const before = early === undefined ? [] : [`${early[2]} It may have used credits.`];
-  const after = [
-    ...(earlier.length === 0
-      ? []
-      : [
-          named(
-            "Not checked again, so maybe on an earlier version of the code",
-            earlier.map(
-              (property) =>
-                `${property.name} (${property.outcome === "proved" || property.outcome === "refuted" ? property.outcome : "unresolved"})`,
-            ),
-          ),
-        ]),
-    ...(result.summary.trim() === ""
+  const summary =
+    result.summary.trim() === ""
       ? []
       : inPoints(
           `Aristotle's summary, with the assumptions its proofs rest on: ${result.summary}`,
           4,
-        )),
-  ];
+        );
+  const room = POINTS - before.length - summary.length;
+  const own = propertyPoints(result, room - (earlier.length === 0 ? 0 : 1));
+  const unchecked = named(
+    "Not checked again, so maybe on an earlier version of the code",
+    earlier.map(
+      (property) =>
+        `${property.name} (${property.outcome === "proved" || property.outcome === "refuted" ? property.outcome : "unresolved"})`,
+    ),
+    room - own.length,
+  );
   return {
     text: `${early?.[0] ?? "Aristotle"}: ${countedResult(result)}${early?.[1] ?? ""}`,
-    points: [...before, ...propertyPoints(result, POINTS - before.length - after.length), ...after],
+    points: [...before, ...own, ...unchecked, ...summary],
   };
 };

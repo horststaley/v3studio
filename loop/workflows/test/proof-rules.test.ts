@@ -335,6 +335,15 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(kept.length).toBeLessThanOrEqual(12);
     const said = kept.join(" ");
     expect(numbered.every((_, n) => said.includes(`end-${n}`))).toBe(true);
+    // So do long lists of files, which give way only to the properties.
+    const files = Array.from({ length: 50 }, (_, n) => `src/${"deep/".repeat(18)}file-${n}.c`);
+    const listed = proveTask({ ...offered, files, context: files, properties: ["one"] }).points;
+    expect(listed.length).toBeLessThanOrEqual(12);
+    for (const list of ["The files", "Sent with them, unchanged"]) {
+      const from = listed.findIndex((point) => point.startsWith(list));
+      const said = listed.slice(from, from + 3).join(" ");
+      expect(files.every((file) => said.includes(file))).toBe(true);
+    }
     const cut = all(Array.from({ length: 40 }, () => long));
     expect([cut.length, cut[9]!.endsWith("…")]).toEqual([12, true]);
   });
@@ -456,31 +465,46 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(resultOutcome({ ...result, properties: [] }).text).toBe(
       "Aristotle: no property has a result",
     );
-    // However many there are, twelve points name each kind apart.
-    const of = (outcome: "proved" | "refuted" | "unresolved", length: number) =>
+    // However many there are, each is named with its status while twelve points hold the names.
+    const of = (outcome: "proved" | "refuted" | "unresolved", length: number, long = "") =>
       Array.from({ length }, (_, n) => ({
         ...result.properties[0]!,
         id: `${outcome}${n}`,
-        name: `${outcome}_${n}`,
+        name: `${outcome}_${n}${long}`,
         outcome,
       }));
-    const many = resultOutcome({
-      ...result,
+    const pointsOf = (parts: Partial<Parameters<typeof resultOutcome>[0]>) => {
+      const { points } = resultOutcome({ ...result, summary: "", ...parts });
+      expect(points.length).toBeLessThanOrEqual(12);
+      expect(points.every((point) => point.length <= 2_000)).toBe(true);
+      return points;
+    };
+    const many = pointsOf({
       status: "FAILED",
-      properties: [...of("proved", 400), ...of("unresolved", 5), ...of("refuted", 30)],
+      properties: [...of("proved", 40), ...of("unresolved", 5), ...of("refuted", 30)],
       earlier: of("refuted", 1),
     });
-    expect(many.points).toHaveLength(12);
-    expect(many.points.every((point) => point.length <= 2_000)).toBe(true);
-    expect(many.points.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(6);
-    expect(many.points[7]).toMatch(/^Also refuted: refuted_6, .*refuted_29$/);
-    expect(many.points[8]).toBe(
+    expect(many.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(7);
+    expect(many.slice(8)).toEqual([
+      expect.stringMatching(/^Also refuted: refuted_7, .*refuted_29$/),
       "Unresolved: unresolved_0, unresolved_1, unresolved_2, unresolved_3, unresolved_4",
-    );
-    expect(many.points[9]).toMatch(/^Proved: proved_0, .* and \d+ more, on Aristotle$/);
-    expect(many.points[10]).toContain(
-      "maybe on an earlier version of the code: refuted_0 (refuted)",
-    );
+      expect.stringMatching(/^Proved: proved_0, .*proved_39$/),
+      "Not checked again, so maybe on an earlier version of the code: refuted_0 (refuted)",
+    ]);
+    // Long names go on in the next points rather than being cut while there is room.
+    const long = "_x".repeat(100);
+    for (const parts of [
+      { properties: of("proved", 20, long) },
+      { properties: of("proved", 1), earlier: of("proved", 20, long) },
+    ]) {
+      const said = pointsOf(parts).join(" ");
+      for (let n = 0; n < 20; n++) expect(said).toContain(`proved_${n}${long}`);
+      expect(said).not.toContain("more, on Aristotle");
+    }
+    // Past that the names left out are counted, and what was found stays.
+    const past = pointsOf({ properties: [...of("proved", 3_000), ...of("refuted", 30)] });
+    expect(past.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(9);
+    expect(past.at(-1)).toMatch(/ and \d+ more, on Aristotle$/);
   });
 
   it("says why each run that stopped early did, and that it may have used credits", () => {
