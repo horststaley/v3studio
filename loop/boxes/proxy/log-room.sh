@@ -24,7 +24,8 @@ if ! mountpoint -q "$LOG"; then
     # Moved into place once whole, so one cut short is made again.
     rm -f "$IMAGE.new"
     (umask 077 && fallocate --length "$ROOM" "$IMAGE.new")
-    mkfs.ext4 -q -m 0 "$IMAGE.new"
+    # Without nodiscard, mkfs gives the unused room back to the disk.
+    mkfs.ext4 -q -m 0 -E nodiscard "$IMAGE.new"
     sync "$IMAGE.new"
     mv "$IMAGE.new" "$IMAGE"
   fi

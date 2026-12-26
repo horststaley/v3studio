@@ -42,6 +42,8 @@ systemctl reset-failed loop-proxy || true
 
 "$proxy/log-room.sh"
 mountpoint -q "$state/log" || fail "the log isn't on a filesystem of its own"
+taken=$(($(stat -c %b "$state-log.img") * 512))
+((taken >= 4 << 30)) || fail "only $taken bytes of the log's room are taken"
 [[ $(stat -c '%U %a' "$state/log") == "loop-proxy 700" ]] || fail "the log's folder isn't the proxy's"
 grep -q before "$state/log.before/hosts.log" || fail "the log from before is gone"
 grep -q earlier "$state/log.before.~1~/hosts.log" || fail "the log kept earlier is gone"
