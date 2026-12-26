@@ -24,6 +24,7 @@ import { type Project, span } from "./projects.ts";
 import {
   Offer,
   ProofChecked,
+  ProofMissing,
   type ProofProgress,
   ProofReply,
   ProofStarted,
@@ -73,8 +74,15 @@ const QUIET = "1 minute";
 const LOOKS = 3;
 const LOST = "Aristotle didn't show the proof it may have started";
 const LOOK_WAIT = "2 minutes";
+/** How long Aristotle has to show a proof's files, and how far apart the run looks for them. */
+const CONFIRM = "10 minutes";
+const CONFIRM_WAIT = "1 minute";
 /** How long the run waits before sending again an answer Aristotle surely didn't take. */
 const RESEND = "20 seconds";
+
+/** The shorter of two times, in milliseconds. */
+const shorter = (one: string, other: string) =>
+  Math.min(Duration.toMillis(span(one)), Duration.toMillis(span(other)));
 
 const section = (lines: ReadonlyArray<string>) =>
   `\n\n## This step\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
@@ -204,12 +212,12 @@ type Proven =
   | { readonly kind: "refused"; readonly problems: ReadonlyArray<string> }
   | { readonly kind: "failed"; readonly why: string }
   | { readonly kind: "lost"; readonly why: string }
-  /** `fresh` for a new project, which has no older files: its files didn't read back. */
   | {
       readonly kind: "older";
-      readonly why: string;
-      readonly fresh: boolean;
+      readonly on: proof.RanOn;
       readonly url: string | null;
+      /** Whether it still worked at the last look; absent where the run didn't wait for it. */
+      readonly stands?: aristotle.Stands;
     }
   | { readonly kind: "left"; readonly sent: Sent }
   | {
@@ -234,9 +242,9 @@ const provenLine = (proven: Proven) => {
     case "lost":
       return `No proof: ${proven.why}.`;
     case "older":
-      return proven.fresh
-        ? "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits."
-        : "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
+      return proven.stands === undefined
+        ? proof.olderLine(proven.on)
+        : `${proof.olderLine(proven.on)} ${proof.standsLine(proven.stands)}`;
     case "left":
       return "Aristotle's proof was still running when the run went on.";
     case "ended":
@@ -468,17 +476,48 @@ const send = Effect.fn("send")(function* (
   );
 });
 
-/** Why the project doesn't hold this head's files as they are here, or null when it does. */
+/**
+ * Why the project doesn't hold this head's files as they are here, or null once it does. Aristotle
+ * takes a while to show files sent to a project that goes again, so it looks again for some
+ * minutes. What it has looked for is stored, so a restart goes on from there.
+ */
 const confirm = Effect.fn("confirm")(function* (
   ctx: Proving,
+  stepName: string,
   head: string,
   offer: proof.Offered,
   changed: ReadonlyArray<string>,
-  project: string,
+  sent: Sent,
+  since: { readonly updated: string | null } | undefined,
+  earlier: ReadonlyArray<string> | null,
 ) {
   const gathered = yield* gather(ctx, head, offer, changed);
   if (gathered.state === "refused") return gathered.problems.join("; ");
-  return yield* aristotle.holds(ctx.config, project, gathered.read);
+  const looks = store.entry(
+    keys.proofLooks(ctx.runId),
+    Schema.Record(Schema.String, Schema.Number),
+  );
+  const most = shorter(CONFIRM, ctx.wait);
+  const pause = shorter(CONFIRM_WAIT, ctx.watch);
+  const kept = Option.getOrElse(yield* looks.get, (): Readonly<Record<string, number>> => ({}));
+  let waited = kept[stepName] ?? 0;
+  for (;;) {
+    // Read before the files, so a proof that ended has them looked at once more after its end.
+    const end =
+      waited >= most
+        ? yield* aristotle.standsNow(ctx.config, sent.project, sent.task, since, earlier)
+        : undefined;
+    const [took, held] = yield* Effect.timed(
+      aristotle.holds(ctx.config, sent.project, gathered.read),
+    );
+    if (held.state === "held") return null;
+    if (end !== undefined) return { why: held.why, unread: held.state === "unread", ...end };
+    waited += Duration.toMillis(took);
+    const looked = waited;
+    yield* looks.update((all) => ({ ...Option.getOrElse(all, () => ({})), [stepName]: looked }));
+    yield* Effect.sleep(pause);
+    waited += pause;
+  }
 });
 
 /** A start as its step keeps it: with when it started, and its page linked. */
@@ -685,24 +724,7 @@ const prove = Effect.fn("prove")(function* (
   if (started.state === "refused") return { kind: "failed", why: started.why } satisfies Proven;
 
   // A proof is of this head only once Aristotle surely has its files.
-  let missing = started.files.kind === "older" ? started.files.why : null;
-  if (started.files.kind === "unsure") {
-    missing = yield* step(
-      name("confirm"),
-      {
-        returns: Schema.NullOr(Schema.String),
-        label: {
-          title: "Checking Aristotle has this head's files",
-          ...inProof,
-          outcome: (why) =>
-            why === null
-              ? "Aristotle has them"
-              : { text: "Aristotle doesn't show them", points: [why] },
-        },
-      },
-      confirm(ctx, head, offer, files.changed, started.project),
-    );
-  }
+  let missing: typeof ProofMissing.Type = started.files.kind === "older" ? started.files.why : null;
   let sent: Sent = {
     project: started.project,
     task: started.task,
@@ -710,26 +732,41 @@ const prove = Effect.fn("prove")(function* (
     updated: null,
     url: started.url ?? (to.kind === "continue" ? to.earlier.url : null),
   };
-  if (missing !== null) {
-    return yield* older(
-      ctx,
-      name("older"),
-      head,
-      offer,
-      missing,
-      to.kind === "fresh",
-      sent.url,
-      inProof,
-    );
-  }
   // A conversation project's one task keeps its id from run to run.
   const reused =
     to.kind === "continue" && sent.task !== null && to.before.tasks.includes(sent.task);
+  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
+  if (started.files.kind === "unsure") {
+    missing = yield* step(
+      name("confirm"),
+      {
+        returns: ProofMissing,
+        label: {
+          title: "Checking Aristotle has this head's files",
+          task: "Check Aristotle has this head's files, which can take it some minutes to show",
+          ...inProof,
+          outcome: proof.confirmedOutcome,
+        },
+      },
+      confirm(
+        ctx,
+        name("confirm"),
+        head,
+        offer,
+        files.changed,
+        sent,
+        reused && to.kind === "continue" ? to.earlier : undefined,
+        earlier,
+      ),
+    );
+  }
+  if (missing !== null) {
+    return yield* older(ctx, name("older"), head, offer, missing, to, sent.url, inProof);
+  }
 
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const before = to.kind === "continue" ? to.before.properties : [];
-  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
@@ -779,7 +816,7 @@ const prove = Effect.fn("prove")(function* (
       watched.state === "ended" &&
       reused &&
       to.kind === "continue" &&
-      !newer(watched.result.updated, to.earlier.updated);
+      !aristotle.newer(watched.result.updated, to.earlier.updated);
     if (stale) {
       yield* quiet(name(`watch/${watch}/wait`));
       waited += quietMs;
@@ -959,14 +996,19 @@ const older = Effect.fn("older")(function* (
   stepName: string,
   head: string,
   offer: proof.Offered,
-  why: string,
-  fresh: boolean,
-  url: string | null,
+  missing: NonNullable<typeof ProofMissing.Type>,
+  to: Plan,
+  page: string | null,
   inProof: {
     readonly group: string;
     readonly section?: { readonly text: string; readonly stopped: string };
   },
 ) {
+  const { why, unread, stands, url } =
+    typeof missing === "string"
+      ? { why: missing, unread: false, stands: undefined, url: page }
+      : { ...missing, url: missing.url ?? page };
+  const on: proof.RanOn = unread ? "unread" : to.kind === "fresh" ? "new" : "older";
   yield* step(
     stepName,
     {
@@ -975,10 +1017,8 @@ const older = Effect.fn("older")(function* (
         title: "Telling the pull request it's no proof of this head",
         ...inProof,
         outcome: () => ({
-          text: fresh
-            ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
-            : "Aristotle ran on its project's older files, which may have used credits",
-          points: [why],
+          text: proof.olderOutcome(on),
+          points: [why, ...(stands === undefined ? [] : [proof.standsLine(stands)])],
         }),
       },
     },
@@ -988,17 +1028,18 @@ const older = Effect.fn("older")(function* (
         ctx.p.github,
         ctx.p.repo,
         ctx.number,
-        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, fresh),
+        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, on),
         keys.commentMarker(ctx.runId, stepName),
       ),
     ),
   );
-  return { kind: "older", why, fresh, url } satisfies Proven;
+  return {
+    kind: "older",
+    on,
+    url,
+    ...(stands === undefined ? {} : { stands }),
+  } satisfies Proven;
 });
-
-/** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
-const newer = (updated: string | null, than: string | null) =>
-  updated !== null && than !== null && updated > than;
 
 /** Puts the result on the PR, once however often the step runs. */
 const ended = Effect.fn("ended")(function* (
@@ -1116,9 +1157,10 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") {
-    proofs.last = proven.fresh
-      ? "the last proof's files didn't read back from Aristotle"
-      : "the last proof ran on its project's older files";
+    proofs.last =
+      proven.on === "older"
+        ? "the last proof ran on its project's older files"
+        : "the last proof's files didn't read back from Aristotle";
   }
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
   // A new project holds none of them, and proves its files afresh.

@@ -204,6 +204,7 @@ if (command === "continue") {
   }
   // Each file sent replaces the project's at its path, or joins them; none is deleted.
   const sent = filesOf(option("--project-dir"));
+  project.before = { ...project.files };
   Object.assign(project.files, sent);
   // On an account whose new projects are conversation projects, a continue makes an older
   // project with tasks one for good: its one task then has the project's id.
@@ -450,21 +451,32 @@ if (command === "questions") {
   process.exit(0);
 }
 if (command === "download") {
-  if (state.downloadRefused === true) {
+  // How this download goes: the last way given is every later one's too.
+  const nth = state.calls.filter(([name]) => name === command).length;
+  const how = state.downloads?.[Math.min(nth, state.downloads.length) - 1] ?? "sent";
+  // None of these prints anything on stdout.
+  if (how === "refused") {
     process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
     process.exit(4);
   }
+  if (how === "limited") {
+    process.stderr.write("Error: too many requests\n");
+    process.exit(6);
+  }
+  if (how === "cut") process.exit(130);
   const project = state.projects.find((each) => each.id === args[1]);
+  // Aristotle still shows the project as it was before the last files sent.
+  const shown = how === "before" ? (project.before ?? {}) : project.files;
   const to = option("--destination");
   const files = [];
   const missing = [];
   args.forEach((arg) => {
     if (!arg.startsWith("--artifact=")) return;
     const path = arg.slice("--artifact=".length);
-    if (!(path in project.files) || state.dropUploads === true) return missing.push(path);
+    if (!(path in shown) || state.dropUploads === true) return missing.push(path);
     const saved = NodePath.join(to, path);
     NodeFS.mkdirSync(NodePath.dirname(saved), { recursive: true });
-    NodeFS.writeFileSync(saved, project.files[path]);
+    NodeFS.writeFileSync(saved, shown[path]);
     files.push({ artifact_path: path, saved_path: saved });
   });
   print({ files, missing });

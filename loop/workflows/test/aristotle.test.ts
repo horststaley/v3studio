@@ -271,20 +271,35 @@ describe("Aristotle's CLI, as the client reads it", () => {
       const run = yield* started([proved]);
       const holds = (path: string, content: string) =>
         aristotle.holds(run.config, run.project, [{ path, content }]);
-      expect(yield* holds("src/a.c", "int a;\n")).toBeNull();
-      expect(yield* holds("src/a.c", "int b;\n")).toBe("Aristotle's project holds another src/a.c");
-      expect(yield* holds("src/b.c", "int b;\n")).toBe("Aristotle's project has no src/b.c");
+      expect(yield* holds("src/a.c", "int a;\n")).toEqual({ state: "held" });
+      expect(yield* holds("src/a.c", "int b;\n")).toEqual({
+        state: "other",
+        why: "Aristotle's project holds another src/a.c",
+      });
+      expect(yield* holds("src/b.c", "int b;\n")).toEqual({
+        state: "other",
+        why: "Aristotle's project has no src/b.c",
+      });
     }),
   );
 
-  it.live("doesn't confirm files a refused download couldn't read back", () =>
+  it.live("takes a download refused, rate limited or cut off as no answer, never as missing", () =>
     Effect.gen(function* () {
-      const run = yield* started([proved], { downloadRefused: true });
-      expect(
-        yield* aristotle.holds(run.config, run.project, [{ path: "src/a.c", content: "int a;\n" }]),
-      ).toBe(
-        "Aristotle's CLI couldn't read them back (Error: request blocked by a proxy (403 Forbidden, via proxy.test))",
-      );
+      const run = yield* started([proved], { downloads: ["refused", "limited", "cut", "sent"] });
+      const holds = aristotle.holds(run.config, run.project, [
+        { path: "src/a.c", content: "int a;\n" },
+      ]);
+      for (const why of [
+        "Error: request blocked by a proxy (403 Forbidden, via proxy.test)",
+        "Error: too many requests",
+        "exit 130",
+      ]) {
+        expect(yield* holds).toEqual({
+          state: "unread",
+          why: `Aristotle's CLI couldn't read them back (${why})`,
+        });
+      }
+      expect(yield* holds).toEqual({ state: "held" });
     }),
   );
 });

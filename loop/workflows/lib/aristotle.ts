@@ -84,6 +84,9 @@ export type Watched =
   /** `url`, the project's page, where the CLI printed it. */
   | { readonly state: "running"; readonly url?: string };
 
+/** Whether a task works or has ended; `unknown` when the CLI doesn't tell. */
+export type Stands = "working" | "ended" | "unknown";
+
 /** The statuses a task stops at: `PAUSED` waits for its owner, which the loop never is. */
 export const ENDED = new Set([
   "COMPLETE",
@@ -101,6 +104,8 @@ const WORKING = new Set(["QUEUED", "IN_PROGRESS"]);
 const CALL_MS = 15 * 60_000;
 // A look at how far a run is: the run goes on without one that takes longer.
 const LOOK_MS = 60_000;
+// A look at whether a project has a proof's files, which come one request each.
+const HOLDS_MS = 5 * 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
 const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
@@ -533,15 +538,20 @@ export const changedBy = (config: AristotleConfig, project: string, task: string
   });
 
 /**
- * Whether `project` holds each of `files` as it is here, read back with `download --artifact`,
- * and why not when it doesn't or can't be read back.
+ * What a look at a project's files found: each as sent (`held`), one missing or another version
+ * of it (`other`), or, as when refused, rate limited or cut off, no answer either way (`unread`).
  */
+export type Held =
+  | { readonly state: "held" }
+  | { readonly state: "other" | "unread"; readonly why: string };
+
+/** Whether `project` holds each of `files` as it is here, read back with `download --artifact`. */
 export const holds = (
   config: AristotleConfig,
   project: string,
   files: ReadonlyArray<{ readonly path: string; readonly content: string }>,
 ) =>
-  attempt(async (signal) => {
+  attempt(async (signal): Promise<Held> => {
     const into = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loop-held-"));
     try {
       const exit = await exec(
@@ -555,29 +565,40 @@ export const holds = (
           into,
           "--json",
         ],
-        CALL_MS,
+        HOLDS_MS,
         signal,
       );
       const missing = field(json(exit), "missing");
       if (exit.code === 4 && Array.isArray(missing)) {
         const named = missing.filter((path): path is string => typeof path === "string");
-        return `Aristotle's project has no ${cut(scrub(named.join(", ")), 300) || "such file"}`;
+        return {
+          state: "other",
+          why: `Aristotle's project has no ${cut(scrub(named.join(", ")), 300) || "such file"}`,
+        };
       }
-      // Refused on the way, rate limited, or cut off: not read back, so not confirmed either.
       if (exit.code !== 0) {
-        return `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`;
+        return {
+          state: "unread",
+          why: `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`,
+        };
       }
       for (const file of files) {
         const held = await NodeFSP.readFile(NodePath.join(into, file.path), "utf8").catch(
           () => undefined,
         );
-        if (held !== file.content) return `Aristotle's project holds another ${file.path}`;
+        if (held !== file.content) {
+          return { state: "other", why: `Aristotle's project holds another ${file.path}` };
+        }
       }
-      return null;
+      return { state: "held" };
     } finally {
       await NodeFSP.rm(into, { recursive: true, force: true });
     }
   });
+
+/** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
+export const newer = (updated: string | null, than: string | null) =>
+  updated !== null && than !== null && updated > than;
 
 const taskArgs = (task: string | null) => (task === null ? [] : ["--task", task]);
 const questionText = (question: unknown) => cut(scrub(text(field(question, "content"))), 4000);
@@ -603,7 +624,7 @@ const look = async (
  * conversation project (its task has the project's id) that stopped halfway for an answer, which
  * hasn't closed with results. The status goes first: one set going again keeps its old results.
  */
-const standOf = (reply: Record<string, unknown> | undefined) => {
+const standOf = (reply: Record<string, unknown> | undefined): Stands => {
   const task = field(reply, "task");
   const status = text(field(task, "status"));
   if (WORKING.has(status)) return "working";
@@ -620,6 +641,40 @@ const standOf = (reply: Record<string, unknown> | undefined) => {
     ? "ended"
     : "working";
 };
+
+/**
+ * Whether the task works or has ended, with its page, waiting for nothing. `since` is when a
+ * conversation project's one task last changed before this proof, and `earlier` the questions it
+ * had open then, null if unknown.
+ */
+export const standsNow = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  since: { readonly updated: string | null } | undefined,
+  earlier: ReadonlyArray<string> | null,
+) =>
+  attempt(async (signal): Promise<{ readonly stands: Stands; readonly url: string | null }> => {
+    const reply = await look(config, project, task, signal);
+    const url = reply === undefined ? null : pageOf(reply);
+    const status = text(field(field(reply, "task"), "status"));
+    if (WORKING.has(status)) return { stands: "working", url };
+    const updated = text(field(field(reply, "task"), "last_updated_at")) || null;
+    // One that hasn't moved past `since` still shows its last run.
+    if (!ENDED.has(status) || (since !== undefined && !newer(updated, since.updated))) {
+      return { stands: "unknown", url };
+    }
+    // The CLI also says a conversation project's task completed when it stopped for an answer. Its
+    // properties, by which `standOf` tells, are the earlier proofs' too, so an open question decides.
+    const conversation =
+      field(field(reply, "task"), "agent_task_id") === field(reply, "project_id");
+    if (!conversation || !["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status)) {
+      return { stands: "ended", url };
+    }
+    const open = await openQuestions(config, project, task, signal);
+    const answered = open?.every(({ id }) => earlier?.includes(id) === true) === true;
+    return { stands: answered ? "ended" : "unknown", url };
+  }).pipe(Effect.orElseSucceed(() => ({ stands: "unknown" as const, url: null })));
 
 /** The questions of the task with no answer, or null when the CLI doesn't list them. */
 const openQuestions = async (

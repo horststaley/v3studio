@@ -161,6 +161,7 @@ const cleanup = Effect.fn("cleanup")(function* (
 ) {
   yield* commentedOf(end.id).delete;
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
+  yield* store.entry(keys.proofLooks(end.id), Schema.Record(Schema.String, Schema.Number)).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
   const read = yield* Effect.result(Effect.try({ try: loadMachine, catch: failure }));

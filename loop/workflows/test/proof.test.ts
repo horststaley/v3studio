@@ -1328,6 +1328,7 @@ describe("proving a PR with Aristotle", () => {
     const ended = await runTicket(
       proving({
         aristotle: { script: [proved()], loseSubmit: true, dropUploads: true },
+        prove: { wait: "1 second", watch: "1 second" },
         answer: (name) =>
           name === "proof/1/ask" ? "Prove it" : name === `merge/${H1}` ? "Merge" : undefined,
         warden: {
@@ -1339,13 +1340,221 @@ describe("proving a PR with Aristotle", () => {
       }),
     );
     expect(ended.run.status).toBe("completed");
-    // Not watched, and nothing sent again.
-    expect(commands(ended.world)).toEqual(["submit", "show", "download"]);
+    // Looked for until the wait ran out, then not watched, and nothing sent again.
+    expect(commands(ended.world)).toEqual(["submit", "show", "download", "show", "download"]);
     const told = prComments(ended.world).find((body) => body.includes("proof didn't reach"))!;
     expect(told).toContain("Aristotle may have run on what reached its new project instead");
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits.",
+      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits. That proof was still working at the last look.",
     );
+  });
+
+  describe("waiting for Aristotle to show a second proof's files", () => {
+    const PAGE = "https://aristotle.test/p-1";
+    const LOST =
+      "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
+    const looks = (world: World) =>
+      commands(world).filter((command) => command === "download").length;
+
+    /** Two proofs in one conversation project, whose files show as `downloads` says. */
+    const twice = (
+      over: Omit<Parameters<typeof proving>[0], "aristotle" | "script"> & {
+        readonly downloads: NonNullable<NonNullable<Scenario["aristotle"]>["downloads"]>;
+        readonly second?: FakeTask;
+        readonly looks?: "limited";
+      },
+    ) => {
+      const { downloads, second = proved(), looks: answers, prove, answer, ...rest } = over;
+      let gates = 0;
+      return runTicket(
+        proving({
+          aristotle: {
+            script: [refuted, second],
+            conversation: "new",
+            downloads,
+            ...(answers === undefined ? {} : { looks: answers }),
+          },
+          agent: fixing,
+          prove: { watch: "1 second", ...prove },
+          answer: (name, world) =>
+            answer?.(name, world) ??
+            (/^proof\/\d+\/ask$/.test(name)
+              ? "Prove it"
+              : name === `merge/${H2}`
+                ? "Merge"
+                : undefined),
+          warden: {
+            gate: () =>
+              ++gates === 1
+                ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+                : { allow: true, reasons: ["the owner answered merge"] },
+          },
+          ...rest,
+        }),
+      );
+    };
+    const confirm = (ended: Awaited<ReturnType<typeof runTicket>>) => {
+      const found = ended.steps.filter((step) => step.name.startsWith("proof/2/confirm"));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    /** The second proof was sent once, followed to its end, and counts everywhere. */
+    const counted = (ended: Awaited<ReturnType<typeof runTicket>>) => {
+      expect(ended.run.status).toBe("completed");
+      expect(confirm(ended).outcome).toBe("Aristotle has them");
+      expect(commands(ended.world).filter((command) => command === "continue")).toHaveLength(1);
+      expect(prComments(ended.world).at(-1)).toContain(`at ${H2}. Aristotle proved 1`);
+      expect(asked(ended.world, `merge/${H2}`).title).toContain("Aristotle: 1 proved.");
+    };
+    /** It was given up, and nothing was sent again. */
+    const lost = (ended: Awaited<ReturnType<typeof runTicket>>) => {
+      expect(ended.run.status).toBe("completed");
+      expect(commands(ended.world).filter((command) => command === "continue")).toHaveLength(1);
+      expect(
+        prComments(ended.world).filter((body) => body.startsWith("Aristotle checked")),
+      ).toHaveLength(1);
+      return asked(ended.world, `merge/${H2}`) as ReturnType<typeof asked> & {
+        links: ReadonlyArray<{ readonly url: string }>;
+      };
+    };
+
+    it("follows it once they show, at the third look, after another version of a file", async () => {
+      const ended = await twice({ downloads: ["before", "before", "sent"] });
+      counted(ended);
+      expect(looks(ended.world)).toBe(3);
+    });
+
+    it("takes a refusal, a rate limit and a cut-off look as not known yet", async () => {
+      const ended = await twice({ downloads: ["refused", "limited", "cut", "sent"] });
+      counted(ended);
+      expect(looks(ended.world)).toBe(4);
+    });
+
+    it.each([
+      ["still works", {}, "That proof was still working at the last look."],
+      [
+        "ended meanwhile",
+        { second: { ...proved(), endsAsking: 0 } },
+        "That proof had ended by the last look.",
+      ],
+      [
+        "ended with no property",
+        { second: { result: { ...proved().result!, properties: [] }, endsAsking: 0 } },
+        "That proof had ended by the last look.",
+      ],
+      [
+        // It reads COMPLETE, over the first proof's settled properties.
+        "stopped for an answer",
+        {
+          second: {
+            ...proved(),
+            stopsToWait: true,
+            questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+          },
+        },
+        "Aristotle didn't say whether that proof is still working.",
+      ],
+      [
+        "Aristotle says nothing of",
+        { looks: "limited" },
+        "Aristotle didn't say whether that proof is still working.",
+      ],
+    ] as const)("gives up one that %s once the time runs out", async (_, how, stands) => {
+      const ended = await twice({ downloads: ["before"], prove: { wait: "2 seconds" }, ...how });
+      const question = lost(ended);
+      expect(looks(ended.world)).toBeGreaterThan(1);
+      // The last look at the files comes after the last at the proof.
+      expect(commands(ended.world).slice(-2)).toEqual(["show", "download"]);
+      expect(confirm(ended).points).toEqual([
+        "Aristotle's project holds another src/ring.c",
+        stands,
+      ]);
+      expect(question.title).toContain(`${LOST} ${stands}`);
+      expect(question.links.map((link) => link.url)).toEqual([PAGE]);
+      expect(prComments(ended.world).at(-1)).toContain("proof didn't reach src/ring.c");
+    });
+
+    it("never says the files are older when Aristotle didn't answer", async () => {
+      const ended = await twice({ downloads: ["limited"], prove: { wait: "1 second" } });
+      const question = lost(ended);
+      expect(confirm(ended).outcome).toBe("Aristotle didn't say whether it has them");
+      expect(question.title).toContain(
+        "No proof: Aristotle didn't say whether it has this head's files, and the run may have used credits.",
+      );
+      const told = prComments(ended.world).at(-1)!;
+      expect(told).toContain("can't be confirmed to have reached src/ring.c");
+      expect(told).not.toContain("older files");
+    });
+
+    it("a restart during the wait sends nothing again and finds the files", async () => {
+      const ended = await twice({
+        downloads: ["before", "before", "before", "sent"],
+        restart: {
+          when: (fake) => fake.calls.filter((call) => call[0] === "download").length === 2,
+        },
+      });
+      counted(ended);
+    });
+
+    it("a restart during the wait goes on with the time that was left", async () => {
+      const ended = await twice({
+        downloads: ["before"],
+        prove: { wait: "6 seconds" },
+        restart: {
+          when: (fake) => fake.calls.filter((call) => call[0] === "download").length === 5,
+        },
+      });
+      lost(ended);
+      // At most seven looks a second apart, and two more for the look and the pause the restart cut
+      // short. Six seconds from zero again would make at least ten.
+      expect(looks(ended.world)).toBeLessThan(10);
+    });
+
+    /** The workflow as it was when it looked once. */
+    const lookingOnce = () =>
+      olderVersion([
+        [
+          "proving.ts",
+          "  const most = shorter(CONFIRM, ctx.wait);\n",
+          '  const once = yield* aristotle.holds(ctx.config, sent.project, gathered.read);\n  if (once.state !== "none") return once.state === "held" ? null : once.why;\n  const most = shorter(CONFIRM, ctx.wait);\n',
+        ],
+      ]);
+
+    it("leaves a proof an older version gave up as it was", async () => {
+      const before = lookingOnce();
+      try {
+        const ended = await twice({
+          downloads: ["before", "sent"],
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: `merge/${H2}` },
+        });
+        expect(lost(ended).title).toMatch(/may have used credits\.$/);
+        expect(looks(ended.world)).toBe(1);
+        expect(confirm(ended).result).toBe("Aristotle's project holds another src/ring.c");
+      } finally {
+        NodeFS.rmSync(before, { recursive: true, force: true });
+      }
+    });
+
+    it("goes on with a proof an older version confirmed", async () => {
+      const before = lookingOnce();
+      const at = "proof/2/owner/1";
+      try {
+        const ended = await twice({
+          downloads: ["sent"],
+          second: { ...proved(), questions: [{ id: "q-1", content: "Overwrite or refuse?" }] },
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at },
+          agent: (turn, world) =>
+            turn.step === "proof/2/answer/1"
+              ? { decision: "owner", answer: "Refuse.", why: "The ticket doesn't say." }
+              : fixing(turn, world),
+          answer: (name) => (name === at ? "Recommended" : undefined),
+        });
+        counted(ended);
+        expect(looks(ended.world)).toBe(1);
+      } finally {
+        NodeFS.rmSync(before, { recursive: true, force: true });
+      }
+    });
   });
 
   it("refuses a file holding text shaped like a secret, or too big to read, by name, and asks and sends nothing", async () => {
