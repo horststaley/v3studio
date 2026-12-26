@@ -3,6 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import { fenced } from "./briefs.ts";
 import { startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
@@ -67,6 +68,22 @@ export interface AskLabel {
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
+// Characters no app draws, or that reorder the ones beside them. Tabs, line ends and the joiner
+// inside an emoji stay.
+const UNSEEN = /(?![\t\n\r\u200d])[\p{Cc}\p{Cf}\u{e0100}-\u{e01ef}]/gu;
+
+/**
+ * An agent's words on a card, as it wrote them: the web shows a fenced block's text as it is, and
+ * the phone drops the fence. A character neither would show is spelled out, as `<U+202E>`.
+ */
+export const written = (text: string) =>
+  fenced(
+    text.replace(
+      UNSEEN,
+      (found) => `<U+${found.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`,
+    ),
+  );
+
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
   name: string,
@@ -92,7 +109,7 @@ export const pickup = (
         },
         { value: "Decline", description: "Leave the ticket; the run stops." },
       ],
-      data: { ticket: asked.ticket, repo: asked.repo, body: asked.plan },
+      data: { ticket: asked.ticket, repo: asked.repo, body: written(asked.plan) },
       timeout: asked.timeout,
     }),
     (answer) => {
@@ -343,12 +360,13 @@ export const prove = (
         head: asked.head,
         body: [
           `To prove, in ${asked.files.join(", ")}:`,
-          bullets(asked.properties),
+          written(bullets(asked.properties)),
           ...(asked.context.length === 0
             ? []
             : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
           "",
-          `Why: ${asked.why}`,
+          "Why:",
+          written(asked.why),
           "",
           asked.project,
         ].join("\n"),

@@ -16,12 +16,15 @@ export interface Templates {
   readonly reviewer: string;
 }
 
-/** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
-export const quoted = (text: string) => {
+/** `text` in a fenced block no line of it can close. */
+export const fenced = (text: string, language = "") => {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
   const fence = "`".repeat(longest + 1);
-  return `${fence}text\n${text}\n${fence}`;
+  return `${fence}${language}\n${text}\n${fence}`;
 };
+
+/** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
+export const quoted = (text: string) => fenced(text, "text");
 
 /**
  * `template` with each `{{name}}` replaced by `values[name]`, in one pass: a value that holds

@@ -376,6 +376,13 @@ Before a project turns it on, the server's machine needs:
 
 A project whose agents run in a linked `environment` can't turn it on.
 
+## What the cards show
+
+An agent's words that a Yes acts on (a plan, a proposed ticket, what to prove and why) are in a
+fenced block, as the agent wrote them: on the web Markdown and HTML in them show as text, and the
+phone shows the same text without the block. A character no app draws, or one that reorders the
+text beside it, is spelled out, as `<U+202E>`. The loop's own words stay outside the block.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's

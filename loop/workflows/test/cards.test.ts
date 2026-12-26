@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { mergeBody, mergeQuestion, mergeWords, permitBody, pickupPolicy } from "../lib/cards.ts";
+import {
+  mergeBody,
+  mergeQuestion,
+  mergeWords,
+  permitBody,
+  pickupPolicy,
+  written,
+} from "../lib/cards.ts";
 import { NOT_LOOKED_LINE, PHONE_LINE } from "../lib/decide.ts";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -54,5 +61,17 @@ describe("the permit question", () => {
     ).toBeUndefined();
     expect(permitBody("permit (principal, action, resource); // **x**")).toBeUndefined();
     expect(permitBody("permit (principal, action, resource); // ‮")).toBeUndefined();
+  });
+});
+
+describe("an agent's words on a card", () => {
+  it("stay as written, in a block no line of theirs closes", () => {
+    const text = "Do it.\n\n[//]: # (a note)\n<!-- another -->\n````\n[here](https://example.com)";
+    expect(written(text)).toBe(`\`\`\`\`\`\n${text}\n\`\`\`\`\``);
+  });
+  it("spell out characters no app shows, and keep tabs, line ends and emoji", () => {
+    expect(written("a\u202eb\u200bc\u{e0041}d")).toBe("```\na<U+202E>b<U+200B>c<U+E0041>d\n```");
+    const plain = "a\tb\r\n👩‍💻 é ✔️";
+    expect(written(plain)).toBe(`\`\`\`\n${plain}\n\`\`\``);
   });
 });
