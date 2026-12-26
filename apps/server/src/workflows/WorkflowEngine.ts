@@ -128,8 +128,18 @@ const HOOK_RUNS_PER_MINUTE = 60;
 const CANCEL_WAITS = Duration.seconds(30);
 const decodeTurnWatch = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnWatch));
 const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
+/** Keys only the engine writes, such as a dispatcher's advice: the store's callers can't. */
+const ENGINE_KEYS = "engine/";
+const engineKeyRefused = (key: string) =>
+  key.startsWith(ENGINE_KEYS)
+    ? Effect.fail(
+        new WorkflowInputError({
+          problem: `Keys starting with ${ENGINE_KEYS} are the engine's own.`,
+        }),
+      )
+    : Effect.void;
 /** Where the engine keeps the line a dispatcher put under a question, by its asking. */
-const ADVICE = "engine/question-advice/";
+const ADVICE = `${ENGINE_KEYS}question-advice/`;
 const adviceKey = (runId: string, name: string, asking: string) =>
   `${ADVICE}${JSON.stringify([runId, name, asking])}`;
 const isAdvice = (value: unknown): value is { readonly text: string; readonly at: string } =>
@@ -1796,9 +1806,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }));
     }),
     storeSet: Effect.fn("Workflows.storeSet")(function* (key, value) {
+      yield* engineKeyRefused(key);
       yield* keyValues.set(key, WorkflowStore.jsonText(value));
     }),
     storeDelete: Effect.fn("Workflows.storeDelete")(function* (key) {
+      yield* engineKeyRefused(key);
       yield* keyValues.delete(key);
     }),
     watch,

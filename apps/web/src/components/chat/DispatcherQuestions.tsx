@@ -3,6 +3,7 @@ import {
   dispatcherQuestionsFold,
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
+  dispatcherThreadQuestions,
   type NeedsYouQuestion,
 } from "@t3tools/client-runtime/state/needs-you";
 import type {
@@ -172,12 +173,7 @@ export function DispatcherQuestions({
   const items = useAtomValue(needsYou.itemsAtom);
   const origin = thread?.workflowRun;
   if (thread === null || origin?.role !== "dispatcher") return null;
-  const asked = items.filter(
-    (item): item is NeedsYouQuestion =>
-      item.kind === "question" &&
-      item.projectId === thread.projectId &&
-      item.projectEnvironmentId === thread.environmentId,
-  );
+  const asked = dispatcherThreadQuestions(items, thread);
   return (
     <>
       <DispatcherStopped origin={origin} projectId={thread.projectId} />

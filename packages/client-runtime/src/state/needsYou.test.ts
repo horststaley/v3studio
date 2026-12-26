@@ -12,6 +12,7 @@ import {
   dispatcherQuestionsFold,
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
+  dispatcherThreadQuestions,
   needsYouItems,
   needsYouQuestionKey,
   needsYouThreadKey,
@@ -237,17 +238,23 @@ describe("dispatcherQuestionsFold", () => {
       open: true,
       seen: ["a", "b"],
     });
-    expect(dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], true)).toEqual({
-      open: false,
+    // One that comes while the owner types waits unseen, and opens the list once they stop.
+    const typed = dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], true);
+    expect(typed).toEqual({ open: false, seen: ["a"] });
+    expect(dispatcherQuestionsFoldWith(typed, ["a", "b"], true)).toBe(typed);
+    expect(dispatcherQuestionsFoldWith(typed, ["a", "b"], false)).toEqual({
+      open: true,
       seen: ["a", "b"],
     });
   });
 
-  it("stays folded when a question closes", () => {
-    expect(dispatcherQuestionsFoldWith(folded(["a", "b"]), ["a"], false)).toEqual({
-      open: false,
-      seen: ["a"],
-    });
+  it("stays folded when a question closes, typing or not", () => {
+    for (const typing of [false, true]) {
+      expect(dispatcherQuestionsFoldWith(folded(["a", "b"]), ["a"], typing)).toEqual({
+        open: false,
+        seen: ["a"],
+      });
+    }
   });
 
   it("hides the cards while the owner types, and shows them again after", () => {
@@ -255,5 +262,41 @@ describe("dispatcherQuestionsFold", () => {
     expect(dispatcherQuestionsShown(fold, true)).toBe(false);
     expect(dispatcherQuestionsShown(fold, false)).toBe(true);
     expect(dispatcherQuestionsShown(folded(["a"]), false)).toBe(false);
+  });
+});
+
+describe("dispatcherThreadQuestions", () => {
+  const proposal = run("run-p", {
+    kind: "thread",
+    key: "dispatcher",
+    address: { threadId: "dispatcher", projectId: lumen },
+    title: "",
+    url: null,
+  });
+  const items = needsYouItems({
+    workflows: [
+      {
+        environmentId: studio,
+        snapshot: {
+          workflows: [],
+          runs: [run("run-1", issueSubject), proposal, run("run-q")],
+          questions: [question("run-1"), question("run-p"), question("run-q")],
+        },
+      },
+    ],
+    threads: [shell("waiting", { projectId: quill, hasPendingApprovals: true })],
+  });
+
+  it("shows its project's questions, and its own proposals wherever its thread now is", () => {
+    const shown = (id: string, projectId: ProjectId, environmentId = studio) =>
+      dispatcherThreadQuestions(items, { id, environmentId, projectId }).map(
+        (item) => item.question.runId,
+      );
+    expect(shown("dispatcher", lumen)).toEqual(["run-1", "run-p"]);
+    // Moved to another project, it still shows the proposal it made, but not the old project's.
+    expect(shown("dispatcher", quill)).toEqual(["run-p"]);
+    // Another dispatcher thread of the first project shows its questions; no thread's request.
+    expect(shown("other", lumen)).toEqual(["run-1", "run-p"]);
+    expect(shown("dispatcher", lumen, laptop)).toEqual([]);
   });
 });

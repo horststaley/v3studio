@@ -271,8 +271,8 @@ export const dispatcherQuestionsFold = (keys: ReadonlyArray<string>): Dispatcher
 });
 
 /**
- * The fold once the open questions are `keys`: a question it hasn't seen opens it again, unless
- * the owner is typing. Returns `fold` itself while nothing changed.
+ * The fold once the open questions are `keys`: a question it hasn't seen opens it again, and one
+ * that comes while the owner types waits unseen until they stop. Returns `fold` while nothing changed.
  */
 export function dispatcherQuestionsFoldWith(
   fold: DispatcherQuestionsFold,
@@ -280,10 +280,34 @@ export function dispatcherQuestionsFoldWith(
   typing: boolean,
 ): DispatcherQuestionsFold {
   const fresh = keys.some((key) => !fold.seen.includes(key));
-  if (!fresh && keys.length === fold.seen.length) return fold;
-  return { open: fold.open || (fresh && !typing), seen: keys };
+  if (fresh && !typing) return { open: true, seen: keys };
+  const seen = fold.seen.filter((key) => keys.includes(key));
+  return seen.length === fold.seen.length ? fold : { open: fold.open, seen };
 }
 
 /** Whether the cards show: the fold is open and the owner isn't typing on a phone. */
 export const dispatcherQuestionsShown = (fold: DispatcherQuestionsFold, typing: boolean) =>
   fold.open && !typing;
+
+/**
+ * The questions a dispatcher thread shows: its project's, and those of runs about the thread
+ * itself, such as its proposals after the thread moved to another project.
+ */
+export function dispatcherThreadQuestions(
+  items: ReadonlyArray<NeedsYouItem>,
+  thread: {
+    readonly id: string;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+  },
+): ReadonlyArray<NeedsYouQuestion> {
+  return items.filter(
+    (item): item is NeedsYouQuestion =>
+      item.kind === "question" &&
+      ((item.projectId === thread.projectId &&
+        item.projectEnvironmentId === thread.environmentId) ||
+        (item.environmentId === thread.environmentId &&
+          item.run?.subject !== undefined &&
+          workflowReferenceThreadId(item.run.subject) === thread.id)),
+  );
+}

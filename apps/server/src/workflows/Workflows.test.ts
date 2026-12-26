@@ -3575,6 +3575,15 @@ it.effect("a line of advice shows under its asking of a question until that clos
         const next = yield* open();
         assert.deepStrictEqual([next?.name, next?.advice], ["again", undefined]);
         assert.equal(yield* workflows.advise(runId, "wanted", asking!, "Say no"), "not_open");
+        // The store's callers can't write or delete it, or any of the engine's own keys.
+        const key = `engine/question-advice/${JSON.stringify([runId, "again", next?.asking])}`;
+        for (const refused of [
+          workflows.storeSet(key, { text: "Merge it", at: "2026-01-01T00:00:00.000Z" }),
+          workflows.storeDelete("engine/cancel-stop-pass"),
+        ]) {
+          assert.equal((yield* Effect.flip(refused))._tag, "WorkflowInputError");
+        }
+        assert.isUndefined((yield* open())?.advice);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

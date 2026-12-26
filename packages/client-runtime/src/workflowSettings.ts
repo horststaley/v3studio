@@ -374,7 +374,7 @@ const DISPATCHER_TITLE = /^(.*)'s dispatcher$/;
 export function dispatcherStopped(
   groups: ReadonlyArray<WorkflowSettingsGroup>,
   projectId: string,
-  run: Pick<WorkflowRun, "status" | "endedAt" | "updatedAt">,
+  run: Pick<WorkflowRun, "status" | "endedAt" | "updatedAt" | "title">,
   runs: ReadonlyArray<Pick<WorkflowRun, "workflow" | "status" | "title">>,
 ): { readonly paused: boolean; readonly since: string; readonly fromMs: number } | null {
   const loop = groups.find((group) => group.declaration.name === LOOP_SETTINGS);
@@ -383,14 +383,21 @@ export function dispatcherStopped(
       ? [name]
       : [],
   );
-  if (names.length === 0 || run.status === "running" || run.status === "waiting") return null;
-  const another = runs.some((one) => {
-    if (one.workflow !== DISPATCHER_WORKFLOW) return false;
-    if (one.status !== "running" && one.status !== "waiting") return false;
-    // One not titled yet may be this project's.
+  // One not titled yet may be this project's.
+  const ours = (one: Pick<WorkflowRun, "title">) => {
     const entry = DISPATCHER_TITLE.exec(one.title)?.[1];
     return entry === undefined || names.includes(entry);
-  });
+  };
+  // A thread moved from another project still names that project's run.
+  if (names.length === 0 || !ours(run) || run.status === "running" || run.status === "waiting") {
+    return null;
+  }
+  const another = runs.some(
+    (one) =>
+      one.workflow === DISPATCHER_WORKFLOW &&
+      (one.status === "running" || one.status === "waiting") &&
+      ours(one),
+  );
   if (another) return null;
   const since = run.endedAt ?? run.updatedAt;
   return {

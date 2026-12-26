@@ -529,6 +529,8 @@ function ThreadDetailBody(
   // Android can lose IME hide callbacks on backgrounding. Quarantine translation on resume unless focused input retained its keyboard.
   const [keyboardStateSuspect, setKeyboardStateSuspect] = useState(false);
   const ownedInputFocusedRef = useRef(false);
+  // The dispatcher's cards fold while the owner types here.
+  const [composerFocused, setComposerFocused] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState on Android to mark keyboard state suspect when the app resumes
   useEffect(() => {
     if (Platform.OS !== "android") {
@@ -1931,6 +1933,7 @@ function ThreadDetailBody(
                     <DispatcherQuestions
                       thread={props.selectedThread}
                       maxHeight={pendingUserInputMaxHeight}
+                      composerFocused={composerFocused}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
@@ -2224,7 +2227,10 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}
-                        onEditorFocusChange={handleOwnedInputFocusChange}
+                        onEditorFocusChange={(focused) => {
+                          handleOwnedInputFocusChange(focused);
+                          setComposerFocused(focused);
+                        }}
                       />
                     </>
                   )}

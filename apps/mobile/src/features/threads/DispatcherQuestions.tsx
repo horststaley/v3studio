@@ -4,6 +4,7 @@ import {
   dispatcherQuestionsFold,
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
+  dispatcherThreadQuestions,
   type NeedsYouQuestion,
 } from "@t3tools/client-runtime/state/needs-you";
 import { dispatcherStopped } from "@t3tools/client-runtime/workflow-settings";
@@ -83,10 +84,12 @@ function DispatcherStopped(props: {
 function QuestionsFold(props: {
   readonly asked: ReadonlyArray<NeedsYouQuestion>;
   readonly maxHeight: DerivedValue<number>;
+  readonly composerFocused: boolean;
 }) {
   const { asked, maxHeight } = props;
   const gt = useGT();
-  const typing = useSoftKeyboardShowing();
+  // Typing in the composer, not in a card's own reason, which must stay open to be written.
+  const typing = useSoftKeyboardShowing() && props.composerFocused;
   const keys = asked.map((item) => item.key);
   const [fold, setFold] = useState(() => dispatcherQuestionsFold(keys));
   const next = dispatcherQuestionsFoldWith(fold, keys, typing);
@@ -146,17 +149,13 @@ function QuestionsFold(props: {
 export function DispatcherQuestions(props: {
   readonly thread: EnvironmentThreadShell;
   readonly maxHeight: DerivedValue<number>;
+  readonly composerFocused: boolean;
 }) {
   const { thread } = props;
   const items = useAtomValue(needsYou.itemsAtom);
   const origin = thread.workflowRun;
   if (origin?.role !== "dispatcher") return null;
-  const asked = items.filter(
-    (item): item is NeedsYouQuestion =>
-      item.kind === "question" &&
-      item.projectId === thread.projectId &&
-      item.projectEnvironmentId === thread.environmentId,
-  );
+  const asked = dispatcherThreadQuestions(items, thread);
   return (
     <>
       <DispatcherStopped origin={origin} projectId={thread.projectId} />
@@ -165,6 +164,7 @@ export function DispatcherQuestions(props: {
         key={`${thread.environmentId}:${thread.id}`}
         asked={asked}
         maxHeight={props.maxHeight}
+        composerFocused={props.composerFocused}
       />
     </>
   );

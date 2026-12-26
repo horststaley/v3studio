@@ -354,11 +354,20 @@ describe("dispatcherStopped", () => {
     status,
     endedAt: status === "paused" || status === "waiting" || status === "running" ? null : ended,
     updatedAt: "2026-03-01T09:00:00.000Z",
+    title: "acme's dispatcher",
   });
 
   it("says nothing while the dispatcher runs or waits for news", () => {
     expect(dispatcherStopped(on, "project-acme", run("running"), [])).toBeNull();
     expect(dispatcherStopped(on, "project-acme", run("waiting"), [])).toBeNull();
+  });
+
+  it("says nothing for a thread moved here whose run is another project's dispatcher's", () => {
+    const moved = { ...run("cancelled"), title: "quill's dispatcher" };
+    expect(dispatcherStopped(on, "project-acme", moved, [])).toBeNull();
+    // A run not titled yet may be this project's.
+    const untitled = { ...run("cancelled"), title: "Project dispatcher" };
+    expect(dispatcherStopped(on, "project-acme", untitled, [])).not.toBeNull();
   });
 
   it("says nothing for a dispatcher that is off, or another project's", () => {
