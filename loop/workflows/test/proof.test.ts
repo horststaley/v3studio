@@ -103,7 +103,7 @@ const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
 const commands = (world: World) =>
   (world.aristotle()?.calls ?? [])
-    // Less two reads: the dry run, and the list of what an ended proof left unanswered.
+    // Less the dry run, and each read of the questions that answers none.
     .filter((call) => !call.includes("--dry-run"))
     .filter((call) => call[0] !== "questions" || call.includes("--answer"))
     .map((call) => call[0]);

@@ -53,7 +53,7 @@ export interface Result {
   readonly summary: string;
   readonly url: string | null;
   readonly properties: ReadonlyArray<Property>;
-  /** What it asked and got no answer to; absent when it left nothing open or the CLI didn't say. */
+  /** What it asked and got no answer to; absent when that's nothing, or can't be told. */
   readonly left?: ReadonlyArray<string> | undefined;
 }
 

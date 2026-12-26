@@ -191,7 +191,7 @@ type Plan =
       readonly earlier: Sent;
       /**
        * The project before this proof: its tasks, which a lost reply's lookup compares with, and
-       * its properties, which tell this proof's results from those an earlier one left.
+       * its properties and open questions, which tell this proof's from those an earlier one left.
        */
       readonly before: NonNullable<typeof ProofBefore.Type>;
     };

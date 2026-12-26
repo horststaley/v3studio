@@ -298,9 +298,8 @@ if (command === "show") {
   if (endsAsking) end(state, task);
   write(state);
   const open = openOf(task);
-  // Only a conversation project's `show` still gives the questions once it has ended, and then
-  // without its properties: a project with tasks ends as if it had asked nothing.
-  // Nor does it after a cancel, an error or a usage limit.
+  // Once ended, only a conversation project that completed still gives its questions, and then
+  // without its properties. Any other end reads as if nothing had been asked.
   const { conversation } = state.projects.find((each) => each.id === task.project);
   const asksOn =
     conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
