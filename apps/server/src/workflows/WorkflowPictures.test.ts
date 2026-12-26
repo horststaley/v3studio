@@ -41,12 +41,18 @@ const withPictures = <A, E>(
     const directory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-workflow-pictures-",
     });
-    // Only what the pictures read of the workflow store's runs.
+    // Only what the pictures read of the workflow store's runs and steps.
     const runs = Layer.effectDiscard(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, ended_at TEXT)`;
         yield* sql`INSERT INTO workflow_runs VALUES ('run-1', NULL), ('run-2', NULL)`;
+        yield* sql`CREATE TABLE workflow_steps (
+          run_id TEXT, name TEXT, started_at TEXT, ended_at TEXT
+        )`;
+        yield* sql`
+          INSERT INTO workflow_steps VALUES ('run-1', 'build', '1970-01-01T00:00:00.000Z', NULL)
+        `;
       }),
     );
     return yield* Effect.provide(
@@ -270,6 +276,44 @@ it.effect("gives no addresses for a run this machine doesn't keep", () =>
         }),
         { ok: false, why: "This step's run isn't on this machine." },
       );
+    }),
+  ),
+);
+
+it.effect("keeps no picture sent to an address its step has ended since", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const pictures = yield* WorkflowPictures.WorkflowPictures;
+      const sql = yield* SqlClient.SqlClient;
+      const early = yield* slot();
+      const slow = yield* slot();
+      const kept = yield* slot();
+      yield* TestClock.adjust(Duration.minutes(1));
+      const end = sql`UPDATE workflow_steps SET ended_at = '1970-01-01T00:01:00.000Z'`;
+      // The step ends while its picture is still arriving.
+      assert.deepStrictEqual(
+        yield* pictures.upload(slow, undefined, Effect.as(end, makePng(1, 1))),
+        { status: 410, text: "Refused: sent after the step ended.\n" },
+      );
+      assert.strictEqual((yield* send(early, makePng(1, 1))).status, 410);
+      assert.deepStrictEqual(yield* stepOf("run-1", "build"), {
+        pictures: [],
+        refused: "2 pictures refused: 2 sent after the step ended",
+      });
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const files = yield* (yield* FileSystem.FileSystem).readDirectory(attachmentsDir);
+      assert.deepStrictEqual(
+        files.filter((name) => name.endsWith(".png")),
+        [],
+      );
+      // The owner writes in the ended step's thread, and its agent takes one more.
+      yield* TestClock.adjust(Duration.minutes(1));
+      assert.strictEqual((yield* send(yield* slot(), makePng(1, 1))).status, 201);
+      // The step runs again, which clears its end: only the addresses of this try work.
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* sql`UPDATE workflow_steps SET started_at = '1970-01-01T00:03:00.000Z', ended_at = NULL`;
+      assert.strictEqual((yield* send(kept, makePng(1, 1))).status, 410);
+      assert.strictEqual((yield* send(yield* slot(), makePng(1, 1))).status, 201);
     }),
   ),
 );
