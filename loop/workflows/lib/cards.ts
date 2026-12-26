@@ -3,6 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import { spelled, written } from "./briefs.ts";
 import { startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
@@ -21,8 +22,8 @@ export const ASKS = {
 /** The name the warden reads a run's merge question for `head` under. */
 export const mergeQuestion = (head: string) => `merge/${head}`;
 
-// The web app renders a body as Markdown and the phone drops `**`, `__` and backticks, so the
-// warden takes a merge body only of these, with `_` only between two letters or digits.
+// The web app renders a body as Markdown and an older phone app drops `**`, `__` and backticks, so
+// the warden takes a merge body only of these, with `_` only between two letters or digits.
 const showable = (text: string) =>
   /^[A-Za-z0-9 ./#_-]+$/.test(text) && !/(^|[^A-Za-z0-9])_|_([^A-Za-z0-9]|$)/.test(text);
 
@@ -67,6 +68,16 @@ export interface AskLabel {
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
+/**
+ * A file's name on a card. `pathProblems` lets through no name with a backtick or an unseen
+ * character, but a run under way may hold one it checked before that rule.
+ */
+export const named = (path: string) => spelled(path).replaceAll("`", "<U+0060>");
+
+/** Paths in a sentence of a card's body, as inline code. */
+export const paths = (names: ReadonlyArray<string>) =>
+  names.map((name) => `\`${named(name)}\``).join(", ");
+
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
   name: string,
@@ -83,7 +94,7 @@ export const pickup = (
     T3.ask(name, {
       kind: "pickup",
       ...(label === undefined ? {} : { label }),
-      title: cut(`Pick up ${asked.ticket}, ${asked.title}?`, 200),
+      title: cut(`Pick up ${asked.ticket}, ${spelled(asked.title)}?`, 200),
       choices: [
         { value: "Build", description: `Build it in ${asked.repo} and open a PR.` },
         {
@@ -92,7 +103,7 @@ export const pickup = (
         },
         { value: "Decline", description: "Leave the ticket; the run stops." },
       ],
-      data: { ticket: asked.ticket, repo: asked.repo, body: asked.plan },
+      data: { ticket: asked.ticket, repo: asked.repo, body: written(asked.plan) },
       timeout: asked.timeout,
     }),
     (answer) => {
@@ -140,14 +151,16 @@ export const mergeWords = (asked: {
   readonly why: string;
   readonly note?: string;
 }) => {
-  const whole = `Merge ${asked.ticket}'s PR? ${asked.why}`;
+  // Why there's no proof may name a file as an agent did.
+  const why = spelled(asked.why);
+  const whole = `Merge ${asked.ticket}'s PR? ${why}`;
   const title = cut(whole, 200);
   return {
     title,
     approves: [
       "CI passed and both reviewers approved this head. Merge it once the gate passes.",
       asked.note ?? "",
-      title === whole ? "" : asked.why,
+      title === whole ? "" : why,
     ]
       .filter((part) => part !== "")
       .join(" "),
@@ -327,7 +340,7 @@ export const prove = (
       ...(label === undefined ? {} : { label }),
       // Credits first: the title is cut at 200 characters, and the body names every file.
       title: cut(
-        `Use Aristotle credits to prove ${asked.files.length === 1 ? asked.files[0] : `${asked.files.length} files`} for ${asked.ticket}?`,
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? named(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}?`,
         200,
       ),
       choices: [
@@ -342,13 +355,14 @@ export const prove = (
         pr: asked.pr,
         head: asked.head,
         body: [
-          `To prove, in ${asked.files.join(", ")}:`,
-          bullets(asked.properties),
+          `To prove, in ${paths(asked.files)}:`,
+          written(bullets(asked.properties)),
           ...(asked.context.length === 0
             ? []
-            : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
+            : ["", `Sent with them, unchanged: ${paths(asked.context)}.`]),
           "",
-          `Why: ${asked.why}`,
+          "Why:",
+          written(asked.why),
           "",
           asked.project,
         ].join("\n"),
@@ -408,16 +422,16 @@ export const proofQuestion = (
         outcome: outcome === undefined ? () => undefined : (answer) => outcome(saying(answer)),
       },
       title: cut(
-        `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
+        `Aristotle asks about ${asked.ticket}: ${spelled(asked.question.replace(/\s+/g, " "))}`,
         200,
       ),
       choices: [
-        ...offered.map((text, index) => ({ value: values[index]!, description: text })),
+        ...offered.map((text, index) => ({ value: values[index]!, description: spelled(text) })),
         { value: "Answer", description: "Type your own answer.", requireReason: true },
       ],
       data: {
         ticket: asked.ticket,
-        body: `${asked.question}\n\nWhy it's yours: ${asked.why}`,
+        body: `${written(asked.question)}\n\nWhy it's yours:\n${written(asked.why)}`,
       },
       timeout: asked.timeout,
     }),
