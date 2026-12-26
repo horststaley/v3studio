@@ -2659,18 +2659,22 @@ export const layerWsRpc = (
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
-            Effect.andThen(
+            Effect.andThen(signedInAs),
+            Effect.flatMap((sentBy) =>
               startup
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.fromSignedInApp(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          }),
+                          sentBy,
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),

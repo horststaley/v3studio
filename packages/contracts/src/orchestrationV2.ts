@@ -1668,6 +1668,11 @@ export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
+  /**
+   * Sent from an app the owner signed in to, not a command-line token, an agent's tools, a
+   * schedule or a guest: the server sets it alone, as it keeps who answered a workflow question.
+   */
+  fromSignedInApp: Schema.optional(Schema.Literal(true)),
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   /** A message that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
@@ -3795,6 +3800,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
+    /** Set by the server alone: the message came from an app the owner signed in to. */
+    fromSignedInApp: Schema.optional(Schema.Literal(true)),
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),

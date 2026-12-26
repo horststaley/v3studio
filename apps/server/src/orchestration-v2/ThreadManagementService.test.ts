@@ -35,6 +35,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as WorkflowHttp from "../workflows/http.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -135,6 +136,42 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+});
+
+it("says a message came from a signed-in app only when the server knows it did", () => {
+  const message = (fields: Partial<OrchestrationV2Command> = {}): OrchestrationV2Command =>
+    ({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:thread-management:message"),
+      threadId: ThreadId.make("thread:thread-management:message"),
+      messageId: MessageId.make("message:thread-management:message"),
+      text: "Look at the cart ticket",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      ...fields,
+    }) as OrchestrationV2Command;
+  const app = { sessionId: "session-1" };
+  // A client can't say so itself: provenance drops it, and only a signed-in app's session adds it.
+  const forged = ThreadManagementService.withCreationProvenance(
+    message({ fromSignedInApp: true } as never),
+    { createdBy: "user", creationSource: "web" },
+  );
+  expect(forged).not.toHaveProperty("fromSignedInApp");
+  expect(ThreadManagementService.fromSignedInApp(message(), app)).toMatchObject({
+    fromSignedInApp: true,
+  });
+  // A command-line token names no session; a guest's message or a schedule's is neither's.
+  for (const [command, sentBy] of [
+    [message(), {}],
+    [message({ guestMessageId: "guest-1" } as never), app],
+    [message({ scheduledTaskId: "task-1" } as never), app],
+  ] as const) {
+    expect(ThreadManagementService.fromSignedInApp(command, sentBy)).not.toHaveProperty(
+      "fromSignedInApp",
+    );
+  }
 });
 
 it.effect(
@@ -472,6 +509,52 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("keeps on its message that the owner's app sent it, so its turn is the owner's", () => {
+  const projectId = ProjectId.make("project:thread-management:owner-turn");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const turnOf = (name: string, fromApp: boolean) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread:thread-management:owner-turn:${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "Owner turn",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Which tickets wait?",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+          ...(fromApp ? { fromSignedInApp: true as const } : {}),
+        });
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        return {
+          kept: messages.find((message) => message.role === "user")?.fromSignedInApp,
+          owners: yield* WorkflowHttp.ownerTurnOf(threads, threadId),
+        };
+      });
+    expect(yield* turnOf("app", true)).toEqual({ kept: true, owners: true });
+    // Not from a signed-in app, as a token's, an agent's or a schedule's message isn't.
+    expect(yield* turnOf("token", false)).toEqual({ kept: undefined, owners: false });
+  }).pipe(Effect.provide(makeLayer()));
+});
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");

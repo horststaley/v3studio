@@ -99,6 +99,11 @@ export interface WorkflowStepSources<E> {
     E
   >;
   readonly thread: (threadId: ThreadId) => Effect.Effect<WorkflowStepThread | null, E>;
+  /**
+   * Whether the thread runs a turn now that a message from an app the owner signed in to
+   * started, with nothing added to it since but such messages.
+   */
+  readonly ownerTurn: (threadId: ThreadId) => Effect.Effect<boolean, E>;
   readonly projectRoot: (projectId: ProjectId) => Effect.Effect<string | null, E>;
   readonly repositoryIdentity: (
     workspaceRoot: string,
@@ -106,6 +111,9 @@ export interface WorkflowStepSources<E> {
 }
 
 const isRunNotFound = Schema.is(Workflows.WorkflowRunNotFoundError);
+
+/** The workflow whose steps run a project's dispatcher, the one role a turn of the owner's keeps. */
+const DISPATCHER_WORKFLOW = "loop-dispatcher";
 
 /** Reads one step of one run, with its thread's project and that project's push repo. */
 export const makeStepReader =
@@ -144,9 +152,22 @@ export const makeStepReader =
         const identity = yield* sources.repositoryIdentity(root);
         return { project: { id: thread.projectId, repository: pushRepository(identity) }, role };
       }).pipe(Effect.mapError(failed));
+      // Between wakes, the owner's turn in a live dispatcher's thread runs as its latest step,
+      // so that step reads as running while the turn does, and no other message joins it. A read
+      // that fails, or can't tell who started the turn, leaves the step as it ended.
+      const ownersTurn =
+        step.status === "completed" &&
+        step.kind === "agent" &&
+        step.threadId !== null &&
+        role === "dispatcher" &&
+        detail.run.workflow === DISPATCHER_WORKFLOW &&
+        (detail.run.status === "running" || detail.run.status === "waiting") &&
+        (yield* sources
+          .ownerTurn(ThreadId.make(step.threadId))
+          .pipe(Effect.orElseSucceed(() => false)));
       return {
         run: { runId: detail.run.runId, workflow: detail.run.workflow, status: detail.run.status },
-        step,
+        step: ownersTurn ? { ...step, status: "running" as const } : step,
         role,
         project,
       } satisfies WorkflowRunStepRead;
@@ -167,6 +188,30 @@ export const makeStepLister =
         steps: detail.steps.map((step) => step.name),
       })),
     );
+
+/**
+ * Whether `threadId` runs a turn now that a message from an app the owner signed in to started,
+ * with no message added to it since but the owner's: an agent's steer, a schedule's or a
+ * message stored before messages said where they came from makes it no turn of the owner's.
+ */
+export const ownerTurnOf = Effect.fn("workflows.http.ownerTurnOf")(function* (
+  threads: Pick<ThreadManagementService.ThreadManagementService["Service"], "getThreadRecords">,
+  threadId: ThreadId,
+) {
+  const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+    runStatuses: ["preparing", "starting", "running", "waiting"],
+  });
+  const run = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+  if (run === undefined) return false;
+  const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+    messageRunIds: [run.id],
+  });
+  const sent = messages.filter((message) => message.role === "user");
+  return (
+    sent.some((message) => message.id === run.userMessageId) &&
+    sent.every((message) => message.fromSignedInApp === true)
+  );
+});
 
 export class WorkflowStepReader extends Context.Service<
   WorkflowStepReader,
@@ -200,6 +245,7 @@ export const layerStepReader = Layer.effect(
         run: workflows.get,
         thread: (threadId) =>
           threads.getThreadShell(threadId).pipe(Effect.map((shell) => stepThread(shell, here))),
+        ownerTurn: (threadId) => ownerTurnOf(threads, threadId),
         projectRoot: (projectId) =>
           projects
             .getById(projectId)
