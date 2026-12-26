@@ -1196,6 +1196,8 @@ interface SectionSpan {
   readonly latestMs: number;
   /** A step of it was under way when the run was cancelled. */
   readonly cut: boolean;
+  /** The run is paused, whatever is under way beside the step it paused on. */
+  readonly paused: boolean;
 }
 
 /**
@@ -1278,6 +1280,7 @@ export function buildWorkflowTimeline(input: {
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
         cut:
           before?.cut === true || (step.status === "running" && input.run.status === "cancelled"),
+        paused: input.run.status === "paused",
       });
     } else if (shows) {
       [section, ahead] = [NO_SECTION, []];
@@ -1436,10 +1439,10 @@ export interface WorkflowFeedSection {
   readonly rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>;
   /**
    * `asks` while a question in it waits on a person, whatever else goes on; `failed` when its last
-   * step failed and nothing in it is under way.
+   * step failed and nothing in it is under way, or the run is paused.
    */
   readonly state: "asks" | "working" | "failed" | "done";
-  /** What its latest step under way says, bookkeeping included; null once none is. */
+  /** What its latest step under way says, bookkeeping included; null once none is or it failed. */
   readonly now: string | null;
   /** What it came to, in the words of the last step shown; null until then or without any. */
   readonly outcome: string | null;
@@ -1520,20 +1523,22 @@ function folded(
 
 function sectionOf(
   name: string,
-  { label, stopped, now, startMs, endMs, latest, latestMs, cut }: SectionSpan,
+  span: SectionSpan,
   rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
 ): WorkflowFeedSection {
+  const { label, stopped, startMs, endMs, latest, latestMs, cut } = span;
   const beats = workflowFeedBeats(rows);
   const last = beats.at(-1);
+  const asks =
+    span.now !== null && beats.some((beat) => beat.kind === "ask" && beat.status === "running");
   // A failure the workflow caught, with the section going on after it, is not how it ended.
   const failed =
-    now === null
+    span.now === null || (span.paused && !asks)
       ? beats.findLast(
           (beat) => beat.status === "failed" && (beat.endMs > latestMs || beat.name === latest),
         )
       : undefined;
-  const asks =
-    now !== null && beats.some((beat) => beat.kind === "ask" && beat.status === "running");
+  const now = failed === undefined ? span.now : null;
   return {
     kind: "section",
     name,

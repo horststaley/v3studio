@@ -1043,6 +1043,26 @@ describe("a section, folded into one row", () => {
     expect(lines(sectionsOf(feedOf(words, ended))[0])[1]).toBe(sectionStopped);
   });
 
+  it("a failure that paused the run shows, also with a step beside it still under way", () => {
+    const beside = step("a", "wait", at(4), null, { title: "Waiting for CI", ...inside });
+    const broke = step("b", "step", at(4), at(6), {
+      title: "Building",
+      status: "failed",
+      detail: "no box",
+      ...inside,
+    });
+    const paused = { status: "paused", detail: "b: no box" } as const;
+    const said = (steps: ReadonlyArray<WorkflowStep>, fields?: Partial<WorkflowRun>) =>
+      lines(sectionsOf(feedOf(steps, fields))[0]).slice(0, 3);
+    expect(said([sent, beside, broke], paused)).toEqual(["failed", CHECKING, "no box"]);
+    // While the run goes on, so does the section; and an open question still comes first.
+    expect(said([sent, beside, broke])).toEqual(["working", CHECKING, "Waiting for CI"]);
+    const asks = step("owner", "ask", at(4), null, { title: "Asks you to answer", ...inside });
+    expect(said([sent, asks, broke], paused)).toEqual(["asks", CHECKING, "Asks you to answer"]);
+    // Paused on a step elsewhere, it reads as where it stands.
+    expect(said([sent, beside], paused)).toEqual(["working", CHECKING, "Waiting for CI"]);
+  });
+
   it("a failure it went on after in the same moment is not how it ended", () => {
     const broke = { ...sent, name: "try", status: "failed", detail: "no box" } as const;
     const now = { startedAt: at(4), endedAt: at(4) };
