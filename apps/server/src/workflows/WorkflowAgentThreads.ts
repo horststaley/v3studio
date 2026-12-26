@@ -401,24 +401,17 @@ const make = Effect.gen(function* () {
         yield* noteLinked(threadId, turn.startedAt);
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
-          if (run.status !== "failed") return { ending: "stopped", detail: run.status, reply: "" };
-          // Such as a workspace that could not be prepared, which fails the turn before its agent.
-          const why = yield* threads
+          const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
+          const records = yield* threads
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemRunId: run.id,
               turnItemTypes: ["error"],
             })
-            .pipe(
-              Effect.map(({ turnItems }) =>
-                turnItems.findLast((item) => item.type === "error" && item.runId === run.id),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
-          return {
-            ending: "failed",
-            detail: why?.type === "error" ? `failed: ${why.failure.message}` : "failed",
-            reply: "",
-          };
+            .pipe(Effect.option);
+          const error = Option.getOrUndefined(records)?.turnItems.findLast(
+            (item) => item.type === "error",
+          )?.failure.message;
+          return { ending, detail: error ? `${run.status}: ${error}` : run.status, reply: "" };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

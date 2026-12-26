@@ -1,4 +1,4 @@
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
@@ -6,7 +6,7 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
-/** Omit model and effort when the harness manages them dynamically. */
+/** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
   readonly model?: string | undefined;
@@ -15,7 +15,7 @@ export function buildRuntimeInstructions(runtime: {
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -23,8 +23,8 @@ export function buildRuntimeInstructions(runtime: {
   const effort = toSingleLine(runtime.reasoningEffort ?? "");
   const modelLabel =
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
-  const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
-  const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
+  const modelInfo = model && !isUnnamedSetting(model) ? `, as ${modelLabel}` : "";
+  const effortInfo = effort && !isUnnamedSetting(effort) ? ` with ${effort} reasoning effort` : "";
   const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>`;
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
@@ -34,6 +34,8 @@ export function buildRuntimeInstructions(runtime: {
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   return [linked, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
+
+const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);
 
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();
@@ -64,7 +66,7 @@ const folderPath = (value: string) =>
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
 ): string {
   const workspace = runtimePolicy.workspace;
   if (workspace === undefined || workspace.folders.length === 0) return "";

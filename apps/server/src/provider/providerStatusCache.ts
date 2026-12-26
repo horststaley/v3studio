@@ -72,17 +72,24 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    input.cachedProvider.auth.subscriptionSharing !==
+      input.fallbackProvider.auth.subscriptionSharing
   ) {
     return input.fallbackProvider;
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: markSupersededProviderModels(
       input.fallbackProvider.driver,
-      mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+      input.fallbackProvider.auth.subscriptionSharing
+        ? models.map((model) =>
+            model.supportsAudioInput ? { ...model, supportsAudioInput: false } : model,
+          )
+        : models,
     ),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,

@@ -1,7 +1,7 @@
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
@@ -37,7 +37,7 @@ import {
   type WorkflowStep,
   workflowStepShown,
 } from "@t3tools/contracts";
-import { part, plural, T, useGT, Var } from "gt-react";
+import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -47,7 +47,7 @@ import {
   PanelsTopLeftIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -272,7 +272,11 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
+  // Read on demand: only the preview shows the draft, so typing re-renders it, not the list.
+  const registry = useContext(RegistryContext);
+  const reasonFor = (key: string) =>
+    registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
+  const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
@@ -690,7 +694,7 @@ export function WorkflowInbox({
   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
-    const reason = reasons.get(question.key)?.trim() ?? "";
+    const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
@@ -760,7 +764,7 @@ export function WorkflowInbox({
       if (choice === undefined || pending.has(ask.key)) return false;
       event.preventDefault();
       setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+      if (choice.requireReason && reasonFor(ask.key) === "") {
         reasonInput.current?.focus();
       } else if (toList) {
         focusList();
@@ -1388,11 +1392,10 @@ export function WorkflowInbox({
               error={errors.get(ask.key) ?? null}
               armed={armed?.key === ask.key ? armed.choice : null}
               canAnswer={canAnswer}
-              reason={reasons.get(ask.key) ?? ""}
+              environmentId={environmentId}
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
               stepsRun={detail.data?.run ?? null}
-              environmentId={environmentId}
               pictured={workflowPicturedSteps(
                 detail.data?.run?.runId === detailRunId ? detail.data.steps : null,
               )}
@@ -1595,12 +1598,13 @@ function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly no
 }
 
 function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
+  const m = useMessages();
   return (
     <span
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
+      {value === null ? null : formatRelativeTimeLabel(value, nowMs, m)}
     </span>
   );
 }
@@ -1616,7 +1620,6 @@ function InboxPreview({
   error,
   armed,
   canAnswer,
-  reason,
   reasonRef,
   steps,
   stepsRun,
@@ -1648,7 +1651,6 @@ function InboxPreview({
   readonly error: string | null;
   readonly armed: string | null;
   readonly canAnswer: boolean;
-  readonly reason: string;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly steps: ReadonlyArray<WorkflowStep>;
   /** The run the steps are of: the question's own, which may be a child of the row's run. */
@@ -1674,6 +1676,7 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
   const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;

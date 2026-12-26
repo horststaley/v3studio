@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -11,6 +11,7 @@ import {
   type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunStartInput,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -195,7 +196,7 @@ export function workflowStartInput(
   workflow: string,
   text: string,
   idempotencyKey: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly input: WorkflowRunStartInput } | { readonly problem: string } {
   if (text.trim() === "") return { input: { workflow, idempotencyKey } };
   const payload = decodeJsonText(text);
@@ -445,7 +446,7 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
@@ -745,7 +746,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -854,7 +855,7 @@ const NOT_ANSWERING =
  * problem or did not answer, a limit reached, or no permission. Null for any other failure, which
  * reads as it is.
  */
-export function workflowFailureCause(detail: string | null, resolve: M = mFallback): string | null {
+export function workflowFailureCause(detail: string | null, resolve: M = mSource): string | null {
   if (detail === null) return null;
   const service = FAILING_SERVICES.find(([pattern]) => pattern.test(detail))?.[1];
   if (service === undefined) return null;
@@ -918,7 +919,7 @@ export function workflowPauseDetail(
  */
 export function workflowPauseLine(
   run: WorkflowRun,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   failed?: Pick<WorkflowBeat, "label" | "name" | "detail"> | null,
 ): string {
   const detail = workflowPauseDetail(run, failed);
@@ -933,7 +934,7 @@ export function workflowPauseLine(
 /** What a person can do about a paused run, in a line. */
 export function workflowPauseAction(
   run: Pick<WorkflowRun, "retired" | "resumesAt">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   /** A step failed; else the run stopped outside any step, and resuming goes on from there. */
   stepFailed = true,
 ): string {
@@ -951,7 +952,7 @@ export function workflowPauseAction(
 }
 
 /** What a run is at right now, as the line under its title, in its workflow's words. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = workflowRunDetail(run)?.trim() ?? "";
   const asked = node.questions[0];
@@ -1001,7 +1002,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg`Runs ${{ run: workflowRunTitle(open[0]!.run, undefined) }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          : resolve(
+              msg`${plural(
+                { count: open.length },
+                {
+                  one: part`${{ count: open.length }} run under way`,
+                  other: part`${{ count: open.length }} runs under way`,
+                },
+              )}`,
+            );
       }
       if (detail === "") {
         return resolve(msg({ context: "what a workflow run is doing now" })`Waiting`);
@@ -1046,7 +1055,7 @@ const fieldValue = (label: string, value: Schema.Json, resolve: M): string =>
  */
 export function workflowResultLines(
   result: WorkflowRun["result"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
   if (result === null) return [];
   if (typeof result !== "object") return [{ label: null, value: String(result) }];
@@ -1081,7 +1090,7 @@ export function workflowResultLines(
  */
 export function workflowStepDetails(
   step: Pick<WorkflowStep, "name" | "attempts" | "detail" | "result"> & { readonly kind: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<{ readonly label: string; readonly value: string }> {
   return [
     { label: resolve(msg("Step")), value: step.name },
@@ -1405,7 +1414,7 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
  */
 export function workflowTogetherName(
   beats: ReadonlyArray<Pick<WorkflowBeat, "together">>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const named = beats[0]?.together ?? null;
   return named !== null && beats.every((beat) => beat.together === named)
@@ -1657,7 +1666,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     if (space > 0) {
       kept = `${kept.slice(0, space)}…`;
     } else {
-      const characters = Array.from(kept);
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
       let end = 0;
       for (let units = 0; units + characters[end]!.length <= limit; end++) {
         units += characters[end]!.length;
@@ -1723,7 +1732,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
@@ -1858,4 +1867,49 @@ export function workflowOneLine(text: string): string {
   const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
   const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
   return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+}
+
+/**
+ * What asks a server for the runs about a pull request: its web address and its reference, with
+ * the host that address names when the reference has none, as the server keeps subjects by host.
+ */
+export function workflowRunsAboutPullRequest(
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & {
+    readonly host?: string | undefined;
+  },
+  url: string,
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? parseUrl(url)?.hostname : ref.host;
+  return {
+    subject: url,
+    pullRequest: {
+      projectId: ref.projectId,
+      repository: ref.repository,
+      number: ref.number,
+      ...(host === undefined || host === "" ? {} : { host }),
+    },
+  };
+}
+
+/**
+ * What asks a server for the runs about an issue: its web address and its reference, with the
+ * host the issue was read from when the reference has none.
+ */
+export function workflowRunsAboutIssue(
+  ref: Pick<IssueRef, "projectId" | "tracker" | "scope" | "key"> & {
+    readonly host?: string | undefined;
+  },
+  detail: { readonly url: string; readonly host: string },
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? detail.host : ref.host;
+  return {
+    subject: detail.url,
+    issue: {
+      projectId: ref.projectId,
+      tracker: ref.tracker,
+      scope: ref.scope,
+      key: ref.key,
+      ...(host === "" ? {} : { host }),
+    },
+  };
 }

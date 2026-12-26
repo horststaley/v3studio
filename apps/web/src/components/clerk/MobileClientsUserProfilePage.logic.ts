@@ -1,9 +1,9 @@
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { UPSTREAM_DISPLAY_NAME } from "@t3tools/shared/brand";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { resolveHour12 } from "~/timestampFormat";
 
 const NOTIFICATION_PREFERENCES = [
@@ -29,7 +29,7 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
 /** Components pass `useMessages()` so the detail follows a language switch. */
 export function mobileClientNotificationDetail(
   device: RelayClientDeviceRecord,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!device.notifications.enabled) {
     return resolve(msg("Push notifications are disabled on this device."));
@@ -47,7 +47,7 @@ export function mobileClientUpdatedAtLabel(
   updatedAt: string,
   locale: string | undefined,
   timestampFormat: TimestampFormat,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const date = new Date(updatedAt);
   return Number.isNaN(date.getTime())

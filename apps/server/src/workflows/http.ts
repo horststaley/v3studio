@@ -196,6 +196,7 @@ export const layerStepReader = Layer.effect(
         | Workflows.WorkflowInputError
         | Orchestrator.OrchestratorV2Error
         | ProjectService.ProjectOperationError
+        | RepositoryIdentityResolver.RepositoryIdentityUnavailableError
       >({
         run: workflows.get,
         thread: (threadId) =>
