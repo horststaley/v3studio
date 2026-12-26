@@ -1037,10 +1037,13 @@ describe("a section, folded into one row", () => {
     expect(lines(sectionsOf(feedOf([sent, watch(1, 4, null, "Waiting")], ended))[0])[0]).toBe(
       "done",
     );
-    // Nor as what its last step shown came to, when the one cut short isn't shown.
-    const cut = [sent, { ...watch(1, 4, null, "Waiting"), bookkeeping: true }];
+    // Nor as what its last step shown came to, when the one cut short, under way for less than the
+    // two minutes that would show it, isn't. Its time ends with the run.
+    const cut = [sent, { ...watch(1, 19, null, "Waiting"), bookkeeping: true }];
     const words = cut.map((one) => ({ ...one, sectionStopped }));
-    expect(lines(sectionsOf(feedOf(words, ended))[0])[1]).toBe(sectionStopped);
+    const stopped = sectionsOf(feedOf(words, { ...ended, endedAt: at(19, 30) }))[0];
+    expect(stopped!.rows).toHaveLength(1);
+    expect(lines(stopped)).toEqual(["done", sectionStopped, null, 16.5]);
   });
 
   it("a failure that paused the run shows, also with a step beside it still under way", () => {
@@ -1053,21 +1056,34 @@ describe("a section, folded into one row", () => {
     });
     const paused = { status: "paused", detail: "b: no box" } as const;
     const said = (steps: ReadonlyArray<WorkflowStep>, fields?: Partial<WorkflowRun>) =>
-      lines(sectionsOf(feedOf(steps, fields))[0]).slice(0, 3);
-    expect(said([sent, beside, broke], paused)).toEqual(["failed", CHECKING, "no box"]);
+      lines(sectionsOf(feedOf(steps, fields))[0]);
+    // Its time is until the failure: what still reads as under way beside it goes on no more.
+    expect(said([sent, beside, broke], paused)).toEqual(["failed", CHECKING, "no box", 3]);
     // It is the step the run says it paused on, also when both started and ended in one moment.
     const tied = [
       { ...broke, endedAt: at(4) },
       { ...beside, startedAt: at(4) },
     ];
-    expect(said([sent, ...tied], paused)).toEqual(["failed", CHECKING, "no box"]);
+    expect(said([sent, ...tied], paused)).toEqual(["failed", CHECKING, "no box", 1]);
+    // Nor does it read as what a step after it came to.
+    const later = { ...result(5, "All good"), name: "later" };
+    expect(said([sent, tied[0]!, later], paused).slice(0, 3)).toEqual([
+      "failed",
+      CHECKING,
+      "no box",
+    ]);
     // While the run goes on, so does the section; and an open question still comes first.
-    expect(said([sent, beside, broke])).toEqual(["working", CHECKING, "Waiting for CI"]);
+    expect(said([sent, beside, broke])).toEqual(["working", CHECKING, "Waiting for CI", 17]);
     const asks = step("owner", "ask", at(4), null, { title: "Asks you to answer", ...inside });
-    expect(said([sent, asks, broke], paused)).toEqual(["asks", CHECKING, "Asks you to answer"]);
+    expect(said([sent, asks, broke], paused)).toEqual(["asks", CHECKING, "Asks you to answer", 17]);
     // Paused on a step elsewhere, it reads as where it stands, whatever was caught in it.
     const elsewhere = { ...paused, detail: "c: no disk" };
-    expect(said([sent, beside, broke], elsewhere)).toEqual(["working", CHECKING, "Waiting for CI"]);
+    expect(said([sent, beside, broke], elsewhere)).toEqual([
+      "working",
+      CHECKING,
+      "Waiting for CI",
+      17,
+    ]);
   });
 
   it("a failure it went on after in the same moment is not how it ended", () => {

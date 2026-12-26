@@ -1275,7 +1275,12 @@ export function buildWorkflowTimeline(input: {
             ? (title ?? untitledStepLabel(step))
             : (before?.now ?? null),
         startMs: Math.min(stepStart, before?.startMs ?? stepStart),
-        endMs: Math.max(stepStart, stepEnd, before?.endMs ?? stepEnd),
+        // One still marked under way in a run that ended went on until then at most.
+        endMs: Math.max(
+          stepStart,
+          step.endedAt === null ? endMs : stepEnd,
+          before?.endMs ?? stepStart,
+        ),
         latest: step.name,
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
         cut:
@@ -1453,7 +1458,7 @@ export interface WorkflowFeedSection {
   readonly outcome: string | null;
   /** The step it failed at. */
   readonly failed: WorkflowBeat | null;
-  /** From its first step's start to its last one's end, or now while one is under way. */
+  /** From its first step's start to its last one's end or its failure, or now while under way. */
   readonly startMs: number;
   readonly endMs: number;
 }
@@ -1558,7 +1563,8 @@ function sectionOf(
     outcome: now === null && failed === undefined && !cut ? (last?.outcome ?? null) : null,
     failed: failed ?? null,
     startMs,
-    endMs,
+    // What is still marked under way beside a failure goes on no more.
+    endMs: failed !== undefined && span.now !== null ? failed.endMs : endMs,
   };
 }
 

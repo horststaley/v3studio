@@ -1089,11 +1089,14 @@ function SectionRow({
             {under}
           </span>
         )}
-        {workflowFeedBeats([section]).map((beat) =>
-          beat.kind === "agent" && beat.status === "running" ? (
-            <SectionAgentAsks key={beat.name} environmentId={environmentId} beat={beat} />
-          ) : null,
-        )}
+        {/* Opened, the agents' own rows say it. */}
+        {open
+          ? null
+          : workflowFeedBeats([section]).map((beat) =>
+              beat.kind === "agent" && beat.status === "running" ? (
+                <SectionAgentAsks key={beat.name} environmentId={environmentId} beat={beat} />
+              ) : null,
+            )}
       </span>
       {section.state === "asks" ? (
         <span className={cn("relative shrink-0 text-xs leading-5", VERB_TONE.input)}>
