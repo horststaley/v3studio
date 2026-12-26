@@ -1505,9 +1505,9 @@ describe("proving a PR with Aristotle", () => {
         },
       });
       lost(ended);
-      // Six looks a second apart and the last one, and one more for the pause the restart cut
+      // At most seven looks a second apart, and two more for the look and the pause the restart cut
       // short. Six seconds from zero again would make at least ten.
-      expect(looks(ended.world)).toBeLessThan(9);
+      expect(looks(ended.world)).toBeLessThan(10);
     });
 
     /** The workflow as it was when it looked once. */
