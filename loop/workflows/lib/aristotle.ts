@@ -8,7 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { scrub, sendable } from "./proof.ts";
+import { scrub, sendable, startOf } from "./proof.ts";
 
 export interface AristotleConfig {
   /** The `aristotle` command. */
@@ -115,7 +115,7 @@ interface Exit {
 const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
 
 const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /**
  * Runs the CLI with `args`, never through a shell, with only what it needs: its login folder, a

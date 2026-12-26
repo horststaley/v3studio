@@ -3,6 +3,8 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import { startOf } from "./proof.ts";
+
 /** The kinds of question, as a workflow's `asks` lists them. */
 export const ASKS = {
   pickup: "Pick up a ticket",
@@ -62,7 +64,7 @@ export interface AskLabel {
 }
 
 const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (

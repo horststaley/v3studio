@@ -413,7 +413,8 @@ const POINT = 2_000;
 const LINE = 110;
 
 /** The first `max` characters of `text`, or one less than cut an emoji in two. */
-const startOf = (text: string, max: number) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+export const startOf = (text: string, max: number) =>
+  text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 
 const clipped = (text: string, max: number) => {
   const line = text.replace(/\s+/g, " ").trim();
