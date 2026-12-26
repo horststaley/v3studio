@@ -1226,9 +1226,10 @@ export function buildWorkflowTimeline(input: {
   const beats: WorkflowBeat[] = [];
   let hidden = 0;
   const sections = new Map<string, SectionSpan>();
-  // The section the last step shown is in, and the words and heading that make it one.
-  let section: { readonly name: string; readonly label: string; readonly group: string | null } =
-    NO_SECTION;
+  // The section the last step shown is in, and one that only steps left out have started since: it
+  // begins with them once a step shown is in it too, and else they end nothing.
+  let section: SectionStart = NO_SECTION;
+  let ahead: SectionStart = NO_SECTION;
   let quick: WorkflowStep[] = [];
   const flush = () => {
     if (quick.length === 0) return;
@@ -1254,11 +1255,13 @@ export function buildWorkflowTimeline(input: {
     const group = workflowText(step.group, GROUP_SHOWN);
     const label = all ? null : workflowText(step.section, TITLE_SHOWN);
     if (label !== null) {
-      if (section.label !== label || section.group !== group) {
-        section = { name: step.name, label, group };
-      }
-      const before = sections.get(section.name);
-      sections.set(section.name, {
+      const own =
+        [section, ahead].find((one) => one.label === label && one.group === group) ??
+        ({ name: step.name, label, group } satisfies SectionStart);
+      if (shows) [section, ahead] = [own, NO_SECTION];
+      else if (own !== section) ahead = own;
+      const before = sections.get(own.name);
+      sections.set(own.name, {
         label,
         stopped: workflowText(step.sectionStopped, TITLE_SHOWN) ?? before?.stopped ?? null,
         // What the step under way that started last says; nothing is once the run has ended.
@@ -1271,7 +1274,7 @@ export function buildWorkflowTimeline(input: {
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
       });
     } else if (shows) {
-      section = NO_SECTION;
+      [section, ahead] = [NO_SECTION, NO_SECTION];
     }
     if (!shows) {
       hidden += 1;
@@ -1351,7 +1354,13 @@ export function buildWorkflowTimeline(input: {
   };
 }
 
-const NO_SECTION = { name: "", label: "", group: null };
+/** A section by its first step, and the words and heading that make it one. */
+interface SectionStart {
+  readonly name: string;
+  readonly label: string;
+  readonly group: string | null;
+}
+const NO_SECTION: SectionStart = { name: "", label: "", group: null };
 
 /** When a beat stops overlapping what starts after it: one still under way never does. */
 const openEnd = (beat: WorkflowBeat) =>

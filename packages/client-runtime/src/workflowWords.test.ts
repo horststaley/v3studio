@@ -1067,6 +1067,27 @@ describe("a section, folded into one row", () => {
     expect(sectionsOf(feedOf(same)).map((section) => section.rows.length)).toEqual([2, 2]);
   });
 
+  it("a step left out never splits it, whatever its own label, and can be its first", () => {
+    const hidden = (fields: Partial<WorkflowStep>) =>
+      step("kept", "step", at(5), at(6), { bookkeeping: true, ...inside, ...fields });
+    for (const other of [
+      hidden({ section: "Saving" }),
+      hidden({ group: undefined }),
+      hidden({ section: undefined }),
+    ]) {
+      const feed = feedOf([sent, other, watch(2, 9, null, "Waiting")]);
+      expect(sectionsOf(feed).map((one) => [one.name, one.rows.length])).toEqual([["start", 2]]);
+    }
+    // Its first step shows while it runs and is left out once done: the row keeps its name, so it
+    // doesn't close under its reader, and its time.
+    const [running] = sectionsOf(feedOf([yes, watch(1, 4, null, "Waiting")]));
+    const [later] = sectionsOf(
+      feedOf([yes, watch(1, 4, 9, "Waiting"), watch(2, 9, null, "Waiting")]),
+    );
+    expect([running!.name, later!.name]).toEqual(["watch/1", "watch/1"]);
+    expect(lines(later)).toEqual(["working", CHECKING, "Waiting", 16]);
+  });
+
   it("steps at once share a row inside it, and never with one outside", () => {
     const one = step("a", "agent", at(4), null, { title: "A", ...inside });
     const other = step("b", "agent", at(4), null, { title: "B", ...inside });
