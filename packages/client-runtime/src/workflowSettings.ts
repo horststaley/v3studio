@@ -359,7 +359,7 @@ export const startingValues = (
 /** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
 const LOOP_SETTINGS = "loop";
 /** How long a dispatcher's ended run may go without a next one before it reads as stopped. */
-export const DISPATCHER_NEXT_RUN_WITHIN_MS = 3 * 60_000;
+const DISPATCHER_NEXT_RUN_WITHIN_MS = 3 * 60_000;
 
 /**
  * Whether the loop's settings have `projectId`'s dispatcher on and its latest run, `run`, not
