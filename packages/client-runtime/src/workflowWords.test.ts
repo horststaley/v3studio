@@ -1055,12 +1055,19 @@ describe("a section, folded into one row", () => {
     const said = (steps: ReadonlyArray<WorkflowStep>, fields?: Partial<WorkflowRun>) =>
       lines(sectionsOf(feedOf(steps, fields))[0]).slice(0, 3);
     expect(said([sent, beside, broke], paused)).toEqual(["failed", CHECKING, "no box"]);
+    // It is the step the run says it paused on, also when both started and ended in one moment.
+    const tied = [
+      { ...broke, endedAt: at(4) },
+      { ...beside, startedAt: at(4) },
+    ];
+    expect(said([sent, ...tied], paused)).toEqual(["failed", CHECKING, "no box"]);
     // While the run goes on, so does the section; and an open question still comes first.
     expect(said([sent, beside, broke])).toEqual(["working", CHECKING, "Waiting for CI"]);
     const asks = step("owner", "ask", at(4), null, { title: "Asks you to answer", ...inside });
     expect(said([sent, asks, broke], paused)).toEqual(["asks", CHECKING, "Asks you to answer"]);
-    // Paused on a step elsewhere, it reads as where it stands.
-    expect(said([sent, beside], paused)).toEqual(["working", CHECKING, "Waiting for CI"]);
+    // Paused on a step elsewhere, it reads as where it stands, whatever was caught in it.
+    const elsewhere = { ...paused, detail: "c: no disk" };
+    expect(said([sent, beside, broke], elsewhere)).toEqual(["working", CHECKING, "Waiting for CI"]);
   });
 
   it("a failure it went on after in the same moment is not how it ended", () => {

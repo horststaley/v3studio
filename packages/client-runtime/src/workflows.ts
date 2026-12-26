@@ -1196,8 +1196,8 @@ interface SectionSpan {
   readonly latestMs: number;
   /** A step of it was under way when the run was cancelled. */
   readonly cut: boolean;
-  /** The run is paused, whatever is under way beside the step it paused on. */
-  readonly paused: boolean;
+  /** Its step that the run is paused on, whatever is under way beside it. */
+  readonly pausedOn: string | null;
 }
 
 /**
@@ -1207,7 +1207,7 @@ interface SectionSpan {
  * in one, which only a step shown between them ends. With `all`, every step is a beat in none.
  */
 export function buildWorkflowTimeline(input: {
-  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt" | "status">;
+  readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt" | "status" | "detail">;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
@@ -1280,7 +1280,12 @@ export function buildWorkflowTimeline(input: {
         latestMs: Math.max(stepStart, before?.latestMs ?? stepStart),
         cut:
           before?.cut === true || (step.status === "running" && input.run.status === "cancelled"),
-        paused: input.run.status === "paused",
+        pausedOn:
+          input.run.status === "paused" &&
+          step.status === "failed" &&
+          workflowPausedBy(input.run.detail, step.name, step.detail)
+            ? step.name
+            : (before?.pausedOn ?? null),
       });
     } else if (shows) {
       [section, ahead] = [NO_SECTION, []];
@@ -1439,7 +1444,7 @@ export interface WorkflowFeedSection {
   readonly rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>;
   /**
    * `asks` while a question in it waits on a person, whatever else goes on; `failed` when its last
-   * step failed and nothing in it is under way, or the run is paused.
+   * step failed and nothing in it is under way, or the run is paused on one.
    */
   readonly state: "asks" | "working" | "failed" | "done";
   /** What its latest step under way says, bookkeeping included; null once none is or it failed. */
@@ -1526,18 +1531,20 @@ function sectionOf(
   span: SectionSpan,
   rows: ReadonlyArray<WorkflowBeat | WorkflowTogether>,
 ): WorkflowFeedSection {
-  const { label, stopped, startMs, endMs, latest, latestMs, cut } = span;
+  const { label, stopped, startMs, endMs, latest, latestMs, cut, pausedOn } = span;
   const beats = workflowFeedBeats(rows);
   const last = beats.at(-1);
   const asks =
     span.now !== null && beats.some((beat) => beat.kind === "ask" && beat.status === "running");
   // A failure the workflow caught, with the section going on after it, is not how it ended.
-  const failed =
-    span.now === null || (span.paused && !asks)
-      ? beats.findLast(
-          (beat) => beat.status === "failed" && (beat.endMs > latestMs || beat.name === latest),
-        )
-      : undefined;
+  const failed = asks
+    ? undefined
+    : (beats.find((beat) => beat.name === pausedOn) ??
+      (span.now === null
+        ? beats.findLast(
+            (beat) => beat.status === "failed" && (beat.endMs > latestMs || beat.name === latest),
+          )
+        : undefined));
   const now = failed === undefined ? span.now : null;
   return {
     kind: "section",
