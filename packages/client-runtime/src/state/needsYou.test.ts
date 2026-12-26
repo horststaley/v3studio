@@ -9,6 +9,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
+  dispatcherQuestionsFold,
+  dispatcherQuestionsFoldWith,
+  dispatcherQuestionsShown,
   needsYouItems,
   needsYouQuestionKey,
   needsYouThreadKey,
@@ -158,7 +161,7 @@ describe("needsYouItems", () => {
     expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: laptop, subject: null });
   });
 
-  it("names a proposal's project from the dispatcher thread it is about, with no chip", () => {
+  it("names a proposal's project as it was made, with no chip, even after its thread moved", () => {
     const [item] = needsYouItems({
       workflows: [
         {
@@ -169,7 +172,7 @@ describe("needsYouItems", () => {
               run("run-3", {
                 kind: "thread",
                 key: "dispatcher",
-                address: { threadId: "dispatcher" },
+                address: { threadId: "dispatcher", projectId: lumen },
                 title: "",
                 url: null,
               }),
@@ -178,9 +181,10 @@ describe("needsYouItems", () => {
           },
         },
       ],
+      // Its thread now in another project.
       threads: [shell("dispatcher", { projectId: quill })],
     });
-    expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: studio, subject: null });
+    expect(item).toMatchObject({ projectId: lumen, projectEnvironmentId: studio, subject: null });
   });
 
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {
@@ -214,5 +218,42 @@ describe("needsYouUnlisted", () => {
         { environmentId: laptop, snapshot: undefined },
       ]),
     ).toBe(3);
+  });
+});
+
+describe("dispatcherQuestionsFold", () => {
+  const folded = (seen: ReadonlyArray<string>) => ({ open: false, seen });
+
+  it("starts open and stays as the reader leaves it while the questions stay the same", () => {
+    const fold = dispatcherQuestionsFold(["a", "b"]);
+    expect(fold.open).toBe(true);
+    expect(dispatcherQuestionsFoldWith(fold, ["b", "a"], false)).toBe(fold);
+    const closed = folded(["a", "b"]);
+    expect(dispatcherQuestionsFoldWith(closed, ["a", "b"], false)).toBe(closed);
+  });
+
+  it("opens again for a new question, but not while the owner types", () => {
+    expect(dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], false)).toEqual({
+      open: true,
+      seen: ["a", "b"],
+    });
+    expect(dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], true)).toEqual({
+      open: false,
+      seen: ["a", "b"],
+    });
+  });
+
+  it("stays folded when a question closes", () => {
+    expect(dispatcherQuestionsFoldWith(folded(["a", "b"]), ["a"], false)).toEqual({
+      open: false,
+      seen: ["a"],
+    });
+  });
+
+  it("hides the cards while the owner types, and shows them again after", () => {
+    const fold = dispatcherQuestionsFold(["a"]);
+    expect(dispatcherQuestionsShown(fold, true)).toBe(false);
+    expect(dispatcherQuestionsShown(fold, false)).toBe(true);
+    expect(dispatcherQuestionsShown(folded(["a"]), false)).toBe(false);
   });
 });

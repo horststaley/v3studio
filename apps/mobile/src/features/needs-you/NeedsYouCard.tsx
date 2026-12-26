@@ -82,7 +82,8 @@ function QuestionCard({ item }: { readonly item: NeedsYouQuestion }) {
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
   const steps = detail.data?.run.runId === question.runId ? detail.data.steps : null;
   const askedAt = steps?.find((step) => step.name === question.name);
-  const subject = item.run?.subject;
+  // Only a ticket or pull request: a proposal's dispatcher thread is no subject of its own.
+  const subject = item.subject === null ? undefined : item.run?.subject;
   const openSubject = subject === undefined ? null : subjectOpener(subject);
   const openThread = question.thread === null ? null : threadOpener(question.thread);
   return (

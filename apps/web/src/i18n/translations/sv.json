@@ -1,4 +1,11 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " fråga behöver dig"], "other": [["count"], " frågor behöver dig"] }
+    ]
+  ],
   "eb76c1298435cab9": [
     "Projektets dispatcher är på men körs inte: dess körning slutade ",
     { "i": 1, "v": "v" },

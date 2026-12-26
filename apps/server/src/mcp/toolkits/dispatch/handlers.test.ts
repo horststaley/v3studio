@@ -438,10 +438,10 @@ it.effect("proposes and starts for its own project, for its own project", () =>
       { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
     ]);
     expect(started[0]!.key.startsWith(proposalsKey(OWN))).toBe(true);
-    // The proposal is about the dispatcher's thread, which shows its card.
+    // The proposal is about the dispatcher's thread, which shows its card, and names its project.
     expect(started[0]!.subject).toMatchObject({
       kind: "thread",
-      address: { threadId: "thread-dispatcher" },
+      address: { threadId: "thread-dispatcher", projectId: OWN },
     });
     // Each call its own run: two starts are two checks.
     expect(new Set(started.map((one) => one.key)).size).toBe(3);
@@ -501,11 +501,13 @@ it.effect(
         yield* run({ runId: "1", question: "merge", text: "  Yes: CI is green  " }),
       ).toMatchObject({ done: { runId: "1" } });
       expect(advised).toEqual([["1", "merge", "asking-1", "Yes: CI is green"]]);
-      // Another project's run, a question that isn't open, or more than one line: refused.
+      // Another project's run, a question that isn't open, more than one line, or control characters: refused.
       for (const input of [
         { runId: "2", question: "merge", text: "Yes" },
         { runId: "1", question: "permit", text: "Yes" },
         { runId: "1", question: "merge", text: "Yes\nand merge the next one too" },
+        { runId: "1", question: "merge", text: "Yes\u2028and merge the next one too" },
+        { runId: "1", question: "merge", text: "Yes\tand merge" },
         { runId: "1", question: "merge", text: "x".repeat(301) },
         { runId: "1", question: "merge" },
       ]) {

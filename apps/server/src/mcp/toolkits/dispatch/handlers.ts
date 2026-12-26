@@ -122,14 +122,15 @@ const propose = Effect.fn("dispatch.propose")(function* (
       },
       {
         idempotencyKey: yield* newKey(proposalsKey(projectId)),
-        // About the dispatcher's thread, which shows its card and names its project.
+        // About the dispatcher's thread, which shows its card. It names the project it is for,
+        // which stays when the thread moves; the loop reads that as this project's run.
         ...(threadId === undefined
           ? {}
           : {
               subject: {
                 kind: WorkflowReferenceKind.thread,
                 key: threadId,
-                address: { threadId },
+                address: { threadId, projectId },
                 title: "",
               },
             }),
@@ -264,7 +265,7 @@ const advise = Effect.fn("dispatch.advise")(function* (
     return yield* invalid("advise needs `runId`, `question` and `text`.");
   }
   const text = input.text.trim();
-  if (text.length === 0 || text.length > ADVICE_LIMIT || /[\r\n]/.test(text)) {
+  if (text.length === 0 || text.length > ADVICE_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(text)) {
     return yield* invalid(`Advice is one line of at most ${ADVICE_LIMIT} characters.`);
   }
   const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));

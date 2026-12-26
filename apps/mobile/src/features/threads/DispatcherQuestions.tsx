@@ -1,18 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { NeedsYouQuestion } from "@t3tools/client-runtime/state/needs-you";
+import {
+  dispatcherQuestionsFold,
+  dispatcherQuestionsFoldWith,
+  dispatcherQuestionsShown,
+  type NeedsYouQuestion,
+} from "@t3tools/client-runtime/state/needs-you";
 import { dispatcherStopped } from "@t3tools/client-runtime/workflow-settings";
 import type { OrchestrationV2WorkflowOrigin, ProjectId } from "@t3tools/contracts";
-import { T, Var } from "gt-react-native";
-import { ScrollView, View } from "react-native";
+import { part, plural, T, useGT, Var } from "gt-react-native";
+import { useState } from "react";
+import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
 import { needsYou } from "../../state/needs-you";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { NeedsYouCard } from "../needs-you/NeedsYouCard";
 
 /**
@@ -33,11 +41,15 @@ function DispatcherStopped(props: {
   const settings = useEnvironmentQuery(
     serverEnvironment.workflowSettings({ environmentId: origin.environmentId, input: {} }),
   );
+  const live = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId: origin.environmentId, input: {} }),
+  );
   const run = detail.data?.run.runId === origin.runId ? detail.data.run : undefined;
+  const runs = live.data?.runs;
   const stopped =
-    run === undefined || settings.data == null
+    run === undefined || settings.data == null || runs === undefined
       ? null
-      : dispatcherStopped(settings.data.groups, props.projectId, run);
+      : dispatcherStopped(settings.data.groups, props.projectId, run, runs);
   const shown = useDeadlinePassed(stopped?.fromMs ?? null);
   if (stopped === null || !shown) return null;
   const since = stopped.since;
@@ -67,29 +79,50 @@ function DispatcherStopped(props: {
   );
 }
 
-/**
- * In a project's dispatcher thread, the questions its project's runs ask the owner: the same
- * cards as Needs you, answered here only by the owner, with any line the dispatcher added.
- */
-export function DispatcherQuestions(props: {
-  readonly thread: EnvironmentThreadShell;
+/** The cards behind one line that folds them, so the phone keeps room for the conversation. */
+function QuestionsFold(props: {
+  readonly asked: ReadonlyArray<NeedsYouQuestion>;
   readonly maxHeight: DerivedValue<number>;
 }) {
-  const { thread, maxHeight } = props;
-  const items = useAtomValue(needsYou.itemsAtom);
+  const { asked, maxHeight } = props;
+  const gt = useGT();
+  const typing = useSoftKeyboardShowing();
+  const keys = asked.map((item) => item.key);
+  const [fold, setFold] = useState(() => dispatcherQuestionsFold(keys));
+  const next = dispatcherQuestionsFoldWith(fold, keys, typing);
+  if (next !== fold) setFold(next);
   const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(420, maxHeight.value / 2) }));
-  const origin = thread.workflowRun;
-  if (origin?.role !== "dispatcher") return null;
-  const asked = items.filter(
-    (item): item is NeedsYouQuestion =>
-      item.kind === "question" &&
-      item.projectId === thread.projectId &&
-      item.projectEnvironmentId === thread.environmentId,
-  );
+  if (asked.length === 0) return null;
+  const shown = dispatcherQuestionsShown(next, typing);
   return (
-    <>
-      <DispatcherStopped origin={origin} projectId={thread.projectId} />
-      {asked.length === 0 ? null : (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: shown }}
+        className="mx-3.5 mb-1 flex-row items-center gap-1.5 py-1.5 active:opacity-60"
+        onPress={() => {
+          // Opening while the keyboard is up puts it away, which is what folded the cards.
+          if (!shown && typing) Keyboard.dismiss();
+          setFold({ ...next, open: !shown });
+        }}
+      >
+        <SymbolView
+          name={shown ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName="accent-chevron"
+          type="monochrome"
+        />
+        <Text className="font-t3-medium text-xs text-foreground">
+          {gt`${plural(
+            { count: asked.length },
+            {
+              one: part`${{ count: asked.length }} question needs you`,
+              other: part`${{ count: asked.length }} questions need you`,
+            },
+          )}`}
+        </Text>
+      </Pressable>
+      {shown ? (
         <Animated.View style={heightStyle} className="overflow-hidden">
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -101,7 +134,38 @@ export function DispatcherQuestions(props: {
             ))}
           </ScrollView>
         </Animated.View>
-      )}
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * In a project's dispatcher thread, the questions its project's runs ask the owner: the same
+ * cards as Needs you, answered here only by the owner, with any line the dispatcher added.
+ */
+export function DispatcherQuestions(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly maxHeight: DerivedValue<number>;
+}) {
+  const { thread } = props;
+  const items = useAtomValue(needsYou.itemsAtom);
+  const origin = thread.workflowRun;
+  if (origin?.role !== "dispatcher") return null;
+  const asked = items.filter(
+    (item): item is NeedsYouQuestion =>
+      item.kind === "question" &&
+      item.projectId === thread.projectId &&
+      item.projectEnvironmentId === thread.environmentId,
+  );
+  return (
+    <>
+      <DispatcherStopped origin={origin} projectId={thread.projectId} />
+      {/* Keyed by thread: the fold lasts while the thread is open. */}
+      <QuestionsFold
+        key={`${thread.environmentId}:${thread.id}`}
+        asked={asked}
+        maxHeight={props.maxHeight}
+      />
     </>
   );
 }

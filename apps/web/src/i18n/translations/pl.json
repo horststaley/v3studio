@@ -1,4 +1,16 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pytania czekają na ciebie"],
+        "many": [["count"], " pytań czeka na ciebie"],
+        "one": [["count"], " pytanie czeka na ciebie"],
+        "other": [["count"], " pytania czeka na ciebie"]
+      }
+    ]
+  ],
   "eb76c1298435cab9": [
     "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg zakończył się ",
     { "i": 1, "v": "v" },

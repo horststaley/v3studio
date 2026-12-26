@@ -1,4 +1,14 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pergunta precisa de você"],
+        "other": [["count"], " perguntas precisam de você"]
+      }
+    ]
+  ],
   "eb76c1298435cab9": [
     "O despachante deste projeto está ativado, mas não está em execução: sua execução terminou ",
     { "i": 1, "v": "v" },

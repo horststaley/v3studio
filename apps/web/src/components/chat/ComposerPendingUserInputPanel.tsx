@@ -404,7 +404,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   );
 });
 
-function isComposerEditorElement(target: EventTarget | null): boolean {
+export function isComposerEditorElement(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     !isInSideChatPane(target) &&
@@ -412,7 +412,7 @@ function isComposerEditorElement(target: EventTarget | null): boolean {
   );
 }
 
-function subscribeToDocumentFocus(doc: Document, onChange: () => void) {
+export function subscribeToDocumentFocus(doc: Document, onChange: () => void) {
   doc.addEventListener("focusin", onChange);
   doc.addEventListener("focusout", onChange);
   return () => {

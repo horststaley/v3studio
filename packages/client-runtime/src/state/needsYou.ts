@@ -76,9 +76,19 @@ function runSubject(run: WorkflowRun | null): {
   readonly projectId: ProjectId | null;
 } {
   const reference = run?.subject;
-  // A thread is no chip of its own: it only says whose project the run is.
-  if (reference === undefined || workflowReferenceThreadId(reference) !== null) {
-    return { subject: null, projectId: null };
+  if (reference === undefined) return { subject: null, projectId: null };
+  // A thread is no chip of its own. A dispatcher's proposal, about its thread, names the project
+  // it was made for, which stays when the thread moves.
+  if (workflowReferenceThreadId(reference) !== null) {
+    const address = reference.address;
+    const projectId =
+      typeof address === "object" && address !== null && !Array.isArray(address)
+        ? (address as { readonly projectId?: unknown }).projectId
+        : undefined;
+    return {
+      subject: null,
+      projectId: typeof projectId === "string" ? (projectId as ProjectId) : null,
+    };
   }
   const address = workflowReferenceIssue(reference) ?? workflowReferencePullRequest(reference);
   return {
@@ -114,17 +124,8 @@ export function needsYouQuestionItem(
 ): NeedsYouQuestion {
   const { subject, projectId } = runSubject(run);
   const threadEnvironmentId = (question.thread?.environmentId ?? environmentId) as EnvironmentId;
-  // A run about a thread, as a dispatcher's proposal is about its own, is that thread's project's.
-  const subjectThreadId =
-    question.thread === null && run?.subject !== undefined
-      ? workflowReferenceThreadId(run.subject)
-      : null;
   const thread =
-    question.thread !== null
-      ? threadOf(threadEnvironmentId, question.thread.threadId)
-      : subjectThreadId === null
-        ? undefined
-        : threadOf(environmentId, subjectThreadId);
+    question.thread === null ? undefined : threadOf(threadEnvironmentId, question.thread.threadId);
   return {
     kind: "question",
     key: needsYouQuestionKey(environmentId, question),
@@ -253,3 +254,36 @@ export function createNeedsYouAtoms(input: {
   ).pipe(Atom.withLabel("needs-you:pending"));
   return { itemsAtom, unlistedAtom, countAtom, pendingAtom };
 }
+
+/**
+ * How a dispatcher thread's list of its project's questions folds: open at first, then as the
+ * reader leaves it while the thread is open. Nothing about it is saved.
+ */
+export interface DispatcherQuestionsFold {
+  readonly open: boolean;
+  /** The keys of the questions open when the fold last looked. */
+  readonly seen: ReadonlyArray<string>;
+}
+
+export const dispatcherQuestionsFold = (keys: ReadonlyArray<string>): DispatcherQuestionsFold => ({
+  open: true,
+  seen: keys,
+});
+
+/**
+ * The fold once the open questions are `keys`: a question it hasn't seen opens it again, unless
+ * the owner is typing. Returns `fold` itself while nothing changed.
+ */
+export function dispatcherQuestionsFoldWith(
+  fold: DispatcherQuestionsFold,
+  keys: ReadonlyArray<string>,
+  typing: boolean,
+): DispatcherQuestionsFold {
+  const fresh = keys.some((key) => !fold.seen.includes(key));
+  if (!fresh && keys.length === fold.seen.length) return fold;
+  return { open: fold.open || (fresh && !typing), seen: keys };
+}
+
+/** Whether the cards show: the fold is open and the owner isn't typing on a phone. */
+export const dispatcherQuestionsShown = (fold: DispatcherQuestionsFold, typing: boolean) =>
+  fold.open && !typing;

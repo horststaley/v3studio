@@ -1,4 +1,11 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Frage braucht dich"], "other": [["count"], " Fragen brauchen dich"] }
+    ]
+  ],
   "eb76c1298435cab9": [
     "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf endete ",
     { "i": 1, "v": "v" },

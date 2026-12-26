@@ -1,4 +1,14 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pregunta te necesita"],
+        "other": [["count"], " preguntas te necesitan"]
+      }
+    ]
+  ],
   "eb76c1298435cab9": [
     "El despachador de este proyecto está activado pero no se ejecuta: su ejecución terminó ",
     { "i": 1, "v": "v" },
