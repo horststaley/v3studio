@@ -140,7 +140,7 @@ function WrappedWebViewStage({
     };
   }, [report, topInset, bottomInset, appearance, locale, bundleVersion]);
 
-  const filename = `t3-code-wrapped-${report.year}.png`;
+  const filename = `v3studio-wrapped-${report.year}.png`;
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
     if (!payload) return;

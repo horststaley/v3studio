@@ -24,7 +24,7 @@ Install the `v3studio` CLI first ([Command line](./install.md#command-line)), th
 
 Only one server can use a V3 Studio home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
 
-If your projects don't appear, sign in to T3 Connect, or run `v3studio pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `v3studio service uninstall`, then turn **Local environment** back on.
+If your projects don't appear, run `v3studio pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `v3studio service uninstall`, then turn **Local environment** back on.
 
 ## Local network access
 

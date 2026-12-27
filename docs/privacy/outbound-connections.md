@@ -1097,7 +1097,8 @@ its destination; entries don't repeat that.
   `packages/source-control-github/src/server/gitHubPullRequestEvents.ts`,
   `packages/source-control-bitbucket/src/server/BitbucketApi.ts`,
   `packages/source-control-bitbucket-data-center/src/server/BitbucketDataCenterApi.ts` (GEN-238: only
-  the company server whose address the user enters, with the token they enter, no redirects followed),
+  the company server whose address the user enters, with the token they enter; a redirect
+  is followed only for a read that stays in that server's REST API),
   `packages/source-control-gitcafe/src/server/GitCafeApi.ts`,
   `packages/source-control-tanstack-source/src/server/TanStackSourceApi.ts`,
   `packages/source-control-cursor-origin/src/server/OriginCli.ts:31`,
@@ -1676,7 +1677,7 @@ its destination; entries don't repeat that.
   (`apps/server/src/mcp/toolkits/environment/handlers.ts:382`), gated by `gatewayCandidate` in
   `apps/server/src/mcp/mcpGatewayPolicy.ts:132`);
   the switch `mcpGatewayEnabled`
-  (`packages/contracts/src/settings.ts:1681`, off by default; upstream took the switch out and
+  (`packages/contracts/src/settings.ts:1672`, off by default; upstream took the switch out and
   always runs the gateway since GEN-238, so V3 Studio keeps its own) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
 - **Destination:** an HTTP MCP server the user added, and the authorization server it names: its
   protected-resource and authorization-server metadata, its client registration and token endpoints.

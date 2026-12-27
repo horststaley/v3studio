@@ -239,7 +239,7 @@ export function ensureWrappedFonts(): Promise<void> {
 const EXPORT_SCALE = 2;
 
 export function exportFilename(year: number): string {
-  return `t3-code-wrapped-${year}.png`;
+  return `v3studio-wrapped-${year}.png`;
 }
 
 /* Rasterises a scene at 2x. The scene is built after the fonts load, so its text fits match the screen. */
