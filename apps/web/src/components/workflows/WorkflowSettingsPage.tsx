@@ -12,7 +12,6 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ModelSelection,
-  type ProviderInstanceId,
   type ProviderOptionSelection,
   type WorkflowSettingsEntry,
   type WorkflowSettingsField,
@@ -1865,8 +1864,6 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
         );
   // With none set, the picker opens on the first agent's models and marks none of them.
   const shown = selection ?? (entries[0] ? { instanceId: entries[0].instanceId, model: "" } : null);
-  const choose = (instanceId: ProviderInstanceId, model: string) =>
-    onChange(createModelSelection(instanceId, model) as unknown as Json);
   return (
     <div className="space-y-2">
       {selection === null && !field.optional ? (
@@ -1909,7 +1906,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
               : {})}
             onInstanceModelChange={(instanceId, model) => {
               if (instanceId === selection?.instanceId && model === selection.model) return;
-              choose(instanceId, model);
+              onChange(createModelSelection(instanceId, model) as unknown as Json);
             }}
           />
         )}

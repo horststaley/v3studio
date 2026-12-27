@@ -208,7 +208,7 @@ export const PHONE_LINE =
   "This changes the phone app, which no box can run: no one has seen it on a phone.";
 export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
 export const NOT_LOOKED_LINE =
-  "It changes a screen, and no reviewer who can read images looked at its pictures.";
+  "It changes a screen, and no reviewer set to look at pictures saw them.";
 
 const matches = (file: string, globs: ReadonlyArray<string>) =>
   globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
@@ -216,7 +216,7 @@ const matches = (file: string, globs: ReadonlyArray<string>) =>
 /**
  * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
  * phone app's path, or a screen's path and the run has no pictures or no reviewer of this round
- * whose model reads images was shown them. A list of files GitHub cut short counts as changing a
+ * set to look at pictures was shown them. A list of files GitHub cut short counts as changing a
  * screen. Each reviewer gets a line saying whether it looked.
  */
 export const picturesHold = (input: {

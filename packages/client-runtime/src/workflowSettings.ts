@@ -323,6 +323,8 @@ export const changeLines = (
       const model = savedModel(slot.model);
       return model === null ? none : nameOf(model);
     };
+    // Where one was removed, the rest are called by the numbers they had, so none has that one's.
+    const removed = was.some((slot) => now.every((other) => other.name !== slot.name));
     const lines = [
       ...was.flatMap((slot, at) =>
         now.some((other) => other.name === slot.name)
@@ -334,13 +336,15 @@ export const changeLines = (
             ],
       ),
       ...now.flatMap((slot, at) => {
-        const number = at + 1;
         const before = was.find((other) => other.name === slot.name);
         if (before === undefined) {
           return [
-            resolve(msg`${{ where }}Added Reviewer ${{ number }}: ${{ model: modelName(slot) }}`),
+            resolve(
+              msg`${{ where }}Added Reviewer ${{ number: at + 1 }}: ${{ model: modelName(slot) }}`,
+            ),
           ];
         }
+        const number = (removed ? was.indexOf(before) : at) + 1;
         return [
           ...modelLines(
             resolve(msg`Reviewer ${{ number }}`),

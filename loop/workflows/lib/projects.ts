@@ -56,8 +56,8 @@ const Entry = Schema.Struct({
   dispatch: Schema.optional(Model),
   builder: Model,
   /**
-   * Two or more, on different models. A run's review steps end in these names, and the warden's
-   * gate reads them from the run's `project` step: each must approve what merges.
+   * Two or more, on different models. The app takes them over once (`adopt`), and from then on
+   * says which there are; a run names its own by their places (`runName`).
    */
   reviewers: Reviewers,
   /**

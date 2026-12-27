@@ -302,7 +302,7 @@ export const picturesOutcome = (checked: PicturesCheck) =>
       ? { text: checked.hold, points: checked.points }
       : checked.points.length === 0
         ? "It changes no screen"
-        : { text: "A reviewer who can read images looked at the screens", points: checked.points };
+        : { text: "A reviewer looked at the pictures of its screens", points: checked.points };
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {

@@ -1529,7 +1529,7 @@ describe("a project that names its screens", () => {
     expect(ended.run.status).toBe("completed");
     expect(ended.world.answered).toEqual([]);
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
-    expect(pictured(ended)?.outcome).toBe("A reviewer who can read images looked at the screens");
+    expect(pictured(ended)?.outcome).toBe("A reviewer looked at the pictures of its screens");
     expect(pictured(ended)?.points).toEqual([
       expect.stringMatching(/ looked at the pictures$/),
       expect.stringMatching(/^Reviewer 2 .* isn't set to look at pictures$/),
@@ -1550,7 +1550,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? It changes a screen, and no reviewer who can read images looked at its pictures.",
+        "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
       ],
     ]);
     // Held before the gate was ever asked.

@@ -246,7 +246,7 @@ export interface Review {
   readonly pr: number;
   readonly head: string;
   readonly round: number;
-  /** The project's screens, as globs, when it names them, and whether this reviewer reads images. */
+  /** The project's screens, as globs, when it names them, and whether this reviewer looks at pictures. */
   readonly screens?: ReadonlyArray<string> | undefined;
   readonly seesImages?: boolean | undefined;
 }

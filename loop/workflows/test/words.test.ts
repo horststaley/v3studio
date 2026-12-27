@@ -167,7 +167,7 @@ describe("the screens check's outcome", () => {
       points: ["KIMI didn't look"],
     });
     expect(picturesOutcome({ moved: false, hold: null, points: ["KIMI looked"] })).toEqual({
-      text: "A reviewer who can read images looked at the screens",
+      text: "A reviewer looked at the pictures of its screens",
       points: ["KIMI looked"],
     });
   });
