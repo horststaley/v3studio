@@ -1,11 +1,25 @@
-import { AtomRegistry } from "effect/reactivity";
+import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { needsYouDraftAtom, startedCardBeside } from "./needs-you-drafts";
+import { createNeedsYouDrafts, draftIsForAnother, startedCardBeside } from "./needs-you-drafts";
+
+const question = (runId: string, asking: string) => ({
+  runId,
+  name: "merge",
+  request: { title: "Merge it?", choices: ["Merge", "Not yet"] },
+  askedAt: "2026-12-20T09:00:00.000Z",
+  asking,
+  thread: null,
+});
 
 describe("a started answer in Needs you", () => {
-  it("outlasts the card it was typed on", () => {
-    // Holds the registry's clean-up of values no card reads, to run it below.
+  const rain = needsYouQuestionKey("env-garden", question("rain", "a1"));
+  const beds = needsYouQuestionKey("env-garden", question("beds", "a1"));
+  const draft = { kind: "reason", for: "Not yet", text: "Wait for spring" } as const;
+
+  function drafts() {
+    // Holds the registry's clean-up of values no card reads, until `closeCards`.
     const cleanUps: Array<() => void> = [];
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
@@ -13,13 +27,57 @@ describe("a started answer in Needs you", () => {
         return () => {};
       },
     });
-    const draft = { kind: "reason", for: "Not yet", text: "Wait for spring" } as const;
-    const closeCard = registry.mount(needsYouDraftAtom("rain"));
-    registry.set(needsYouDraftAtom("rain"), draft);
+    const items = Atom.make([{ key: rain }, { key: beds }]).pipe(Atom.keepAlive);
+    const draftAtom = createNeedsYouDrafts(items);
+    const closeCard = registry.mount(draftAtom(rain));
+    registry.set(draftAtom(rain), draft);
+    return {
+      read: (key: string) => registry.get(draftAtom(key)),
+      list: (keys: ReadonlyArray<string>) =>
+        registry.set(
+          items,
+          keys.map((key) => ({ key })),
+        ),
+      closeCard: () => {
+        closeCard();
+        for (const cleanUp of cleanUps.splice(0)) cleanUp();
+      },
+    };
+  }
+
+  it("outlasts the card it was typed on, and stays while its question waits", () => {
+    const { closeCard, list, read } = drafts();
     closeCard();
-    for (const cleanUp of cleanUps.splice(0)) cleanUp();
-    expect(registry.get(needsYouDraftAtom("rain"))).toEqual(draft);
-    expect(registry.get(needsYouDraftAtom("beds"))).toBeNull();
+    expect(read(rain)).toEqual(draft);
+    list([rain]);
+    expect(read(rain)).toEqual(draft);
+  });
+
+  it("goes away once its question is answered, here or anywhere else", () => {
+    const { closeCard, list, read } = drafts();
+    closeCard();
+    list([beds]);
+    expect(read(rain)).toBeNull();
+    // A thread's item comes back under the same key when the thread asks something new.
+    list([beds, rain]);
+    expect(read(rain)).toBeNull();
+  });
+
+  it("never shows on another question, or on the same one asked again", () => {
+    const { list, read } = drafts();
+    const again = needsYouQuestionKey("env-garden", question("rain", "a2"));
+    list([rain, beds, again]);
+    expect(read(beds)).toBeNull();
+    expect(read(again)).toBeNull();
+    expect(read(rain)).toEqual(draft);
+  });
+
+  it("is outdated when its thread asks another question without leaving the list", () => {
+    const answers = { kind: "answers", requestId: "r1", answers: {} } as const;
+    expect(draftIsForAnother(answers, ["r2"])).toBe(true);
+    expect(draftIsForAnother(answers, ["r0", "r1"])).toBe(false);
+    // Not loaded yet, or not known.
+    expect(draftIsForAnother(answers, [])).toBe(false);
   });
 
   const open = { wide: true, listOnTop: true, cardPageOpen: false, open: "rain" };

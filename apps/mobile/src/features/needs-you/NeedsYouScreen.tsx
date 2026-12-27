@@ -12,8 +12,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
-import { needsYou } from "../../state/needs-you";
-import { needsYouDraftAtom, startedCardBeside } from "../../state/needs-you-drafts";
+import { needsYou, needsYouDraftAtom } from "../../state/needs-you";
+import { startedCardBeside } from "../../state/needs-you-drafts";
 import { NeedsYouCard, useNeedsYouProjectTitle } from "./NeedsYouCard";
 
 // From this width the open card sits beside the list, as on the web.
