@@ -461,7 +461,7 @@ impl Proxy {
 
     /// Opens a dispatcher's tunnel to the site `target` names, if its owner allows it, and keeps
     /// it until it ends. Nothing is resolved before the lists allow the site, or dialled before
-    /// the log has its line.
+    /// they allow it still and the log has its line.
     fn tunnel(
         &self,
         input: Input<Box<dyn Conn>>,
@@ -487,7 +487,7 @@ impl Proxy {
         };
         let o = outcome(Some(&host), Some(443));
         let standing = || held.standing(&host, || self.sites.sites(&s.run, &s.step));
-        let refusal = match standing() {
+        let refusal = || match standing() {
             Standing::Allowed => None,
             Standing::Refused => Some((403, format!("the owner said no to {host}"))),
             Standing::NotAsked => Some((
@@ -499,7 +499,7 @@ impl Proxy {
                 "can't read which sites are allowed just now: try again later".to_owned(),
             )),
         };
-        if let Some((status, why)) = refusal {
+        if let Some((status, why)) = refusal() {
             self.refuse(&mut out, s, &o, status, &why);
             return;
         }
@@ -529,22 +529,30 @@ impl Proxy {
             self.refuse(&mut out, s, &o, 403, ENDED);
             return;
         }
+        // The owner may have refused the site while its name was looked up.
+        if let Some((status, why)) = refusal() {
+            self.refuse(&mut out, s, &o, status, &why);
+            return;
+        }
         // The box alone is told of what fails from here: the log has its line, or can't take one.
-        let tell = |out: &mut Box<dyn Conn>, status, why| {
+        let tell = |out: &mut Box<dyn Conn>, status, why: &str| {
             let _ = out.write_all(&http::answer(status, why, &format!("loop-proxy: {why}\n")));
         };
         if (self.record(s, &o, "allow", "a site the owner allows")).is_err() {
             tell(&mut out, 503, "can't log the request");
             return;
         }
-        let far = match net::connect(self.net.as_ref(), &addrs, 443, &|| s.expired()) {
+        // An address can take seconds to fail: each is dialled only if the site is allowed still.
+        let stop = || s.expired() || refusal().is_some();
+        let far = match net::connect(self.net.as_ref(), &addrs, 443, &stop) {
             Ok(far) => far,
             Err(_) if s.expired() => {
                 tell(&mut out, 403, ENDED);
                 return;
             }
             Err(e) => {
-                tell(&mut out, 502, dial_reason(&e));
+                let (status, why) = refusal().unwrap_or((502, dial_reason(&e).to_owned()));
+                tell(&mut out, status, &why);
                 return;
             }
         };

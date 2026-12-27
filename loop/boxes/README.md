@@ -208,11 +208,13 @@ session's `CONNECT` is refused.
   Studio (`loop/workflows/README.md`, "The sites a dispatcher's box may reach"). A refused name
   wins over an allowed one, and over all sites. With no lists, or one it can't read, nothing is
   allowed. The answer serves the session for five seconds, and an open tunnel is judged again
-  within that time, so a site the owner refuses, or a dispatcher that is turned off, closes it.
+  at least that often, so once the owner refuses its site or turns the dispatcher off, it closes
+  within about ten seconds.
 - **Never, whatever the lists say:** an IP address, a `.localhost` or `.loop.internal` name, a port
   but 443, or a site any of whose addresses is off the public internet (as for a route), this
   machine's, in the network of one of its interfaces, or one of the config's `own_addresses`.
-  Nothing is resolved before the lists allow the site, and the address checked is the one dialled.
+  Nothing is resolved before the lists allow the site, the address checked is the one dialled,
+  and only if the lists allow the site still.
 - **How long:** a tunnel ends with its session, or after ten minutes with nothing from either side.
   It counts as one of its box's connections.
 - **What the box is told:** one line, in the answer's status line and its body: that the owner

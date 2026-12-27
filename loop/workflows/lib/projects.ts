@@ -615,7 +615,7 @@ export const LOOP = {
     dispatcher_sites: {
       kind: "text",
       title: "Sites it may reach",
-      help: "Besides GitHub and the usual package registries, which are always open. Put a space between names, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you on a card before it uses a new one.",
+      help: "Besides GitHub and the usual package registries, which are open from the start. Put a space between names, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you on a card before it uses a new one.",
       optional: true,
       group: DISPATCHER,
     },

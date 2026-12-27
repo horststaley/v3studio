@@ -19,6 +19,11 @@ use loop_proxy::warden::{MemorySites, MemorySpending};
 const TOKEN: &str = "a-session-token";
 const CREDENTIAL: &str = "a-route-credential";
 
+/// Longer than the lists serve.
+const OVER_FIVE: Duration = Duration::from_millis(5_500);
+/// An address that takes that long to fail.
+const SLOW: &str = "140.82.112.9";
+
 struct FakeNet {
     far: Mutex<Option<SocketAddr>>,
     resolved: Mutex<Vec<String>>,
@@ -38,6 +43,11 @@ impl Net for FakeNet {
             "mapped.example.com" => &["::ffff:93.184.200.1"],
             "v6.example.com" => &["2606:4700:10::9"],
             "nowhere.example.com" => &[],
+            "slow.example.com" => {
+                thread::sleep(OVER_FIVE);
+                &["140.82.112.3"]
+            }
+            "two.example.com" => &[SLOW, "140.82.112.3"],
             "unknown.example.com" => return Err(io::ErrorKind::NotFound.into()),
             _ => &["140.82.112.3"],
         };
@@ -48,6 +58,10 @@ impl Net for FakeNet {
     }
     fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
         self.dialled.lock().unwrap().push(addr);
+        if addr.ip().to_string() == SLOW {
+            thread::sleep(OVER_FIVE);
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let far = *self.far.lock().unwrap();
         TcpStream::connect(far.ok_or(io::ErrorKind::ConnectionRefused)?)
     }
@@ -194,6 +208,14 @@ impl Rig {
 }
 
 const OPEN: &str = "HTTP/1.1 200 Connection established\r\n\r\n";
+
+fn wait_for(met: impl Fn() -> bool) {
+    let by = Instant::now() + Duration::from_secs(5);
+    while !met() {
+        assert!(Instant::now() < by, "never happened");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
 
 fn take(from: &mut TcpStream, n: usize) -> String {
     let mut buf = vec![0; n];
@@ -401,6 +423,36 @@ fn a_tunnel_closes_once_its_site_is_refused_or_the_lists_can_t_be_had() {
         assert!(took < Duration::from_secs(12), "{took:?}");
         r.ended();
     }
+}
+
+#[test]
+fn a_site_refused_while_its_name_is_looked_up_is_not_dialled() {
+    let r = dispatcher(lists(false, &["slow.example.com"], &[]));
+    let box_end = r.connect("slow.example.com:443");
+    wait_for(|| !r.net.resolved.lock().unwrap().is_empty());
+    *r.sites.lists.lock().unwrap() = Some(lists(true, &[], &["slow.example.com"]));
+    let answer = rest(box_end);
+    assert!(
+        answer.starts_with("HTTP/1.1 403 the owner said no to slow.example.com"),
+        "{answer}"
+    );
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    let lines = r.lines();
+    assert!(lines.len() == 1 && lines[0].contains("deny"), "{lines:?}");
+}
+
+#[test]
+fn a_site_refused_while_one_address_fails_is_not_dialled_at_the_next() {
+    let r = dispatcher(lists(false, &["two.example.com"], &[]));
+    let box_end = r.connect("two.example.com:443");
+    wait_for(|| !r.net.dialled.lock().unwrap().is_empty());
+    *r.sites.lists.lock().unwrap() = Some(lists(true, &[], &["two.example.com"]));
+    let answer = rest(box_end);
+    assert!(
+        answer.starts_with("HTTP/1.1 403 the owner said no to two.example.com"),
+        "{answer}"
+    );
+    assert_eq!(r.net.dialled.lock().unwrap().len(), 1);
 }
 
 #[test]

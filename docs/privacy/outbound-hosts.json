@@ -173,6 +173,9 @@
     "cognition.ai": {
       "notContacted": "a namespace in ACP capability metadata, never fetched"
     },
+    "crates.io": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "creativecommons.org": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
@@ -232,6 +235,9 @@
     },
     "extensions.services.openoffice.org": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "files.pythonhosted.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
     },
     "fmg-www.cs.ucla.edu": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
@@ -323,6 +329,9 @@
     "incubator.callstack.com": {
       "notContacted": "a page the user opens from a link or button"
     },
+    "index.crates.io": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "kagi.com": {
       "audit": ["C9"]
     },
@@ -374,6 +383,9 @@
     "nitro.margelo.com": {
       "notContacted": "a schema id in the native module's codegen config"
     },
+    "nodejs.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "ns.adobe.com": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
     },
@@ -416,11 +428,17 @@
     "private-user-images.githubusercontent.com": {
       "audit": ["C7", "O2"]
     },
+    "proxy.golang.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "purl.oclc.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
     },
     "purl.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
+    },
+    "pypi.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
     },
     "qodo.ai": {
       "audit": ["O2"]
@@ -443,6 +461,9 @@
     "registry.npmjs.org": {
       "audit": ["U3", "C10", "C14", "I1"]
     },
+    "release-assets.githubusercontent.com": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "release.files.ghostty.org": {
       "notContacted": "where the vendored iOS terminal library comes from: a link in its bundled license notice, and a maintainer's vendoring script that downloads it; the app never fetches it"
     },
@@ -457,6 +478,9 @@
     },
     "rsms.me": {
       "notContacted": "a source link in the bundled third-party license notices, opened only by the user from the open-source licenses view"
+    },
+    "rubygems.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
     },
     "schemas.android.com": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
@@ -500,6 +524,9 @@
     "staging.git.cafe": {
       "audit": ["C7"]
     },
+    "static.crates.io": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "static.deepsource.com": {
       "audit": ["O2"]
     },
@@ -509,6 +536,9 @@
     "static.graphite.dev": {
       "audit": ["O2"]
     },
+    "static.rust-lang.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+    },
     "static.trunk.io": {
       "audit": ["O2"]
     },
@@ -517,6 +547,9 @@
     },
     "studio-gpu.t3.sh": {
       "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
+    },
+    "sum.golang.org": {
+      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
     },
     "support.google.com": {
       "notContacted": "documentation the user opens from a link"

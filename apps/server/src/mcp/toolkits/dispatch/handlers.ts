@@ -159,7 +159,7 @@ const propose = Effect.fn("dispatch.propose")(function* (
 });
 
 /** Asks the owner, on a card, to let the dispatcher's box reach a site. */
-const askForSite = Effect.fn("dispatch.site")(function* (
+const askForSite = Effect.fn("dispatch.askForSite")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: ProjectId,
   input: ActInput & { readonly site?: string | undefined; readonly text?: string | undefined },
