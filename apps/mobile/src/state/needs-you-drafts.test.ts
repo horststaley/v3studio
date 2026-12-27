@@ -28,7 +28,8 @@ describe("a started answer in Needs you", () => {
       },
     });
     const items = Atom.make([{ key: rain }, { key: beds }]).pipe(Atom.keepAlive);
-    const draftAtom = createNeedsYouDrafts(items);
+    const whole = Atom.make(true).pipe(Atom.keepAlive);
+    const draftAtom = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
     const closeCard = registry.mount(draftAtom(rain));
     registry.set(draftAtom(rain), draft);
     return {
@@ -38,6 +39,7 @@ describe("a started answer in Needs you", () => {
           items,
           keys.map((key) => ({ key })),
         ),
+      listIsWhole: (isWhole: boolean) => registry.set(whole, isWhole),
       closeCard: () => {
         closeCard();
         for (const cleanUp of cleanUps.splice(0)) cleanUp();
@@ -59,6 +61,29 @@ describe("a started answer in Needs you", () => {
     list([beds]);
     expect(read(rain)).toBeNull();
     // A thread's item comes back under the same key when the thread asks something new.
+    list([beds, rain]);
+    expect(read(rain)).toBeNull();
+  });
+
+  it("stays when the list loses its question only because the connection did", () => {
+    const { closeCard, list, listIsWhole, read } = drafts();
+    closeCard();
+    listIsWhole(false);
+    list([]);
+    expect(read(rain)).toEqual(draft);
+    // Connected again, and the question still waits.
+    list([rain, beds]);
+    listIsWhole(true);
+    expect(read(rain)).toEqual(draft);
+  });
+
+  it("goes away on reconnecting when its question was answered meanwhile", () => {
+    const { closeCard, list, listIsWhole, read } = drafts();
+    closeCard();
+    listIsWhole(false);
+    list([beds]);
+    listIsWhole(true);
+    expect(read(rain)).toBeNull();
     list([beds, rain]);
     expect(read(rain)).toBeNull();
   });

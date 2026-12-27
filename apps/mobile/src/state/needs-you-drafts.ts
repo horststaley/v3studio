@@ -1,5 +1,4 @@
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 /** What has been picked and typed on a waiting item's card, before its answer is sent. */
@@ -22,32 +21,43 @@ function withDraft(drafts: NeedsYouDrafts, itemKey: string, draft: NeedsYouDraft
 }
 
 /**
- * Each waiting item's draft, by the item's key. Kept outside the card: closing a folding phone
- * takes the card from beside the list to a page of its own. A draft goes away when its item leaves
- * the list, answered here or anywhere else, and none is saved.
+ * Each waiting item's draft by the item's key, until its answer is taken here or anywhere else.
+ * Kept outside the card, which a folding phone takes from beside the list to its own page.
  */
-export function createNeedsYouDrafts(
-  itemsAtom: Atom.Atom<ReadonlyArray<{ readonly key: string }>>,
-) {
-  const draftsAtom = Atom.writable<NeedsYouDrafts, NeedsYouDrafts>(
-    (get) => {
-      let waiting = get.once(itemsAtom);
-      get.subscribe(itemsAtom, (items) => {
-        // Only what was listed can leave: a question opened from a push may never be in the list.
-        const gone = waiting.filter((was) => !items.some((item) => item.key === was.key));
-        waiting = items;
-        const drafts = Option.getOrElse(get.self<NeedsYouDrafts>(), () => new Map());
-        if (gone.some((item) => drafts.has(item.key))) {
-          get.setSelf(gone.reduce((left, item) => withDraft(left, item.key, null), drafts));
-        }
-      });
-      return new Map();
-    },
-    (ctx, drafts) => ctx.setSelf(drafts),
-  ).pipe(Atom.keepAlive, Atom.withLabel("needs-you:drafts"));
+export function createNeedsYouDrafts(input: {
+  readonly itemsAtom: Atom.Atom<ReadonlyArray<{ readonly key: string }>>;
+  /**
+   * Whether an item missing from the list no longer waits. A new connection starts from the threads
+   * saved on the phone, and a server lists only its newest waiting runs.
+   */
+  readonly listIsWhole: (itemKey: string) => Atom.Atom<boolean>;
+}) {
+  const draftsAtom = Atom.make<NeedsYouDrafts>(new Map()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("needs-you:drafts"),
+  );
+  const answeredAtom = Atom.make((get) => {
+    const drafts = get(draftsAtom);
+    if (drafts.size === 0) return [];
+    const waiting = new Set(get(input.itemsAtom).map((item) => item.key));
+    return [...drafts.keys()].filter((key) => !waiting.has(key) && get(input.listIsWhole(key)));
+  });
+  const dropAnsweredAtom = Atom.make((get) => {
+    get.subscribe(answeredAtom, (answered) => {
+      if (answered.length === 0) return;
+      const drafts = get.once(draftsAtom);
+      get.set(
+        draftsAtom,
+        answered.reduce((left, key) => withDraft(left, key, null), drafts),
+      );
+    });
+  }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:drop-answered-drafts"));
   return Atom.family((itemKey: string) =>
     Atom.writable(
-      (get): NeedsYouDraft | null => get(draftsAtom).get(itemKey) ?? null,
+      (get): NeedsYouDraft | null => {
+        get(dropAnsweredAtom);
+        return get(draftsAtom).get(itemKey) ?? null;
+      },
       (ctx, draft: NeedsYouDraft | null) =>
         ctx.set(draftsAtom, withDraft(ctx.get(draftsAtom), itemKey, draft)),
     ),
