@@ -295,8 +295,8 @@ describe("PushNotifier", () => {
         stored: () =>
           Effect.sync(() => [...kept].map(([key, value]) => ({ key, value: value as never }))),
         storeDelete: (key) => Effect.sync(() => void kept.delete(key)),
-        tell: ({ title }) =>
-          notify({ title, body: "Made-up project", environmentId: "server-1", threadId }),
+        tell: ({ title }, id) =>
+          notify({ id, title, body: "Made-up project", environmentId: "server-1", threadId }),
       });
       replies = [{ status: 503, reason: "ServiceUnavailable" }];
       yield* send;
@@ -309,6 +309,12 @@ describe("PushNotifier", () => {
           body: { environmentId: "server-1", threadId },
         },
       ]);
+      // The next has an id of its own, else it would take the first's place on the phone.
+      kept.set("phone-notices/3", notice);
+      yield* send;
+      const ids = received.map((each) => each.headers["apns-collapse-id"]);
+      expect(new Set(ids).size).toBe(2);
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{64}$/);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

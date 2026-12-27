@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A plain digest, with no service to wire.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type AuthSessionId,
   ProjectId,
@@ -324,11 +327,15 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
 
   /** Tells each phone of a notice, once and never again: one Apple doesn't take is lost. */
   const notify = Effect.fn("PushNotifier.notify")(function* (notice: {
+    /** Its own: `apple.send` may send it twice, and a phone that got both shows one. */
+    readonly id: string;
     readonly title: string;
     readonly body: string;
     readonly environmentId: string;
     readonly threadId: string;
   }) {
+    // Apple takes at most 64 bytes.
+    const collapseId = NodeCrypto.createHash("sha256").update(notice.id).digest("hex");
     for (const device of yield* store.devices()) {
       if (!(yield* store.holds(device.token))) continue;
       const sendKey = yield* keyNow;
@@ -338,6 +345,7 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
           aps: { alert: { title: notice.title, body: notice.body }, sound: "default" },
           body: { environmentId: notice.environmentId, threadId: notice.threadId },
         },
+        collapseId,
         priority: 10,
       });
       if (result === "gone") yield* store.drop(device.token);
@@ -386,14 +394,14 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
 export const sendNotices = Effect.fn("PushNotifier.sendNotices")(function* <E>(input: {
   readonly stored: Workflows.Workflows["Service"]["stored"];
   readonly storeDelete: Workflows.Workflows["Service"]["storeDelete"];
-  readonly tell: (notice: PhoneNotice) => Effect.Effect<void, E>;
+  readonly tell: (notice: PhoneNotice, id: string) => Effect.Effect<void, E>;
 }) {
   // Off, the workflows refuse the read, and left no notice.
   const left = yield* input.stored(NOTICES).pipe(Effect.orElseSucceed(() => []));
   for (const { key, value } of left) {
     yield* input.storeDelete(key);
     const notice = decodeNotice(value);
-    if (Option.isSome(notice)) yield* input.tell(notice.value);
+    if (Option.isSome(notice)) yield* input.tell(notice.value, key);
   }
 });
 
@@ -459,10 +467,11 @@ const make = Effect.fn("PushNotifier.make")(function* (apple: ApplePush) {
   yield* sendNotices({
     stored: workflows.stored,
     storeDelete: workflows.storeDelete,
-    tell: Effect.fn("PushNotifier.tellNotice")(function* ({ title, projectId, threadId }) {
+    tell: Effect.fn("PushNotifier.tellNotice")(function* ({ title, projectId, threadId }, id) {
       const project = yield* projects.getById(projectId);
       const server = yield* environment.getDescriptor;
       yield* notify({
+        id,
         title,
         body: Option.isSome(project) ? project.value.title : server.label,
         environmentId: server.environmentId,

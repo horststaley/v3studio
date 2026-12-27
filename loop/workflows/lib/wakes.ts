@@ -369,9 +369,9 @@ const MESSAGE_MOST = 100_000;
 
 /**
  * The batch `n` of run `run` takes: the oldest `most` queued and not sent, fewer when long, or the
- * same ones again when it took them before a restart. A digest or report is a batch of its own. They count as sent only once the wake has
- * gone (`sentAt`), so a run that ends first leaves them to the next. Those already sent leave the
- * queue; `more` is whether any are left for the next.
+ * same ones again when it took them before a restart. A digest or report is a batch of its own.
+ * They count as sent only once the wake has gone (`sentAt`), so a run that ends first leaves them
+ * to the next. Those already sent leave the queue; `more` is whether any are left for the next.
  */
 export const take = (state: Watched, run: string, n: number, most = BATCH_MOST) => {
   const prior = state.batch?.run === run && state.batch.n === n ? state.batch : null;
