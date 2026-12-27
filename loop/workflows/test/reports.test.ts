@@ -16,6 +16,7 @@ import {
 import {
   type Listed,
   markReport,
+  queueReport,
   type Report,
   sentAt,
   take,
@@ -139,7 +140,7 @@ describe("a digest's facts", () => {
       '- "The dispatcher asks: Tax" [Open the run](/workflows?run=7)',
       "",
       "**Merged**",
-      '- "GEN-1 A made-up ticket": "Merged example/shop#7" [Open the run](/workflows?run=1)',
+      '- "GEN-1 A made-up ticket": "example/shop#7" [Open the run](/workflows?run=1)',
       "",
       "**Ended without a merge**",
       '- "GEN-3 A made-up ticket" stopped: "The owner said no" [Open the run](/workflows?run=3)',
@@ -148,7 +149,7 @@ describe("a digest's facts", () => {
       '- "GEN-4 A made-up ticket" [Open the run](/workflows?run=4)',
       '- "GEN-5 A made-up ticket" is paused, because a step failed [Open the run](/workflows?run=5)',
       "",
-      "**Next: ready tickets without a run**",
+      "**Next**",
       '- "GEN-8 Sort the orders"',
       "",
       "**Spent**",
@@ -187,6 +188,30 @@ describe("a digest's reply", () => {
     expect(alone?.again?.missing).toEqual([]);
     expect(reportText("example", alone!, facts, undefined)).toContain("its facts alone");
     expect(afterReply(alone!, facts, "Noted.")).toBeUndefined();
+  });
+  it("stays well under the server's limit when asked for again, whatever the tickets say", () => {
+    const long = `"\\`.repeat(300);
+    const many = (count: number, status: string, more: Partial<Listed>) =>
+      Array.from({ length: count }, (_, index) =>
+        run(`${status}-${index}`, status, { title: long, detail: long, ...more }),
+      );
+    const endedAt = "2026-12-26T12:00:00.000Z";
+    const worst =
+      factsOf({
+        ...held,
+        runs: [
+          ...many(20, "waiting", { question: asks(long) }),
+          ...many(20, "completed", { endedAt }),
+          ...many(20, "stopped", { endedAt }),
+          ...many(20, "running", {}),
+        ],
+        ready: Array.from({ length: 20 }, () => long),
+      }) ?? "";
+    const again = afterReply(asked, worst, "Noted.")!;
+    expect(again.again?.missing.length).toBeGreaterThan(60);
+    const text = reportText("example", again, worst, undefined);
+    expect(text).toContain("more.\n\nThe owner reads it on a phone.");
+    expect(text.length).toBeLessThan(100_000);
   });
   it("gives the weekly report the owner's brief", () => {
     const text = reportText("example", { ...asked, kind: "weekly" }, facts, "Say it in a poem.");
@@ -227,6 +252,21 @@ describe("a digest in the queue", () => {
     // One a batch took is on its way: the next comes after it.
     const taken = markReport(take(late, "r", 1).state, "digest", { ...plan, from: 5 }, 9);
     expect(taken.queue.map(({ event }) => event.report?.from)).toEqual([1, 5]);
-    expect(markReport(taken, "digest", undefined, undefined).reports).toEqual({});
+    // Turned off, the one still queued goes too.
+    const off = markReport(taken, "digest", undefined, undefined);
+    expect([off.reports, off.queue.map(({ event }) => event.report?.from)]).toEqual([{}, [1]]);
+  });
+  it("comes after one asked for again, telling only its own time", () => {
+    const first = take(markReport(quiet, "digest", plan, 5), "r", 1).state;
+    const again = {
+      kind: "digest",
+      from: 1,
+      upTo: 5,
+      again: { facts: "a", missing: ["a"] },
+    } as const;
+    const asked = queueReport(sentAt(first, 6, { run: "r", n: 1 }), again);
+    const next = markReport(asked, "digest", { ...plan, from: 5 }, 9);
+    expect(take(next, "r", 2).events.map((event) => event.report)).toEqual([again]);
+    expect(next.queue.at(-1)?.event.report).toEqual({ kind: "digest", from: 5, upTo: 9 });
   });
 });

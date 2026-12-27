@@ -322,7 +322,8 @@ export const queueReport = (state: Watched, report: Report): Watched => ({
 /**
  * `state` after a look at a digest or report: `now` is where it stands, and `upTo`, when it is
  * due with something to tell, the moment it tells up to. One of its kind that no batch took yet
- * gives way to it, so a thread that took no message for days gets one, not several.
+ * gives way to it, so a thread that took no message for days gets one, not several; one that is
+ * asked for again was already sent, so it stays. Turned off, none stays queued.
  */
 export const markReport = (
   state: Watched,
@@ -331,11 +332,15 @@ export const markReport = (
   upTo: number | undefined,
 ): Watched => {
   const { [kind]: _, ...others } = state.reports ?? {};
-  if (now === undefined) return { ...state, reports: others };
+  const taken = Math.max(state.delivered, state.batch?.upTo ?? 0);
+  const waits = ({ seq, event }: Watched["queue"][number]) =>
+    seq > taken && event.report?.kind === kind;
+  if (now === undefined) {
+    return { ...state, reports: others, queue: state.queue.filter((entry) => !waits(entry)) };
+  }
   const marked = { ...state, reports: { ...others, [kind]: now } };
   if (upTo === undefined) return marked;
-  const taken = Math.max(state.delivered, state.batch?.upTo ?? 0);
-  const late = state.queue.find(({ seq, event }) => seq > taken && event.report?.kind === kind);
+  const late = state.queue.find((entry) => waits(entry) && entry.event.report?.again === undefined);
   return queueReport(
     {
       ...marked,

@@ -121,6 +121,38 @@ describe("a project's digest", () => {
     expect(told).toHaveLength(1);
   });
 
+  it("isn't sent once turned off while it waits for a busy thread", async () => {
+    const w = world({ runs: 1, wakes: 60 }, { saves: true, busy: new Set(["wake/3/0"]) });
+    let told: ReadonlyArray<unknown> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* turnedOn(w, ON);
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.ticket("end", "GEN-2 Add a dark mode toggle");
+            yield* backdate(1.5);
+            yield* w.watch;
+            yield* w.restsAt("sleep wake/3/0/busy");
+            yield* w.minuteKept;
+          }),
+        );
+        yield* w.change({ dispatcher_digest: false });
+        yield* w.wakeSleepers;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.restsAt("events/4");
+            const { delivered, batch } = yield* marked;
+            expect(delivered).toBe(batch?.upTo);
+            told = yield* notices;
+          }),
+        );
+      }),
+    );
+    expect(reports(w)).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
   it("isn't sent with nothing to tell, nor for a project that didn't turn it on", async () => {
     const w = world({ runs: 1, wakes: 60 }, { saves: true });
     const slots: Array<number> = [];

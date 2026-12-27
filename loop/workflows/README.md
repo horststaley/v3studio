@@ -444,6 +444,7 @@ What a maintainer could get wrong:
   in one write, so a restart queues none twice, and days off queue one that tells them all. Turned
   on, or given new times, it starts from then. Its facts are read as the message goes, but what
   ended is told by the window queued with it, so no merge falls between two digests or in both.
+  Turned off, one that is queued or waits for a busy thread is dropped.
 - A digest is a batch of its own in the same queue, and adds no step to the run, so a run journaled
   before there were digests replays as it was.
 - The notice to the phones is left in the store by the write that counts the digest as sent, and the

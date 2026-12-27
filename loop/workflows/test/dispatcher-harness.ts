@@ -8,9 +8,11 @@ import * as NodePath from "node:path";
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   WorkflowAgentError,
   WorkflowAgents,
@@ -315,6 +317,19 @@ export const world = (
         null,
       );
     });
+  /** Waits until a sleep of a minute is kept: its run says it rests a moment earlier. */
+  const minuteKept = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* Clock.currentTimeMillis;
+    const kept = sql`SELECT 1 FROM cluster_messages
+      WHERE deliver_at > ${now} AND deliver_at <= ${now + 90_000}`;
+    while ((yield* kept).length === 0) yield* Effect.sleep("50 millis");
+  }).pipe(Effect.provide(database), Effect.orDie, Effect.timeout("30 seconds"));
+  /** Makes every sleep and time limit that is waited for due, for the test server's next life. */
+  const wakeSleepers = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE cluster_messages SET deliver_at = 0 WHERE deliver_at IS NOT NULL`;
+  }).pipe(Effect.provide(database), Effect.orDie);
   const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>, module = MODULE) =>
     Effect.gen(function* () {
       const registry = yield* WorkflowSettings.makeRegistry(settings);
@@ -422,6 +437,8 @@ export const world = (
     /** The versions of the loop's settings saved, newest first. */
     settings: settings.versions("loop", 50),
     change,
+    minuteKept,
+    wakeSleepers,
     ticket,
     run,
     write,

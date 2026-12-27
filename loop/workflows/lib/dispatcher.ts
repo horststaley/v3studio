@@ -377,18 +377,38 @@ export const dispatcherWorkflow = (
           }),
         );
 
+      /** Counts the batch taken as told, though no message went out. */
+      const dropBatch = watched.update((state) =>
+        Option.getOrUndefined(
+          Option.map(state, (value) => ({
+            ...value,
+            delivered: Math.max(value.delivered, value.batch?.upTo ?? 0),
+          })),
+        ),
+      );
+
+      const hereNow = Effect.sync(() => {
+        const entry = dispatchersOf(loop)[name];
+        if (entry?.on !== true) return "off" as const;
+        return entry.project === d.project ? ("on" as const) : ("moved" as const);
+      });
       /**
        * Whether the dispatcher is still on and its entry still in this run's project, read
        * before each message: turned off, or moved to another project, the run ends without it.
        */
       const stillHere = (stepName: string) =>
+        step(stepName, { returns: Schema.Literals(["on", "off", "moved"]), label: kept }, hereNow);
+      /** `stillHere` for a batch: a digest or report turned off meanwhile is dropped instead. */
+      const stillWanted = (stepName: string, report: Report | undefined) =>
         step(
           stepName,
-          { returns: Schema.Literals(["on", "off", "moved"]), label: kept },
-          Effect.sync(() => {
-            const entry = dispatchersOf(loop)[name];
-            if (entry?.on !== true) return "off" as const;
-            return entry.project === d.project ? ("on" as const) : ("moved" as const);
+          { returns: Schema.Literals(["on", "off", "moved", "dropped"]), label: kept },
+          Effect.gen(function* () {
+            const now = yield* hereNow;
+            if (now !== "on" || report === undefined) return now;
+            if (dispatchersOf(loop)[name]?.plans[report.kind] !== undefined) return now;
+            yield* dropBatch;
+            return "dropped" as const;
           }),
         );
 
@@ -503,15 +523,8 @@ export const dispatcherWorkflow = (
                   ? undefined
                   : (asked.again?.facts ?? (yield* gather(name, entry, asked)));
               if (entry === undefined || facts === undefined) {
-                // Turned off meanwhile, or nothing is left to tell: it counts as sent.
-                yield* watched.update((state) =>
-                  Option.getOrUndefined(
-                    Option.map(state, (value) => ({
-                      ...value,
-                      delivered: Math.max(value.delivered, value.batch?.upTo ?? 0),
-                    })),
-                  ),
-                );
+                // Turned off meanwhile, or nothing is left to tell.
+                yield* dropBatch;
                 return { count: 0, text: "", more: left };
               }
               return {
@@ -537,11 +550,16 @@ export const dispatcherWorkflow = (
         more = batch.more === true;
         if (batch.count === 0) continue;
         let delivered = false;
+        let dropped = false;
         let reply = "";
         for (let k = 0; k < BUSY_TRIES && !delivered; k++) {
           // The cap again: the setting may have been lowered while this waited.
           yield* underCap(`wake/${n}/${k}`);
-          const now = yield* stillHere(`wake/${n}/${k}/still`);
+          const now = yield* stillWanted(`wake/${n}/${k}/still`, batch.report?.asked);
+          if (now === "dropped") {
+            dropped = true;
+            break;
+          }
           if (now !== "on") return { threadId, ended: now };
           // Each step that continues the thread names the role: without one it gets every tool.
           const tried = yield* agent.try(`wake/${n}/${k}`, {
@@ -557,6 +575,7 @@ export const dispatcherWorkflow = (
           else if (BUSY.test(tried.reason)) yield* sleep(`wake/${n}/${k}/busy`, "1 minute");
           else break;
         }
+        if (dropped) continue;
         // A thread that took no wake (busy all day, archived, deleted) ends the run after an
         // hour's rest. Its events stay queued: the next run goes on in the thread, or starts a
         // new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
