@@ -157,7 +157,12 @@ export const dispatcherQuestions = (
               ? { label: detail.displayKey, url: detail.url }
               : null,
           };
-        }),
+        }).pipe(
+          // Paused on a failure, it would keep a place among the open questions with no card.
+          Effect.catch((error) =>
+            Effect.succeed({ refused: `Couldn't get the question ready: ${error.message}` }),
+          ),
+        ),
       );
       if ("refused" in ready) return yield* stop(ready.refused);
       const answer = yield* ask(QUESTION, {

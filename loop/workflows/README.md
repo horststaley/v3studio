@@ -321,10 +321,11 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   answer, in an app they signed in to; an answer from anywhere else counts as no, and its words
   are told to no one. The card waits as long as the project's other questions ("Your answer" in its
   settings), and no answer counts as no. At most five are open at once: each run counts those
-  started before it, so two asked together can't both take the last place. The dispatcher can take
-  one back. One whose project has no dispatcher on any more (turned off, or its entry moved) is
-  taken back by the watcher's next look, or, when no project has one on and so no watcher looks,
-  by the next `loop-sweep`.
+  started before it, so two asked together can't both take the last place. One that fails before
+  its card is up, as when the tracker can't be read, ends and says why, so it holds no place. The
+  dispatcher can take one back. One whose project has no dispatcher on any more (turned off, or its
+  entry moved) is taken back by the watcher's next look, or, when no project has one on and so no
+  watcher looks, by the next `loop-sweep`.
   The answer is kept whole under `loop/dispatcher-answers/<run id>/`, as a run's list entry cuts
   its outcome short, and the watcher tells it as it tells a proposal's end: once, with what was
   asked, the choice and the owner's exact words. An answer is only told. It starts, files, merges

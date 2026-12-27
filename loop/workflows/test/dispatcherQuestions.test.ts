@@ -232,6 +232,12 @@ describe("a project's dispatcher asking the owner", () => {
         expect((yield* ask(workflows, { ...budget, ticket })).detail).toBe(
           "GEN-1980 isn't one of your project's tickets",
         );
+        // A ticket the tracker can't read ends it: paused, it would hold one of the five places.
+        const unread = yield* ask(workflows, { ...budget, ticket: "https://linear.app/none" });
+        expect(unread).toMatchObject({
+          status: "stopped",
+          detail: "Couldn't get the question ready: No ticket at https://linear.app/none",
+        });
         expect(yield* workflows.questions).toEqual([]);
       }),
     );
