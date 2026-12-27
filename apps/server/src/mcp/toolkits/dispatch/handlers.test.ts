@@ -166,6 +166,9 @@ it.effect("sends a message only to a builder at work in its own project's run", 
       "thread-plain": { step: "plain" },
     };
     const sent: Array<unknown> = [];
+    // What happens under the lock a step takes a thread with, and what outside it.
+    let locked = false;
+    const seen: Array<[what: string, locked: boolean]> = [];
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -174,9 +177,14 @@ it.effect("sends a message only to a builder at work in its own project's run", 
             ThreadManagement.ThreadManagementService,
             ThreadManagement.ThreadManagementService.of({
               ...threads,
+              withWorkflowContinuation: (_threadId, effect) =>
+                Effect.suspend(() => {
+                  locked = true;
+                  return effect;
+                }).pipe(Effect.ensuring(Effect.sync(() => void (locked = false)))),
               getThreadShell: (threadId) =>
-                Effect.succeed({
-                  ...McpToolAccessTestkit.liveThreadShell(threadId),
+                Effect.sync(() => ({
+                  ...(seen.push(["read", locked]), McpToolAccessTestkit.liveThreadShell(threadId)),
                   ...(roles[threadId] === undefined
                     ? {}
                     : {
@@ -187,14 +195,14 @@ it.effect("sends a message only to a builder at work in its own project's run", 
                           ...roles[threadId],
                         },
                       }),
-                }),
+                })),
             }),
           ),
         );
       }).pipe(
         Effect.provide(
           handlersWith(workflows, "dispatcher", null, (_scope, input) =>
-            Effect.sync(() => (sent.push(input), {} as never)),
+            Effect.sync(() => (seen.push(["send", locked]), sent.push(input), {} as never)),
           ),
         ),
       );
@@ -209,6 +217,11 @@ it.effect("sends a message only to a builder at work in its own project's run", 
         message:
           "This message comes from the project's dispatcher, an agent, not from the owner.\n\nUse the cart's own rounding.",
       },
+    ]);
+    // No other step can take the thread between the look at whose it is and the message.
+    expect(seen.slice(-2)).toEqual([
+      ["read", true],
+      ["send", true],
     ]);
     for (const input of [
       { runId: "2", text: "Stop." },

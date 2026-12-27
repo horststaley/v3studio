@@ -209,16 +209,24 @@ const message = Effect.fn("dispatch.message")(function* (
       continue;
     }
     const threadId = ThreadId.make(step.threadId);
-    const at = (yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)))
-      ?.workflowRun;
-    if (at?.role !== "builder" || at.runId !== runId || at.step !== step.name) continue;
-    const scope = yield* McpInvocationContext.McpInvocationContext;
-    // Into the turn under way only: a turn of its own would run outside the run's steps.
-    yield* (yield* OrchestratorMcpService.OrchestratorMcpService).sendToThread(scope, {
+    const sent = yield* threads.withWorkflowContinuation(
       threadId,
-      mode: "steer",
-      message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
-    });
+      Effect.gen(function* () {
+        // Under the lock a step takes a thread with, so no other step has it before the message.
+        const at = (yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)))
+          ?.workflowRun;
+        if (at?.role !== "builder" || at.runId !== runId || at.step !== step.name) return false;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        // Into the turn under way only: a turn of its own would run outside the run's steps.
+        yield* (yield* OrchestratorMcpService.OrchestratorMcpService).sendToThread(scope, {
+          threadId,
+          mode: "steer",
+          message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
+        });
+        return true;
+      }),
+    );
+    if (!sent) continue;
     return {
       runId,
       status: found.run.status,

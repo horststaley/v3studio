@@ -326,15 +326,18 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
         reason: `Typed in ${name}`,
         ...(session === undefined ? {} : { answeredBySession: session }),
       },
+      outcome: "Answered",
+      points: [`The answer: Typed in ${name}`],
       startedAt: "2026-11-20T00:00:00.000Z",
       endedAt: "2026-11-20T00:00:00.000Z",
     });
     /** What a dispatcher gets of the two: no word of an answer no signed-in app sent. */
     const told = [
-      { name: "cli", result: { choice: "Go on" } },
+      { name: "cli", outcome: "Answered", result: { choice: "Go on" } },
       {
         name: "app",
         result: { choice: "Go on", reason: "Typed in app", answeredBySession: "s-1" },
+        points: ["The answer: Typed in app"],
       },
     ];
     const others = Array.from({ length: 500 }, (_, at) =>
