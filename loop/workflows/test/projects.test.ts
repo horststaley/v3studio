@@ -133,13 +133,11 @@ describe("the loop's settings", () => {
     settingsWith({}, {}, { models: undefined });
     expect(declared).not.toThrow();
     settingsWith({}, {}, { models });
-    expect(declared).toThrow("example: Reviewers can't run gpt-5 on this server, only claude-*.");
+    expect(declared).toThrow("is on gpt-5, which can't run as a reviewer on this server.");
     settingsWith({}, {}, { models: { ...models, reviewers: ["claude-*", "gpt-*"] } });
     expect(declared).not.toThrow();
     settingsWith({}, {}, { models: { planner: ["claude-opus-*"], builder: ["claude-opus"] } });
-    expect(declared).toThrow(
-      /Builder can't run claude-opus-5-6 .*Planner can't run claude-sonnet-5-6 /,
-    );
+    expect(declared).toThrow(/Builder is on claude-opus-5-6, .*Planner is on claude-sonnet-5-6, /);
   });
   it("refuses two reviewers with one name, as the reviewers field does", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{

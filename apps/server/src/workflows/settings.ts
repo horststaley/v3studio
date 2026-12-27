@@ -253,15 +253,37 @@ const isModel = (value: unknown): boolean =>
           (typeof option["value"] === "string" || typeof option["value"] === "boolean"),
       )));
 
-const notTaken = (field: WorkflowSettingsField, models: ReadonlyArray<string>) => {
-  const others = models.filter((model) => !isModelAmong(field.models, model));
-  return others.length === 0
-    ? undefined
-    : `${field.title} can't run ${others.join(" or ")} on this server, only ${field.models?.join(", ")}.`;
+interface ChosenModel {
+  readonly instanceId: string;
+  readonly model: string;
+}
+/** What the app calls a model. */
+export type ModelName = (chosen: ChosenModel) => string;
+const slugOf: ModelName = (chosen) => chosen.model;
+
+/** The slots are named as in the app, by their number. */
+const cantRun = (
+  field: WorkflowSettingsField,
+  chosen: ReadonlyArray<ChosenModel>,
+  nameOf: ModelName,
+) => {
+  const slots = field.kind === "model-slots";
+  const wrong = chosen.flatMap((model, at) =>
+    isModelAmong(field.models, model.model)
+      ? []
+      : [
+          `${slots ? `Reviewer ${at + 1}` : field.title} is on ${nameOf(model)}, which can't run ${slots ? "as a reviewer" : "in this role"} on this server. Pick another model for it.`,
+        ],
+  );
+  return wrong.length === 0 ? undefined : wrong.join(" ");
 };
 
 /** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
-const valueProblem = (field: WorkflowSettingsField, value: unknown): string | undefined => {
+const valueProblem = (
+  field: WorkflowSettingsField,
+  value: unknown,
+  nameOf: ModelName = slugOf,
+): string | undefined => {
   if (value === undefined || value === null) {
     return field.optional ? undefined : `${field.title} needs a value.`;
   }
@@ -308,7 +330,7 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
     }
     case "model":
       return isModel(value)
-        ? notTaken(field, [(value as { readonly model: string }).model])
+        ? cantRun(field, [value as ChosenModel], nameOf)
         : `${field.title} is a model and its options.`;
     case "model-slots": {
       if (
@@ -327,9 +349,10 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
       if (new Set(names).size !== names.length) return `${field.title} names one twice.`;
       return field.min !== undefined && value.length < field.min
         ? `${field.title} needs at least ${field.min}.`
-        : notTaken(
+        : cantRun(
             field,
-            value.map((slot: { readonly model: { readonly model: string } }) => slot.model.model),
+            value.map((slot: { readonly model: ChosenModel }) => slot.model),
+            nameOf,
           );
     }
     case "text":
@@ -531,11 +554,12 @@ export const problems = (
   values: WorkflowSettingsValues,
   /** Entries the files don't list yet, whose `confirm` fields the files give once they do. */
   waiting: ReadonlySet<string> = new Set(),
+  nameOf: ModelName = slugOf,
 ): ReadonlyArray<WorkflowSettingsProblem> => {
   const { declaration } = declared;
   const own = [
     ...declaration.shared.flatMap((field) => {
-      const wrong = valueProblem(field, values.shared[field.key]);
+      const wrong = valueProblem(field, values.shared[field.key], nameOf);
       return wrong === undefined ? [] : [{ entry: null, field: field.key, message: wrong }];
     }),
     ...Object.entries(values.entries).flatMap(([name, entry]) => [
@@ -547,7 +571,7 @@ export const problems = (
         const value = entry.values[field.key];
         // One that is off may be saved before its slots are filled in; turning it on needs them.
         if (field.kind === "model-slots" && !entry.on && value === undefined) return [];
-        const wrong = valueProblem(field, value);
+        const wrong = valueProblem(field, value, nameOf);
         return wrong === undefined ? [] : [{ entry: name, field: field.key, message: wrong }];
       }),
     ]),

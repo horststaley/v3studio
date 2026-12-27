@@ -1402,28 +1402,38 @@ it.effect("model slots are added, removed and changed in the app, each in the hi
   }),
 );
 
-it.effect("a model its field can't run is refused by name, in one field and in a slot", () =>
-  Effect.gen(function* () {
-    const input = slotLoop();
-    const { service } = yield* loaded({
-      ...input,
-      fields: {
-        ...input.fields,
-        reviewers: { ...input.fields.reviewers, models: ["gpt", "opus", "glm-*"] },
-        builder: { kind: "model", title: "Builder", optional: true, models: ["gpt"] },
-      },
-    });
-    const now = (yield* service.list).groups[0]!;
-    const save = (values: WorkflowSettingsValues) =>
-      service.save({ name: "loop", baseVersion: now.version, values }, app);
-    const slot = yield* Effect.flip(save(withSlots(now.values, ["a:gpt", "b:glm"])));
-    assert.include(JSON.stringify(slot), "can't run glm on this server, only gpt, opus, glm-*.");
-    const one = yield* Effect.flip(
-      save(withEntry(now.values, "app", { builder: model("gpt-mini") })),
-    );
-    assert.include(JSON.stringify(one), "Builder can't run gpt-mini on this server, only gpt.");
-    yield* save(withSlots(now.values, ["a:gpt", "b:glm-5"]));
-  }),
+it.effect(
+  "a model its field can't run is refused in the app's words, in one field and in a slot",
+  () =>
+    Effect.gen(function* () {
+      const input = slotLoop();
+      const { service } = yield* loaded({
+        ...input,
+        fields: {
+          ...input.fields,
+          reviewers: { ...input.fields.reviewers, models: ["gpt", "opus", "glm-*"] },
+          builder: { kind: "model", title: "Builder", optional: true, models: ["gpt"] },
+        },
+      });
+      const now = (yield* service.list).groups[0]!;
+      const save = (values: WorkflowSettingsValues) =>
+        service.save({ name: "loop", baseVersion: now.version, values }, app, ({ model }) =>
+          model.toUpperCase(),
+        );
+      const slot = yield* Effect.flip(save(withSlots(now.values, ["a:gpt", "b:glm"])));
+      assert.strictEqual(
+        slot.message,
+        "Reviewer 2 is on GLM, which can't run as a reviewer on this server. Pick another model for it.",
+      );
+      const one = yield* Effect.flip(
+        save(withEntry(now.values, "app", { builder: model("gpt-mini") })),
+      );
+      assert.strictEqual(
+        one.message,
+        "Builder is on GPT-MINI, which can't run in this role on this server. Pick another model for it.",
+      );
+      yield* save(withSlots(now.values, ["a:gpt", "b:glm-5"]));
+    }),
 );
 
 it.effect("undo sets back only the model slots that version added, removed or changed", () =>

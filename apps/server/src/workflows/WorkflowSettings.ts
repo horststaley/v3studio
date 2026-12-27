@@ -37,6 +37,7 @@ import {
   entriesFromFiles,
   entryOf,
   filled,
+  type ModelName,
   problems,
   problemText,
   same,
@@ -178,13 +179,16 @@ export class WorkflowSettings extends Context.Service<
   WorkflowSettings,
   {
     readonly list: Effect.Effect<WorkflowSettingsList>;
+    /** `nameOf` gives a refusal the names that the app shows for models. */
     readonly save: (
       input: WorkflowSettingsSaveInput,
       by: SavedBy,
+      nameOf?: ModelName,
     ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
     readonly undo: (
       input: WorkflowSettingsUndoInput,
       by: SavedBy,
+      nameOf?: ModelName,
     ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
   }
 >()("t3/workflows/WorkflowSettings") {}
@@ -408,6 +412,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       given: WorkflowSettingsValues,
       by: SavedBy,
       note: string | null,
+      nameOf?: ModelName,
     ) {
       if (by.sessionId === undefined) {
         return yield* refusal(
@@ -481,9 +486,18 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
                   message: `${entry} stays off until ${from} on the server lists it.`,
                 })),
             ].toSorted((a, b) => a.entry.localeCompare(b.entry));
-      const found = [...unlisted, ...unconfirmed, ...problems(at.declared, values, waiting)];
+      const found = [
+        ...unlisted,
+        ...unconfirmed,
+        ...problems(at.declared, values, waiting, nameOf),
+      ];
       if (found.length > 0) {
-        return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
+        // With one entry there is no other to tell it from.
+        const several = Object.keys(values.entries).length > 1;
+        return yield* refusal(
+          found.map((problem) => (several ? problemText(problem) : problem.message)).join("; "),
+          found,
+        );
       }
       if (same(values, current)) return { version: now.version };
       // An entry the files took out while it was on is hidden, not gone: its saved values go on
@@ -500,10 +514,9 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       const kept = { ...values, entries: { ...hidden, ...values.entries } };
       const unloadable = yield* deps.verify(at.file, name, kept);
       if (unloadable !== undefined) {
-        return yield* refusal(
-          `Nothing was saved: ${at.file} would not load with these settings: ${unloadable}`,
-          [{ entry: null, field: null, message: unloadable }],
-        );
+        return yield* refusal(`${at.file} would not load with these settings: ${unloadable}`, [
+          { entry: null, field: null, message: unloadable },
+        ]);
       }
       const version = yield* store.insert(name, baseVersion, kept, by, note);
       if (version === "stale") {
@@ -543,10 +556,10 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
         return { groups };
       }),
-      save: Effect.fn("WorkflowSettings.save")(function* (input, by) {
-        return yield* keep(input.name, input.baseVersion, input.values, by, null);
+      save: Effect.fn("WorkflowSettings.save")(function* (input, by, nameOf) {
+        return yield* keep(input.name, input.baseVersion, input.values, by, null, nameOf);
       }, inTurn),
-      undo: Effect.fn("WorkflowSettings.undo")(function* (input, by) {
+      undo: Effect.fn("WorkflowSettings.undo")(function* (input, by, nameOf) {
         const at = declared.get(input.name);
         if (at === undefined) {
           return yield* refusal(`No loaded workflow declares settings("${input.name}").`);
@@ -599,6 +612,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           back.values,
           by,
           `Undid version ${input.version}`,
+          nameOf,
         );
       }, inTurn),
     });

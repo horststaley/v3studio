@@ -37,6 +37,7 @@ import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { buildModelOptions, buildSettingModelOptions } from "../../../lib/modelOptions";
 import {
   applyProviderOptionSelection,
+  changedProviderOptions,
   resolveProviderOptionDescriptors,
 } from "../../../lib/providerOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
@@ -692,7 +693,9 @@ function ModelRow({
     selections: selection?.options,
   });
   // The reasoning has a row of its own, below.
-  const others = descriptors.filter((descriptor) => !isReasoningSelect(descriptor));
+  const others = changedProviderOptions(descriptors, option?.capabilities).filter(
+    (descriptor) => !isReasoningSelect(descriptor),
+  );
   const traits =
     descriptors.length === 0
       ? (selection?.options ?? []).map((choice) =>
