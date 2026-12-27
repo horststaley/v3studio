@@ -23659,6 +23659,22 @@
     " stay. Add one to remove another."
   ],
   "52907942889a7b58": "No model is set.",
+  "bb5ccefddbd77421": [
+    "This server has no model that can run in this role (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "can't run in this role on this server. Pick another model."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

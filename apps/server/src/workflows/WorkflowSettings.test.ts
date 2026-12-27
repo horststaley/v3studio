@@ -189,6 +189,13 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
     blanks,
   );
   wrong(shared({ kind: "text", blanks }), "only a long-text field takes `blanks`");
+  // The models a role can run reach the app's lists as declared.
+  assert.deepStrictEqual(
+    declare("loop", shared({ kind: "model", models: ["claude-*"] })).declaration.shared[0]?.models,
+    ["claude-*"],
+  );
+  wrong(shared({ kind: "text", models: ["claude-*"] }), "only a model field takes `models`");
+  wrong(shared({ kind: "model", models: "claude-*" }), `field "a"'s models`);
   wrong(shared({ kind: "long-text", blanks: "ticket" }), `field "a"'s blanks are a list`);
   wrong(shared({ kind: "long-text", blanks: [{ name: "a b", becomes: "x" }] }), "blanks are each");
   wrong(shared({ kind: "long-text", blanks: [{ name: "a" }] }), "blanks are each");
@@ -1392,6 +1399,30 @@ it.effect("model slots are added, removed and changed in the app, each in the hi
         [["app", "reviewers"]],
       );
     }
+  }),
+);
+
+it.effect("a model its field can't run is refused by name, in one field and in a slot", () =>
+  Effect.gen(function* () {
+    const input = slotLoop();
+    const { service } = yield* loaded({
+      ...input,
+      fields: {
+        ...input.fields,
+        reviewers: { ...input.fields.reviewers, models: ["gpt", "opus", "glm-*"] },
+        builder: { kind: "model", title: "Builder", optional: true, models: ["gpt"] },
+      },
+    });
+    const now = (yield* service.list).groups[0]!;
+    const save = (values: WorkflowSettingsValues) =>
+      service.save({ name: "loop", baseVersion: now.version, values }, app);
+    const slot = yield* Effect.flip(save(withSlots(now.values, ["a:gpt", "b:glm"])));
+    assert.include(JSON.stringify(slot), "can't run glm on this server, only gpt, opus, glm-*.");
+    const one = yield* Effect.flip(
+      save(withEntry(now.values, "app", { builder: model("gpt-mini") })),
+    );
+    assert.include(JSON.stringify(one), "Builder can't run gpt-mini on this server, only gpt.");
+    yield* save(withSlots(now.values, ["a:gpt", "b:glm-5"]));
   }),
 );
 

@@ -21,7 +21,11 @@ import {
   type WorkflowSettingsValues,
   WorkflowSettingsError,
 } from "@t3tools/contracts";
-import { createModelSelection, getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  getProviderOptionDescriptors,
+  isModelAmong,
+} from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -1869,8 +1873,40 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           standardModel,
           entries.find((candidate) => candidate.instanceId === standard?.instanceId)?.driverKind,
         );
+  // Only what the role can run, and the saved model, shown as unavailable where it can't.
+  const pickable =
+    field.models === undefined
+      ? optionsByInstance
+      : new Map(
+          [...optionsByInstance].map(([instanceId, options]) => [
+            instanceId,
+            options.flatMap((option) =>
+              isModelAmong(field.models, option.slug)
+                ? [option]
+                : instanceId === selection?.instanceId && option.slug === selection.model
+                  ? [{ ...option, isUnavailable: true }]
+                  : [],
+            ),
+          ]),
+        );
+  const listed =
+    field.models === undefined
+      ? entries
+      : entries.filter((candidate) => (pickable.get(candidate.instanceId)?.length ?? 0) > 0);
+  const nothingToPick =
+    field.models !== undefined &&
+    !listed.some(
+      (candidate) =>
+        isProviderInstancePickerReady(candidate) &&
+        pickable
+          .get(candidate.instanceId)
+          ?.some((option) => isModelAmong(field.models, option.slug)),
+    );
+  // What the step would run on, where the field doesn't say of its own what none means.
+  const runsOn = selection ?? (field.empty === undefined ? standard : null);
+  const cantRun = runsOn !== null && !isModelAmong(field.models, runsOn.model);
   // With none set, the picker opens on the first agent with models to offer and marks none of them.
-  const first = entries.find(isProviderInstancePickerReady) ?? entries[0];
+  const first = listed.find(isProviderInstancePickerReady) ?? listed[0];
   const shown = selection ?? (first ? { instanceId: first.instanceId, model: "" } : null);
   return (
     <div className="space-y-2">
@@ -1887,8 +1923,8 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             activeInstanceId={shown.instanceId}
             model={shown.model}
             lockedProvider={null}
-            instanceEntries={entries}
-            modelOptionsByInstance={optionsByInstance}
+            instanceEntries={listed}
+            modelOptionsByInstance={pickable}
             isComposerOwned={false}
             opensOnModel
             // As wide as the selects around it, and with their arrow.
@@ -1925,6 +1961,27 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           </Button>
         ) : null}
       </div>
+      {nothingToPick ? (
+        <p className="text-xs text-warning-foreground">
+          <T>
+            This server has no model that can run in this role (
+            <Var>{field.models?.join(", ")}</Var>).
+          </T>
+        </p>
+      ) : cantRun ? (
+        <p className="text-xs text-warning-foreground">
+          <T>
+            <Var>
+              {selection === null
+                ? standardName
+                : (optionsByInstance
+                    .get(selection.instanceId)
+                    ?.find((option) => option.slug === selection.model)?.name ?? selection.model)}
+            </Var>{" "}
+            can't run in this role on this server. Pick another model.
+          </T>
+        </p>
+      ) : null}
       {selection !== null && entry === undefined ? (
         <p className="text-xs text-warning-foreground">
           <T>

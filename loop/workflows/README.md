@@ -526,8 +526,9 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
 - `warden.path` is the warden's socket. `github.app` is the loop's own App: its client id,
   its private key's file and its installation. Each call mints a token for that one repo.
 - `models` says which models each role can run on this server: `planner`, `builder`, `reviewers`
-  and `dispatcher`, each a list of names, where `claude-*` is every name that starts so. The app's
-  list still shows the others, but a save with one is refused and says why. Name what the role's
+  and `dispatcher`, each a list of names, where `claude-*` is every name that starts so. The app
+  lists only those for the role, marks a saved model that isn't among them, and a save with one is
+  refused and says why. Name what the role's
   box can reach and the warden's proxy has a price for: with another model, the run would only fail
   once it is under way. A role left out takes any model, and one that uses the server's default
   model isn't checked.

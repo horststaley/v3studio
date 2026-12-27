@@ -18,7 +18,7 @@ import {
   isProviderDriverKind,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
-import { isModelHidden, normalizeSelectionOptions } from "@t3tools/shared/model";
+import { isModelAmong, isModelHidden, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -392,6 +392,26 @@ export function buildModelOptions(
     byArguments.set(key, options);
   }
   return options;
+}
+
+/**
+ * The models a workflow setting offers: those of `models`, the ones its role can run, or all where
+ * the setting names none. The saved one stays, as unavailable once its provider or its role no
+ * longer has it.
+ */
+export function buildSettingModelOptions(
+  config: T3ServerConfig | null | undefined,
+  saved: ModelSelection | null,
+  projectId: ProjectId | null,
+  models: ReadonlyArray<string> | undefined,
+): ReadonlyArray<ModelOption> {
+  return buildModelOptions(config, saved, undefined, projectId, true, true).flatMap((option) => {
+    const runs = isModelAmong(models, option.selection.model);
+    const isSaved =
+      option.selection.instanceId === saved?.instanceId && option.selection.model === saved.model;
+    if (!isSaved) return runs && option.isHidden !== true ? [option] : [];
+    return [runs && option.isRetired !== true ? option : { ...option, isUnavailable: true }];
+  });
 }
 
 function computeModelOptions(

@@ -13935,6 +13935,21 @@
     " är kvar. Lägg till en för att ta bort en annan."
   ],
   "52907942889a7b58": "Ingen modell är vald.",
+  "bb5ccefddbd77421": [
+    "Den här servern har ingen modell som kan köras i den här rollen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f541296f9ee24430": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte köras i den här rollen på den här servern. Välj en annan modell."
+  ],
   "5c07d8f2e865bc06": "Inte tillgänglig",
   "5fd07b52c386807b": [
     {

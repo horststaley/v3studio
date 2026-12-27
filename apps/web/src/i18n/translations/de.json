@@ -24029,6 +24029,21 @@
     " bleiben. Füge einen hinzu, um einen anderen zu entfernen."
   ],
   "52907942889a7b58": "Kein Modell festgelegt.",
+  "bb5ccefddbd77421": [
+    "Dieser Server hat kein Modell, das in dieser Rolle laufen kann (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann in dieser Rolle auf diesem Server nicht laufen. Wähle ein anderes Modell."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

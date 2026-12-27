@@ -381,7 +381,8 @@ function ThreadSettingsSessionProvider(
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const providerGroups =
-    needsHiddenSelection && config
+    // A setting's groups have its saved model already, and only the models its role can run.
+    needsHiddenSelection && config && !props.isSetting
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
@@ -389,7 +390,6 @@ function ThreadSettingsSessionProvider(
             props.lockedProviderInstanceId,
             props.projectId,
             true,
-            props.isSetting,
           ).filter((model) => !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
@@ -1194,7 +1194,7 @@ function ThreadSettingsMainContent(props: {
         <Text className="p-4 text-[15px] text-foreground-muted">
           {searching
             ? gt`No matching models`
-            : session.rail === FAVORITES_SECTION_KEY
+            : session.rail === FAVORITES_SECTION_KEY && session.providerGroups.length > 0
               ? gt`No favorite models`
               : gt`No available models`}
         </Text>

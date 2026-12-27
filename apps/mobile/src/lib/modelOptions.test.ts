@@ -12,6 +12,7 @@ import {
 
 import {
   buildModelOptions,
+  buildSettingModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
   isModelSelectionUnavailable,
@@ -77,6 +78,49 @@ describe("mobile model options", () => {
     expect(groupByProvider(offered(true))).toMatchObject([
       { providerLabel: "Claude (boxed)", isSignedOut: true },
     ]);
+  });
+
+  it("offers a workflow setting only what its role can run, and keeps a saved model it can't", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "claude_boxed",
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          auth: { status: "unauthenticated" },
+          models: ["claude-opus", "claude-haiku", "fire/kimi"].map((slug) => ({
+            slug,
+            name: slug,
+            isCustom: false,
+            capabilities: null,
+          })),
+        },
+      ],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { claude_boxed: { driver: "claudeAgent", enabled: true } },
+        providerModelPreferences: {
+          claude_boxed: { hiddenModels: ["claude-haiku"], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+    const offered = (saved: string | null, models?: ReadonlyArray<string>) =>
+      buildSettingModelOptions(
+        config,
+        saved === null
+          ? null
+          : { instanceId: ProviderInstanceId.make("claude_boxed"), model: saved },
+        null,
+        models,
+      ).map((option) => `${option.selection.model}${option.isUnavailable ? " unavailable" : ""}`);
+
+    expect(offered(null)).toEqual(["claude-opus", "fire/kimi"]);
+    expect(offered("claude-opus", ["claude-*"])).toEqual(["claude-opus"]);
+    expect(offered("claude-haiku", ["claude-*"])).toEqual(["claude-opus", "claude-haiku"]);
+    expect(offered("fire/kimi", ["claude-*"])).toEqual(["claude-opus", "fire/kimi unavailable"]);
+    expect(offered(null, ["claude-opus"])).toEqual(["claude-opus"]);
+    expect(offered(null, ["claude"])).toEqual([]);
   });
 
   it("distinguishes same-name OpenCode models without changing their routing", () => {

@@ -15,6 +15,7 @@ import {
   type WorkflowSettingsSource,
   type WorkflowSettingsValues,
 } from "@t3tools/contracts";
+import { isModelAmong } from "@t3tools/shared/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -38,6 +39,11 @@ export interface FieldInput {
   readonly from?: WorkflowSettingsSource;
   readonly project?: string;
   readonly spans?: ReadonlyArray<string>;
+  /**
+   * For a model or model slots: the models the field takes, each a name or a start and `*`, as in
+   * `claude-*`. The app lists no others and a save with another is refused. Unset, it takes any.
+   */
+  readonly models?: ReadonlyArray<string> | undefined;
   /** For long text: the blanks the workflow fills in, `{{name}}` in the text, and what each becomes. */
   readonly blanks?: ReadonlyArray<WorkflowSettingsBlank>;
 }
@@ -182,6 +188,7 @@ const FIELD_OPTIONS = [
   "from",
   "project",
   "spans",
+  "models",
   "blanks",
 ];
 const SOURCES: Readonly<Record<string, ReadonlyArray<WorkflowSettingsSource>>> = {
@@ -246,6 +253,13 @@ const isModel = (value: unknown): boolean =>
           (typeof option["value"] === "string" || typeof option["value"] === "boolean"),
       )));
 
+const notTaken = (field: WorkflowSettingsField, models: ReadonlyArray<string>) => {
+  const others = models.filter((model) => !isModelAmong(field.models, model));
+  return others.length === 0
+    ? undefined
+    : `${field.title} can't run ${others.join(" or ")} on this server, only ${field.models?.join(", ")}.`;
+};
+
 /** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
 const valueProblem = (field: WorkflowSettingsField, value: unknown): string | undefined => {
   if (value === undefined || value === null) {
@@ -293,7 +307,9 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
       return unknown.length === 0 ? undefined : `${field.title} has no ${unknown.join(", ")}.`;
     }
     case "model":
-      return isModel(value) ? undefined : `${field.title} is a model and its options.`;
+      return isModel(value)
+        ? notTaken(field, [(value as { readonly model: string }).model])
+        : `${field.title} is a model and its options.`;
     case "model-slots": {
       if (
         !Array.isArray(value) ||
@@ -311,7 +327,10 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
       if (new Set(names).size !== names.length) return `${field.title} names one twice.`;
       return field.min !== undefined && value.length < field.min
         ? `${field.title} needs at least ${field.min}.`
-        : undefined;
+        : notTaken(
+            field,
+            value.map((slot: { readonly model: { readonly model: string } }) => slot.model.model),
+          );
     }
     case "text":
       if (typeof value !== "string" || (value.trim() === "" && !field.optional)) {
@@ -352,6 +371,18 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   }
   if (input.spans !== undefined && input.kind !== "span") {
     throw new Error(`${at}: only a span field takes \`spans\`.`);
+  }
+  if (input.models !== undefined) {
+    if (input.kind !== "model" && input.kind !== "model-slots") {
+      throw new Error(`${at}: only a model field takes \`models\`.`);
+    }
+    if (
+      !Array.isArray(input.models) ||
+      input.models.length === 0 ||
+      !input.models.every((name) => typeof name === "string" && name.trim() !== "")
+    ) {
+      throw new Error(`${at}'s models are a list of names, as in ["claude-*"].`);
+    }
   }
   if (sources.length > 0 && input.options === undefined && input.from === undefined) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
@@ -419,6 +450,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(options === undefined ? {} : { options }),
     ...(input.from === undefined ? {} : { from: input.from }),
     ...(input.project === undefined ? {} : { project: input.project }),
+    ...(input.models === undefined ? {} : { models: [...input.models] }),
     ...(input.kind === "span" ? { spans: input.spans ?? DEFAULT_SPANS } : {}),
     ...(blanks === undefined ? {} : { blanks }),
   };

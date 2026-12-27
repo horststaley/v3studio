@@ -133,12 +133,12 @@ describe("the loop's settings", () => {
     settingsWith({}, {}, { models: undefined });
     expect(declared).not.toThrow();
     settingsWith({}, {}, { models });
-    expect(declared).toThrow("example: this server runs only claude-* as reviewers, not gpt-5");
+    expect(declared).toThrow("example: Reviewers can't run gpt-5 on this server, only claude-*.");
     settingsWith({}, {}, { models: { ...models, reviewers: ["claude-*", "gpt-*"] } });
     expect(declared).not.toThrow();
     settingsWith({}, {}, { models: { planner: ["claude-opus-*"], builder: ["claude-opus"] } });
     expect(declared).toThrow(
-      /as planner, not claude-sonnet-5-6 .*as builder, not claude-opus-5-6 /,
+      /Builder can't run claude-opus-5-6 .*Planner can't run claude-sonnet-5-6 /,
     );
   });
   it("refuses two reviewers with one name, as the reviewers field does", () => {
