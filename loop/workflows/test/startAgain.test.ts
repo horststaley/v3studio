@@ -247,6 +247,28 @@ describe("starting a ticket again", () => {
     expect(told).toBe(NEEDS_YES);
   });
 
+  it("takes no Yes kept before the time of its answer was, however late it was kept", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await served(
+      w,
+      Effect.fn(function* (workflows) {
+        yield* approve(workflows);
+        yield* startTicket(workflows);
+        yield* goesOn(workflows, "stop: declined: too vague");
+        yield* workflows.storeSet(APPROVAL, {
+          url: URL_7,
+          title: TITLE,
+          body: BODY,
+          sessionId: "owner-session",
+          at: "2999-01-01T00:00:00.000Z",
+        });
+        told = yield* startTicket(workflows);
+      }),
+    );
+    expect(told).toBe(NEEDS_YES);
+  });
+
   it("starts nothing while a run is paused or asks", async () => {
     const told: Array<string | null> = [];
     for (const [how, status] of [

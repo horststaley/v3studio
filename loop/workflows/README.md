@@ -347,8 +347,9 @@ be read, nothing starts.
   looks up a ticket's run takes the one with the highest number (`ticketTry` in `lib/keys.ts`).
 - The start marks the Yes as used by the new run's key just before it starts that key, in one step.
   Cut off by a restart, the step finds its own mark and starts the same key, which is one run.
-- The Yes counts from when the owner answered, not from when it was kept: a proposal can pause in
-  between, and a run can end meanwhile.
+- The Yes counts from when the owner answered (`answered`), not from when it was kept (`at`): a
+  proposal can pause in between, and a run can end meanwhile. A Yes kept before `answered` was
+  starts no ticket a second time.
 - Each later run builds on a branch of its own, `loop/<key>-<digest>-<n>`, and opens a new pull
   request. Before it builds, it comments once on any pull request an earlier run left open, naming
   itself and its branch, and leaves it open and unchanged. Closing it is yours.

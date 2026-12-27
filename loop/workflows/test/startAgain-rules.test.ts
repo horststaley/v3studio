@@ -15,6 +15,7 @@ describe("what a Yes covers", () => {
     body: "",
     sessionId: "owner-session",
     at,
+    answered: at,
   };
   const [first, second] = [1, 2].map((n) => keys.ticketRun("example", issue, n)) as [
     string,
@@ -31,8 +32,12 @@ describe("what a Yes covers", () => {
     expect(covers(yes, { endedAt: at }, second)).toBe(false);
     expect(covers(yes, { endedAt: "2026-12-26T10:00:00.001Z" }, second)).toBe(false);
     expect(covers(yes, { endedAt: null }, second)).toBe(false);
-    // An answer the server gave no time.
-    expect(covers({ ...yes, at: "" }, ended, second)).toBe(false);
+    // Kept after the run ended, but answered before, or kept before answers' times were.
+    const late = { ...yes, at: "2026-12-26T11:00:00.000Z" };
+    expect(covers({ ...late, answered: "2026-12-26T09:00:00.000Z" }, ended, second)).toBe(false);
+    expect(covers({ ...late, answered: undefined }, ended, second)).toBe(false);
+    // Which still starts a ticket the first time.
+    expect(covers({ ...late, answered: undefined }, undefined, first)).toBe(true);
   });
 });
 

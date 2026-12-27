@@ -40,8 +40,10 @@ export const Approval = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   sessionId: Schema.String,
-  /** When the owner answered. */
+  /** When it was kept, which can be long after the answer: a proposal may pause in between. */
   at: Schema.String,
+  /** When the owner answered; absent from a Yes kept before this was, which starts no second run. */
+  answered: Schema.optional(Schema.String),
   /** The key of the run it started: one Yes covers one start. */
   used: Schema.optional(Schema.String),
 });
@@ -84,7 +86,9 @@ export const covers = (
 ) =>
   (approval.used === undefined || approval.used === key) &&
   (last === undefined ||
-    (last.endedAt !== null && Date.parse(approval.at) > Date.parse(last.endedAt)));
+    (last.endedAt !== null &&
+      approval.answered !== undefined &&
+      Date.parse(approval.answered) > Date.parse(last.endedAt)));
 
 /**
  * Whether the owner approved the ticket both as the run read it, `read`, which its agents work
@@ -315,8 +319,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
       // or a thread is no one's.
       const session = answer.value.answeredBySession;
-      // The server always says when; an answer without it would cover no second start.
-      const answeredAt = answer.value.answeredAt ?? "";
+      const answered = answer.value.answeredAt;
       if (answer.value.choice !== "Yes") return { text: "The owner said no" };
       if (typeof session !== "string" || session === "") {
         return {
@@ -416,14 +419,16 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         "approved",
         { returns: Schema.Void, label: kept },
         asApproved
-          ? approvalOf(written.name, written).set({
-              url: written.url,
-              title: written.title,
-              body: written.body,
-              sessionId: session,
-              // When the owner answered, not when this step ran: a run may have ended in between.
-              at: answeredAt,
-            })
+          ? Effect.flatMap(Effect.sync(Date.now), (now) =>
+              approvalOf(written.name, written).set({
+                url: written.url,
+                title: written.title,
+                body: written.body,
+                sessionId: session,
+                at: new Date(now).toISOString(),
+                ...(answered === undefined ? {} : { answered }),
+              }),
+            )
           : Effect.void,
       );
       const did = before === null ? "Filed" : "Changed";
