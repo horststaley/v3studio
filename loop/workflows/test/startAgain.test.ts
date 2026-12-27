@@ -138,6 +138,31 @@ const pull = (attempt: number, over: { state?: "open" | "closed"; merged?: boole
   ...over,
 });
 
+/** A world whose watcher watches GEN-7's runs, and reads the tracker every look. */
+const watched = (github: Awaited<ReturnType<typeof fakeGitHub>>) =>
+  world(
+    { runs: 2, wakes: 60 },
+    { github: github.config, watches: "stand-in-picked", trackerEvery: 0 },
+  );
+/** The watcher's next look in `w`, once served, and the message it makes. */
+const looking = (w: World) => {
+  let n = 2;
+  return Effect.gen(function* () {
+    expect((yield* w.watch).status).toBe("completed");
+    yield* w.restsAt(`events/${++n}`);
+    return wakes(w.turns).at(-1)?.prompt ?? "";
+  });
+};
+/** Has GEN-7's first run end without a merge and starts its second. */
+const startedAgain = (workflows: Service) =>
+  Effect.gen(function* () {
+    yield* approve(workflows);
+    yield* startTicket(workflows);
+    yield* goesOn(workflows, "stop: declined: too vague");
+    yield* approve(workflows);
+    expect(yield* startTicket(workflows)).toBe("Started GEN-7 again");
+  });
+
 describe("starting a ticket again", () => {
   it("starts once for each Yes given after its last run ended, and never on an older one", () =>
     withGitHub(async (github) => {
@@ -456,23 +481,13 @@ describe("starting a ticket again", () => {
     }),
   );
 
-  it("tells the dispatcher of the new run as of any other, and counts the ticket as waiting only between", () =>
+  it("counts the ticket as waiting only between its last run's end and the next one's start", () =>
     withGitHub(async (github) => {
-      const w = world(
-        { runs: 2, wakes: 60 },
-        { github: github.config, watches: "stand-in-picked", trackerEvery: 0 },
-      );
-      const last = () => wakes(w.turns).at(-1)?.prompt ?? "";
+      const w = watched(github);
+      const looks = looking(w);
       await served(
         w,
         Effect.fn(function* (workflows) {
-          let n = 2;
-          /** The watcher's look, and the message it makes. */
-          const looks = Effect.gen(function* () {
-            yield* w.watch;
-            yield* w.restsAt(`events/${++n}`);
-            return last();
-          });
           yield* approve(workflows);
           yield* startTicket(workflows);
           expect(yield* looks).toContain("no ready ticket is left");
@@ -484,17 +499,39 @@ describe("starting a ticket again", () => {
           yield* approve(workflows);
           expect(yield* looks).toContain("(0 of 2 going, 1 waiting)");
           yield* startTicket(workflows);
-          expect((yield* w.watch).status).toBe("completed");
-          yield* w.restsAt(`events/${++n}`);
-          expect(last()).toContain("(1 of 2) than the owner's number, and no ready ticket is left");
+          expect(yield* looks).toContain(
+            "(1 of 2) than the owner's number, and no ready ticket is left",
+          );
+        }),
+      );
+    }));
+
+  it("tells the dispatcher of the new run's question and end as of any other's", () =>
+    withGitHub(async (github) => {
+      const w = watched(github);
+      const looks = looking(w);
+      await served(
+        w,
+        Effect.fn(function* (workflows) {
+          yield* startedAgain(workflows);
+          yield* looks;
           yield* goesOn(workflows, "ask");
           expect(yield* looks).toContain('asks the owner a question. It reads: "Merge it?"');
           const run = (yield* runsOf(workflows)).at(-1)!;
           yield* workflows.cancel(run.runId, "The owner cancelled it");
           expect(yield* looks).toContain('was cancelled. It said: "The owner cancelled it".');
-          yield* approve(workflows);
-          yield* looks;
-          yield* startTicket(workflows);
+        }),
+      );
+    }));
+
+  it("tells the dispatcher of the new run's pause as of any other's", () =>
+    withGitHub(async (github) => {
+      const w = watched(github);
+      const looks = looking(w);
+      await served(
+        w,
+        Effect.fn(function* (workflows) {
+          yield* startedAgain(workflows);
           yield* looks;
           yield* goesOn(workflows, "fail");
           expect(yield* looks).toContain("paused for the 1st time, because a step failed.");
