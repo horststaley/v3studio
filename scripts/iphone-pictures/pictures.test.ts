@@ -21,7 +21,7 @@ case "$*" in
   *enter.sh*" check "*) echo "the walk's output"; exit "$CHECK_EXIT" ;;
   "volume exists "*) exit "$NO_DEVICES" ;;
   "info "*) echo / ;;
-  *"--entrypoint tar"*) cd "$FAKES/out" && tar --create . ;;
+  *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" ;;
 esac
 `;
 // Answers a list of artifacts through gh's own --jq, and a download with a file.
@@ -65,6 +65,9 @@ const pictures = Effect.fnUntraced(function* (
     '{"engines":{"node":"26.0.0"},"packageManager":"pnpm@12.0.0"}',
   );
   yield* fs.writeFileString(at("out", "chats.png"), "picture");
+  for (const link of ["log.txt", "link.png"]) {
+    yield* fs.symlink(at("artifacts.json"), at("out", link));
+  }
   yield* fs.writeFileString(at("artifacts.json"), encodeJson({ artifacts }));
   yield* fs.writeFileString(at("bin", "podman"), PODMAN, { mode: 0o755 });
   yield* fs.writeFileString(at("bin", "gh"), GH, { mode: 0o755 });
@@ -157,6 +160,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 1);
       assert.include(ran.stderr, "the walk's output");
       assert.include(ran.saved, "chats.png");
+      assert.notInclude(ran.saved, "link.png");
       assert.equal(ran.podman.at(-1), REMOVE);
     }).pipe(Effect.scoped),
   );

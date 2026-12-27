@@ -82,11 +82,12 @@ contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
   wait $!
 }
 
-# Copies what a run made out of its volume, also after a failure.
+# Copies what a run made out of its volume, also after a failure: plain files only, and none in place
+# of one that is there, such as the log.
 collect() { # VOLUME FOLDER
   podman run --rm --network none --cap-drop all --read-only --user sim --volume "$1:/sim:ro" \
-    --entrypoint tar "$IMAGE" --create --directory /sim/out . |
-    tar --extract --directory "$2" --no-same-owner --no-same-permissions
+    --workdir /sim/out --entrypoint sh "$IMAGE" -c 'find . -type f -print0 | tar --create --null --files-from -' |
+    tar --extract --directory "$2" --skip-old-files --no-same-owner --no-same-permissions
 }
 
 commit_of() {
