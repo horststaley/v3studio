@@ -236,8 +236,12 @@ const message = Effect.fn("dispatch.message")(function* (
           );
         if (reply === null) return false;
         if (reply.delivery === "steered") return true;
-        yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId });
-        return false;
+        const stopped = yield* orchestrator.interruptThread(scope, {
+          threadId,
+          runId: reply.runId,
+        });
+        // One that ended before the stop did take the message.
+        return stopped.status === "completed";
       }),
     );
     if (!sent) continue;

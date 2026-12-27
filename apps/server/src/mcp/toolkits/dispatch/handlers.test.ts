@@ -182,6 +182,7 @@ it.effect("sends a message only to a builder at work in its own project's run", 
     // Where a message goes: into the turn under way, into one of its own, or nowhere.
     let delivery = "steered";
     const stopped: Array<unknown> = [];
+    let ended = "interrupt_requested";
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -231,7 +232,7 @@ it.effect("sends a message only to a builder at work in its own project's run", 
                     )
                   : Effect.succeed({ delivery, runId: "turn-new" } as never);
               }),
-            (_scope, input) => Effect.sync(() => (stopped.push(input), {} as never)),
+            (_scope, input) => Effect.sync(() => (stopped.push(input), { status: ended } as never)),
           ),
         ),
       );
@@ -273,6 +274,10 @@ it.effect("sends a message only to a builder at work in its own project's run", 
         delivery === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
       );
     }
+    // The turn it started ended before the stop: the builder read it.
+    delivery = "started";
+    ended = "completed";
+    expect(yield* run({ runId: "1", text: "Stop." })).toMatchObject({ done: { runId: "1" } });
   }),
 );
 

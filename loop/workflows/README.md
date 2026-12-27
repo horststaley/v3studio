@@ -295,7 +295,8 @@ in it, to move there unless the file is there already.
 In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
 start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
-from no signed-in app, and the step's own lines on that answer, which can repeat them. It can't start
+from no signed-in app, and the step's own lines on that answer, which can repeat them. What a workflow
+puts in its run's own title, outcome or result it reads as it is. It can't start
 a run there, answer or withdraw a question, or see what workflows store. Like any thread, it resumes and cancels only with full access: where new threads
 start with less, it can read the runs alone. A run it cancels says so. A resume runs the failed
 steps again and needs no card: what they spend still counts to the project's daily limit, which the

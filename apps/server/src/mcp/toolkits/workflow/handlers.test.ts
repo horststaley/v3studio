@@ -334,6 +334,7 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
     /** What a dispatcher gets of the two: no word of an answer no signed-in app sent. */
     const told = [
       { name: "cli", result: { choice: "Go on" } },
+      { name: "long", result: null },
       {
         name: "app",
         result: { choice: "Go on", reason: "Typed in app", answeredBySession: "s-1" },
@@ -362,7 +363,12 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
           return Effect.succeed({
             ...emptyRun,
             run,
-            steps: [answered("cli"), answered("app", "s-1")],
+            steps: [
+              answered("cli"),
+              // One too long to keep whole is kept as its JSON cut short.
+              { ...answered("cli"), name: "long", result: '{"reason":"Typed in cli…' },
+              answered("app", "s-1"),
+            ],
           });
         },
         questions: Effect.succeed(

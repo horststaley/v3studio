@@ -45,18 +45,17 @@ const runOfProject = (run: WorkflowRun, projectId: string) =>
 
 /**
  * `step` without the words typed in an answer no signed-in app sent: the loop takes those as no
- * one's and passes them to no agent, so its dispatcher doesn't read them here either.
+ * one's and passes them to no agent, so its dispatcher doesn't read them here either. A long answer
+ * is kept as its JSON cut short, a string, which may not say who sent it: it is left out whole.
  */
 const withoutUnsignedWords = (step: WorkflowStep): WorkflowStep => {
   const { kind, result } = step;
-  if (kind !== "ask" || result === null || typeof result !== "object" || Array.isArray(result)) {
-    return step;
-  }
-  const { reason: _, ...answer } = result as Schema.JsonObject;
+  if (kind !== "ask" || result === null) return step;
+  const { reason: _, ...answer } = (typeof result === "object" ? result : {}) as Schema.JsonObject;
   if (answer["answeredBySession"]) return step;
   // What it came to and the points under it can repeat them, as the answer to Aristotle's does.
   const { outcome: _outcome, points: _points, ...rest } = step;
-  return { ...rest, result: answer };
+  return { ...rest, result: typeof result === "object" ? answer : null };
 };
 
 /** Run `runId`, if it is one of `projectId`'s. */
