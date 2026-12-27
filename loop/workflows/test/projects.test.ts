@@ -49,6 +49,10 @@ const settingsWith = (
   process.env["LOOP_PROJECTS"] = file;
 };
 
+const withoutFile = () => {
+  process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
+};
+
 const declared = () => T3.settings("loop", LOOP);
 
 /** The loop's settings as they would be saved, with `example` as `change` leaves it. */
@@ -317,7 +321,7 @@ describe("readProject", () => {
     settingsWith({});
     const saved = savedAs((values) => values);
     expect(Object.keys(projectsOn(saved))).toEqual(["example"]);
-    process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
+    withoutFile();
     expect(projectsOn(saved)).toEqual({});
   });
   it.effect(
@@ -516,6 +520,28 @@ describe("reviewers in the app", () => {
     }),
   );
 
+  it.effect("saved before pictures were set here can be changed on a server without the file", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const store = WorkflowSettings.memoryStore();
+      const { shared, entries } = declared().now();
+      const { on, values } = entries["example"]!;
+      const reviewers = [
+        { name: "first", model: { instanceId: "codex", model: "gpt-5.4" } },
+        { name: "second", model: { instanceId: "codex", model: "gpt-5" } },
+      ];
+      const old = { shared, entries: { example: { on, values: { ...values, reviewers } } } };
+      yield* store.insert("loop", 0, old, owner, null);
+      withoutFile();
+      const app = yield* inApp(store);
+      const shown = yield* app.slots;
+      expect(words(shown)).toEqual(["first gpt-5.4 false", "second gpt-5 false"]);
+      expect((yield* app.group).version).toBe(1);
+      yield* app.save([shown[0]!, slot("second", "gpt-5.5", false)]);
+      expect(words(yield* app.slots)).toEqual(["first gpt-5.4 false", "second gpt-5.5 false"]);
+    }),
+  );
+
   it.effect(
     "saved while the file said which there are are taken over once, on the app's models",
     () =>
@@ -524,21 +550,23 @@ describe("reviewers in the app", () => {
         // As the version before this saved them: names and models only, the first's from the app.
         const store = WorkflowSettings.memoryStore();
         const imported = declared().now();
-        const saved = (model: string): WorkflowSettingsValues => {
+        const { images: _, ...third } = slot("third", "gpt-5.6", false);
+        const saved = (model: string, ...more: ReadonlyArray<object>): WorkflowSettingsValues => {
           const entry = imported.entries["example"]!;
           const reviewers = (entry.values["reviewers"] as unknown as ReadonlyArray<Slot>).map(
             ({ images: _, ...each }, at) =>
               at === 0 ? { ...each, model: { instanceId: "codex", model } } : each,
           );
-          const values = { ...entry.values, reviewers } as unknown as typeof entry.values;
+          const all = [...reviewers, ...more];
+          const values = { ...entry.values, reviewers: all } as unknown as typeof entry.values;
           return { shared: imported.shared, entries: { example: { on: true, values } } };
         };
         yield* store.insert("loop", 0, saved("gpt-5.4"), { label: "projects.json" }, null);
-        yield* store.insert("loop", 1, saved("gpt-5.5"), owner, null);
-        // Meanwhile the file got a third.
+        // The file got a third, so the next save has it too, though it changed only the first.
+        yield* store.insert("loop", 1, saved("gpt-5.5", third), owner, null);
         const listed = example.projects.example["reviewers"] as ReadonlyArray<unknown>;
         settingsWith({
-          reviewers: [...listed, { ...slot("third", "gpt-5.6", false), images: undefined }],
+          reviewers: [...listed, third],
         });
 
         const app = yield* inApp(store);

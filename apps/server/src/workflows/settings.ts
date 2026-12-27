@@ -120,10 +120,11 @@ export interface Declared {
   readonly outside: SettingsInput["outside"];
   /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
   readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
-  /** Saved values as `adopt` reads them; as they are without one, or without the files. */
-  readonly adopted: (values: WorkflowSettingsValues) => WorkflowSettingsValues;
-  /** An older version as `adopt` reads it by itself: the files may say otherwise by now. */
-  readonly past: (values: WorkflowSettingsValues) => WorkflowSettingsValues;
+  /** Saved values as `adopt` reads them, with what `files` hold: those there now, unless given. */
+  readonly adopted: (
+    values: WorkflowSettingsValues,
+    files?: Seed["values"],
+  ) => WorkflowSettingsValues;
   readonly handle: SettingsHandle;
 }
 
@@ -785,13 +786,12 @@ export const waitingIn = (
 };
 
 /**
- * Two versions read for what the later one changed (its history, its undo), leaving out what the
- * files changed: no confirm fields (the app can't change one), and where the files say which
- * entries there are, only the entries both versions have. Both are adopted first, so a version
- * saved before the fields changed reads, and is undone, as the ones since are.
+ * Two versions read for what the later one changed, leaving out what the files did: no confirm
+ * fields, only the entries both have where the files say which there are, and both adopted without
+ * today's files, the later over the earlier.
  */
 export const compared = (
-  declared: Pick<Declared, "declaration" | "seed" | "past">,
+  declared: Pick<Declared, "declaration" | "seed" | "adopted">,
   before: WorkflowSettingsValues,
   after: WorkflowSettingsValues,
   later: ReadonlyArray<WorkflowSettingsValues>,
@@ -806,8 +806,8 @@ export const compared = (
         ([key]) => !fields.some((field) => field.key === key && field.confirm),
       ),
     );
-  const read = (saved: WorkflowSettingsValues): WorkflowSettingsValues => {
-    const values = filled(declaration, declared.past(saved));
+  const read = (saved: WorkflowSettingsValues, files: Seed["values"] = {}) => {
+    const values = filled(declaration, declared.adopted(saved, files));
     return {
       shared: unconfirmed(declaration.shared, values.shared),
       entries: Object.fromEntries(
@@ -833,11 +833,11 @@ export const compared = (
             ),
           ),
         };
-  const [was, made] = [read(before), read(after)];
+  const [was, made] = [read(before), read(after, before)];
   return {
     before: both(was, made),
     after: both(made, was),
-    later: later.map(read),
+    later: later.map((version) => read(version)),
   };
 };
 
@@ -937,9 +937,8 @@ export const declare = (
     given === undefined || given === null
       ? undefined
       : { from: String(given.from), values: filled(declaration, seedValues(given)) };
-  const adopted = (values: WorkflowSettingsValues) =>
-    seed === undefined || input.adopt === undefined ? values : input.adopt(values, seed.values);
-  const past = (values: WorkflowSettingsValues) => input.adopt?.(values, {}) ?? values;
+  const adopted: Declared["adopted"] = (values, files = seed?.values ?? {}) =>
+    input.adopt?.(values, files) ?? values;
   if (seed !== undefined) {
     // Once values are saved, the seed gives only the confirm fields, so only they must be right:
     // each on its own, and under the workflow's rules beside the saved values they join.
@@ -1021,7 +1020,7 @@ export const declare = (
       return found === undefined || !found.on ? undefined : found.values;
     },
   };
-  return { declaration, check: input.check, outside: input.outside, seed, adopted, past, handle };
+  return { declaration, check: input.check, outside: input.outside, seed, adopted, handle };
 };
 
 /**

@@ -703,10 +703,10 @@ function ModelRow({
             m,
           ).label,
         ].filter((label) => label !== "");
-  const notFound =
-    selection !== null &&
-    config !== null &&
-    !config.providers.some((provider) => provider.instanceId === selection.instanceId);
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection?.instanceId,
+  );
+  const notFound = selection !== null && config !== null && provider === undefined;
   // The instance is here but no longer offers the saved model.
   const modelGone = !notFound && option?.isRetired === true;
   return (
@@ -746,8 +746,7 @@ function ModelRow({
       <ReasoningRow
         selection={selection}
         descriptors={descriptors}
-        // Without its provider, or before the server's list is here, the option is only a stand-in.
-        known={config !== null && !notFound && option !== undefined && option.isRetired !== true}
+        known={provider?.models.some((model) => model.slug === selection?.model) === true}
         disabled={disabled}
         onChange={(options) => {
           if (selection === null) return;
