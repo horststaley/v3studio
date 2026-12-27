@@ -227,7 +227,7 @@ export const picturesHold = (input: {
   readonly pictures: number;
   readonly viewed: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<string>;
-  /** The reviewers whose models read images. */
+  /** The reviewers set to look at pictures. */
   readonly seeing: ReadonlyArray<string>;
   readonly round: number;
   readonly who: (reviewer: string) => string;
@@ -239,7 +239,7 @@ export const picturesHold = (input: {
   const points = input.reviewers.map((reviewer) => {
     const who = input.who(reviewer);
     if (!input.seeing.includes(reviewer)) {
-      return `${who}'s model can't read images: it didn't look at the screens`;
+      return `${who} isn't set to look at pictures`;
     }
     return looked(reviewer)
       ? `${who} looked at the pictures`

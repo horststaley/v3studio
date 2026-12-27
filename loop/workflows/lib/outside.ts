@@ -17,6 +17,9 @@ export type WardenRead =
   | { readonly settings: WardenSettings | null }
   | { readonly problem: string };
 
+const OLD_WARDEN =
+  "Update the warden: the installed one takes reviews only by the names in its config";
+
 const dollars = (millionths: number) => `$${(millionths / 1_000_000).toFixed(2)}`;
 const listed = (items: ReadonlyArray<string>) => (items.length === 0 ? "None" : items.join(", "));
 
@@ -46,8 +49,13 @@ export const wardenView = (input: {
       ? []
       : [
           {
-            label: "Reviewers the gate requires",
-            value: gate === null ? "The gate isn't set up" : listed(gate.reviewers),
+            label: "Fewest reviewers the gate merges with",
+            value:
+              gate === null
+                ? "The gate isn't set up"
+                : typeof gate.reviewers === "number"
+                  ? String(gate.reviewers)
+                  : OLD_WARDEN,
           },
           {
             label: "Your confirmed devices",
@@ -87,7 +95,7 @@ export const wardenView = (input: {
         machine !== undefined && Object.hasOwn(machine.projects, name)
           ? machine.projects[name]
           : undefined;
-      const reviewers = file?.reviewers?.map((reviewer) => reviewer.name) ?? [];
+      const reviewers = Array.isArray(fields["reviewers"]) ? fields["reviewers"].length : 0;
       const checklist: Array<WorkflowSettingsCheckItem> = [
         {
           label: `${repo ?? "Its repo"} is in the warden's gate config`,
@@ -102,18 +110,22 @@ export const wardenView = (input: {
         {
           label: `${from} has an entry for ${name}`,
           done: machine === undefined ? null : file !== undefined,
-          how: "With its briefs folder and reviewers, as projects.example.json shows. Until it has one, the project stays off.",
+          how: "With its briefs folder, as projects.example.json shows. Until it has one, the project stays off.",
         },
-        ...(file === undefined || gate === null
+        ...(gate === null
           ? []
           : [
-              {
-                label: "Its reviewers there are the ones the gate requires",
-                done:
-                  reviewers.length === gate.reviewers.length &&
-                  gate.reviewers.every((reviewer) => reviewers.includes(reviewer)),
-                how: `The gate merges only once each of ${listed(gate.reviewers)} approves: name the reviewers in ${from} so.`,
-              },
+              typeof gate.reviewers === "number"
+                ? {
+                    label: "It has as many reviewers as the gate asks for",
+                    done: reviewers >= gate.reviewers,
+                    how: `The gate merges only what at least ${gate.reviewers} reviewers approved: add a reviewer above.`,
+                  }
+                : {
+                    label: "The warden takes reviews from any reviewer set here",
+                    done: false,
+                    how: `${OLD_WARDEN}, so it refuses to merge what new runs build.`,
+                  },
             ]),
         {
           label: "Its checkout and worktree folders",

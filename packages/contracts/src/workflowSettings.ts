@@ -3,7 +3,8 @@ import * as Schema from "effect/Schema";
 /**
  * What a settings field holds, which decides how a client draws it: a switch, a stepper, a span
  * picked from a list or given as a number and a unit, a choice or several, a model with its
- * options, named model slots, or text where nothing can list the values.
+ * options, model slots (each `{ name, model, images }`: a name of its own that no one sees, and
+ * whether it is shown pictures), or text where nothing can list the values.
  */
 export const WorkflowSettingsFieldKind = Schema.Literals([
   "switch",
@@ -61,8 +62,8 @@ export const WorkflowSettingsField = Schema.Struct({
    */
   confirm: Schema.Boolean,
   /**
-   * Model slots whose names, and so how many there are, come from the workflow's files as a
-   * `confirm` field's value does. The app changes each slot's model and its options.
+   * Set by a server from before the app could add and remove model slots: it refuses both, so a
+   * client offers neither.
    */
   fixedNames: Schema.optionalKey(Schema.Boolean),
   min: Schema.optional(Schema.Number),

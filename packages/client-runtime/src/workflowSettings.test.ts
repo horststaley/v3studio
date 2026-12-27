@@ -12,6 +12,7 @@ import {
   firstLine,
   formKey,
   lostBlanks,
+  modelSlots,
   newEntry,
   newEntryProblem,
   pickedEntry,
@@ -25,6 +26,8 @@ import {
   waitingEntries,
   withEntry,
   withField,
+  withNewSlot,
+  withSlot,
   withValue,
 } from "./workflowSettings.ts";
 
@@ -123,21 +126,57 @@ describe("changedCount", () => {
 describe("valueText", () => {
   it("says a value in short, and leaves switches and long text to the caller", () => {
     const model = { instanceId: "codex", model: "gpt", options: [{ id: "effort", value: "high" }] };
-    expect(valueText(field("on", "switch"), true)).toBeNull();
-    expect(valueText(field("brief", "long-text"), "text")).toBeNull();
-    expect(valueText(field("builder", "model"), model)).toBe("gpt · high");
-    expect(valueText(field("reviewers", "model-slots"), [{ name: "a", model }])).toBe(
-      "a: gpt · high",
+    const text = (one: WorkflowSettingsField, value: unknown) =>
+      valueText(one, value, (slot) => `${slot.number} ${slot.model}${slot.images ? " sees" : ""}`);
+    expect(text(field("on", "switch"), true)).toBeNull();
+    expect(text(field("brief", "long-text"), "text")).toBeNull();
+    expect(text(field("builder", "model"), model)).toBe("gpt · high");
+    expect(text(field("builder", "model"), { ...model, model: "accounts/lab/models/k3" })).toBe(
+      "k3 · high",
     );
-    expect(valueText(field("labels", "choices"), ["loop", "ui"])).toBe("loop, ui");
+    // A slot reads by its place, never by its name.
     expect(
-      valueText(
-        field("merge", "choice", { options: [{ value: "squash", label: "Squash" }] }),
-        "squash",
-      ),
+      text(field("reviewers", "model-slots"), [
+        { name: "kimi", model, images: true },
+        { name: "r-1", model },
+      ]),
+    ).toBe("1 gpt · high sees; 2 gpt · high");
+    expect(text(field("labels", "choices"), ["loop", "ui"])).toBe("loop, ui");
+    expect(
+      text(field("merge", "choice", { options: [{ value: "squash", label: "Squash" }] }), "squash"),
     ).toBe("Squash");
-    expect(valueText(field("merge", "choice"), "rebase")).toBe("rebase");
-    expect(valueText(field("rounds", "number"), undefined)).toBeNull();
+    expect(text(field("merge", "choice"), "rebase")).toBe("rebase");
+    expect(text(field("rounds", "number"), undefined)).toBeNull();
+  });
+});
+
+describe("model slots", () => {
+  const model = { instanceId: "codex", model: "gpt" };
+  const slots = [
+    { name: "a", model, images: true },
+    { name: "b", model, images: false },
+  ];
+
+  it("adds one with no model yet, under a name of its own the server takes", () => {
+    const added = modelSlots(withNewSlot(slots));
+    expect(added.slice(0, 2)).toEqual(slots);
+    expect(added[2]).toEqual({ name: expect.stringMatching(/^r-[a-z0-9]+$/), images: false });
+    const names = modelSlots(withNewSlot(added)).map((slot) => slot.name);
+    expect(new Set(names).size).toBe(4);
+  });
+
+  it("changes or takes out one by its name, and leaves the rest", () => {
+    const other = { instanceId: "claude", model: "opus" };
+    expect(withSlot(slots, "b", { model: other })).toEqual([
+      slots[0],
+      { ...slots[1], model: other },
+    ]);
+    expect(withSlot(slots, "b", { images: true })).toEqual([
+      slots[0],
+      { ...slots[1], images: true },
+    ]);
+    expect(withSlot(slots, "a", null)).toEqual([slots[1]]);
+    expect(modelSlots(undefined)).toEqual([]);
   });
 });
 
@@ -296,7 +335,8 @@ describe("adding an entry", () => {
       field("base", "choice", { from: "branches", project: "project", default: "main" }),
       field("rounds", "number", { default: 3 }),
       field("labels", "choices"),
-      field("reviewers", "model-slots", { confirm: true }),
+      field("proof", "switch", { confirm: true }),
+      field("reviewers", "model-slots"),
       field("checkers", "model-slots", { fixedNames: true }),
     ],
   };
@@ -307,7 +347,8 @@ describe("adding an entry", () => {
       base: "dev",
       rounds: 5,
       labels: ["loop"],
-      reviewers: [],
+      proof: true,
+      reviewers: [{ name: "a", model: { instanceId: "codex", model: "gpt" }, images: true }],
       checkers: [{ name: "a", model: { instanceId: "codex", model: "gpt" } }],
     },
   };
@@ -325,7 +366,7 @@ describe("adding an entry", () => {
     expect(newEntry(declaration)).toEqual({ on: false, values: { base: "main", rounds: 3 } });
     expect(newEntry(declaration, app)).toEqual({
       on: false,
-      values: { base: "main", rounds: 5, labels: ["loop"] },
+      values: { base: "main", rounds: 5, labels: ["loop"], reviewers: app.values.reviewers },
     });
   });
 

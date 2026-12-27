@@ -30,11 +30,6 @@ export interface FieldInput {
   /** What leaving an optional field empty means, which the app says for its empty choice. */
   readonly empty?: string;
   readonly confirm?: boolean;
-  /**
-   * For model slots: their names, and so how many there are, come from the files (`seed`) as a
-   * `confirm` field's value does, while each slot's model is changed in the app.
-   */
-  readonly fixedNames?: boolean;
   readonly min?: number;
   readonly max?: number;
   readonly options?: ReadonlyArray<string | { readonly value: string; readonly label: string }>;
@@ -76,6 +71,15 @@ export interface SettingsInput {
    */
   readonly seed?: () => Seed | undefined;
   /**
+   * Values saved before the file declared its fields as it does now, read as they count now, with
+   * what the files hold where the files gave them until then. Kept once, as a version of its own,
+   * so it gives back values already right as they are.
+   */
+  readonly adopt?: (
+    values: WorkflowSettingsValues,
+    files: Seed["values"],
+  ) => WorkflowSettingsValues;
+  /**
    * What is set outside the app, shown read-only beside the form (the warden's config, say), and
    * for each entry what still needs a hand on the server. Read for the values saved now.
    */
@@ -116,6 +120,8 @@ export interface Declared {
   readonly outside: SettingsInput["outside"];
   /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
   readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
+  /** Saved values as `adopt` reads them; as they are without one, or without the files. */
+  readonly adopted: (values: WorkflowSettingsValues) => WorkflowSettingsValues;
   readonly handle: SettingsHandle;
 }
 
@@ -141,7 +147,6 @@ const FIELD_OPTIONS = [
   "optional",
   "empty",
   "confirm",
-  "fixedNames",
   "min",
   "max",
   "options",
@@ -186,30 +191,6 @@ export const entryOf = (
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Whether the files give some of a field's value: all of it (`confirm`), or its slots' names. */
-const fromTheFiles = (field: WorkflowSettingsField) => field.confirm || field.fixedNames === true;
-
-/** Model slots' names in order, or undefined for a value that is no list. */
-export const slotNames = (value: unknown): ReadonlyArray<unknown> | undefined =>
-  Array.isArray(value) ? value.map((slot) => (isRecord(slot) ? slot["name"] : slot)) : undefined;
-
-/** The model `slots` gives the slot named `name`, if it has one. */
-const slotModel = (slots: unknown, name: unknown): Schema.Json | undefined => {
-  if (!Array.isArray(slots)) return undefined;
-  const found: unknown = slots.find((slot) => isRecord(slot) && slot["name"] === name);
-  return isRecord(found) ? (found["model"] as Schema.Json) : undefined;
-};
-
-/** The files' slots, each on the model `own` gives the slot of its name, where it has one. */
-const slotsOver = (files: Schema.Json, own: Schema.Json | undefined): Schema.Json =>
-  Array.isArray(files)
-    ? files.map((slot) => {
-        if (!isRecord(slot)) return slot;
-        const model = slotModel(own, slot["name"]);
-        return model === undefined ? slot : { ...slot, model };
-      })
-    : files;
 
 /** One JSON text for equal values whatever their keys' order, so a diff sees only real changes. */
 const canonical = (value: unknown): string =>
@@ -295,7 +276,7 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
             isModel(slot["model"]),
         )
       ) {
-        return `${field.title} is a list of names, each with a model.`;
+        return `${field.title}: pick a model for each.`;
       }
       const names = value.map((slot: { readonly name: string }) => slot.name);
       if (new Set(names).size !== names.length) return `${field.title} names one twice.`;
@@ -357,16 +338,13 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     }
   }
   // A protected field must not turn writable through a typo such as confirm: "true".
-  for (const flag of ["optional", "confirm", "fixedNames"] as const) {
+  for (const flag of ["optional", "confirm"] as const) {
     if (input[flag] !== undefined && typeof input[flag] !== "boolean") {
       throw new Error(`${at}'s ${flag} is true or false.`);
     }
   }
   if (input.empty !== undefined && input.optional !== true) {
     throw new Error(`${at}: only an optional field says what empty means.`);
-  }
-  if (input.fixedNames === true && input.kind !== "model-slots") {
-    throw new Error(`${at}: only model slots have fixedNames.`);
   }
   if (input.options !== undefined && !Array.isArray(input.options)) {
     throw new Error(`${at}'s options are a list.`);
@@ -407,7 +385,6 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     optional: input.optional === true,
     ...(input.empty === undefined ? {} : { empty: input.empty }),
     confirm: input.confirm === true,
-    ...(input.fixedNames === true ? { fixedNames: true } : {}),
     ...(input.min === undefined ? {} : { min: input.min }),
     ...(input.max === undefined ? {} : { max: input.max }),
     ...(options === undefined ? {} : { options }),
@@ -505,8 +482,11 @@ export const problems = (
         ? []
         : [{ entry: name, field: null, message: `${name} is not a name an entry can have.` }]),
       ...declaration.fields.flatMap((field) => {
-        if (fromTheFiles(field) && waiting.has(name)) return [];
-        const wrong = valueProblem(field, entry.values[field.key]);
+        if (field.confirm && waiting.has(name)) return [];
+        const value = entry.values[field.key];
+        // One that is off may be saved before its slots are filled in; turning it on needs them.
+        if (field.kind === "model-slots" && !entry.on && value === undefined) return [];
+        const wrong = valueProblem(field, value);
         return wrong === undefined ? [] : [{ entry: name, field: field.key, message: wrong }];
       }),
     ]),
@@ -578,6 +558,43 @@ export const changes = (
 ];
 
 /**
+ * Model slots go back one by one, by name: one the change from `was` to `made` added goes, one it
+ * removed returns to its place, and one it changed gets back what changed. The rest of `now`
+ * stays, so undoing an older version keeps what later ones did to the other slots.
+ */
+const slotsBack = (
+  was: ReadonlyArray<Schema.Json>,
+  made: ReadonlyArray<Schema.Json>,
+  now: ReadonlyArray<Schema.Json>,
+): ReadonlyArray<Schema.Json> => {
+  const named = (slots: ReadonlyArray<Schema.Json>, name: unknown) =>
+    slots.find((slot) => isRecord(slot) && slot["name"] === name) as
+      | Record<string, Schema.Json>
+      | undefined;
+  const slots = now.flatMap((slot): ReadonlyArray<Schema.Json> => {
+    if (!isRecord(slot)) return [slot];
+    const [from, to] = [named(was, slot["name"]), named(made, slot["name"])];
+    if (from === undefined) return to === undefined ? [slot] : [];
+    if (to === undefined) return [slot];
+    const next = { ...(slot as Record<string, Schema.Json>) };
+    for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
+      if (same(from[key], to[key])) continue;
+      const value = from[key];
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+    }
+    return [next];
+  });
+  was.forEach((slot, at) => {
+    const name = isRecord(slot) ? slot["name"] : undefined;
+    if (named(made, name) === undefined && named(slots, name) === undefined) {
+      slots.splice(at, 0, slot);
+    }
+  });
+  return slots;
+};
+
+/**
  * `current` with each field the change from `before` to `after` made set back to how it was
  * before, an entry it added taken out and one it removed put back, or the entries it changed
  * that are no longer there. `later` are the versions saved after `after`, oldest first.
@@ -600,11 +617,9 @@ export const undone = (
     if (value === undefined) delete target[key];
     else target[key] = value;
   };
-  // Slots whose names the files give go back one by one: a slot the version moved to another
-  // model goes back to the one before, and the rest keep what they have now.
-  const fixed = new Set(
+  const slotted = new Set(
     [...declaration.shared, ...declaration.fields]
-      .filter((field) => field.fixedNames === true)
+      .filter((field) => field.kind === "model-slots")
       .map((field) => field.key),
   );
   const back = (
@@ -612,16 +627,10 @@ export const undone = (
     was: Schema.Json | undefined,
     made: Schema.Json | undefined,
     now: Schema.Json | undefined,
-  ): Schema.Json | undefined =>
-    !fixed.has(key) || !Array.isArray(now)
-      ? was
-      : now.map((slot) => {
-          if (!isRecord(slot)) return slot;
-          const [from, to] = [slotModel(was, slot["name"]), slotModel(made, slot["name"])];
-          return from === undefined || to === undefined || same(from, to)
-            ? slot
-            : { ...slot, model: from };
-        });
+  ) =>
+    slotted.has(key) && Array.isArray(was) && Array.isArray(made) && Array.isArray(now)
+      ? slotsBack(was, made, now)
+      : was;
   for (const change of changes(declaration, before, after)) {
     if (change.entry === null) {
       const key = change.field;
@@ -680,14 +689,14 @@ const withConfirmed = (
   ) => {
     const next = { ...into };
     for (const field of fields) {
-      if (!fromTheFiles(field)) continue;
+      if (!field.confirm) continue;
       const value = source[field.key];
       if (value === undefined) delete next[field.key];
-      else next[field.key] = field.confirm ? value : slotsOver(value, into[field.key]);
+      else next[field.key] = value;
     }
     return next;
   };
-  const filesDecide = declaration.fields.some(fromTheFiles);
+  const filesDecide = declaration.fields.some((field) => field.confirm);
   // Where the files give each entry's confirm fields, they list the entries, beside those the app
   // added that they don't list yet: those stay off, and their confirm fields wait for the files.
   // One the files took out while it was on is hidden, as a save keeps it (see `keep`).
@@ -721,24 +730,26 @@ const withConfirmed = (
 };
 
 /**
- * Saved values as they count now: the declaration's defaults where a field (one added since,
- * say) has no value, fields it no longer declares left out, and the files' confirm fields and,
- * where the files decide them, entries over them.
+ * Saved values as they count now, once adopted: the declaration's defaults where a field (one
+ * added since, say) has no value, fields it no longer declares left out, and the files' confirm
+ * fields and, where the files decide them, entries over them.
  */
 const asNow = (
-  declared: Pick<Declared, "declaration" | "seed">,
+  declared: Pick<Declared, "declaration" | "seed" | "adopted">,
   values: WorkflowSettingsValues,
-): WorkflowSettingsValues =>
-  filled(
+): WorkflowSettingsValues => {
+  const adopted = declared.adopted(values);
+  return filled(
     declared.declaration,
     declared.seed === undefined
-      ? values
-      : withConfirmed(declared.declaration, values, declared.seed.values),
+      ? adopted
+      : withConfirmed(declared.declaration, adopted, declared.seed.values),
   );
+};
 
 /** The entries the files list, where they say which entries there are; else undefined. */
 export const entriesFromFiles = (declared: Pick<Declared, "declaration" | "seed">) =>
-  declared.seed !== undefined && declared.declaration.fields.some(fromTheFiles)
+  declared.seed !== undefined && declared.declaration.fields.some((field) => field.confirm)
     ? declared.seed.values.entries
     : undefined;
 
@@ -760,10 +771,11 @@ export const waitingIn = (
 /**
  * Two versions read for what the later one changed (its history, its undo), leaving out what the
  * files changed: no confirm fields (the app can't change one), and where the files say which
- * entries there are, only the entries both versions have.
+ * entries there are, only the entries both versions have. Both are adopted first, so a version
+ * saved before the fields changed reads, and is undone, as the ones since are.
  */
 export const compared = (
-  declared: Pick<Declared, "declaration" | "seed">,
+  declared: Pick<Declared, "declaration" | "seed" | "adopted">,
   before: WorkflowSettingsValues,
   after: WorkflowSettingsValues,
   later: ReadonlyArray<WorkflowSettingsValues>,
@@ -778,62 +790,17 @@ export const compared = (
         ([key]) => !fields.some((field) => field.key === key && field.confirm),
       ),
     );
-  const read = (values: WorkflowSettingsValues): WorkflowSettingsValues => ({
-    shared: unconfirmed(declaration.shared, values.shared),
-    entries: Object.fromEntries(
-      Object.entries(values.entries).map(([name, entry]) => [
-        name,
-        { on: entry.on, values: unconfirmed(declaration.fields, entry.values) },
-      ]),
-    ),
-  });
-  // Slots under the names the files give now, as the page shows them. One the earlier version
-  // has no model for is on the files' model; one the later has none for kept the earlier's.
-  const files = declared.seed === undefined ? undefined : seedValues(declared.seed);
-  const paired = (
-    fields: ReadonlyArray<WorkflowSettingsField>,
-    was: Record<string, Schema.Json>,
-    made: Record<string, Schema.Json>,
-    source: Record<string, Schema.Json> | undefined,
-  ) => {
-    const [one, other] = [{ ...was }, { ...made }];
-    for (const field of fields) {
-      const value = source?.[field.key];
-      if (field.fixedNames !== true || value === undefined) continue;
-      const earlier = slotsOver(value, was[field.key]);
-      one[field.key] = earlier;
-      other[field.key] = slotsOver(earlier, made[field.key]);
-    }
-    return [one, other] as const;
-  };
-  const pair = (
-    before: WorkflowSettingsValues,
-    after: WorkflowSettingsValues,
-  ): readonly [WorkflowSettingsValues, WorkflowSettingsValues] => {
-    const [was, made] = [filled(declaration, before), filled(declaration, after)];
-    const [sharedWas, sharedMade] = paired(
-      declaration.shared,
-      was.shared,
-      made.shared,
-      files?.shared,
-    );
-    const [wasEntries, madeEntries] = [{ ...was.entries }, { ...made.entries }];
-    for (const [name, entry] of Object.entries(made.entries)) {
-      const earlier = entryOf(was, name);
-      if (earlier === undefined) continue;
-      const [one, other] = paired(
-        declaration.fields,
-        earlier.values,
-        entry.values,
-        files === undefined ? undefined : entryOf(files, name)?.values,
-      );
-      wasEntries[name] = { on: earlier.on, values: one };
-      madeEntries[name] = { on: entry.on, values: other };
-    }
-    return [
-      read({ shared: sharedWas, entries: wasEntries }),
-      read({ shared: sharedMade, entries: madeEntries }),
-    ];
+  const read = (saved: WorkflowSettingsValues): WorkflowSettingsValues => {
+    const values = filled(declaration, declared.adopted(saved));
+    return {
+      shared: unconfirmed(declaration.shared, values.shared),
+      entries: Object.fromEntries(
+        Object.entries(values.entries).map(([name, entry]) => [
+          name,
+          { on: entry.on, values: unconfirmed(declaration.fields, entry.values) },
+        ]),
+      ),
+    };
   };
   // An entry the files list came and goes with them; one they don't is the app's to add.
   const listed = entriesFromFiles(declared);
@@ -850,19 +817,19 @@ export const compared = (
             ),
           ),
         };
-  const [was, made] = pair(before, after);
+  const [was, made] = [read(before), read(after)];
   return {
     before: both(was, made),
     after: both(made, was),
-    later: later.map((values) => read(filled(declaration, values))),
+    later: later.map(read),
   };
 };
 
-/** The declaration with only the fields the files give some of. */
+/** The declaration with only the fields the files give. */
 const confirmOnly = (declaration: WorkflowSettingsDeclaration): WorkflowSettingsDeclaration => ({
   ...declaration,
-  shared: declaration.shared.filter(fromTheFiles),
-  fields: declaration.fields.filter(fromTheFiles),
+  shared: declaration.shared.filter((field) => field.confirm),
+  fields: declaration.fields.filter((field) => field.confirm),
 });
 
 /** A problem as one line: where, then what. */
@@ -903,6 +870,7 @@ export const declare = (
     "fields",
     "check",
     "seed",
+    "adopt",
     "outside",
   ]);
   if (typeof input.title !== "string" || input.title.trim() === "") {
@@ -930,6 +898,9 @@ export const declare = (
       `${where}'s outside is a function of the values that returns what is set outside the app.`,
     );
   }
+  if (input.adopt !== undefined && typeof input.adopt !== "function") {
+    throw new Error(`${where}'s adopt is a function of the saved values that returns them as now.`);
+  }
   if (input.seed !== undefined && typeof input.seed !== "function") {
     throw new Error(`${where}'s seed is a function that returns what the workflow's files hold.`);
   }
@@ -950,6 +921,8 @@ export const declare = (
     given === undefined || given === null
       ? undefined
       : { from: String(given.from), values: filled(declaration, seedValues(given)) };
+  const adopted = (values: WorkflowSettingsValues) =>
+    seed === undefined || input.adopt === undefined ? values : input.adopt(values, seed.values);
   if (seed !== undefined) {
     // Once values are saved, the seed gives only the confirm fields, so only they must be right:
     // each on its own, and under the workflow's rules beside the saved values they join.
@@ -962,7 +935,8 @@ export const declare = (
     // An entry the files bring in is checked whole, as a first import is. A rule's problem that
     // names no field may come from the files (the reviewers as a whole, say), so it counts too,
     // unless the values as saved have it without them: the app fixes that once the file loads.
-    const merged = stored === undefined ? seed.values : asNow({ declaration, seed }, stored.values);
+    const merged =
+      stored === undefined ? seed.values : asNow({ declaration, seed, adopted }, stored.values);
     const brought =
       stored === undefined
         ? []
@@ -978,7 +952,7 @@ export const declare = (
             filled(declaration, {
               shared: stored.values.shared,
               entries: Object.fromEntries(
-                Object.entries(stored.values.entries).filter(
+                Object.entries(adopted(stored.values).entries).filter(
                   ([entry]) => entryOf(merged, entry) !== undefined,
                 ),
               ),
@@ -1020,7 +994,7 @@ export const declare = (
   const now = (): SettingsNow => {
     const stored = source.get(name);
     if (stored === undefined) return { version: 0, ...(seed?.values ?? empty) };
-    return { version: stored.version, ...asNow({ declaration, seed }, stored.values) };
+    return { version: stored.version, ...asNow({ declaration, seed, adopted }, stored.values) };
   };
   const handle: SettingsHandle = {
     name,
@@ -1030,7 +1004,7 @@ export const declare = (
       return found === undefined || !found.on ? undefined : found.values;
     },
   };
-  return { declaration, check: input.check, outside: input.outside, seed, handle };
+  return { declaration, check: input.check, outside: input.outside, seed, adopted, handle };
 };
 
 /**

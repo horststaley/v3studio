@@ -11,7 +11,7 @@ use crate::holds::Hold;
 use crate::policy::{MAX_REASON, MergePolicy};
 use crate::pulls::{CheckResult, PullRequest, Pulls, Required, require};
 use crate::request::{Gate, PrRef, clip};
-use crate::runs::{Run, Runs, read_run, round_number};
+use crate::runs::{PROJECT, Run, Runs, read_run, round_number};
 
 /// Everything the gate decides on, each part read by the warden: the PR, its checks and the
 /// required ones from GitHub, the run from V3 Studio, the rest from the owner's config.
@@ -25,7 +25,8 @@ pub struct Facts {
     /// The owner's holds in force on the PR, from the warden's own state.
     pub holds: Vec<Hold>,
     pub run: Run,
-    pub reviewers: BTreeSet<String>,
+    /// The fewest reviewers a run may merge with, from the owner's config.
+    pub reviewers: usize,
     pub confirmed: BTreeSet<String>,
 }
 
@@ -52,7 +53,6 @@ pub fn gather(
     pr: &PrRef,
     gate: &Gate,
     configured: &BTreeSet<String>,
-    reviewers: &BTreeSet<String>,
 ) -> Result<Gathered, String> {
     let pull = github
         .pull(pr)
@@ -74,7 +74,7 @@ pub fn gather(
     let checks = github
         .checks(&pr.repo, &gate.head)
         .map_err(|e| format!("reading the head's checks from GitHub: {e}"))?;
-    let run = read_run(studio, &gate.run, reviewers, &gate.head)
+    let run = read_run(studio, &gate.run, &gate.head)
         .map_err(|e| format!("reading run {:?} from V3 Studio: {e}", gate.run))?;
     Ok(Gathered {
         pull,
@@ -87,8 +87,8 @@ pub fn gather(
 
 /// Allows only when all four hold: the head is the open PR's head; a ruleset on the base requires
 /// `loop/gate` from the warden's own App, every other required check passed on it, and no hold
-/// is set; every review step of the run's latest round approved it; and a
-/// permit allows the merge, or the owner answered a merge question for it, with no forbid.
+/// is set; every reviewer the run had, and no fewer than the config asks for, approved it in the
+/// run's latest round; and a permit allows the merge, or the owner answered a merge question for it, with no forbid.
 /// `policy` says what Cedar decides, given whether the owner answered.
 pub fn decide(gate: &Gate, facts: &Facts, policy: impl FnOnce(bool) -> MergePolicy) -> Decision {
     let results = [
@@ -208,7 +208,29 @@ pub fn review_step(name: &str) -> Option<(u64, &str)> {
     Some((round_number(round)?, reviewer))
 }
 
+/// The reviewers the run had: those its `project` step names, which it journals once as it
+/// starts, so a change to the settings since changes nothing here.
+fn run_reviewers(run: &Run) -> Result<BTreeSet<&str>, String> {
+    let unnamed = || "the run's project step doesn't name its reviewers".to_owned();
+    run.steps
+        .iter()
+        .find(|step| step.name == PROJECT && step.status == "completed")
+        .and_then(|step| step.result["reviewers"].as_array())
+        .ok_or_else(unnamed)?
+        .iter()
+        .map(|reviewer| reviewer["name"].as_str().ok_or_else(unnamed))
+        .collect()
+}
+
 fn reviews_hold(gate: &Gate, facts: &Facts) -> Result<String, String> {
+    let reviewers = run_reviewers(&facts.run)?;
+    if reviewers.len() < facts.reviewers {
+        return Err(format!(
+            "the run had {} of the {} reviewers or more the warden's config asks for",
+            reviewers.len(),
+            facts.reviewers
+        ));
+    }
     let reviews: Vec<_> = facts
         .run
         .steps
@@ -220,7 +242,7 @@ fn reviews_hold(gate: &Gate, facts: &Facts) -> Result<String, String> {
     };
     let latest: Vec<_> = reviews.iter().filter(|(r, _, _)| *r == round).collect();
     let mut problems = Vec::new();
-    for reviewer in &facts.reviewers {
+    for reviewer in &reviewers {
         if !latest.iter().any(|(_, who, _)| who == reviewer) {
             problems.push(format!("{reviewer} hasn't reviewed in round {round}"));
         }

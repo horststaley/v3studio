@@ -131,7 +131,10 @@ export const changedCount = (
   return count;
 };
 
-/** What a model value names, as a list shows it: its model, then its options' values. */
+/**
+ * What a model value names, as a list shows it: its model, without the path some providers put
+ * before its name, then its options' values.
+ */
 const modelLabel = (value: unknown): string | null => {
   if (typeof value !== "object" || value === null) return null;
   const model = (value as { readonly model?: unknown }).model;
@@ -141,14 +144,63 @@ const modelLabel = (value: unknown): string | null => {
   const shown = (options ?? []).flatMap((option) =>
     typeof option.value === "string" ? [option.value] : [],
   );
-  return [model, ...shown].join(" · ");
+  return [model.split("/").at(-1), ...shown].join(" · ");
+};
+
+/**
+ * One of a field's model slots, a reviewer. Its name only tells it from the others and is never
+ * shown: people read its number, which is its place in the list.
+ */
+export interface ModelSlot {
+  readonly name: string;
+  /** Not there until one is picked for a slot just added. */
+  readonly model?: WorkflowSettingsJson;
+  /** Whether it looks at pictures; a server from before slots were added here gives none. */
+  readonly images?: boolean;
+}
+
+export const modelSlots = (value: unknown): ReadonlyArray<ModelSlot> =>
+  Array.isArray(value)
+    ? value.filter(
+        (slot: unknown): slot is ModelSlot =>
+          typeof slot === "object" && slot !== null && "name" in slot,
+      )
+    : [];
+
+/** `slots` as the field's value, with the one named `name` changed, or taken out by null. */
+export const withSlot = (
+  slots: ReadonlyArray<ModelSlot>,
+  name: string,
+  change: Partial<Omit<ModelSlot, "name">> | null,
+) =>
+  slots.flatMap((slot) =>
+    slot.name !== name ? [slot] : change === null ? [] : [{ ...slot, ...change }],
+  ) as unknown as WorkflowSettingsJson;
+
+/** `slots` as the field's value, and one more with no model yet. */
+export const withNewSlot = (slots: ReadonlyArray<ModelSlot>) => {
+  // Random, so it's not the name of one removed before, which an undo may bring back.
+  let name: string;
+  do {
+    // oxlint-disable-next-line effecttsgo/global-random -- a form's edit, made outside Effect.
+    name = `r-${Math.random().toString(36).slice(2, 10)}`;
+  } while (slots.some((slot) => slot.name === name));
+  return [...slots, { name, images: false }] as unknown as WorkflowSettingsJson;
 };
 
 /**
  * A value in short, as a default or the history shows it, or null where the caller says it in
- * its own words: nothing set, a switch, or a long text.
+ * its own words: nothing set, a switch, or a long text. `slotText` says one model slot.
  */
-export const valueText = (field: WorkflowSettingsField, value: unknown): string | null => {
+export const valueText = (
+  field: WorkflowSettingsField,
+  value: unknown,
+  slotText: (slot: {
+    readonly number: number;
+    readonly model: string;
+    readonly images: boolean;
+  }) => string,
+): string | null => {
   if (value === undefined || value === null) return null;
   switch (field.kind) {
     case "switch":
@@ -158,12 +210,15 @@ export const valueText = (field: WorkflowSettingsField, value: unknown): string 
       return modelLabel(value);
     case "model-slots":
       return Array.isArray(value)
-        ? value
-            .map(
-              (slot: { readonly name?: unknown; readonly model?: unknown }) =>
-                `${String(slot.name)}: ${modelLabel(slot.model) ?? ""}`,
+        ? modelSlots(value)
+            .map((slot, at) =>
+              slotText({
+                number: at + 1,
+                model: modelLabel(slot.model) ?? "",
+                images: slot.images === true,
+              }),
             )
-            .join(", ")
+            .join("; ")
         : null;
     case "choices":
       return Array.isArray(value) ? value.join(", ") : null;
@@ -201,8 +256,8 @@ export const newEntryProblem = (
 
 /**
  * A new entry, off, with each field's default, or a copy of `from`'s values. It never takes what
- * the workflow's files give (read-only fields, fixed-name slots), and a copy leaves out which
- * project it is.
+ * the workflow's files give (read-only fields, and an older server's fixed-name slots), and a
+ * copy leaves out which project it is.
  */
 export const newEntry = (
   declaration: WorkflowSettingsDeclaration,

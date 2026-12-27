@@ -22276,7 +22276,15 @@
   "ac3140520860ff19": "周",
   "420d6223a90d1083": "单位",
   "81d6edcfb8f05e58": "请先选择项目。",
+  "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
+  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
+  "22273dfc41687f93": "Server's default",
+  "f7ffabe4c0006fea": "Pick a model",
   "4eca866525b47030": "使用服务器默认值",
+  "3e38a1728bc3bed7": "Reasoning",
+  "247f76f4c42e77ec": "Pick a level",
+  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
+  "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
   "83557aa9b4d1c4a9": [["where"], "已关闭"],
   "25778e90bcffb8c0": [["where"], "已添加"],
   "cf578c48e354b003": [["where"], "已移除"],
@@ -22342,8 +22350,17 @@
     },
     " 目前不是该项目的分支。在你选择其他分支之前会保留。"
   ],
+  "8634598df9d2d4d6": "Looks at pictures",
+  "511f788a19356b08": "Add a reviewer",
+  "0427bf9168ecf55e": [
+    "At least ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stay. Add one to remove another."
+  ],
   "52907942889a7b58": "未设置模型。",
-  "588086943b6ac521": "使用服务器默认值 · 选择模型",
   "5fd07b52c386807b": [
     {
       "i": 1,
@@ -22351,6 +22368,10 @@
     },
     " 不在此服务器上（未找到）"
   ],
+  "048bc479ac53722a": "Reasoning",
+  "1baf9d0d1d24f8f4": "Pick a model to choose its reasoning",
+  "96f581f2e6d2f4a7": "This model has no reasoning levels",
+  "1dc2bcfc1eaf4b70": "Not known for this model",
   "e017d356bebc3fe0": "尚未保存任何内容。显示的是工作流自带的设置。",
   "bb54549f70c0fa56": [
     {
@@ -22372,7 +22393,6 @@
   "89f3894a3a93c33b": "此字段不再提供的已保存选项会一直保留，直到你将其移除。",
   "4bdcd7a7e0a60909": "开",
   "709c52f644d0a54d": "关",
-  "0d20e4ad54010fe6": "选择模型",
   "dba53c16b76c885d": [["view"], " · 拍摄者：", ["role"], "，", ["when"]],
   "a97d109a3db2a776": [["view"], " · 拍摄者：", ["role"], "，提交 ", ["commit"], "，", ["when"]],
   "75ff4f50ae6b9bf4": "新建问题",

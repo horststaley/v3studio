@@ -13823,6 +13823,16 @@
   "420d6223a90d1083": "Unit",
   "2df976ac2484c4bc": [["value"], " (not found)"],
   "81d6edcfb8f05e58": "Pick the project first.",
+  "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
+  "7678f474636793e8": ["Reviewer ", ["number"], " looks at pictures"],
+  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
+  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
+  "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
+  "fe59e0fba1264a7b": "Reasoning",
+  "5ab1051442b7314d": "Pick a model first",
+  "9fced5b70df7a883": "This model has no levels",
+  "cd0661e81710ea78": "Not known for this model",
+  "247f76f4c42e77ec": "Pick a level",
   "22273dfc41687f93": "Server's default",
   "f7ffabe4c0006fea": "Pick a model",
   "b22deab3a031b37c": "The saved value is not among the choices now. It stays until you pick another.",
@@ -13835,6 +13845,16 @@
       "v": "v"
     },
     " is not a branch of the project now. It stays until you pick another."
+  ],
+  "8634598df9d2d4d6": "Looks at pictures",
+  "511f788a19356b08": "Add a reviewer",
+  "0427bf9168ecf55e": [
+    "At least ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stay. Add one to remove another."
   ],
   "52907942889a7b58": "No model is set.",
   "5c07d8f2e865bc06": "Unavailable",

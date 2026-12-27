@@ -165,6 +165,10 @@ struct Case {
     required: Vec<usize>,
     checks: Vec<(usize, bool)>,
     steps: Vec<Kind>,
+    /// The reviewers the run's project step names; none for a run without that step.
+    had: Option<Vec<usize>>,
+    /// How many reviewers the config asks for at least.
+    fewest: usize,
     confirmed: Vec<usize>,
     /// What Cedar says when the owner didn't answer, and when they did.
     policy: (Policy, Policy),
@@ -175,7 +179,7 @@ struct Case {
 fn near_case() -> impl Strategy<Value = Case> {
     (
         any::<bool>(),
-        proptest::collection::vec((0..18u8, kind(), 0..3usize), 0..4),
+        proptest::collection::vec((0..21u8, kind(), 0..3usize), 0..4),
     )
         .prop_map(|(by_permit, changes)| {
             let review = |who| Kind::Review {
@@ -193,6 +197,8 @@ fn near_case() -> impl Strategy<Value = Case> {
                 required: vec![0, 2],
                 checks: vec![(0, true), (1, false)],
                 steps: vec![review(0), review(1)],
+                had: Some(vec![0, 1]),
+                fewest: 2,
                 confirmed: vec![1],
                 policy: (Policy::NoPermit, Policy::NoPermit),
             };
@@ -236,6 +242,10 @@ fn near_case() -> impl Strategy<Value = Case> {
                     14 => case.policy.1 = Policy::Forbidden,
                     15 => case.policy = (Policy::NoPermit, Policy::NoPermit),
                     16 => case.policy.0 = Policy::Permitted,
+                    17 => case.had = None,
+                    18 => case.had.get_or_insert_default().push(n),
+                    19 => case.had.get_or_insert_default().retain(|&i| i != n),
+                    20 => case.fewest = n + 1,
                     _ => case.required.retain(|&i| i != 2),
                 }
             }
@@ -255,21 +265,41 @@ fn random_case() -> impl Strategy<Value = Case> {
         proptest::collection::vec(0..3usize, 0..3),
         proptest::collection::vec((0..3usize, any::<bool>()), 0..5),
         proptest::collection::vec(kind(), 0..7),
+        (
+            proptest::option::of(proptest::collection::vec(0..3usize, 0..4)),
+            1..4usize,
+        ),
         proptest::collection::vec(1..3usize, 0..2),
         (policy(), policy()),
     )
         .prop_map(
-            |(head, open, held, required, checks, steps, confirmed, policy)| Case {
+            |(head, open, held, required, checks, steps, (had, fewest), confirmed, policy)| Case {
                 head,
                 open,
                 held,
                 required,
                 checks,
                 steps,
+                had,
+                fewest,
                 confirmed,
                 policy,
             },
         )
+}
+
+/// The run's project step, naming the reviewers it had.
+fn project(case: &Case) -> Option<Step> {
+    let had = case.had.as_ref()?;
+    let reviewers: Vec<Value> = had.iter().map(|&i| json!({"name": REVIEWERS[i]})).collect();
+    Some(Step {
+        name: "project".into(),
+        kind: "step".into(),
+        status: "completed".into(),
+        result: json!({"reviewers": reviewers}),
+        request: Value::Null,
+        asking: None,
+    })
 }
 
 fn facts(case: &Case) -> Facts {
@@ -310,9 +340,12 @@ fn facts(case: &Case) -> Facts {
         run: Run {
             run_id: "run-1".into(),
             workflow: "ticket".into(),
-            steps: case.steps.iter().map(step).collect(),
+            steps: project(case)
+                .into_iter()
+                .chain(case.steps.iter().map(step))
+                .collect(),
         },
-        reviewers: BTreeSet::from(["glm".to_owned(), "kimi".to_owned()]),
+        reviewers: case.fewest,
         confirmed: case
             .confirmed
             .iter()
@@ -356,12 +389,15 @@ fn model(case: &Case) -> bool {
             Kind::Merge { .. } => None,
         })
         .collect();
-    let reviews_ok = match reviews.iter().map(|r| r.0).max() {
-        None => false,
-        Some(latest) => {
+    let had: Option<BTreeSet<usize>> = case.had.as_ref().map(|had| had.iter().copied().collect());
+    let reviews_ok = match (had, reviews.iter().map(|r| r.0).max()) {
+        (Some(had), Some(latest)) => {
             let round: Vec<_> = reviews.iter().filter(|r| r.0 == latest).collect();
-            [0, 1].iter().all(|who| round.iter().any(|r| r.1 == *who)) && round.iter().all(|r| r.2)
+            had.len() >= case.fewest
+                && had.iter().all(|who| round.iter().any(|r| r.1 == *who))
+                && round.iter().all(|r| r.2)
         }
+        _ => false,
     };
     let confirmed = |s: usize| s != 0 && case.confirmed.contains(&s);
     let (mut approved, mut refused) = (false, false);
@@ -451,6 +487,29 @@ proptest! {
         let p = if errored { Policy::Errored } else { Policy::Forbidden };
         forbidden.policy = (p, p);
         prop_assert!(!run(&forbidden).allow);
+    }
+
+    /// However many reviewers the config asks for, no allow has fewer approving the head, and
+    /// asking for more never turns a refusal into an allow.
+    #[test]
+    fn allows_no_fewer_than_the_config_asks_for(case in case()) {
+        if run(&case).allow {
+            let approving: BTreeSet<usize> = case
+                .steps
+                .iter()
+                .filter_map(|k| match k {
+                    Kind::Review { who, agent: true, done: true, approve: true, head: 0, .. } => {
+                        Some(*who)
+                    }
+                    _ => None,
+                })
+                .collect();
+            prop_assert!(approving.len() >= case.fewest);
+        } else {
+            let mut more = case;
+            more.fewest += 1;
+            prop_assert!(!run(&more).allow);
+        }
     }
 
     /// An allow is always for the open PR's current head, with its reviews on that head.

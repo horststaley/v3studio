@@ -23704,7 +23704,15 @@
   "ac3140520860ff19": "veckor",
   "420d6223a90d1083": "Enhet",
   "81d6edcfb8f05e58": "Välj projektet först.",
+  "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
+  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
+  "22273dfc41687f93": "Server's default",
+  "f7ffabe4c0006fea": "Pick a model",
   "4eca866525b47030": "Använd serverns standard",
+  "3e38a1728bc3bed7": "Reasoning",
+  "247f76f4c42e77ec": "Pick a level",
+  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
+  "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
   "83557aa9b4d1c4a9": [["where"], "avstängd"],
   "25778e90bcffb8c0": [["where"], "tillagd"],
   "cf578c48e354b003": [["where"], "borttagen"],
@@ -23770,8 +23778,17 @@
     },
     " är inte en gren i projektet nu. Den står kvar tills du väljer en annan."
   ],
+  "8634598df9d2d4d6": "Looks at pictures",
+  "511f788a19356b08": "Add a reviewer",
+  "0427bf9168ecf55e": [
+    "At least ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stay. Add one to remove another."
+  ],
   "52907942889a7b58": "Ingen modell är vald.",
-  "588086943b6ac521": "Använd serverns standard · Välj en modell",
   "5fd07b52c386807b": [
     {
       "i": 1,
@@ -23779,6 +23796,10 @@
     },
     " finns inte på den här servern (hittades inte)"
   ],
+  "048bc479ac53722a": "Reasoning",
+  "1baf9d0d1d24f8f4": "Pick a model to choose its reasoning",
+  "96f581f2e6d2f4a7": "This model has no reasoning levels",
+  "1dc2bcfc1eaf4b70": "Not known for this model",
   "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
   "bb54549f70c0fa56": [
     {
@@ -23800,7 +23821,6 @@
   "89f3894a3a93c33b": "Ett sparat val som fältet inte längre erbjuder står kvar tills du tar bort det.",
   "4bdcd7a7e0a60909": "på",
   "709c52f644d0a54d": "av",
-  "0d20e4ad54010fe6": "Välj en modell",
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
   "75ff4f50ae6b9bf4": "Nytt ärende",

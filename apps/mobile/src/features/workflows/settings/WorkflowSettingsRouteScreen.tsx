@@ -59,7 +59,7 @@ import { useWorkspaceMenusInPage } from "../../layout/workspace/useSystemWorkspa
 import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
-import { FieldControl, type FieldTarget } from "./WorkflowSettingsFields";
+import { FieldControl, type FieldTarget, useSlotText } from "./WorkflowSettingsFields";
 import {
   basisOf,
   busyOf,
@@ -761,7 +761,9 @@ function FieldBlock({
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-  const shownDefault = field.default === undefined ? null : valueText(field, field.default);
+  const slotText = useSlotText();
+  const shownDefault =
+    field.default === undefined ? null : valueText(field, field.default, slotText);
   const notes: Array<{ readonly key: string; readonly text: string; readonly tone?: string }> = [];
   if (!sameValue(value, saved)) {
     notes.push({
@@ -814,6 +816,7 @@ function History({
   readonly onUndo: (version: number) => void;
 }) {
   const gt = useGT();
+  const slotText = useSlotText();
   const fields = new Map(
     [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
   );
@@ -838,7 +841,7 @@ function History({
         ? value
           ? gt`on`
           : gt`off`
-        : (valueText(field, value) ?? gt`none`);
+        : (valueText(field, value, slotText) ?? gt`none`);
     const before = text(change.before);
     const after = text(change.after);
     return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;

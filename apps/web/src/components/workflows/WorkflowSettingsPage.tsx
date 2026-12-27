@@ -1,12 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  getDescriptorStringValue,
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProjectId,
+  type ModelSelection,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
   type WorkflowSettingsEntry,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
@@ -15,7 +22,7 @@ import {
   type WorkflowSettingsValues,
   WorkflowSettingsError,
 } from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import { useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { plural, part, T, useGT, useMessages, Var } from "gt-react";
@@ -37,7 +44,8 @@ import { type ReactNode, type RefObject, type SetStateAction, useRef, useState }
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
-import { providerInstanceEntriesFor } from "../../providerInstances";
+import { type ProviderInstanceEntry, providerInstanceEntriesFor } from "../../providerInstances";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { usePaginatedBranches } from "../../state/queries";
@@ -88,6 +96,7 @@ import {
   fieldGroups,
   firstLine,
   formKey,
+  modelSlots,
   newEntry,
   newEntryProblem,
   pickedEntry,
@@ -103,6 +112,8 @@ import {
   waitingEntries,
   withEntry,
   withField,
+  withNewSlot,
+  withSlot,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
 import { type BriefEdit, WorkflowSettingsBriefPage } from "./WorkflowSettingsBriefPage";
@@ -1025,7 +1036,9 @@ function FieldRow({
   readonly children: ReactNode;
 }) {
   const changed = !sameValue(value, saved);
-  const shownDefault = field.default === undefined ? null : valueText(field, field.default);
+  const slotText = useSlotText();
+  const shownDefault =
+    field.default === undefined ? null : valueText(field, field.default, slotText);
   return (
     <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 md:flex-row md:items-start md:justify-between md:gap-6">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1210,29 +1223,14 @@ function FieldControl({
       );
     case "model-slots":
       return (
-        <div className="space-y-2">
-          {(Array.isArray(value) ? value : []).map((slot, at) => {
-            const named = slot as { readonly name: string; readonly model: Json };
-            return (
-              <div key={named.name} className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">{named.name}</p>
-                <ModelControl
-                  environmentId={environmentId}
-                  field={field}
-                  value={named.model}
-                  project={project}
-                  disabled={disabled}
-                  onChange={(model) => {
-                    if (model === undefined || !Array.isArray(value)) return;
-                    onChange(
-                      value.map((other, index) => (index === at ? { ...named, model } : other)),
-                    );
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
+        <ModelSlots
+          environmentId={environmentId}
+          field={field}
+          value={value}
+          project={project}
+          disabled={disabled}
+          onChange={onChange}
+        />
       );
     case "text":
       return (
@@ -1737,6 +1735,85 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
   );
 }
 
+/** The reviewers: each its number, its model, its reasoning and whether it looks at pictures. */
+function ModelSlots({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const slots = modelSlots(value);
+  // A server from before reviewers were set here holds which there are in its files.
+  const fixed = field.fixedNames === true;
+  return (
+    <div className="space-y-3">
+      {slots.map((slot, at) => {
+        const number = at + 1;
+        const title = gt`Reviewer ${{ number }}`;
+        return (
+          <div
+            key={slot.name}
+            role="group"
+            aria-label={title}
+            className="space-y-2 rounded-lg border border-border/70 p-3"
+          >
+            <div className="flex min-h-7 items-center justify-between gap-2">
+              <span className="text-sm font-medium">{title}</span>
+              {fixed ? null : (
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  disabled={disabled || slots.length <= (field.min ?? 0)}
+                  aria-label={gt`Remove reviewer ${{ number }}`}
+                  onClick={() => onChange(withSlot(slots, slot.name, null))}
+                >
+                  <Trash2Icon />
+                </Button>
+              )}
+            </div>
+            <ModelControl
+              environmentId={environmentId}
+              field={field}
+              value={slot.model}
+              project={project ?? null}
+              disabled={disabled}
+              onChange={(model) => {
+                if (model !== undefined) onChange(withSlot(slots, slot.name, { model }));
+              }}
+            />
+            {fixed ? null : (
+              <label className="flex items-center justify-between gap-3 text-sm">
+                <T>Looks at pictures</T>
+                <Switch
+                  checked={slot.images === true}
+                  disabled={disabled}
+                  onCheckedChange={(images) => onChange(withSlot(slots, slot.name, { images }))}
+                />
+              </label>
+            )}
+          </div>
+        );
+      })}
+      {fixed ? null : (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => onChange(withNewSlot(slots))}
+          >
+            <PlusIcon />
+            <T>Add a reviewer</T>
+          </Button>
+          {field.min !== undefined && slots.length <= field.min ? (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                At least <Var>{field.min}</Var> stay. Add one to remove another.
+              </T>
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ModelControl({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
@@ -1745,14 +1822,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
   const entries = providerInstanceEntriesFor(providers, settings, project ?? null);
   const selection =
     typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as {
-          readonly instanceId: ProviderInstanceId;
-          readonly model: string;
-          readonly options?: ReadonlyArray<{
-            readonly id: string;
-            readonly value: string | boolean;
-          }>;
-        })
+      ? (value as unknown as ModelSelection)
       : null;
   const entry = entries.find((candidate) => candidate.instanceId === selection?.instanceId);
   const offered = getCustomModelOptionsByInstance(
@@ -1772,89 +1842,197 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           ...listedModels,
           { slug: selection.model, name: selection.model, isUnavailable: true },
         ]);
+  // With none set, the picker opens on the first agent's models and marks none of them.
+  const shown = selection ?? (entries[0] ? { instanceId: entries[0].instanceId, model: "" } : null);
+  const choose = (instanceId: ProviderInstanceId, model: string) =>
+    onChange(createModelSelection(instanceId, model) as unknown as Json);
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="space-y-2">
       {selection === null && !field.optional ? (
-        <span className="text-xs text-warning-foreground">
+        <p className="text-xs text-warning-foreground">
           <T>No model is set.</T>
-        </span>
+        </p>
       ) : null}
-      {selection === null ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled || entries[0] === undefined}
-          onClick={() => {
-            const first = entries[0];
-            const model = first?.models[0]?.slug;
-            if (first !== undefined && model !== undefined) {
-              onChange(createModelSelection(first.instanceId, model) as unknown as Json);
-            }
-          }}
-        >
-          {!field.optional ? (
-            <T>Pick a model</T>
-          ) : field.empty === undefined ? (
-            <T>Use the server's default · Pick a model</T>
-          ) : (
-            <>
-              {field.empty} · <T>Pick a model</T>
-            </>
-          )}
-        </Button>
-      ) : (
-        <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {shown === null ? null : (
           <ProviderModelPicker
             environmentId={environmentId}
             disabled={disabled}
-            activeInstanceId={selection.instanceId}
-            model={selection.model}
+            activeInstanceId={shown.instanceId}
+            model={shown.model}
             lockedProvider={null}
             instanceEntries={entries}
             modelOptionsByInstance={optionsByInstance}
             isComposerOwned={false}
             triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            {...(selection === null
+              ? {
+                  triggerLabel: field.optional
+                    ? (field.empty ?? gt`Server's default`)
+                    : gt`Pick a model`,
+                }
+              : {})}
             onInstanceModelChange={(instanceId, model) => {
-              if (instanceId === selection.instanceId && model === selection.model) return;
-              onChange(createModelSelection(instanceId, model) as unknown as Json);
+              if (instanceId === selection?.instanceId && model === selection.model) return;
+              choose(instanceId, model);
             }}
           />
-          {entry === undefined ? (
-            <span className="text-xs text-warning-foreground">
-              <T>
-                <Var>{selection.instanceId}</Var> is not on this server (not found)
-              </T>
-            </span>
-          ) : (
-            <TraitsPicker
-              provider={entry.driverKind}
-              models={entry.models}
-              model={selection.model}
-              modelOptions={selection.options ?? []}
-              allowPromptInjectedEffort={false}
-              includePlanAgent={selectsPlanAgent(selection.options)}
-              disabled={disabled}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              onModelOptionsChange={(options) =>
-                onChange(
-                  createModelSelection(
-                    selection.instanceId,
-                    selection.model,
-                    options,
-                  ) as unknown as Json,
-                )
-              }
-            />
-          )}
-          {field.optional && !disabled ? (
-            <Button size="sm" variant="ghost" onClick={() => onChange(undefined)}>
-              {field.empty ?? gt`Use the server's default`}
-            </Button>
-          ) : null}
-        </>
+        )}
+        {field.optional && selection !== null && !disabled ? (
+          <Button size="sm" variant="ghost" onClick={() => onChange(undefined)}>
+            {field.empty ?? gt`Use the server's default`}
+          </Button>
+        ) : null}
+      </div>
+      {selection !== null && entry === undefined ? (
+        <p className="text-xs text-warning-foreground">
+          <T>
+            <Var>{selection.instanceId}</Var> is not on this server (not found)
+          </T>
+        </p>
+      ) : (
+        <ModelTraits
+          entry={entry ?? null}
+          selection={selection}
+          disabled={disabled}
+          onChange={(options) => {
+            if (selection === null) return;
+            onChange(
+              createModelSelection(
+                selection.instanceId,
+                selection.model,
+                options,
+              ) as unknown as Json,
+            );
+          }}
+        />
       )}
     </div>
   );
+}
+
+/**
+ * A model's reasoning as a choice of its own, always there: a model with no levels says so. Its
+ * other options, such as its speed, stay together in one menu.
+ */
+function ModelTraits({
+  entry,
+  selection,
+  disabled,
+  onChange,
+}: {
+  readonly entry: ProviderInstanceEntry | null;
+  readonly selection: ModelSelection | null;
+  readonly disabled: boolean;
+  readonly onChange: (options: ReadonlyArray<ProviderOptionSelection>) => void;
+}) {
+  const gt = useGT();
+  const options = selection?.options ?? [];
+  const known = entry?.models.some((model) => model.slug === selection?.model) === true;
+  const reasoning =
+    entry === null || selection === null
+      ? undefined
+      : getProviderOptionDescriptors({
+          caps: getProviderModelCapabilities(
+            entry.models,
+            selection.model,
+            entry.driverKind,
+            selectsPlanAgent(selection.options),
+          ),
+          selections: options,
+        }).find(isReasoningSelect);
+  const level = getDescriptorStringValue(reasoning ?? null, selection);
+  const levels = reasoning === undefined ? [] : selectableProviderOptionChoices(reasoning);
+  // Everything but the reasoning, which each change here keeps as it is.
+  const rest = options.filter((option) => option.id !== reasoning?.id);
+  const kept = options.filter((option) => option.id === reasoning?.id);
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm">
+          <T context="how hard a model thinks">Reasoning</T>
+        </span>
+        {selection === null ? (
+          <span className="text-right text-xs text-muted-foreground">
+            <T>Pick a model to choose its reasoning</T>
+          </span>
+        ) : reasoning === undefined ? (
+          <span className="text-right text-xs text-muted-foreground">
+            {known ? (
+              <T>This model has no reasoning levels</T>
+            ) : (
+              (kept[0]?.value ?? <T>Not known for this model</T>)
+            )}
+          </span>
+        ) : (
+          <Select
+            value={level}
+            disabled={disabled}
+            onValueChange={(next) => {
+              if (next !== null) onChange([...rest, { id: reasoning.id, value: next }]);
+            }}
+          >
+            <SelectTrigger size="sm" className="w-36" aria-label={gt`Reasoning`}>
+              <SelectValue>
+                {reasoning.options.find((option) => option.id === level)?.label ??
+                  level ??
+                  gt`Pick a level`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {levels.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )}
+      </div>
+      {entry === null || selection === null ? null : (
+        <TraitsPicker
+          provider={entry.driverKind}
+          models={entry.models.map((model) =>
+            model.capabilities?.optionDescriptors === undefined
+              ? model
+              : {
+                  ...model,
+                  capabilities: {
+                    ...model.capabilities,
+                    optionDescriptors: model.capabilities.optionDescriptors.filter(
+                      (descriptor) => descriptor.id !== reasoning?.id,
+                    ),
+                  },
+                },
+          )}
+          model={selection.model}
+          modelOptions={rest}
+          allowPromptInjectedEffort={false}
+          includePlanAgent={selectsPlanAgent(selection.options)}
+          disabled={disabled}
+          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+          onModelOptionsChange={(next) => onChange([...(next ?? []), ...kept])}
+        />
+      )}
+    </>
+  );
+}
+
+/** One reviewer in short, as the history lists it. */
+function useSlotText() {
+  const gt = useGT();
+  return ({
+    number,
+    model,
+    images,
+  }: {
+    readonly number: number;
+    readonly model: string;
+    readonly images: boolean;
+  }) =>
+    images
+      ? gt`Reviewer ${{ number }}: ${{ model }}, looks at pictures`
+      : gt`Reviewer ${{ number }}: ${{ model }}`;
 }
 
 function History({
@@ -1868,6 +2046,7 @@ function History({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const slotText = useSlotText();
   const fields = new Map(
     [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
   );
@@ -1892,7 +2071,7 @@ function History({
         ? value
           ? gt`on`
           : gt`off`
-        : (valueText(field, value) ?? gt`none`);
+        : (valueText(field, value, slotText) ?? gt`none`);
     const before = text(change.before);
     const after = text(change.after);
     return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;

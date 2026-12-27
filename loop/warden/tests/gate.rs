@@ -174,6 +174,22 @@ fn review(round: u64, who: &str, verdict: &str, head: &str) -> Step {
     }
 }
 
+/// The step a run journals its settings in as it starts, naming the reviewers it has.
+fn project(reviewers: &[&str]) -> Step {
+    let reviewers: Vec<Value> = reviewers
+        .iter()
+        .map(|name| json!({"name": name, "model": {"instanceId": "claude", "model": "m"}}))
+        .collect();
+    Step {
+        name: "project".into(),
+        kind: "step".into(),
+        status: "completed".into(),
+        result: json!({"repo": "o/r", "reviewers": reviewers, "rounds": 3}),
+        request: Value::Null,
+        asking: None,
+    }
+}
+
 /// The asking every question here is open under, which its answer names.
 const ASKING: &str = "asking-2";
 
@@ -219,6 +235,7 @@ fn good_run() -> Run {
         steps: vec![
             review(1, "glm", "approve", HEAD),
             review(1, "kimi", "approve", HEAD),
+            project(&["glm", "kimi"]),
             merge_answer(Some(PHONE), "Merge"),
         ],
     }
@@ -275,7 +292,7 @@ fn records(dir: &Path) -> Vec<Value> {
 fn config() -> GateConfig {
     serde_json::from_value(json!({
         "confirmed_sessions": [PHONE],
-        "reviewers": ["glm", "kimi"],
+        "reviewers": 2,
         "repos": {"o/r": {"required_checks": ["Lint"]}},
     }))
     .unwrap()
@@ -584,22 +601,136 @@ fn a_run_whose_steps_cant_be_listed_holds_the_gate() {
     assert!(s.hub().posted.is_empty());
 }
 
+/// Sets the reviewers the run's `project` step names.
+fn had(run: &mut Run, reviewers: &[&str]) {
+    *run.steps.iter_mut().find(|s| s.name == "project").unwrap() = project(reviewers);
+}
+
 #[test]
-fn only_the_configured_reviewers_are_read() {
-    // The warden reads only the config's reviewers from the run's list: a review under another
-    // name is never read, in any round.
-    let s = setup("unconfigured-reviewer", BASE);
+fn every_reviewer_the_run_had_must_approve() {
+    let cases: [Case<Run>; 6] = [
+        // One of three has no review at all, though the two there are meet the config's number.
+        ("missing", |run| had(run, &["glm", "kimi", "third"])),
+        ("third-refuses", |run| {
+            had(run, &["glm", "kimi", "third"]);
+            run.steps.push(review(1, "third", "changes", HEAD));
+        }),
+        ("third-on-another-head", |run| {
+            had(run, &["glm", "kimi", "third"]);
+            run.steps.push(review(1, "third", "approve", OTHER));
+        }),
+        // It approved in an earlier round, and has no review in the latest.
+        ("third-only-earlier", |run| {
+            had(run, &["glm", "kimi", "third"]);
+            run.steps.push(review(1, "third", "approve", HEAD));
+            run.steps.push(review(2, "glm", "approve", HEAD));
+            run.steps.push(review(2, "kimi", "approve", HEAD));
+        }),
+        // A review under a name the run never listed can't be passed over either.
+        ("unlisted-refuses", |run| {
+            run.steps.push(review(1, "other", "changes", HEAD));
+        }),
+        ("unlisted-later-round", |run| {
+            run.steps.push(review(2, "other", "approve", HEAD));
+        }),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("all-reviewers-{name}"), BASE);
+        s.edit_run(edit);
+        refused_only(&s.gate(), "reviews");
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+    let s = setup("all-reviewers-three", BASE);
     s.edit_run(|run| {
-        run.steps.push(review(2, "other", "changes", HEAD));
-        run.steps.push(review(21, "other", "changes", HEAD));
+        had(run, &["glm", "kimi", "third"]);
+        run.steps.push(review(1, "third", "approve", HEAD));
     });
     let reply = s.gate();
     assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
     assert!(
-        reply.reasons[2].contains("round 1's 2 reviews"),
+        reply.reasons[2].contains("round 1's 3 reviews"),
         "{:?}",
         reply.reasons
     );
+}
+
+#[test]
+fn a_run_with_fewer_reviewers_than_the_config_asks_for_is_refused() {
+    let cases: [Case<Run>; 4] = [
+        ("one", |run| {
+            had(run, &["glm"]);
+            run.steps.remove(1);
+        }),
+        ("none", |run| {
+            had(run, &[]);
+            run.steps.drain(0..2);
+        }),
+        // One reviewer named twice is one.
+        ("twice", |run| {
+            had(run, &["glm", "glm"]);
+            run.steps.remove(1);
+        }),
+        // Reviews the run's own list doesn't name don't make up the number.
+        ("made-up", |run| had(run, &["glm"])),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("too-few-{name}"), BASE);
+        s.edit_run(edit);
+        let reply = s.gate();
+        refused_only(&reply, "reviews");
+        assert!(
+            reply.reasons[2].contains("of the 2 reviewers or more the warden's config asks for"),
+            "{name}: {:?}",
+            reply.reasons
+        );
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_run_that_doesnt_say_its_reviewers_is_refused() {
+    let cases: [Case<Run>; 4] = [
+        ("no-project", |run| {
+            run.steps.retain(|s| s.name != "project")
+        }),
+        ("unfinished", |run| run.steps[2].status = "running".into()),
+        ("no-list", |run| {
+            run.steps[2].result = json!({"repo": "o/r"})
+        }),
+        ("no-name", |run| {
+            run.steps[2].result["reviewers"][1] = json!({"model": "m"})
+        }),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("unsaid-reviewers-{name}"), BASE);
+        s.edit_run(edit);
+        refused_only(&s.gate(), "reviews");
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn reviewers_changed_in_the_app_change_only_later_runs() {
+    // Two runs of one project, before and after a reviewer was swapped and one added: each is held
+    // to the reviewers its own project step names, by whatever names it has them.
+    let s = setup("reviewers-changed", BASE);
+    let mut later = good_run();
+    later.steps = vec![
+        project(&["reviewer-1", "reviewer-2", "reviewer-3"]),
+        review(1, "reviewer-1", "approve", HEAD),
+        review(1, "reviewer-2", "approve", HEAD),
+        merge_answer(Some(PHONE), "Merge"),
+    ];
+    let earlier = s.gate();
+    assert_eq!(earlier.decision, Verdict::Allow, "{:?}", earlier.reasons);
+    s.set_run(later);
+    refused_only(&s.gate(), "reviews");
+    s.edit_run(|run| {
+        run.steps
+            .insert(3, review(1, "reviewer-3", "approve", HEAD))
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
 }
 
 #[test]
@@ -1907,7 +2038,7 @@ fn settings_shows_the_gate_and_counts_the_confirmed_sessions() {
     assert_eq!(
         shown["settings"]["gate"],
         json!({
-            "reviewers": ["glm", "kimi"],
+            "reviewers": 2,
             "repos": {"o/r": {"required_checks": ["Lint"]}},
             "confirmed_sessions": 1,
         })

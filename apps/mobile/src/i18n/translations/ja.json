@@ -13277,6 +13277,16 @@
   "420d6223a90d1083": "単位",
   "2df976ac2484c4bc": [["value"], "（見つかりません）"],
   "81d6edcfb8f05e58": "先にプロジェクトを選んでください。",
+  "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
+  "7678f474636793e8": ["Reviewer ", ["number"], " looks at pictures"],
+  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
+  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
+  "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
+  "fe59e0fba1264a7b": "Reasoning",
+  "5ab1051442b7314d": "Pick a model first",
+  "9fced5b70df7a883": "This model has no levels",
+  "cd0661e81710ea78": "Not known for this model",
+  "247f76f4c42e77ec": "Pick a level",
   "22273dfc41687f93": "サーバーのデフォルト",
   "f7ffabe4c0006fea": "モデルを選ぶ",
   "b22deab3a031b37c": "保存された値は現在の選択肢にありません。別の値を選ぶまでそのまま残ります。",
@@ -13289,6 +13299,16 @@
       "v": "v"
     },
     " は現在このプロジェクトのブランチではありません。別のブランチを選ぶまでそのまま残ります。"
+  ],
+  "8634598df9d2d4d6": "Looks at pictures",
+  "511f788a19356b08": "Add a reviewer",
+  "0427bf9168ecf55e": [
+    "At least ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stay. Add one to remove another."
   ],
   "52907942889a7b58": "モデルが設定されていません。",
   "5c07d8f2e865bc06": "利用不可",

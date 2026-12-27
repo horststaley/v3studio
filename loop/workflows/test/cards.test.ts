@@ -33,7 +33,7 @@ describe("the merge question", () => {
   });
   it("gives why it asks whole, in what its yes approves when the title has no room", () => {
     const approves =
-      "CI passed and both reviewers approved this head. Merge it once the gate passes.";
+      "CI passed and every reviewer approved this head. Merge it once the gate passes.";
     const proof = "Aristotle: 1 refuted earlier, 12 proved, 3 not checked again.";
     const short = { ticket: "GEN-7", why: `The gate needs your answer. ${proof}`, note: "" };
     expect(mergeWords(short)).toEqual({ title: `Merge GEN-7's PR? ${short.why}`, approves });
