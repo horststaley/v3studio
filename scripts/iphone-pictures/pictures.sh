@@ -170,7 +170,7 @@ find_mac_app() { # COMMIT-OR-TAG
     gh release download "$tag" --repo "$REPO" --pattern 'V3-Studio-*-arm64.zip' --dir "$work/mac"
   else
     for run in $(gh run list --repo "$REPO" --workflow fork-ci.yml --event workflow_dispatch \
-      --commit "$commit" --status success --json databaseId --jq '.[].databaseId'); do
+      --commit "$commit" --status success --limit 100 --json databaseId --jq '.[].databaseId'); do
       ! gh run download "$run" --repo "$REPO" --name release-assets --dir "$work/mac" 2> /dev/null || break
     done
     [ -d "$work/mac" ] || code=3 die "Nothing has built the Mac app of $commit.

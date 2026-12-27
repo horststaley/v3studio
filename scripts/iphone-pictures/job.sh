@@ -34,7 +34,8 @@ save() { # SAVED-STATE WAIT-COMMAND CREATE-OPTIONS...
     x86sim start "$new" --wait 600
     "$wait" "$new"
     x86sim stop "$new"
-    x86sim saved save "$new" "$saved"
+    # In place of one that an interrupted setup left half saved.
+    x86sim saved save "$new" "$saved" --replace
   fi
   x86sim device delete "$new"
 }
