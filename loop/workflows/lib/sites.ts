@@ -4,7 +4,7 @@
 
 const NAME = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A site as the settings list it: its name, or `*.` and a name for it and every site under it. */
-const SITE = new RegExp(`^(?:\\*\\.)?${NAME}$`);
+const SITE = new RegExp(`^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`);
 
 export const wordsOf = (list: string | undefined) =>
   (list ?? "")

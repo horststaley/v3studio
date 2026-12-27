@@ -27,6 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
@@ -204,6 +205,11 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
 ) {
   const live = new Map(yield* store.latest);
   const declared = new Map<string, { readonly file: string; readonly declared: Declared }>();
+  /**
+   * One save at a time, from the version it reads to the one it keeps: of two cards answered at
+   * once, the second would otherwise be stale, and the owner's answer not saved.
+   */
+  const inTurn = (yield* Semaphore.make(1)).withPermits(1);
   /** Set with the service, which every save goes through. */
   let saving: SaveSettings | undefined;
   const source: SettingsSource = {
@@ -281,7 +287,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       );
       if (version !== "stale") live.set(name, { version, values: one.seed.values });
     }
-  });
+  }, inTurn);
 
   const forget = (file: string) => {
     for (const [name, at] of declared) {
@@ -538,7 +544,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         },
         note,
       );
-    });
+    }, inTurn);
 
     return WorkflowSettings.of({
       list: Effect.gen(function* () {
@@ -552,7 +558,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       }),
       save: Effect.fn("WorkflowSettings.save")(function* (input, by) {
         return yield* keep(input.name, input.baseVersion, input.values, by, null);
-      }),
+      }, inTurn),
       undo: Effect.fn("WorkflowSettings.undo")(function* (input, by) {
         const at = declared.get(input.name);
         if (at === undefined) {
@@ -602,7 +608,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           by,
           `Undid version ${input.version}`,
         );
-      }),
+      }, inTurn),
     });
   };
 

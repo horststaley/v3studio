@@ -50,7 +50,7 @@ const NAME = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61
 /** One site by its whole name, as a dispatcher asks for it. */
 const SITE_NAME = new RegExp(`^${NAME}$`);
 /** A site as the owner lists it: its name, or `*.` and a name for it and every site under it. */
-const SITE = new RegExp(`^(?:\\*\\.)?${NAME}$`);
+const SITE = new RegExp(`^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`);
 
 export const isSiteName = (text: string) => text.length <= 253 && SITE_NAME.test(text);
 
