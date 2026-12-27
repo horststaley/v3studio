@@ -12,12 +12,14 @@ MAC=$NAME-mac
 here=$(dirname "$(realpath "$0")")
 root=$(git -C "$here" rev-parse --show-toplevel)
 home=${IPHONE_PICTURES_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/$NAME}
+proc=${IPHONE_PICTURES_PROC:-/proc}
 
 usage() {
   cat <<USAGE
 usage: pictures.sh setup phones|mac     download Apple's system and make the devices (once)
        pictures.sh check COMMIT [--builds-of BRANCH]
                                         pictures of that commit's iPhone app
+       pictures.sh gate PR              walk a pull request's iPhone app and post its "iPhone check"
        pictures.sh mac COMMIT|vX.Y.Z    pictures of the Mac app of a release or a built commit
        pictures.sh remove               delete the devices, Apple's systems and the app builds
 USAGE
@@ -30,19 +32,25 @@ die() { echo "$*" >&2; exit "${code:-1}"; }
 podman() { command podman "$@" 9>&-; }
 
 stop() {
+  [ -z "${pending:-}" ] || post failure "$reason" || true
   podman rm --force --time 5 --ignore "$NAME" > /dev/null 2>&1 || true
   [ -z "${work:-}" ] || rm -rf "$work"
 }
 
 # One run at a time: a run needs most of what the container may use.
-begin() {
+begin() { # [wait]
   local tool
   for tool in podman git gh jq flock tar unzip; do
     command -v "$tool" > /dev/null || die "This needs $tool, which isn't installed."
   done
   mkdir -p "$home"
   exec 9> "$home/lock"
-  flock --nonblock 9 || die "Another run is going on this machine. Wait for it to end."
+  if ! flock --nonblock 9; then
+    [ "${1:-}" = wait ] || die "Another run is going on this machine. Wait for it to end."
+    say "waiting for another run to end"
+    flock 9 &
+    wait $!
+  fi
   trap stop EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
@@ -77,7 +85,8 @@ contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
     --cap-drop all --cap-add NET_ADMIN,SETUID,SETGID,SETPCAP,CHOWN \
     --security-opt "seccomp=$work/seccomp.json" \
     --cpus 10 --cpu-shares 128 --memory 20g --memory-swap 20g --pids-limit 6000 --shm-size 2g \
-    --volume "$volume:/sim" --volume "$here:/opt/pictures:ro" "${options[@]}" \
+    --volume "$volume:/sim" --volume "$here:/opt/pictures:ro" \
+    --volume "$root/scripts/scenarios/shell.ts:/opt/shell.ts:ro" "${options[@]}" \
     --entrypoint /opt/pictures/enter.sh "$IMAGE" "$@" <&0 &
   wait $!
 }
@@ -111,16 +120,18 @@ new_folder() {
 }
 
 # Downloads the newest simulator build whose native parts have this fingerprint, from a run of this
-# repository's own branch: a fork's pull request can name an artifact anything.
-find_build() { # FINGERPRINT BRANCH
-  local found
-  found=$(BRANCH=$2 gh api --paginate "repos/$REPO/actions/artifacts?name=simulator-$1&per_page=100" --jq '
-    .artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.BRANCH
+# repository's own branches: a fork's pull request can name an artifact anything.
+find_build() { # FINGERPRINT BRANCH...
+  local found fingerprint=$1
+  shift
+  found=$(BRANCHES=$(printf '%s\n' "$@") gh api --paginate "repos/$REPO/actions/artifacts?name=simulator-$fingerprint&per_page=100" --jq '
+    .artifacts[] | select(.expired | not) | select((.workflow_run.head_branch | IN(env.BRANCHES | split("\n")[]))
       and .workflow_run.head_repository_id == .workflow_run.repository_id)
     | "\(.id) \(.workflow_run.head_sha)"' | sort --numeric-sort | tail -n 1)
   if [ -z "$found" ]; then
-    code=3 die "No simulator build of $2 has this commit's native parts, so its pictures would be wrong.
-Either the commit changes native parts, or $2's build isn't done or is over 90 days old.
+    reason="No simulator build has this commit's native parts: see Fork CI's Simulator build"
+    code=3 die "No simulator build of ${*: -1} has this commit's native parts, so its pictures would be wrong.
+Either the commit changes native parts, or ${*: -1}'s build isn't done or is over 90 days old.
 docs/operations/09_iphone-pictures.md says how to have one built."
   fi
   read -r build_id build_commit <<< "$found"
@@ -138,17 +149,122 @@ check() {
   [ $# -eq 1 ] || { [ $# -eq 3 ] && [ "$2" = --builds-of ] && branch=$3; } || { usage >&2; exit 2; }
   commit=$(commit_of "$1")
   begin
+  prepare "$commit" "$branch"
+  folder=$(new_folder "${commit:0:10}")
+  walk check "$commit" "$folder" || status=$?
+  collect "$PHONES" "$folder"
+  finish "$folder" "$status" $((SECONDS - started))
+}
+
+# Puts a commit into the phones' volume, and finds the simulator build with its native parts.
+prepare() { # COMMIT BRANCH...
+  local commit=$1
+  shift
   podman volume exists "$PHONES" || die "There are no phones yet. Run: pictures.sh setup phones"
   build_image
   say "reading commit $commit"
   git -C "$root" archive --output "$work/tree.tar" "$commit" -- . ':(exclude).repos'
   contain "$PHONES" 10 -- prepare < "$work/tree.tar" > "$work/fingerprint"
-  find_build "$(tail -n 1 "$work/fingerprint")" "$branch"
-  folder=$(new_folder "${commit:0:10}")
-  contain "$PHONES" 25 --volume "$build:/in/app.zip:ro" -- check "$commit" "$build_commit" \
-    < /dev/null > "$folder/log.txt" 2>&1 || status=$?
+  find_build "$(tail -n 1 "$work/fingerprint")" "$@"
+}
+
+walk() { # check|again COMMIT FOLDER [PODMAN-OPTION...]
+  local job=$1 commit=$2 folder=$3
+  shift 3
+  contain "$PHONES" 45 --volume "$build:/in/app.zip:ro" "$@" -- "$job" "$commit" "$build_commit" \
+    < /dev/null >> "$folder/log.txt" 2>&1
+}
+
+# A commit status on the head that `gate` read with the pull request, and on no other.
+post() { # STATE LINE
+  gh api "repos/$REPO/statuses/$head" --silent -f state="$1" -f context="iPhone check" -f description="${2:0:140}"
+}
+
+# Waits, two hours at most, until fewer processes want a processor than there are processors, and the
+# memory that the container may use is free.
+quiet() {
+  local load memory tries=0
+  while :; do
+    read -r load _ < "$proc/loadavg"
+    memory=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' "$proc/meminfo")
+    [ "${load%.*}" -ge "$(nproc)" ] || [ "$memory" -lt 20 ] || return 0
+    [ "$tries" -gt 0 ] || say "waiting for the machine to be quieter"
+    if [ "$tries" -ge 240 ]; then
+      reason="The machine was too busy for two hours"
+      die "$reason. Start it again later."
+    fi
+    tries=$((tries + 1))
+    sleep 30 &
+    wait $!
+  done
+}
+
+gate() {
+  local pull state branch own main folder file status=0 started=$SECONDS line=''
+  if [ $# -ne 1 ] || [[ ! $1 =~ ^[1-9][0-9]*$ ]]; then usage >&2; exit 2; fi
+  pull=$(gh api "repos/$REPO/pulls/$1" \
+    --jq '"\(.state) \(.head.sha) \(.head.repo.id == .base.repo.id) \(.head.ref)"')
+  read -r state head own branch <<< "$pull"
+  [ "$state" = open ] || die "Pull request $1 isn't open."
+  # The machine is the owner's, and a run executes the pull request's code.
+  [ "$own" = true ] || die "Pull request $1 is from a fork, and those never run here."
+  commit_of "$head" > /dev/null
+  # Against main, also for a pull request into another branch: main is what the status guards.
+  main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+  commit_of "$main" > /dev/null
+  if ! can_change_apps "$main" "$head"; then
+    post success "Nothing to run: no file here can change the apps"
+    say "pull request $1 can't change the apps, and its status says so"
+    return
+  fi
+
+  begin wait
+  reason="The check stopped before its end"
+  post pending "Walking the app on simulated iPhones, once the machine is quiet"
+  pending=true
+  find "$home/pictures" "$home/builds" -mindepth 1 -maxdepth 1 \( -name '*-gate-*' -o -name '*.zip' \) \
+    -mtime +13 -exec rm -rf {} + 2> /dev/null || true
+  mkdir "$work/steps"
+  git -C "$root" diff -z --name-only --no-renames --diff-filter=d "$main...$head" -- \
+    ':(top,glob)scripts/iphone-pictures/steps/**' > "$work/own"
+  while IFS= read -r -d '' file; do
+    if [[ ! $file =~ ^scripts/iphone-pictures/steps/([a-z0-9-]+\.json)$ ]]; then
+      reason="A file of steps needs a plain name, such as steps/gen-1.json"
+      die "$reason"
+    fi
+    git -C "$root" show "$head:$file" > "$work/steps/${BASH_REMATCH[1]}"
+  done < "$work/own"
+
+  quiet
+  prepare "$head" main "$branch"
+  folder=$(new_folder "gate-pr$1-${head:0:10}")
+  walk check "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
+  if [ "$status" = 4 ]; then
+    say "some steps were missed; trying those again alone"
+    quiet
+    status=0
+    walk again "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
+  fi
   collect "$PHONES" "$folder"
+  [ ! -f "$folder/status.txt" ] || line=$(head -n 1 "$folder/status.txt" | tr -cd '[:print:]')
+  if [ "$status" = 0 ] && [ -n "$line" ]; then
+    post success "$line"
+    pending=
+  else
+    [ "$status" != 0 ] || status=1
+    reason=${line:-The walk did not come to its end}
+  fi
   finish "$folder" "$status" $((SECONDS - started))
+}
+
+# Whether HEAD has a change that MAIN doesn't, in a file that isn't listed as one that can't change
+# the apps. If git can't tell, it counts as one.
+can_change_apps() { # MAIN HEAD
+  local line others=()
+  while read -r line; do
+    [[ -z $line || $line == \#* ]] || others+=(":(top,exclude,glob)$line")
+  done < "$here/cannot-change-the-apps.txt"
+  ! git -C "$root" diff --quiet --no-renames "$1...$2" -- ':(top)' "${others[@]}"
 }
 
 finish() { # FOLDER STATUS SECONDS
@@ -255,6 +371,6 @@ remove() {
 command=${1:-}
 [ $# -eq 0 ] || shift
 case $command in
-  setup | check | mac | remove) "$command" "$@" ;;
+  setup | check | gate | mac | remove) "$command" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

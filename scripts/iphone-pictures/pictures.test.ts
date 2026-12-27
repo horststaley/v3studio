@@ -18,7 +18,14 @@ const PODMAN = `#!/bin/bash
 echo "$*" >> "$FAKES/podman.log"
 case "$*" in
   *enter.sh*" prepare") cat > /dev/null; echo ${FINGERPRINT} ;;
-  *enter.sh*" check "*) echo "the walk's output"; exit "$CHECK_EXIT" ;;
+  *enter.sh*" check "*)
+    for option in "$@"; do
+      case $option in *:/in/steps:ro) cp -r "\${option%%:*}" "$FAKES/steps" ;; esac
+    done
+    echo "the walk's output"
+    exit "$CHECK_EXIT"
+    ;;
+  *enter.sh*" again "*) exit "$AGAIN_EXIT" ;;
   "volume exists "*) exit "$NO_DEVICES" ;;
   "info "*) echo / ;;
   *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" ;;
@@ -30,9 +37,14 @@ echo "$*" >> "$FAKES/gh.log"
 case "$*" in
   *"/zip") echo zip ;;
   *"/commits/"*) echo "No commit found" >&2; exit 1 ;;
+  *"/statuses/"*) ;;
+  *"/pulls/"*) jq --raw-output "\${@: -1}" "$FAKES/pull.json" ;;
+  *"/git/ref/heads/main"*) jq --raw-output "\${@: -1}" "$FAKES/main.json" ;;
   *) jq --raw-output "\${@: -1}" "$FAKES/artifacts.json" ;;
 esac
 `;
+
+const QUIET = "2.10 9.00 20.00 3/999 1";
 
 const artifact = (id: number, branch: string, more: object = {}) => ({
   id,
@@ -49,28 +61,65 @@ const artifact = (id: number, branch: string, more: object = {}) => ({
 /** Runs pictures.sh from a small repository of its own, with stand-ins for podman and gh. */
 const pictures = Effect.fnUntraced(function* (
   args: (commit: string) => ReadonlyArray<string>,
-  { artifacts = [artifact(7, "main")], checkExit = 0, noDevices = 0, branchLikeIt = false } = {},
+  {
+    artifacts = [artifact(7, "main")],
+    checkExit = 0,
+    againExit = 0,
+    noDevices = 0,
+    branchLikeIt = false,
+    pull = {},
+    changes = { "apps/mobile/a.ts": "changed" },
+    status = "All 44 steps passed",
+    load = QUIET,
+  }: {
+    artifacts?: ReadonlyArray<object>;
+    checkExit?: number;
+    againExit?: number;
+    noDevices?: number;
+    branchLikeIt?: boolean;
+    pull?: object;
+    /** What the pull request changes; null deletes a file. */
+    changes?: Readonly<Record<string, string | null>>;
+    status?: string;
+    load?: string;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
   const at = (...parts: ReadonlyArray<string>) => path.join(root, ...parts);
   const scripts = at("repo", "scripts", "iphone-pictures");
-  for (const folder of [scripts, at("bin"), at("out")]) {
+  for (const folder of [scripts, at("bin"), at("out"), at("proc")]) {
     yield* fs.makeDirectory(folder, { recursive: true });
   }
   yield* fs.copyFile(path.join(import.meta.dirname, "pictures.sh"), path.join(scripts, "run.sh"));
+  yield* fs.copyFile(
+    path.join(import.meta.dirname, "cannot-change-the-apps.txt"),
+    path.join(scripts, "cannot-change-the-apps.txt"),
+  );
   yield* fs.writeFileString(
     at("repo", "package.json"),
     '{"engines":{"node":"26.0.0"},"packageManager":"pnpm@12.0.0"}',
   );
   yield* fs.writeFileString(at("out", "chats.png"), "picture");
+  if (status !== "") yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
+  yield* fs.writeFileString(at("proc", "loadavg"), `${load}\n`);
+  yield* fs.writeFileString(at("proc", "meminfo"), "MemAvailable: 62914560 kB\n");
+  yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
+  yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
   for (const link of ["log.txt", "link.png"]) {
     yield* fs.symlink(at("artifacts.json"), at("out", link));
   }
   yield* fs.writeFileString(at("artifacts.json"), encodeJson({ artifacts }));
   yield* fs.writeFileString(at("bin", "podman"), PODMAN, { mode: 0o755 });
   yield* fs.writeFileString(at("bin", "gh"), GH, { mode: 0o755 });
+  yield* fs.writeFileString(at("bin", "nproc"), "#!/bin/sh\necho 24\n", { mode: 0o755 });
+  // The machine is quiet after one wait.
+  yield* fs.writeFileString(
+    at("bin", "sleep"),
+    `#!/bin/sh\necho "sleep $*" >> "$FAKES/podman.log"\necho "${QUIET}" > "$FAKES/proc/loadavg"\n`,
+    { mode: 0o755 },
+  );
 
   const git = (...rest: ReadonlyArray<string>) =>
     run("git", ["-C", at("repo"), "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...rest]);
@@ -83,6 +132,24 @@ const pictures = Effect.fnUntraced(function* (
     yield* git("branch", commit.slice(0, 10));
   }
 
+  for (const [file, text] of Object.entries(changes)) {
+    yield* fs.makeDirectory(path.dirname(at("repo", file)), { recursive: true });
+    yield* text === null ? fs.remove(at("repo", file)) : fs.writeFileString(at("repo", file), text);
+  }
+  yield* git("add", ".");
+  yield* git("commit", "--quiet", "--no-gpg-sign", "--message", "the pull request");
+  const head = (yield* git("rev-parse", "HEAD")).stdout.trim();
+  yield* fs.writeFileString(at("main.json"), encodeJson({ object: { sha: commit } }));
+  yield* fs.writeFileString(
+    at("pull.json"),
+    encodeJson({
+      state: "open",
+      head: { sha: head, ref: "rain", repo: { id: 1 } },
+      base: { repo: { id: 1 } },
+      ...pull,
+    }),
+  );
+
   // setsid: with no terminal, so nobody can be asked.
   const command = ["--wait", "bash", path.join(scripts, "run.sh"), ...args(commit)];
   const { stderr, exitCode } = yield* run("setsid", command, {
@@ -91,7 +158,9 @@ const pictures = Effect.fnUntraced(function* (
       HOME: root,
       IPHONE_PICTURES_HOME: at("home"),
       FAKES: root,
+      IPHONE_PICTURES_PROC: at("proc"),
       CHECK_EXIT: String(checkExit),
+      AGAIN_EXIT: String(againExit),
       NO_DEVICES: String(noDevices),
     },
     allowExit: [0, 1, 2, 3],
@@ -104,15 +173,28 @@ const pictures = Effect.fnUntraced(function* (
   const saved = yield* fs
     .readDirectory(at("home", "pictures"), { recursive: true })
     .pipe(Effect.orElseSucceed((): string[] => []));
+  const steps = yield* fs.readDirectory(at("steps")).pipe(Effect.orElseSucceed((): string[] => []));
   const left = yield* fs.readDirectory(at("home")).pipe(Effect.orElseSucceed((): string[] => []));
+  const gh = yield* lines("gh.log");
+  const onHead = `api repos/horststaley/v3studio/statuses/${head} --silent -f state=`;
   return {
     commit,
+    head,
+    steps,
+    folders: saved.filter((file) => !file.includes("/")),
+    /** What was posted, oldest first; a status on another commit is a failure. */
+    statuses: gh
+      .filter((call) => call.includes("/statuses/"))
+      .map((call) => {
+        assert.isTrue(call.startsWith(onHead), call);
+        return call.slice(onHead.length).replace(" -f context=iPhone check -f description=", ": ");
+      }),
     stderr,
     exitCode,
     saved: saved.map((file) => path.basename(file)),
     leftOver: left.filter((name) => name.startsWith("work.")),
     podman: yield* lines("podman.log"),
-    gh: yield* lines("gh.log"),
+    gh,
   };
 });
 
@@ -232,6 +314,113 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 1);
       assert.deepEqual(inside(ran.podman), []);
       assert.isFalse(ran.podman.some((call) => call.startsWith("volume create")));
+    }).pipe(Effect.scoped),
+  );
+
+  const PENDING = "pending: Walking the app on simulated iPhones, once the machine is quiet";
+  const gate = (options: Parameters<typeof pictures>[1] = {}) =>
+    pictures(() => ["gate", "7"], options);
+
+  linux("gate walks a pull request's head with its own steps and posts that it passed", () =>
+    Effect.gen(function* () {
+      const ran = yield* gate({
+        changes: {
+          "apps/mobile/a.ts": "changed",
+          "scripts/iphone-pictures/steps/gen-1.json": "[]",
+        },
+        artifacts: [artifact(7, "main"), artifact(9, "rain"), artifact(11, "another-branch")],
+      });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      assert.deepEqual(ran.statuses, [PENDING, "success: All 44 steps passed"]);
+      const [, check, ...more] = inside(ran.podman);
+      assert.include(check, `check ${ran.head} 9000`);
+      assert.deepEqual(more, []);
+      assert.deepEqual(ran.steps, ["gen-1.json"]);
+      assert.match(ran.folders.join(), /-gate-pr7-/);
+      assert.equal(ran.podman.at(-1), REMOVE);
+      assert.deepEqual(ran.leftOver, []);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("gate tries missed steps again once, and only a second try that passes is a success", () =>
+    Effect.gen(function* () {
+      const passed = yield* gate({ checkExit: 4, status: "All 44 steps passed, 1 only when" });
+      assert.equal(passed.exitCode, 0, passed.stderr);
+      assert.include(inside(passed.podman).at(-1), `again ${passed.head} `);
+      assert.equal(passed.statuses.at(-1), "success: All 44 steps passed, 1 only when");
+
+      const missed = yield* gate({ checkExit: 4, againExit: 4, status: "Missed 1 of 44 steps" });
+      assert.equal(missed.exitCode, 1);
+      assert.lengthOf(inside(missed.podman), 3);
+      assert.deepEqual(missed.statuses, [PENDING, "failure: Missed 1 of 44 steps"]);
+    }).pipe(Effect.scoped),
+  );
+
+  for (const [what, options, why] of [
+    ["a walk that broke off", { checkExit: 1, status: "" }, "The walk did not come to its end"],
+    ["a walk that says nothing", { status: "" }, "The walk did not come to its end"],
+    [
+      "no build with its native parts",
+      { artifacts: [] },
+      "No simulator build has this commit's native parts: see Fork CI's Simulator build",
+    ],
+    ["no phones on the machine", { noDevices: 1 }, "The check stopped before its end"],
+    [
+      "a file of steps with an odd name",
+      { changes: { "scripts/iphone-pictures/steps/more/a.json": "[]" } },
+      "A file of steps needs a plain name, such as steps/gen-1.json",
+    ],
+  ] as const) {
+    linux(`gate posts a failure for ${what}`, () =>
+      Effect.gen(function* () {
+        const ran = yield* gate(options);
+        assert.notEqual(ran.exitCode, 0);
+        assert.deepEqual(ran.statuses, [PENDING, `failure: ${why}`]);
+        assert.isFalse(ran.podman.some((call) => call.includes(" again ")));
+        assert.equal(ran.podman.at(-1), REMOVE);
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  for (const [whose, pull] of [
+    ["a fork's", { head: { sha: "f".repeat(40), ref: "main", repo: { id: 2 } } }],
+    ["a deleted fork's", { head: { sha: "f".repeat(40), ref: "main", repo: null } }],
+    ["a closed", { state: "closed" }],
+  ] as const) {
+    linux(`gate runs nothing of ${whose} pull request and posts nothing`, () =>
+      Effect.gen(function* () {
+        const ran = yield* gate({ pull });
+        assert.equal(ran.exitCode, 1);
+        assert.deepEqual(ran.podman, []);
+        assert.deepEqual(ran.statuses, []);
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  linux("gate passes a pull request that can't change the apps without a run", () =>
+    Effect.gen(function* () {
+      const ran = yield* gate({ changes: { "docs/a.md": "a", "apps/mobile/a.test.ts": "a" } });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      assert.deepEqual(ran.podman, []);
+      assert.deepEqual(ran.statuses, ["success: Nothing to run: no file here can change the apps"]);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("gate runs a pull request that moves an app's file to where files don't count", () =>
+    Effect.gen(function* () {
+      const ran = yield* gate({ changes: { "docs/a.ts": "as it was", "apps/mobile/a.ts": null } });
+      assert.lengthOf(ran.statuses, 2);
+      assert.lengthOf(inside(ran.podman), 2);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("gate waits for a busy machine before it starts anything", () =>
+    Effect.gen(function* () {
+      const ran = yield* gate({ load: "24.00 9.00 9.00 3/999 1" });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      const waited = ran.podman.indexOf("sleep 30");
+      assert.isAbove(waited, 0);
+      assert.isBelow(waited, ran.podman.indexOf(inside(ran.podman)[0]!));
     }).pipe(Effect.scoped),
   );
 });

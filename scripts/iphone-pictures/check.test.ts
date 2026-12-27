@@ -6,13 +6,17 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { PAGES, type Phone, photograph } from "./check.ts";
+import { PAGES, type Phone, photograph, statusLine, stepsOf } from "./check.ts";
+import { readOwnPages } from "./own-pages.ts";
 
 const PHONE: Phone = { saved: "duo", port: 1, poses: [{ name: "open", fold: "open" }] };
 const CODE = "SECRETCODE12";
 
 /** Stands in for x86sim: every command works but those `fails` picks, which print their arguments. */
-const walk = Effect.fnUntraced(function* (fails: (call: string) => boolean, screen = "") {
+const walk = Effect.fnUntraced(function* (
+  fails: (call: string) => boolean,
+  { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages) } = {},
+) {
   const fs = yield* FileSystem.FileSystem;
   const out = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
   const calls: string[] = [];
@@ -42,18 +46,25 @@ const walk = Effect.fnUntraced(function* (fails: (call: string) => boolean, scre
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
   };
-  const result = yield* photograph(PHONE, demo, { app: "/app", out }).pipe(
+  const result = yield* photograph(PHONE, demo, {
+    app: "/app",
+    out,
+    pages,
+    steps: new Set(steps),
+  }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.catch((error) => Effect.succeed([error.message])),
+    Effect.catch((error) =>
+      Effect.succeed({ missed: [{ step: "", why: error.message }], lostPresses: 0 }),
+    ),
   );
-  return { calls, result };
+  return { calls, missed: result.missed, lostPresses: result.lostPresses };
 });
 
 it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
   it.effect("takes each page's picture in light and dark once the page shows what it should", () =>
     Effect.gen(function* () {
-      const { calls, result } = yield* walk(() => false);
-      assert.deepEqual(result, []);
+      const { calls, missed } = yield* walk(() => false);
+      assert.deepEqual(missed, []);
       for (const [index, page] of PAGES.entries()) {
         for (const appearance of ["light", "dark"]) {
           const picture = `screenshot duo-open/${index + 1}-${page.name}-${appearance}.png`;
@@ -75,9 +86,9 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it.effect("reports a page that never shows and goes on to the others", () =>
     Effect.gen(function* () {
-      const { calls, result } = yield* walk((call) => call.includes("expect DEMO-15"));
-      assert.lengthOf(result, 1);
-      assert.match(result[0] ?? "", /^duo, open, workflows: /);
+      const { calls, missed } = yield* walk((call) => call.includes("expect DEMO-15"));
+      assert.lengthOf(missed, 1);
+      assert.equal(missed[0]?.step, "duo-open workflows");
       assert.lengthOf(
         calls.filter((call) => call.startsWith("screenshot duo-open/") && !call.includes("FAILED")),
         (PAGES.length - 1) * 2,
@@ -101,11 +112,11 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     Effect.gen(function* () {
       // Neither the tab nor the sidebar's button is there at first.
       let presses = 0;
-      const { calls, result } = yield* walk((call) => {
+      const { calls, missed } = yield* walk((call) => {
         if (call.includes("activate control:Show sidebar")) return ++presses < 3;
         return call.includes("expect control:Workflows") && presses < 3;
       });
-      assert.deepEqual(result, []);
+      assert.deepEqual(missed, []);
       assert.equal(presses, 3);
       assert.include(calls, "ax-action activate control:Workflows");
       assert.notInclude(calls.join("\n"), "FAILED");
@@ -115,19 +126,123 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
   it.effect("deletes the phone and never shows the pairing code when connecting fails", () =>
     Effect.gen(function* () {
       // The stand-in prints each call, as x86sim prints the screen: with the code in it.
-      const { calls, result } = yield* walk((call) => call.includes(CODE));
-      assert.lengthOf(result, 1);
-      assert.include(result[0], "(the pairing code)");
-      assert.notInclude(result[0], CODE);
+      const { calls, missed } = yield* walk((call) => call.includes(CODE));
+      assert.lengthOf(missed, 1);
+      assert.include(missed[0]?.why, "(the pairing code)");
+      assert.notInclude(missed[0]?.why, CODE);
       assert.equal(calls.at(-1), "device delete run-duo --stop");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("takes no picture while the pairing code is on the screen", () =>
+  it.effect.each([CODE, "SECRTCDE12"])(
+    "takes no picture with %s of the code on the screen",
+    (left) =>
+      Effect.gen(function* () {
+        const screen = ` value="${left}"`;
+        const { calls, missed } = yield* walk((call) => call.includes("--gone"), { screen });
+        assert.notInclude(missed[0]?.why, left);
+        assert.include(calls, "snapshot");
+        assert.isFalse(calls.some((call) => call.startsWith("screenshot")));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("presses a tab until it is selected, and counts the presses that were lost", () =>
     Effect.gen(function* () {
-      const { calls } = yield* walk((call) => call.includes("--gone"), ` value="${CODE}"`);
-      assert.include(calls, "snapshot");
-      assert.isFalse(calls.some((call) => call.startsWith("screenshot")));
+      let selected = 0;
+      let lost = 0;
+      const walked = yield* walk((call) => {
+        // Not after the first two presses; the tab is then still there.
+        if (call.includes("--selected")) return ++selected <= 2;
+        if (call.includes("--unselected")) lost++;
+        return false;
+      });
+      assert.deepEqual(walked.missed, []);
+      assert.equal(lost, 2);
+      assert.equal(walked.lostPresses, 2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("doesn't press again when the page took the tabs away", () =>
+    Effect.gen(function* () {
+      const { missed, lostPresses } = yield* walk((call) => /--(un)?selected/.test(call));
+      assert.deepEqual(missed, []);
+      assert.equal(lostPresses, 0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("misses every step when no press selects the tab", () =>
+    Effect.gen(function* () {
+      const { missed } = yield* walk((call) => call.includes("--selected"));
+      assert.match(missed[0]?.why ?? "", /Chats tab was pressed 5 times/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("walks only the steps it is given, under the same names", () =>
+    Effect.gen(function* () {
+      const { calls, missed } = yield* walk(() => false, { steps: ["duo-open workflows"] });
+      assert.deepEqual(missed, []);
+      assert.deepEqual(
+        calls.filter((call) => call.startsWith("screenshot")),
+        ["screenshot duo-open/7-workflows-light.png", "screenshot duo-open/7-workflows-dark.png"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it("says in GitHub's 140 characters what was missed and what a second try changed", () => {
+    const miss = (page: string) => ({ step: `duo-open-turned ${page}`, why: "a phone's words" });
+    const none = { missed: [], lostPresses: 0 };
+    assert.equal(statusLine(44, none), "All 44 steps passed");
+    assert.equal(
+      statusLine(44, { ...none, lostPresses: 3 }, 2),
+      "All 44 steps passed, 2 only when tried again alone. Lost tab presses, pressed again: 3",
+    );
+    const long = statusLine(
+      444,
+      { missed: Array.from({ length: 100 }, () => miss("a".repeat(20))), lostPresses: 1 },
+      100,
+    );
+    assert.isAtMost(long.length, 140);
+    assert.match(long, /^Missed 100 of 444 steps, also when tried again: .* and 98 more$/);
+    assert.notInclude(long, "a phone's words");
+  });
+
+  const own = Effect.fnUntraced(function* (text: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
+    yield* fs.writeFileString(`${folder}/gen-1.json`, text);
+    return yield* readOwnPages(folder, ["chats"]);
+  });
+
+  it.effect("walks a pull request's own page on the phones it names", () =>
+    Effect.gen(function* () {
+      const pages = yield* own(
+        `[{ "name": "usage", "press": ["control:Usage", "This week"], "shows": "14 threads", "on": ["duo-open"] }]`,
+      );
+      assert.deepEqual(stepsOf(PHONE, pages), ["duo-open usage"]);
+      assert.deepEqual(stepsOf({ ...PHONE, saved: "pro" }, pages), []);
+      const { calls, missed } = yield* walk((call) => call.includes("expect 14 threads"), {
+        pages,
+      });
+      assert.equal(missed[0]?.step, "duo-open usage");
+      assert.include(calls, "ax-action activate This week");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["no page", "[]"],
+    ["a page that shows nothing", `[{ "name": "a", "press": ["control:Usage"] }]`],
+    ["no tab first", `[{ "name": "a", "press": ["Usage"], "shows": "b" }]`],
+    ["an option of x86sim", `[{ "name": "a", "press": ["control:Usage"], "shows": "--gone" }]`],
+    ["a point", `[{ "name": "a", "press": ["control:Usage", "10,20"], "shows": "b" }]`],
+    ["a standing page's name", `[{ "name": "chats", "press": ["control:Usage"], "shows": "b" }]`],
+    [
+      "a misspelled key",
+      `[{ "name": "a", "press": ["control:Usage"], "shows": "b", "goen": "c" }]`,
+    ],
+  ] as const)("refuses steps with %s", ([, text]) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(own(text));
+      assert.equal(error._tag, "OwnPagesError");
     }).pipe(Effect.scoped),
   );
 });

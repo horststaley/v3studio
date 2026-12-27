@@ -7,10 +7,12 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { type Demo, startDemo } from "./demo-server.ts";
+import { type OwnPage, readOwnPages } from "./own-pages.ts";
 
 const APP = "io.github.horststaley.v3studio";
 
@@ -49,6 +51,8 @@ interface Page {
   readonly shows?: string;
   /** What must be gone by then. */
   readonly gone?: string;
+  /** The phones, each as it is held, that have the page: all of them without this. */
+  readonly on?: OwnPage["on"];
 }
 
 const THREAD = "Make remote coding feel local";
@@ -96,23 +100,78 @@ export const PAGES: ReadonlyArray<Page> = [
   },
 ];
 
+const holds = (phone: Phone, pose: Pose) => `${phone.saved}-${pose.name}`;
+const stepName = (phone: Phone, pose: Pose, page: Page) => `${holds(phone, pose)} ${page.name}`;
+
+/** The names of the steps a phone walks, each a page on that phone as it is held. */
+export const stepsOf = (phone: Phone, pages: ReadonlyArray<Page>) =>
+  phone.poses.flatMap((pose) =>
+    pages
+      .filter((page) => page.on === undefined || page.on.some((on) => on === holds(phone, pose)))
+      .map((page) => stepName(phone, pose, page)),
+  );
+
+const Walked = Schema.Struct({
+  missed: Schema.Array(Schema.Struct({ step: Schema.String, why: Schema.String })),
+  /** How often a tab was pressed again, since it wasn't selected after a press. */
+  lostPresses: Schema.Number,
+});
+type Walked = typeof Walked.Type;
+const WalkedJson = Schema.fromJsonString(Walked);
+const encodeWalked = Schema.encodeEffect(WalkedJson);
+const decodeWalked = Schema.decodeEffect(WalkedJson);
+
 interface Options {
   readonly app: string;
   readonly out: string;
+  readonly pages: ReadonlyArray<Page>;
+  /** The names of the steps to walk; the others are left out. */
+  readonly steps: ReadonlySet<string>;
 }
+
+const succeeds = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
 
 const says = (error: { readonly message: string }) => error.message.replaceAll(/\s+/g, " ");
 
-/** Takes every page in every pose, and returns what went wrong; one bad page doesn't stop the rest. */
+const TAB_PRESSES = 5;
+
+/** Whether `word` is what is left of `code` after some of its letters were lost. */
+const isLeftOf = (word: string, code: string) => {
+  let at = 0;
+  for (const letter of word) {
+    at = code.indexOf(letter, at) + 1;
+    if (at === 0) return false;
+  }
+  return word.length * 2 >= code.length;
+};
+
+/** Takes the steps' pictures, and returns what went wrong; one bad page doesn't stop the rest. */
 export const photograph = Effect.fn("photograph")(function* (
   phone: Phone,
   demo: Demo,
-  { app, out }: Options,
+  { app, out, pages, steps }: Options,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const device = `run-${phone.saved}`;
-  const sim = (...args: ReadonlyArray<string>) => run("x86sim", ["--phone", device, ...args]);
+  const codes: string[] = [];
+  const hidden = (text: string) =>
+    codes.reduce(
+      (left, code) =>
+        left
+          .replaceAll(code, "(the pairing code)")
+          .replaceAll(/[0-9A-Z]+/g, (word) => (isLeftOf(word, code) ? "(the pairing code)" : word)),
+      text,
+    );
+  // A failure says what is on the screen, and the pairing code is typed there.
+  const sim = (...args: ReadonlyArray<string>) =>
+    run("x86sim", ["--phone", device, ...args]).pipe(
+      Effect.mapError((error) => new ScenarioError({ message: hidden(error.message) })),
+    );
   const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
   // What a turned phone has no room for is further down the page.
@@ -125,13 +184,29 @@ export const photograph = Effect.fn("photograph")(function* (
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const activate = (target: string) => sim("ax-action", "activate", target);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
-  const pressTab = (tab: string) =>
-    expected(tab, 1).pipe(
+  let lostPresses = 0;
+  // Now and then a press is lost, most often the first after the app starts.
+  const pressTab = Effect.fnUntraced(function* (tab: string) {
+    yield* expected(tab, 1).pipe(
       // On an open Duo that is turned, the tabs are in the sidebar. An app that is still starting has neither.
       Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
       Effect.retry({ times: 10 }),
-      Effect.andThen(activate(tab)),
     );
+    for (let presses = 1; ; presses++) {
+      yield* activate(tab);
+      if (yield* succeeds(sim("expect", tab, "--selected", "--timeout", "3"))) return;
+      // A page can take the tabs away as it opens. Only a tab that is still there, by its whole name, missed the press.
+      const label = tab.replace("control:", "");
+      const lost = sim("expect", tab, "--label", label, "--unselected", "--timeout", "1");
+      if (!(yield* succeeds(lost))) return;
+      if (presses === TAB_PRESSES) {
+        return yield* new ScenarioError({
+          message: `The ${label} tab was pressed ${TAB_PRESSES} times and never selected.`,
+        });
+      }
+      lostPresses++;
+    }
+  });
   const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
   // x86Sim folds a phone only from a flow file.
   const fold = Effect.fnUntraced(function* (pose: "closed" | "open") {
@@ -140,7 +215,7 @@ export const photograph = Effect.fn("photograph")(function* (
     yield* sim("flow", "run", flow);
     yield* fs.remove(flow);
   });
-  const failures: string[] = [];
+  const missed: Array<Walked["missed"][number]> = [];
 
   const discard = run("x86sim", ["device", "delete", device, "--stop"]).pipe(Effect.ignore);
   yield* Effect.acquireRelease(
@@ -158,16 +233,11 @@ export const photograph = Effect.fn("photograph")(function* (
   }
   yield* sim("install", app);
 
-  let code = "";
-  const hideCode = (error: { readonly message: string }) =>
-    new ScenarioError({
-      message: code === "" ? error.message : error.message.replaceAll(code, "(the pairing code)"),
-    });
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {
     // A phone that has just started is busy, and its pictures come out black or half drawn.
     yield* sim("wait", "still", "10").pipe(Effect.ignore);
     const { stdout } = yield* sim("snapshot");
-    if (code !== "" && stdout.includes(code)) {
+    if (hidden(stdout) !== stdout) {
       return yield* new ScenarioError({ message: "The pairing code is on the screen." });
     }
     yield* sim("screenshot", path.join(folder, `${name}.png`));
@@ -179,14 +249,17 @@ export const photograph = Effect.fn("photograph")(function* (
     yield* expected("control:Add environment", 60);
     yield* press("control:Add environment");
     yield* shown("Address");
-    code = yield* demo.pairingCode;
-    yield* sim("fill", `Address=${demo.address}`, `Code=${code}`, "--submit");
+    const code = yield* demo.pairingCode;
+    codes.push(code);
+    // The form moves as the keyboard comes up, which loses letters: the cursor goes in first, then the code.
+    yield* sim("fill", `Address=${demo.address}`, "Code=");
+    yield* sim("wait", "still", "10").pipe(Effect.ignore);
+    yield* sim("fill", `Code=${code}`, "--submit");
     // The app closes this page once it is connected.
     yield* sim("expect", "Address", "--gone", "--timeout", "60");
     yield* pressTab("control:Chats");
     yield* expected(THREAD, 60);
   }).pipe(
-    Effect.mapError(hideCode),
     Effect.tapError(
       Effect.fnUntraced(function* (error) {
         yield* Console.error(`== ${phone.saved} did not connect: ${says(error)}`);
@@ -194,17 +267,21 @@ export const photograph = Effect.fn("photograph")(function* (
         yield* picture(out, `FAILED-${phone.saved}-connecting`).pipe(Effect.ignore);
       }),
     ),
-    // A fresh install doesn't always come to the front the first time.
-    Effect.retry({ times: 1 }),
+    // A fresh install doesn't always come to the front the first time, and a code can still lose letters.
+    Effect.retry({ times: 2 }),
   );
 
   for (const pose of phone.poses) {
-    const folder = path.join(out, `${phone.saved}-${pose.name}`);
+    const walked = [...pages.entries()].filter(([, page]) =>
+      steps.has(stepName(phone, pose, page)),
+    );
+    if (walked.length === 0) continue;
+    const folder = path.join(out, holds(phone, pose));
     yield* fs.makeDirectory(folder, { recursive: true });
     if (pose.fold !== undefined) yield* fold(pose.fold);
     yield* sim("orientation", pose.turned === true ? "landscapeLeft" : "portrait");
 
-    for (const [index, page] of PAGES.entries()) {
+    for (const [index, page] of walked) {
       const name = `${index + 1}-${page.name}`;
       const ready = Effect.gen(function* () {
         if (page.shows !== undefined) yield* shown(page.shows);
@@ -230,7 +307,7 @@ export const photograph = Effect.fn("photograph")(function* (
       }).pipe(
         Effect.catch(
           Effect.fnUntraced(function* (error) {
-            failures.push(`${phone.saved}, ${pose.name}, ${page.name}: ${says(hideCode(error))}`);
+            missed.push({ step: stepName(phone, pose, page), why: says(error) });
             yield* picture(folder, `FAILED-${name}`).pipe(Effect.ignore);
             // So that the next page doesn't fail for this one.
             yield* relaunch;
@@ -242,36 +319,100 @@ export const photograph = Effect.fn("photograph")(function* (
       yield* Effect.log(`${phone.saved} ${pose.name} ${page.name}`);
     }
   }
-  return failures;
+  return { missed, lostPresses } satisfies Walked;
 }, Effect.scoped);
 
-export const check = Effect.fn("check")(function* (
-  options: Options & { readonly commit: string; readonly build: string },
-) {
+/** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
+export const statusLine = (
+  total: number,
+  { missed, lostPresses }: Walked,
+  /** How many steps were walked a second time; undefined on the first walk. */
+  again?: number,
+) => {
+  if (missed.length > 0) {
+    const named = missed.slice(0, 2).map(({ step }) => step);
+    const more = missed.length > named.length ? ` and ${missed.length - named.length} more` : "";
+    const twice = again === undefined ? "" : ", also when tried again";
+    return `Missed ${missed.length} of ${total} steps${twice}: ${named.join(", ")}${more}`;
+  }
+  const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
+  const lost = lostPresses === 0 ? "" : `. Lost tab presses, pressed again: ${lostPresses}`;
+  return `All ${total} steps passed${alone}${lost}`;
+};
+
+const check = Effect.fn("check")(function* (options: {
+  readonly app: string;
+  readonly out: string;
+  readonly commit: string;
+  readonly build: string;
+  readonly ownPages: string;
+  readonly again: boolean;
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const failures = (yield* Effect.forEach(
-    PHONES,
+  const save = (name: string, text: string) =>
+    fs.writeFileString(path.join(options.out, name), `${text}\n`);
+  const own = yield* readOwnPages(
+    options.ownPages,
+    PAGES.map(({ name }) => name),
+  ).pipe(
+    Effect.tapErrorTag("OwnPagesError", ({ file }) =>
+      save("status.txt", `Can't use the steps in ${file}`),
+    ),
+  );
+  const pages: ReadonlyArray<Page> = [...PAGES, ...own];
+  const all = PHONES.flatMap((phone) => stepsOf(phone, pages));
+
+  const walkedFile = path.join(options.out, "walked.json");
+  const before = options.again
+    ? yield* fs.readFileString(walkedFile).pipe(Effect.flatMap(decodeWalked))
+    : undefined;
+  const steps = new Set(before?.missed.map(({ step }) => step) ?? all);
+
+  const walks = yield* Effect.forEach(
+    PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
     (phone) =>
       startDemo(phone.port).pipe(
-        Effect.flatMap((demo) => photograph(phone, demo, options)),
+        Effect.flatMap((demo) => photograph(phone, demo, { ...options, pages, steps })),
         Effect.scoped,
-        // The other phone's pictures are still worth having.
-        Effect.catch((error) => Effect.succeed([`${phone.saved}: ${says(error)}`])),
+        // The other phone's pictures are still worth having. No step of this one counts.
+        Effect.catch((error) =>
+          Effect.succeed<Walked>({
+            missed: stepsOf(phone, pages)
+              .filter((step) => steps.has(step))
+              .map((step) => ({ step, why: `The ${phone.saved} stopped: ${says(error)}` })),
+            lostPresses: 0,
+          }),
+        ),
       ),
-    { concurrency: "unbounded" },
-  )).flat();
+    // A step is tried again alone: a busy machine is one reason to miss it.
+    { concurrency: options.again ? 1 : "unbounded" },
+  );
+  const walked: Walked = {
+    missed: walks.flatMap(({ missed }) => missed),
+    lostPresses: walks.reduce((sum, walk) => sum + walk.lostPresses, before?.lostPresses ?? 0),
+  };
+  const line = statusLine(all.length, walked, before?.missed.length);
+  const reasons = (misses: Walked["missed"]) =>
+    [...new Set(misses.map(({ why }) => why))].map(
+      (why) =>
+        `- ${misses
+          .filter((miss) => miss.why === why)
+          .map(({ step }) => step)
+          .join(", ")}: ${why}`,
+    );
   const report = [
     `Commit ${options.commit}`,
     `Its native parts are those of the simulator build of ${options.build}.`,
-    failures.length === 0 ? "Every picture was made." : "These went wrong:",
-    ...failures.map((failure) => `- ${failure}`),
+    line,
+    ...reasons(walked.missed),
+    ...(before === undefined ? [] : ["Missed the first time:", ...reasons(before.missed)]),
   ].join("\n");
-  yield* fs.writeFileString(path.join(options.out, "report.txt"), `${report}\n`);
+  yield* save("walked.json", yield* encodeWalked(walked));
+  yield* save("report.txt", report);
+  yield* save("status.txt", line);
   yield* Console.error(report);
-  if (failures.length > 0) {
-    return yield* new ScenarioError({ message: `${failures.length} went wrong.` });
-  }
+  if (walked.missed.length > 0) return yield* new ScenarioError({ message: line });
 });
 
 if (import.meta.main) {
@@ -283,6 +424,12 @@ if (import.meta.main) {
         out: Flag.String("out"),
         commit: Flag.String("commit"),
         build: Flag.String("build"),
+        ownPages: Flag.String("own-pages").pipe(
+          Flag.withDescription("A folder of a pull request's own steps; it may be missing"),
+        ),
+        again: Flag.Boolean("again").pipe(
+          Flag.withDescription("Walk only what the last walk missed, one phone at a time"),
+        ),
       },
       check,
     ),
