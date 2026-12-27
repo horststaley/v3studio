@@ -38,6 +38,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
 import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
+import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
 import {
   WorkflowQuestionCard,
   type WorkflowQuestionReason,
@@ -121,7 +122,7 @@ function QuestionCard({
           question={question}
           project={
             item.projectId === null
-              ? null
+              ? workflowSubjectProject(environmentId, detail.data?.run.subject)
               : { environmentId: item.projectEnvironmentId, projectId: item.projectId }
           }
           canAnswer={canAnswer}

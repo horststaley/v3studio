@@ -25,9 +25,6 @@ export function workflowSubjectProject(
     : null;
 }
 
-// From h1 to h6, against the text's own size: none is larger than the title of its card.
-const HEADING_SCALE = [1.14, 1.14, 1.07, 1, 1, 1];
-
 /** A workflow's or its agent's own words, formatted at a card's text size. */
 export function WorkflowMarkdown(props: {
   readonly markdown: string;
@@ -43,6 +40,7 @@ export function WorkflowMarkdown(props: {
   const mayLoad = useRemoteImageMayLoad();
   const navigateToPullRequest = useNavigateToPullRequest({ replace: props.replace });
   const { fontSize, lineHeight } = resolveScaledTextRole("footnote", appearance.baseFontSize);
+  const title = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
   const line = theme["--color-warning-border"];
   return (
     <SelectableMarkdownText
@@ -51,7 +49,15 @@ export function WorkflowMarkdown(props: {
         ...nativeTextStyle,
         fontSize,
         lineHeight,
-        headingFontSizes: HEADING_SCALE.map((scale) => Math.round(fontSize * scale)),
+        // From h1 to h6: none is larger than its card's title.
+        headingFontSizes: [
+          title,
+          title,
+          Math.round((fontSize + title) / 2),
+          fontSize,
+          fontSize,
+          fontSize,
+        ],
         ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
       }}
       linkFilePaths={false}

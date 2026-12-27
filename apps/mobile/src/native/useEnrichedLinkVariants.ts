@@ -124,7 +124,7 @@ export function useEnrichedLinkVariants(
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
 ) {
-  const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
+  const { linkCustomization, skills, models, textStyle, fileEmbedLabel, linkFilePaths } = props;
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
   const mayLoad = useRemoteImageMayLoad();
@@ -132,6 +132,7 @@ export function useEnrichedLinkVariants(
     const byUrl = new Map<string, MarkdownLinkCustomization>();
     for (const url of urls) {
       if (byUrl.has(url)) continue;
+      if (linkFilePaths === false && resolveMarkdownLinkPresentation(url).kind === "file") continue;
       const label = fileHrefs.has(url) ? fileEmbedLabel?.(url, false) : null;
       const value = label
         ? {
@@ -143,7 +144,17 @@ export function useEnrichedLinkVariants(
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel, mayLoad]);
+  }, [
+    urls,
+    linkCustomization,
+    skills,
+    models,
+    textStyle,
+    linkFilePaths,
+    fileHrefs,
+    fileEmbedLabel,
+    mayLoad,
+  ]);
   const chipForegrounds = useMemo(
     () =>
       new Map(
