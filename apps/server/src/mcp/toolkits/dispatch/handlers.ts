@@ -282,8 +282,9 @@ const wake = Effect.fn("dispatch.wake")(function* (
   const run = yield* workflows
     .waitFor(runId, (now) => now.status !== "running")
     .pipe(Effect.timeoutOption(START_WAITS));
-  // It ends at once when the dispatcher was turned off meanwhile, and then wakes no one.
-  if (Option.isSome(run) && ENDED.has(run.value.status)) {
+  // Only one that sleeps is set: it ends at once when the dispatcher was turned off meanwhile, and
+  // pauses when its first step fails.
+  if (Option.isSome(run) && run.value.status !== "waiting") {
     return { runId, status: run.value.status, text: run.value.detail ?? "" };
   }
   return {

@@ -314,11 +314,14 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
       expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
     }
     expect(started).toHaveLength(1);
-    // The dispatcher was turned off meanwhile.
-    now = { status: "stopped", detail: "Only while it is on" };
-    expect(yield* run({ minutes: 5, text: "Look" })).toMatchObject({
-      done: { status: "stopped", text: "Only while it is on" },
-    });
+    // The dispatcher was turned off meanwhile, or the run's first step failed.
+    for (const [status, text] of [
+      ["stopped", "Only while it is on"],
+      ["paused", "The runs can't be read"],
+    ] as const) {
+      now = { status, detail: text };
+      expect(yield* run({ minutes: 5, text: "Look" })).toMatchObject({ done: { status, text } });
+    }
   }),
 );
 
