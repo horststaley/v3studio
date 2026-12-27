@@ -15,3 +15,10 @@ it("keeps what stands in a code block or in inline code as it is", () => {
   expect(plain("Use ``a`**b`` and `c``d`, **not** `e")).toBe("Use a`**b and c``d, not e");
   expect(plain("```\n**x**\n````\nThen **go**")).toBe("**x**\nThen go");
 });
+
+it("drops a heading's marks, and keeps number signs in code and in words", () => {
+  expect(plain("Before\n## Design\r\n\n   ### The `map`\n#")).toBe("Before\nDesign\r\n\nThe map\n");
+  expect(plain("```sh\n# install\n```\n# Next")).toBe("# install\nNext");
+  const written = "#7 waters #beds\n####### Seven\nC# and # alone";
+  expect(plain(written)).toBe(written);
+});

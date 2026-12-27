@@ -377,14 +377,22 @@ function PairingScanCard(props: {
       )}
       style={{ height: SCAN_CARD_HEIGHT }}
     >
-      <Svg accessibilityElementsHidden height="100%" style={StyleSheet.absoluteFill} width="100%">
+      {/* iOS keeps a percentage Rect at its first size; a stretched viewBox follows the panel's. */}
+      <Svg
+        accessibilityElementsHidden
+        height="100%"
+        preserveAspectRatio="none"
+        style={StyleSheet.absoluteFill}
+        viewBox="0 0 100 100"
+        width="100%"
+      >
         <Defs>
           <RadialGradient id="pairing-scan-backdrop" cx="50%" cy="50%" r="50%">
             <Stop offset="0%" stopColor={light ? "#f4f4f5" : "#2e2e2e"} />
             <Stop offset="100%" stopColor={light ? "#d9d9dc" : "#0e0e0e"} />
           </RadialGradient>
         </Defs>
-        <Rect fill="url(#pairing-scan-backdrop)" height="100%" width="100%" />
+        <Rect fill="url(#pairing-scan-backdrop)" height={100} width={100} />
       </Svg>
 
       {props.cameraActive ? (
