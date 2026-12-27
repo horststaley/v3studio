@@ -282,9 +282,16 @@ const wake = Effect.fn("dispatch.wake")(function* (
   const run = yield* workflows
     .waitFor(runId, (now) => now.status !== "running")
     .pipe(Effect.timeoutOption(START_WAITS));
+  if (Option.isNone(run)) {
+    return {
+      runId,
+      status: "running" as const,
+      text: `Not set yet: it's still starting. Read this run with \`t3_workflow\` in a few minutes: your message comes about ${input.minutes} minutes after it starts to wait.`,
+    };
+  }
   // Only one that sleeps is set: it ends at once when the dispatcher was turned off meanwhile, and
   // pauses when its first step fails.
-  if (Option.isSome(run) && run.value.status !== "waiting") {
+  if (run.value.status !== "waiting") {
     return { runId, status: run.value.status, text: run.value.detail ?? "" };
   }
   return {

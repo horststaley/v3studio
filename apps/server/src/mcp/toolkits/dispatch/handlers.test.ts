@@ -6,9 +6,12 @@ import {
   ThreadId,
   type WorkflowRun,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
@@ -282,20 +285,30 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
   Effect.gen(function* () {
     const started: Array<Record<string, unknown>> = [];
     let now = { status: "waiting", detail: "sleep until" as string | null };
+    const waited = yield* Deferred.make<void>();
     const workflows = {
       start: (workflow: string, input: unknown, options: object) =>
         Effect.sync(() => {
           started.push({ workflow, input, ...options });
           return { runId: "wake-1", created: true };
         }),
-      waitFor: () => Effect.sync(() => ({ ...runOf("wake-1", OWN), ...now }) as never),
+      waitFor: () =>
+        Effect.suspend(() =>
+          now.status === "running"
+            ? Deferred.succeed(waited, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ ...runOf("wake-1", OWN), ...now } as never),
+        ),
     };
     const run = (input: Record<string, unknown>) =>
       call({ action: "wake", ...input }).pipe(
         Effect.provide(handlersWith(workflows, "dispatcher")),
       );
     expect(yield* run({ minutes: 90, text: " Look at the nightly run " })).toMatchObject({
-      done: { runId: "wake-1", status: "running" },
+      done: {
+        runId: "wake-1",
+        status: "running",
+        text: expect.stringMatching(/^You get a message in about 90 minutes/),
+      },
     });
     expect(started).toMatchObject([
       {
@@ -322,6 +335,14 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
       now = { status, detail: text };
       expect(yield* run({ minutes: 5, text: "Look" })).toMatchObject({ done: { status, text } });
     }
+    // Still at its first step a minute on, it may yet fail.
+    now = { status: "running", detail: null };
+    const slow = yield* Effect.forkChild(run({ minutes: 5, text: "Look" }));
+    yield* Deferred.await(waited);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Fiber.join(slow)).toMatchObject({
+      done: { status: "running", text: expect.stringMatching(/^Not set yet/) },
+    });
   }),
 );
 
