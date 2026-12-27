@@ -476,6 +476,21 @@ esac
         fs::write(&path, config.to_string()).unwrap();
     }
 
+    /// Gives the bed's project the same image for each of `roles`, and turns homes on. Returns the
+    /// project's home, which isn't made yet.
+    pub fn with_homes(&self, roles: &[&str]) -> PathBuf {
+        let homes = self.root.join("homes");
+        self.edit_config(|config| {
+            config.insert("homes".into(), homes.to_str().unwrap().into());
+            let images = config["projects"][0]["images"].as_object_mut().unwrap();
+            let image = images[ROLE].clone();
+            for role in roles {
+                images.insert((*role).into(), image.clone());
+            }
+        });
+        homes.join("o/r/home")
+    }
+
     /// The bed's orders to the stub, beside it.
     pub fn set(&self, file: &str, text: &str) {
         fs::write(self.stub.with_file_name(file), text).unwrap();
@@ -507,13 +522,17 @@ esac
     }
 
     pub fn inner_run_as(&self, run: &str, args: &[&str]) -> Command {
+        self.inner_run_role(run, ROLE, args)
+    }
+
+    pub fn inner_run_role(&self, run: &str, role: &str, args: &[&str]) -> Command {
         let mut c = Command::new(&self.bin);
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", run, STEP, ROLE])
+            .args(["inner", "run", "claude", run, STEP, role])
             .arg(&self.worktree)
             .args([&self.commit, BRANCH])
             .arg("--")

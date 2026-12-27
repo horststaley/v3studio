@@ -28,7 +28,7 @@ pub const BOX_ENV: [&str; 7] = [
     "LOOP_BOX_REPO",
 ];
 
-/// The box's home and scratch: tmpfs, counted in its memory.
+/// The box's home and scratch: tmpfs, counted in its memory, but for a dispatcher's lasting home.
 pub const BOX_HOME: &str = "/home/box";
 
 pub struct Box<'a> {
@@ -40,6 +40,8 @@ pub struct Box<'a> {
     pub checkout: &'a str,
     /// The project's objects, which the box's checkout borrows, read-only.
     pub objects: &'a Path,
+    /// A dispatcher's lasting home, on the host. With none, the box's home is empty and its own.
+    pub home: Option<&'a Path>,
     pub limits: &'a Limits,
     /// The image for the step's role, pinned by digest.
     pub image: &'a str,
@@ -82,7 +84,13 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--cap-drop=all".into(),
         "--security-opt=no-new-privileges".into(),
         "--read-only".into(),
-        format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
+        match b.home {
+            None => format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
+            Some(home) => format!(
+                "--mount=type=bind,source={},destination={BOX_HOME}",
+                home.display()
+            ),
+        },
         format!("--env=HOME={BOX_HOME}"),
         // The box's checkout: a volume of its own, made empty for this box, the box's user's,
         // and removed with the box. Nothing of the owner's ever reads it.
@@ -202,7 +210,7 @@ mod tests {
             .into_iter()
             .map(OsString::from)
             .collect();
-        let args = run_args(&Box {
+        let mut spec = Box {
             name: "loop-box-0123",
             caller: 1000,
             user: (1001, 1002),
@@ -210,12 +218,14 @@ mod tests {
             step: "review/2/glm",
             checkout: "/w/p/gen-86",
             objects: Path::new("/h/repo/.git/objects"),
+            home: None,
             limits: &limits,
             image: &image,
             proxy_socket: Path::new(&socket),
             program: "/usr/local/bin/claude",
             args: &provider_args,
-        });
+        };
+        let args = run_args(&spec);
         let at = args.iter().position(|a| *a == *image).unwrap();
         assert_eq!(args[at + 1], "/usr/local/bin/claude");
         assert_eq!(&args[at + 2..], &provider_args[..]);
@@ -291,6 +301,16 @@ mod tests {
         );
         // Nor is the ticket passed by name.
         assert!(!options.iter().any(|o| o.contains("TICKET")));
+        // A dispatcher's lasting home stands where the empty one does, and nothing else differs.
+        let tmpfs = "--tmpfs=/home/box:rw,nosuid,nodev,mode=1777";
+        let home = "--mount=type=bind,source=/homes/o/r/home,destination=/home/box";
+        spec.home = Some(Path::new("/homes/o/r/home"));
+        let wanted: Vec<OsString> = args
+            .iter()
+            .map(|a| if a == tmpfs { home.into() } else { a.clone() })
+            .collect();
+        assert_ne!(wanted, args);
+        assert_eq!(run_args(&spec), wanted);
     }
 
     #[test]

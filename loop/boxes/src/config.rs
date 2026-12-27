@@ -28,6 +28,10 @@ pub struct Config {
     pub podman: PathBuf,
     #[serde(default)]
     pub limits: Limits,
+    /// The folder `home.sh` makes the dispatchers' homes in. With none, a dispatcher's home is
+    /// empty in each box, as every other role's is.
+    #[serde(default)]
+    pub homes: Option<PathBuf>,
     pub providers: BTreeMap<String, Provider>,
     pub projects: Vec<Project>,
 }
@@ -83,6 +87,11 @@ impl Project {
     /// The objects a box's checkout borrows.
     pub fn objects(&self) -> PathBuf {
         self.checkout.join(".git/objects")
+    }
+
+    /// The home its dispatcher keeps between boxes, under `homes`.
+    pub fn home(&self, homes: &Path) -> PathBuf {
+        homes.join(&self.repo).join("home")
     }
 
     /// The image for `role`, or why there is none.
@@ -165,6 +174,9 @@ impl Config {
             ("podman", &self.podman),
         ] {
             names::absolute_path(path).map_err(|e| format!("{field}: {e}"))?;
+        }
+        if let Some(homes) = &self.homes {
+            names::box_path(&homes.to_string_lossy()).map_err(|e| format!("homes: {e}"))?;
         }
         let limits = &self.limits;
         if !(256..=1024 * 1024).contains(&limits.memory_mib) {
@@ -269,6 +281,36 @@ mod tests {
             if let Ok(config) = config {
                 assert!(config.validate().is_err(), "{to} was taken");
             }
+        }
+    }
+
+    #[test]
+    fn a_dispatcher_s_home_is_its_project_s_own() {
+        let with = |homes: &str| -> Config {
+            let text = include_str!("../config.example.json");
+            serde_json::from_str(&text.replacen('{', &format!("{{\"homes\": {homes},"), 1)).unwrap()
+        };
+        assert_eq!(example().homes, None);
+        assert_eq!(with("null").homes, None);
+        let mut config = with(r#""/var/lib/loop-homes""#);
+        config.validate().unwrap();
+        let homes = config.homes.clone().unwrap();
+        let project = &mut config.projects[0];
+        for (repo, home) in [
+            ("a/b", "/var/lib/loop-homes/a/b/home"),
+            ("A/b", "/var/lib/loop-homes/A/b/home"),
+            ("a.b/c-d.e", "/var/lib/loop-homes/a.b/c-d.e/home"),
+        ] {
+            project.repo = repo.into();
+            assert_eq!(project.home(&homes), Path::new(home));
+        }
+        for bad in [
+            "homes", "/h,x", "/h:x", "/h x", "/h/../x", "/h/-x", "/h/", "",
+        ] {
+            assert!(
+                with(&format!("{bad:?}")).validate().is_err(),
+                "{bad:?} was taken"
+            );
         }
     }
 
