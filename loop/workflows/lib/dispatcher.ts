@@ -117,9 +117,9 @@ export const dispatcherWorkflow = (
     }
   });
   /**
-   * A dispatcher's proposals, questions, site requests or wake-ups, runs of `workflow`, started since the
-   * last look at `since`, however many, or the newest on a first look: so one that began and
-   * ended between looks is never pushed out unseen.
+   * A dispatcher's proposals, questions, site requests or wake-ups, runs of `workflow`, started
+   * since the last look at `since`, however many, or the newest on a first look: so one that
+   * began and ended between looks is never pushed out unseen.
    */
   const proposalsSince = Effect.fn("proposalsSince")(function* (
     workflow: string,

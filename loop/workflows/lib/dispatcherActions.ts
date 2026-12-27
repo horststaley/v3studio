@@ -1,7 +1,7 @@
 // What a project's dispatcher does beyond reading: it proposes a ticket, which the owner says yes
 // or no to on a card, starts the run of a ticket the owner said yes to, within the owner's number,
-// and sets itself a wake-up. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
-// V3 Studio project, which is how each finds the project entry it acts for.
+// and sets itself a wake-up. The server's `t3_dispatch` starts these runs for the dispatcher's
+// thread, naming its V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchesOf } from "./decide.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";

@@ -18,6 +18,7 @@ import {
   questionsKey,
   REASON_LIMIT,
   sitesKey,
+  WAKE_LIMIT,
   wakesKey,
 } from "./tools.ts";
 
@@ -68,6 +69,8 @@ const handlersWith = (
   /** What answers a message sent to a thread. */
   sendToThread: OrchestratorMcpService.OrchestratorMcpServiceShape["sendToThread"] = () =>
     Effect.die("no message"),
+  interruptThread: OrchestratorMcpService.OrchestratorMcpServiceShape["interruptThread"] = () =>
+    Effect.die("no interrupt"),
 ) =>
   McpToolAccess.HandlersLayer.layer(DispatchHandlers.layer).pipe(
     Layer.provideMerge(
@@ -95,6 +98,7 @@ const handlersWith = (
         ),
         Layer.succeed(OrchestratorMcpService.OrchestratorMcpService, {
           sendToThread,
+          interruptThread,
         } as Partial<OrchestratorMcpService.OrchestratorMcpServiceShape> as never),
         Layer.succeed(
           DispatcherSites.DispatcherSites,
@@ -169,6 +173,9 @@ it.effect("sends a message only to a builder at work in its own project's run", 
     // What happens under the lock a step takes a thread with, and what outside it.
     let locked = false;
     const seen: Array<[what: string, locked: boolean]> = [];
+    // Where a message goes: into the turn under way, or into one of its own.
+    let delivery = "steered";
+    const takenBack: Array<unknown> = [];
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -201,8 +208,17 @@ it.effect("sends a message only to a builder at work in its own project's run", 
         );
       }).pipe(
         Effect.provide(
-          handlersWith(workflows, "dispatcher", null, (_scope, input) =>
-            Effect.sync(() => (seen.push(["send", locked]), sent.push(input), {} as never)),
+          handlersWith(
+            workflows,
+            "dispatcher",
+            null,
+            (_scope, input) =>
+              Effect.sync(() => {
+                seen.push(["send", locked]);
+                sent.push(input);
+                return { delivery, runId: "turn-new" } as never;
+              }),
+            (_scope, input) => Effect.sync(() => (takenBack.push(input), {} as never)),
           ),
         ),
       );
@@ -233,6 +249,15 @@ it.effect("sends a message only to a builder at work in its own project's run", 
       expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
     }
     expect(sent).toHaveLength(1);
+    expect(takenBack).toEqual([]);
+    // The builder's turn had just ended, or its agent takes no message while it works.
+    for (delivery of ["started", "queued"]) {
+      expect(yield* run({ runId: "1", text: "Stop." }), delivery).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("no builder at work that can take a message"),
+      });
+      expect(takenBack.splice(0)).toEqual([{ threadId: "thread-builder", runId: "turn-new" }]);
+    }
   }),
 );
 
@@ -265,7 +290,7 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
       { minutes: 5 },
       { text: "Look" },
       { minutes: 5, text: "two\nlines" },
-      { minutes: 5, text: "x".repeat(REASON_LIMIT + 1) },
+      { minutes: 5, text: "x".repeat(WAKE_LIMIT + 1) },
     ]) {
       expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
     }

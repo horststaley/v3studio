@@ -18,6 +18,7 @@ import {
   proposalsKey,
   REASON_LIMIT,
   sitesKey,
+  WAKE_LIMIT,
   wakesKey,
 } from "./tools.ts";
 
@@ -217,13 +218,17 @@ const message = Effect.fn("dispatch.message")(function* (
           ?.workflowRun;
         if (at?.role !== "builder" || at.runId !== runId || at.step !== step.name) return false;
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        // Into the turn under way only: a turn of its own would run outside the run's steps.
-        yield* (yield* OrchestratorMcpService.OrchestratorMcpService).sendToThread(scope, {
+        const orchestrator = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // Into the turn under way only: a turn of its own would run outside the run's steps, so
+        // one the message got, as when the turn had just ended, is taken back.
+        const { delivery, runId: turn } = yield* orchestrator.sendToThread(scope, {
           threadId,
           mode: "steer",
           message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
         });
-        return true;
+        if (delivery === "steered") return true;
+        yield* orchestrator.interruptThread(scope, { threadId, runId: turn });
+        return false;
       }),
     );
     if (!sent) continue;
@@ -234,7 +239,7 @@ const message = Effect.fn("dispatch.message")(function* (
     };
   }
   return yield* invalid(
-    `Run ${runId} has no builder at work now. Only a builder takes your messages, and only while its step runs.`,
+    `Run ${runId} has no builder at work that can take a message now. Only a builder takes your messages, and only while its step runs.`,
   );
 });
 
@@ -248,9 +253,9 @@ const wake = Effect.fn("dispatch.wake")(function* (
     return yield* invalid("wake needs `minutes` and, in `text`, what to wake you for.");
   }
   const text = input.text.trim();
-  if (text.length > REASON_LIMIT || !oneLine(text)) {
+  if (text.length > WAKE_LIMIT || !oneLine(text)) {
     return yield* invalid(
-      `Say what for in one line of at most ${REASON_LIMIT} characters, none of them invisible.`,
+      `Say what for in one line of at most ${WAKE_LIMIT} characters, none of them invisible.`,
     );
   }
   const { runId } = yield* workflows
