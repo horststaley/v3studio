@@ -13,7 +13,10 @@ and Rust.
   branches, open, update and comment on pull requests, read CI logs and rerun jobs. Merging is the
   owner's, and GitHub refuses it from here, as it does a push that changes CI files. The
   credential is added outside the box: there is no key in here to find or to print.
-- **The network:** every connection goes through the loop's egress proxy, which takes requests to
-  the project's routes: the model, GitHub, npm and crates.io, which the tools are set up for. A
-  refusal says why. If you need something it refuses, tell the owner what and why.
+- **The network:** every connection goes through the loop's egress proxy, over https on its usual
+  port. GitHub, the usual package registries and the sites the owner allowed are open; the tools
+  are set up for it. When another site is refused with a 403, npm and Python show why; `curl` and
+  `git` show only the 403, and `curl -v` the rest. If you need the site, ask the owner for it with
+  your T3 tool `t3_dispatch`, action `site`, and go on with other work until the answer comes. A
+  site the owner said no to stays closed. Private networks and this machine always are.
 - **Tickets and runs** go through your T3 tools, as your brief says.

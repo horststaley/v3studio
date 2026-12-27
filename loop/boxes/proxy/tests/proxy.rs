@@ -17,7 +17,7 @@ use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
 use loop_proxy::secret::Secret;
 use loop_proxy::usage::{Basis, Charge, Why};
-use loop_proxy::warden::{MemorySpending, Refusal};
+use loop_proxy::warden::{MemorySites, MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
 /// The session's GitHub token, which the proxy adds on GitHub's routes.
@@ -188,6 +188,8 @@ fn rig_from(text: &str) -> Rig {
         net: net.clone(),
         log: log.clone(),
         spending: spending.clone(),
+        sites: Arc::new(MemorySites::default()),
+        own_addresses: config.own_addresses.clone(),
     });
     Rig {
         proxy,

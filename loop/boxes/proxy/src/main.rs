@@ -39,6 +39,8 @@ fn run() -> Result<(), String> {
         net: Arc::new(RealNet),
         log: log.clone(),
         spending: Arc::new(SocketWarden { socket }),
+        sites: Arc::new(SocketWarden { socket }),
+        own_addresses: config.own_addresses.clone(),
     };
     let server = Arc::new(Server::new(
         config,

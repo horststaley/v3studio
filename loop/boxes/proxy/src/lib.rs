@@ -10,5 +10,6 @@ pub mod log;
 pub mod net;
 pub mod proxy;
 pub mod secret;
+pub mod sites;
 pub mod usage;
 pub mod warden;

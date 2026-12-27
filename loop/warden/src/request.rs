@@ -21,6 +21,7 @@ pub enum Request {
     Explain(Explain),
     Credentials(CredentialsRequest),
     Spend(SpendRequest),
+    Sites(SitesRequest),
     Hold(HoldRequest),
     Release(ReleaseRequest),
     Holds(HoldsRequest),
@@ -177,6 +178,15 @@ pub struct SpendRequest {
     pub usd_micros: u64,
     #[serde(default)]
     pub reserve: bool,
+}
+
+/// Which internet sites may the box of the agent step `step` of run `run` reach? The egress
+/// proxy's alone to ask, and answered only for a project's dispatcher.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SitesRequest {
+    pub run: String,
+    pub step: String,
 }
 
 /// The egress proxy's report of what a model request cost: settles the reservation
@@ -588,6 +598,10 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             }
             Ok(())
         }
+        Request::Sites(s) => {
+            run_or_step("run", &s.run)?;
+            run_or_step("step", &s.step)
+        }
         Request::Usage(u) => {
             run_or_step("run", &u.run)?;
             run_or_step("step", &u.step)?;
@@ -755,6 +769,20 @@ mod tests {
     }
 
     #[test]
+    fn takes_a_sites_request_with_names_as_long_as_a_spends() {
+        let line = |name: &str| format!(r#"{{"step":"{name}", "run":"r","op":"sites"}}"#);
+        let longest = "é".repeat(MAX_NAME);
+        assert_eq!(
+            parse_request(line(&longest).as_bytes()),
+            Ok(Request::Sites(SitesRequest {
+                run: "r".into(),
+                step: longest.clone(),
+            }))
+        );
+        assert!(parse_request(line(&format!("{longest}é")).as_bytes()).is_err());
+    }
+
+    #[test]
     fn refuses_malformed_requests() {
         let refused: &[&[u8]] = &[
             b"",
@@ -791,6 +819,12 @@ mod tests {
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1000000000001}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"project":"p"}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"reserve":"yes"}"#,
+            br#"{"op":"sites","run":"r"}"#,
+            br#"{"op":"sites","step":"s"}"#,
+            br#"{"op":"sites","run":"","step":"s"}"#,
+            br#"{"op":"sites","run":"r","step":"s\n"}"#,
+            br#"{"op":"sites","run":"r","step":1}"#,
+            br#"{"op":"sites","run":"r","step":"s","site":"docs.example.com"}"#,
             br#"{"op":"usage","run":"r","step":"s","reservation":0,"usd_micros":1,"basis":"usage"}"#,
             br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1000000000001,"basis":"usage"}"#,
             br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"guess"}"#,

@@ -30,12 +30,18 @@ const act = (workflows: Service, workflow: string, payload: Record<string, unkno
   });
 
 /** Answers a proposal's card, from an app the owner signed in to unless `unsigned`. */
-const answer = (workflows: Service, runId: string, choice: string, unsigned = false) =>
+const answer = (
+  workflows: Service,
+  runId: string,
+  choice: string,
+  unsigned = false,
+  question = "proposal",
+) =>
   Effect.gen(function* () {
     const { questions } = yield* workflows.get(runId);
     yield* workflows.answer(
       runId,
-      "proposal",
+      question,
       { choice, asking: questions[0]?.asking ?? "" },
       unsigned ? undefined : { label: "test", sessionId: "owner-session" },
     );
@@ -243,6 +249,131 @@ describe("a project's dispatcher proposing and starting", () => {
       "Not started: 1 runs are going, the owner's number is 1: wait for one to end",
       "Not started: GEN-1960 lacks your project's loop labels: loop",
     ]);
+  });
+
+  /** What a site's card came to, and the settings after it: `answers` one by one, each its own card. */
+  const sitesAsked = async (
+    answers: ReadonlyArray<{ site: string; choice: string; unsigned?: boolean }>,
+  ) => {
+    const w = world({ runs: 2, wakes: 6 }, { saves: true });
+    const told: Array<string | null> = [];
+    const cards: Array<unknown> = [];
+    const versions = await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            for (const { site, choice, unsigned } of answers) {
+              const { runId } = yield* workflows.start(
+                "loop-dispatcher-site",
+                { ...mine, site, why: "Its docs say how `tax` rounds." },
+                { idempotencyKey: `${keys.dispatcherSites(mine.projectId)}${site}/${++runs}/` },
+              );
+              yield* workflows
+                .waitFor(runId, (run) => run.status === "waiting" && run.detail === "site")
+                .pipe(Effect.timeout("30 seconds"));
+              cards.push((yield* workflows.get(runId)).questions[0]?.request);
+              told.push((yield* answer(workflows, runId, choice, unsigned, "site")).detail);
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+        return yield* w.settings;
+      }),
+    );
+    return { told, cards, versions, last: wakes(w.turns).at(-1)?.prompt ?? "" };
+  };
+
+  it("opens a site on the owner's Yes, keeps a No, and tells the dispatcher", async () => {
+    const { told, cards, versions, last } = await sitesAsked([
+      { site: "docs.example.com", choice: "Allow this site" },
+      { site: "tracker.example.net", choice: "No" },
+    ]);
+    expect(told).toEqual([
+      "The owner allowed docs.example.com",
+      "The owner said no to tracker.example.net",
+    ]);
+    expect(cards[0]).toMatchObject({
+      title: "Let example's dispatcher reach docs.example.com?",
+      // The dispatcher's own words, which hold a backtick here, read as no Markdown.
+      data: { body: expect.stringContaining("It says why: `` Its docs say how `tax` rounds. ``") },
+    });
+    expect(versions[0]?.values.entries["example"]?.values).toMatchObject({
+      dispatcher_sites: "docs.example.com",
+      dispatcher_sites_refused: "tracker.example.net",
+      dispatcher_all_sites: false,
+    });
+    expect(versions.map((one) => [one.savedBy, one.note]).slice(0, 2)).toEqual([
+      ["test", "Answered a card about tracker.example.net"],
+      ["test", "Answered a card about docs.example.com"],
+    ]);
+    expect(last).toContain('It said: "The owner allowed docs.example.com"');
+    expect(last).toContain('It said: "The owner said no to tracker.example.net"');
+  });
+
+  it("says a site the owner allowed stays closed under a wider No", async () => {
+    const { told } = await sitesAsked([
+      { site: "*.example.com", choice: "No" },
+      { site: "docs.example.com", choice: "Allow this site" },
+    ]);
+    expect(told[1]).toBe(
+      "The owner allowed docs.example.com, but docs.example.com stays closed: the settings still refuse *.example.com",
+    );
+  });
+
+  it("opens every site on that answer, and nothing on an answer from no signed-in app", async () => {
+    const { told, versions } = await sitesAsked([
+      { site: "docs.example.com", choice: "Allow this site", unsigned: true },
+      { site: "docs.example.com", choice: "Allow all sites from now on", unsigned: true },
+      { site: "docs.example.com", choice: "Allow all sites from now on" },
+    ]);
+    const nobody =
+      "docs.example.com stays closed: the answer came from no app the owner signed in to";
+    expect(told).toEqual([nobody, nobody, "The owner allowed all sites from now on"]);
+    // The import, then the one signed-in answer.
+    expect(versions.length).toBe(2);
+    expect(versions[0]?.values.entries["example"]?.values).toMatchObject({
+      dispatcher_all_sites: true,
+    });
+    expect(versions[0]?.values.entries["example"]?.values).not.toHaveProperty("dispatcher_sites");
+  });
+
+  it("has one card at a time for a site", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { saves: true });
+    let second: unknown;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asking = () =>
+              Effect.gen(function* () {
+                const { runId } = yield* workflows.start(
+                  "loop-dispatcher-site",
+                  { ...mine, site: "docs.example.com", why: "Its docs." },
+                  {
+                    idempotencyKey: `${keys.dispatcherSites(mine.projectId)}docs.example.com/${++runs}/`,
+                  },
+                );
+                return yield* workflows
+                  .waitFor(runId, (run) => ENDED.includes(run.status) || run.detail === "site")
+                  .pipe(Effect.timeout("30 seconds"));
+              });
+            expect((yield* asking()).status).toBe("waiting");
+            second = yield* asking();
+          }),
+        );
+      }),
+    );
+    expect(second).toMatchObject({
+      status: "stopped",
+      detail: "The owner has a card for docs.example.com already",
+    });
   });
 
   it("acts for no project but one whose dispatcher is on and going", async () => {

@@ -2,6 +2,7 @@ import {
   OrchestratorMcpFailure,
   WorkflowReferenceKind,
   type WorkflowRun,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 
+import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -24,6 +26,8 @@ import {
   notesKey,
   proposalsKey,
   ADVICE_LIMIT,
+  REASON_LIMIT,
+  sitesKey,
   RETRIES,
   retriesKey,
 } from "./tools.ts";
@@ -104,6 +108,31 @@ interface ActInput {
   readonly runId?: string | undefined;
 }
 
+/** Where a card's run stands: it asks the owner at once, unless it finds it has nothing to ask. */
+const askedNow = Effect.fn("dispatch.askedNow")(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+) {
+  const run = yield* workflows
+    .waitFor(runId, (now) => now.status !== "running")
+    .pipe(Effect.timeoutOption(START_WAITS));
+  if (Option.isNone(run)) {
+    return {
+      runId,
+      status: "running" as const,
+      text: "It's still getting ready to ask the owner. You get a message when it is answered.",
+    };
+  }
+  if (run.value.status === "waiting") {
+    return {
+      runId,
+      status: "waiting" as const,
+      text: "The owner has it on a card. You get a message when it is answered.",
+    };
+  }
+  return { runId, status: run.value.status, text: run.value.detail ?? "" };
+});
+
 /** Asks the owner, on a card, to approve a ticket as the dispatcher wrote it. */
 const propose = Effect.fn("dispatch.propose")(function* (
   workflows: Workflows.Workflows["Service"],
@@ -126,25 +155,56 @@ const propose = Effect.fn("dispatch.propose")(function* (
       },
     )
     .pipe(Effect.mapError(refused));
-  // It asks the owner at once, unless it finds it isn't the dispatcher's to propose.
-  const run = yield* workflows
-    .waitFor(runId, (now) => now.status !== "running")
-    .pipe(Effect.timeoutOption(START_WAITS));
-  if (Option.isNone(run)) {
-    return {
-      runId,
-      status: "running" as const,
-      text: "It's still getting ready to ask the owner. You get a message when the proposal ends.",
-    };
+  return yield* askedNow(workflows, runId);
+});
+
+/** Asks the owner, on a card, to let the dispatcher's box reach a site. */
+const askForSite = Effect.fn("dispatch.askForSite")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: ProjectId,
+  input: ActInput & { readonly site?: string | undefined; readonly text?: string | undefined },
+) {
+  if (input.site === undefined || input.text === undefined) {
+    return yield* invalid("site needs `site` and, in `text`, why you need it.");
   }
-  if (run.value.status === "waiting") {
-    return {
-      runId,
-      status: "waiting" as const,
-      text: "The owner has it on a card. You get a message when the proposal ends.",
-    };
+  const site = input.site.trim().toLowerCase().replace(/\.$/, "");
+  if (!DispatcherSites.isSiteName(site)) {
+    return yield* invalid(
+      "`site` is one site's whole name, such as docs.example.com: no address, local name, port, path or *.",
+    );
   }
-  return { runId, status: run.value.status, text: run.value.detail ?? "" };
+  const why = input.text.trim();
+  if (why.length > REASON_LIMIT || !oneLine(why)) {
+    return yield* invalid(
+      `Say why in one line of at most ${REASON_LIMIT} characters, none of them invisible.`,
+    );
+  }
+  const sites = yield* (yield* DispatcherSites.DispatcherSites)
+    .of(projectId)
+    .pipe(Effect.mapError(refused));
+  if (sites === null) return yield* invalid("Your project's dispatcher is off now.");
+  const standing = DispatcherSites.standingOf(sites, site);
+  if (standing === "allowed") {
+    return yield* invalid(
+      `${site} is open to your box already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
+    );
+  }
+  if (standing === "refused") {
+    return yield* invalid(
+      `The owner said no to ${site}, which holds until they change it in the project's workflow settings. Do without it.`,
+    );
+  }
+  const { runId } = yield* workflows
+    .start(
+      "loop-dispatcher-site",
+      { projectId, site, why },
+      {
+        idempotencyKey: yield* newKey(`${sitesKey(projectId)}${site}/`),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  return yield* askedNow(workflows, runId);
 });
 
 /** Starts a ticket's run, if the owner allows it, within the owner's number. */
@@ -337,6 +397,8 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
         if (input.action === "retry") {
           return { done: yield* retrying.withPermits(1)(retry(workflows, projectId, input)) };
         }
+        if (input.action === "site")
+          return { done: yield* askForSite(workflows, projectId, input) };
         if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
         if (input.action === "ask") {
           return { done: yield* ask(workflows, projectId, input, aboutProject) };

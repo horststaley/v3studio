@@ -38,6 +38,10 @@ pub struct ConfigFile {
     #[serde(default)]
     pub routes: BTreeMap<String, RouteFile>,
     pub allowlists: BTreeMap<String, AllowlistFile>,
+    /// Public addresses that lead to this machine or its network and are on no interface of its
+    /// own, such as its router's: no dispatcher's tunnel goes to one.
+    #[serde(default)]
+    pub own_addresses: Vec<IpAddr>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +97,7 @@ pub struct Config {
     pub warden_socket: PathBuf,
     pub run_dir: PathBuf,
     pub log: PathBuf,
+    pub own_addresses: Vec<IpAddr>,
     projects: BTreeMap<String, Arc<Allowlist>>,
 }
 
@@ -327,6 +332,7 @@ impl Config {
             warden_socket: file.warden_socket,
             run_dir: file.run_dir,
             log: file.log,
+            own_addresses: file.own_addresses,
             projects,
         })
     }
@@ -750,6 +756,29 @@ mod tests {
 
     fn fake_read(_: &Path) -> Result<Vec<u8>, String> {
         Ok(b"sk-test-0123456789\n".to_vec())
+    }
+
+    #[test]
+    fn own_addresses_are_addresses_alone() {
+        let with = |list: &str| {
+            let text = include_str!("../config.example.json").replace(
+                r#""own_addresses": []"#,
+                &format!(r#""own_addresses": {list}"#),
+            );
+            serde_json::from_str::<ConfigFile>(&text).map(|f| f.own_addresses.len())
+        };
+        assert_eq!(with(r#"["93.184.216.34", "2606:4700::1"]"#).unwrap(), 2);
+        for bad in ["example.com", "93.184.216.0/24", "93.184.216.34:443", ""] {
+            assert!(with(&format!(r#"["{bad}"]"#)).is_err(), "{bad}");
+        }
+        assert!(with("[1]").is_err() && with("null").is_err());
+        let absent = include_str!("../config.example.json").replace(r#""own_addresses": [],"#, "");
+        assert!(
+            serde_json::from_str::<ConfigFile>(&absent)
+                .unwrap()
+                .own_addresses
+                .is_empty()
+        );
     }
 
     #[test]

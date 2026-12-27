@@ -17,8 +17,8 @@ pub struct Entry<'a> {
     pub run: &'a str,
     pub step: &'a str,
     pub repo: &'a str,
-    /// `open`, `connect` (refused), `route`, `mcp`, `refused`, or `usage` for what a model
-    /// request was charged.
+    /// `open`, `connect` (allowed only to a dispatcher), `tunnel` for one's end, `route`, `mcp`,
+    /// `refused`, or `usage` for what a model request was charged.
     pub kind: &'a str,
     pub host: Option<&'a str>,
     pub port: Option<u16>,

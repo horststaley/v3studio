@@ -18,13 +18,14 @@ use crate::keeper::{BoxProcess, Timing, keep};
 use crate::log::{Entry, Log};
 use crate::proxy::{Proxy, Session, now};
 use crate::secret::{Secret, wipe};
+use crate::sites::Held;
 use crate::warden::Warden;
 
 /// Most boxes with a live socket at once.
 pub const MAX_BOXES: usize = 256;
 /// Most connections at once from one box.
 pub const MAX_PER_BOX: usize = 64;
-/// Most connections at once from all boxes, a thread each, which keeps the
+/// Most connections at once from all boxes, a thread each and one more for a tunnel, which keeps the
 /// proxy's threads well inside its unit's `TasksMax`.
 pub const MAX_CONNECTIONS: usize = 1024;
 /// Most control requests at once.
@@ -213,7 +214,7 @@ impl Server {
             let _ = std::fs::remove_file(&path);
             return abandon(&claimed.token, "can't log the box's socket".into());
         }
-        let session = Arc::new(Session::new(
+        let mut session = Session::new(
             ticket.run.clone(),
             ticket.step.clone(),
             ticket.repo.clone(),
@@ -221,7 +222,9 @@ impl Server {
             ticket.expires_at,
             ticket.deadline,
             claimed.token,
-        ));
+        );
+        session.sites = ticket.sites.then(Held::default);
+        let session = Arc::new(session);
         let expires_at = session.end();
         // The keeper first: a socket no keeper renews and ends isn't served.
         let server = Arc::clone(self);

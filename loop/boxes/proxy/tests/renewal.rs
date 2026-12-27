@@ -16,7 +16,7 @@ use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, Session, now};
 use loop_proxy::secret::{Secret, base64};
-use loop_proxy::warden::{Claimed, MemorySpending, Refusal, Renewed, Warden};
+use loop_proxy::warden::{Claimed, MemorySites, MemorySpending, Refusal, Renewed, Warden};
 
 const FIRST: &str = "ghs_first0123456789abcdefghij";
 const KEY: &str = "wps_session-key";
@@ -264,6 +264,8 @@ fn start(
         net: Arc::new(RealNet),
         log: log.clone(),
         spending: spending.clone(),
+        sites: Arc::new(MemorySites::default()),
+        own_addresses: Vec::new(),
     });
     let session = Arc::new(Session::new(
         "run-1".into(),

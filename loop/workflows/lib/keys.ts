@@ -72,6 +72,9 @@ export const dispatcherQuestions = (projectId: string) => `loop/dispatcher-quest
 /** The owner's answer to a dispatcher's question, whole, by the run that asked it. */
 export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${runId}/`;
 
+/** The cards a dispatcher asked for internet sites on: the watcher tells it how each ends. */
+export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${projectId}/`;
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
 

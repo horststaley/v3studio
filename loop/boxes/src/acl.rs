@@ -440,12 +440,12 @@ impl Dir {
                     Err(errno)
                 };
             }
-            // SAFETY: readdir's entry is valid until the next readdir on this folder.
+            // SAFETY: readdir's entry is valid until the next readdir on this folder, for its own
+            // length, which can be less than a whole `dirent`: so no reference to one is made.
             let (name, kind) = unsafe {
-                let entry = &*entry;
                 (
-                    CStr::from_ptr(entry.d_name.as_ptr()).to_owned(),
-                    entry.d_type,
+                    CStr::from_ptr((&raw const (*entry).d_name).cast()).to_owned(),
+                    (*entry).d_type,
                 )
             };
             let bytes = name.as_bytes();

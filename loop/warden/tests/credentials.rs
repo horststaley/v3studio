@@ -19,7 +19,7 @@ use loop_warden::http::Base;
 use loop_warden::policy::Policies;
 use loop_warden::secret::Secret;
 use loop_warden::server::unix_now;
-use loop_warden::studio::{HttpStudio, LookupError, StepView, Studio};
+use loop_warden::studio::{HttpStudio, LookupError, Sites, StepView, Studio};
 use loop_warden::warden::{Reply, Warden};
 use serde_json::{Value, json};
 
@@ -1684,6 +1684,172 @@ fn a_restarted_warden_renews_no_session_it_didn_t_open() {
     );
     assert_eq!(ask(&w, ticket(&wpt), Some(PROXY)).decision, Verdict::Deny);
     assert_eq!(s.github.state().minted.len(), 1);
+}
+
+fn sites(run: &str, step: &str) -> Value {
+    json!({"op": "sites", "run": run, "step": step})
+}
+
+/// A dispatcher's live step in project `p`, with the sites `allowed`.
+fn dispatching(allowed: &[&str]) -> StepView {
+    StepView {
+        role: Some("dispatcher".into()),
+        sites: Some(Sites {
+            all: false,
+            allowed: allowed.iter().map(|&s| s.to_owned()).collect(),
+            refused: vec!["tracker.example.net".into()],
+        }),
+        ..live(Some("o/r"))
+    }
+}
+
+#[test]
+fn the_proxy_gets_a_dispatchers_sites_as_v3_studio_has_them_now() {
+    let s = setup("sites");
+    let w = s.warden();
+    s.studio
+        .set("run-1", "wake", Ok(dispatching(&["docs.example.com"])));
+    let before = s.audit();
+    let reply = ask(&w, sites("run-1", "wake"), Some(PROXY));
+    // Whole, as the proxy reads it: with its lists, and no record.
+    assert_eq!(
+        serde_json::to_value(&reply).unwrap(),
+        json!({
+            "decision": "allow",
+            "reasons": ["the sites the project's owner allows its dispatcher"],
+            "policy_version": w.policy_version(),
+            "sites": {
+                "all": false,
+                "allowed": ["docs.example.com"],
+                "refused": ["tracker.example.net"],
+            },
+        })
+    );
+    s.studio.set("run-1", "wake", Ok(dispatching(&[])));
+    let reply = ask(&w, sites("run-1", "wake"), Some(PROXY));
+    assert!(reply.sites.unwrap().allowed.is_empty());
+    assert_eq!(s.audit(), before);
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn no_one_else_gets_sites_and_each_refusal_is_recorded() {
+    let s = setup("no-sites");
+    let w = s.warden();
+    let mut ended = dispatching(&["docs.example.com"]);
+    ended.run_status = "cancelled".into();
+    s.studio
+        .set("run-1", "wake", Ok(dispatching(&["docs.example.com"])));
+    s.studio.set("run-1", "ended", Ok(ended));
+    s.studio.set(
+        "run-1",
+        "down",
+        Err(LookupError::Failed("it couldn't be reached".into())),
+    );
+    let stranger = Peer { uid: 1, ..PROXY };
+    let refused = [
+        (
+            "wake",
+            Some(LAUNCHER),
+            "uid 4242 may not ask for a box's sites",
+        ),
+        (
+            "wake",
+            Some(stranger),
+            "uid 1 may not ask for a box's sites",
+        ),
+        ("wake", None, "a caller the socket can't name may not"),
+        // A builder's step, which has none.
+        (
+            "build",
+            Some(PROXY),
+            "V3 Studio names no sites for the step",
+        ),
+        ("ended", Some(PROXY), "the run is cancelled"),
+        ("down", Some(PROXY), "it couldn't be reached"),
+        ("unknown", Some(PROXY), "V3 Studio has no step"),
+    ];
+    for (step, peer, why) in refused {
+        let before = s.records().len();
+        let reply = ask(&w, sites("run-1", step), peer);
+        assert_eq!(reply.decision, Verdict::Deny, "{step} {peer:?}");
+        assert!(reply.sites.is_none(), "{step} {peer:?}");
+        assert!(reply.reasons[0].contains(why), "{:?}", reply.reasons);
+        let records = s.records();
+        assert_eq!(records.len(), before + 1);
+        let record = records.last().unwrap();
+        assert_eq!(record["op"], "sites");
+        assert_eq!(record["decision"], "deny");
+        assert_eq!(record["run"], "run-1");
+        assert_eq!(record["step"], step);
+        assert_eq!(record["seq"].as_u64(), reply.seq);
+    }
+    let over = w.refuse_over_rate(
+        sites("run-1", "wake").to_string().as_bytes(),
+        Some(PROXY),
+        unix_now(),
+    );
+    assert_eq!(over.decision, Verdict::Deny);
+    assert!(over.sites.is_none());
+    assert_eq!(s.records().last().unwrap()["op"], "sites");
+    assert!(!s.audit().contains("docs.example.com"));
+
+    // A warden without credentials has no proxy to answer.
+    std::fs::create_dir_all(s.dir.join("bare")).unwrap();
+    let bare = Warden::new(
+        Policies::load(&s.dir.join("policies")).unwrap(),
+        AuditLog::open(&s.dir.join("bare/audit.log")).unwrap(),
+    );
+    let reply = ask(&bare, sites("run-1", "wake"), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.sites.is_none());
+}
+
+#[test]
+fn only_a_dispatchers_claim_says_its_box_has_sites() {
+    let s = setup("sites-session");
+    let w = s.warden();
+    for (step, role) in [
+        ("build", "builder"),
+        ("review/1", "reviewer"),
+        ("triage", "dispatch"),
+        ("wake", "dispatcher"),
+    ] {
+        s.studio.set(
+            "run-1",
+            step,
+            Ok(StepView {
+                role: Some(role.into()),
+                ..live(Some("o/r"))
+            }),
+        );
+        let claim = claimed(&w, credentials_as("run-1", step, "o/r", role));
+        assert_eq!(
+            claim.decision,
+            Verdict::Allow,
+            "{role}: {:?}",
+            claim.reasons
+        );
+        let session = |reply: &Reply| serde_json::to_value(reply).unwrap()["session"].clone();
+        let fields = |session: &Value| -> Vec<String> {
+            session.as_object().unwrap().keys().cloned().collect()
+        };
+        let mut expected = vec!["deadline", "expires_at", "key", "repo", "run"];
+        if role == "dispatcher" {
+            expected.push("sites");
+            assert_eq!(session(&claim)["sites"], true);
+        }
+        expected.extend(["step", "token"]);
+        let mut got = fields(&session(&claim));
+        got.sort();
+        assert_eq!(got, expected, "{role}");
+        let renewed = ask(&w, renew(&key_of(&claim)), Some(PROXY));
+        assert_eq!(renewed.decision, Verdict::Allow, "{:?}", renewed.reasons);
+        assert!(
+            !fields(&session(&renewed)).contains(&"sites".to_owned()),
+            "{role}"
+        );
+    }
 }
 
 #[test]

@@ -26,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
@@ -39,6 +40,7 @@ import {
   problems,
   problemText,
   same,
+  type SaveSettings,
   type SettingsSource,
   type Stored,
   undone,
@@ -208,7 +210,20 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
 ) {
   const live = new Map(yield* store.latest);
   const declared = new Map<string, { readonly file: string; readonly declared: Declared }>();
-  const source: SettingsSource = { get: (name) => live.get(name) };
+  /**
+   * One save at a time, from the version it reads to the one it keeps: of two cards answered at
+   * once, the second would otherwise be stale, and the owner's answer not saved.
+   */
+  const inTurn = (yield* Semaphore.make(1)).withPermits(1);
+  /** Set with the service, which every save goes through. */
+  let saving: SaveSettings | undefined;
+  const source: SettingsSource = {
+    get: (name) => live.get(name),
+    save: (...input) =>
+      Effect.suspend(
+        () => saving?.(...input) ?? Effect.fail(refusal("The settings aren't ready to be saved.")),
+      ),
+  };
 
   /**
    * Why `file` cannot declare these, when another file declares one of them already. What files
@@ -293,7 +308,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       );
       if (version !== "stale") live.set(name, { version, values: one.seed.values });
     }
-  });
+  }, inTurn);
 
   const forget = (file: string) => {
     for (const [name, at] of declared) {
@@ -501,6 +516,23 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       return { version };
     });
 
+    // `keep` refuses an answer with no signed-in app's session, as it does any such save.
+    saving = Effect.fn("WorkflowSettings.saveAnswer")(function* (name, change, by, note) {
+      const now = declared.get(name)?.declared.handle.now();
+      if (now === undefined)
+        return yield* refusal(`No loaded workflow declares settings("${name}").`);
+      return yield* keep(
+        name,
+        now.version,
+        change(now),
+        {
+          label: by.answeredBy ?? "a card's answer",
+          sessionId: by.answeredBySession === "" ? undefined : by.answeredBySession,
+        },
+        note,
+      );
+    }, inTurn);
+
     return WorkflowSettings.of({
       list: Effect.gen(function* () {
         const groups = yield* Effect.forEach(
@@ -513,7 +545,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       }),
       save: Effect.fn("WorkflowSettings.save")(function* (input, by) {
         return yield* keep(input.name, input.baseVersion, input.values, by, null);
-      }),
+      }, inTurn),
       undo: Effect.fn("WorkflowSettings.undo")(function* (input, by) {
         const at = declared.get(input.name);
         if (at === undefined) {
@@ -568,7 +600,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           by,
           `Undid version ${input.version}`,
         );
-      }),
+      }, inTurn),
     });
   };
 

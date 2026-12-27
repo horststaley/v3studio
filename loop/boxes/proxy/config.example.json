@@ -3,6 +3,7 @@
   "warden_socket": "/run/loop-warden/sock",
   "run_dir": "/run/loop-proxy",
   "log": "/var/lib/loop-proxy/log/hosts.log",
+  "own_addresses": [],
   "projects": {
     "owner/repo": "example"
   },

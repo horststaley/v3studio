@@ -15,7 +15,7 @@ use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, Session, now};
 use loop_proxy::secret::Secret;
-use loop_proxy::warden::MemorySpending;
+use loop_proxy::warden::{MemorySites, MemorySpending};
 
 const IMAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../image");
 
@@ -40,6 +40,8 @@ fn serve() -> (String, Arc<MemoryLog>) {
         net: Arc::new(RealNet),
         log: log.clone(),
         spending: Arc::new(MemorySpending::default()),
+        sites: Arc::new(MemorySites::default()),
+        own_addresses: Vec::new(),
     });
     // The online routes take no GitHub token: git reaches public repos with none, and a token
     // that isn't GitHub's is refused there, so the session's is empty.
