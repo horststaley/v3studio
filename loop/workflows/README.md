@@ -531,7 +531,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   refused and says why. Name what the role's
   box can reach and the warden's proxy has a price for: with another model, the run would only fail
   once it is under way. A role left out takes any model, and one that uses the server's default
-  model isn't checked.
+  model isn't checked. A change here counts once the server loads the loop's files again: when one
+  of them changes, or at its next start.
 - `github.gate_app` is the login the warden's App posts `loop/gate` statuses as.
 - Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
   `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
