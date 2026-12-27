@@ -17,7 +17,7 @@ use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, now};
 use loop_proxy::secret::Secret;
 use loop_proxy::warden::{
-    Claimed, MemorySpending, Refusal, Renewed, TicketSession, Warden, ticket_shape,
+    Claimed, MemorySites, MemorySpending, Refusal, Renewed, TicketSession, Warden, ticket_shape,
 };
 
 fn skip(why: &str) -> bool {
@@ -114,6 +114,7 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
                 repo: "owner/repo".into(),
                 expires_at: now() + 3600,
                 deadline: now() + 4 * 3600,
+                sites: false,
             },
         ),
         (
@@ -124,6 +125,7 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
                 repo: "other/repo".into(),
                 expires_at: now() + 3600,
                 deadline: now() + 4 * 3600,
+                sites: false,
             },
         ),
         (
@@ -134,6 +136,7 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
                 repo: "owner/repo".into(),
                 expires_at: now().saturating_sub(1),
                 deadline: now() + 4 * 3600,
+                sites: false,
             },
         ),
         (
@@ -144,6 +147,7 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
                 repo: "owner/repo".into(),
                 expires_at: now() + 3600,
                 deadline: now() + 4 * 3600,
+                sites: false,
             },
         ),
         (
@@ -154,6 +158,18 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
                 repo: "owner/repo".into(),
                 expires_at: now() + 2,
                 deadline: now() + 4 * 3600,
+                sites: false,
+            },
+        ),
+        (
+            ticket(6),
+            TicketSession {
+                run: "run-6".into(),
+                step: "wake".into(),
+                repo: "owner/repo".into(),
+                expires_at: now() + 3600,
+                deadline: now() + 4 * 3600,
+                sites: true,
             },
         ),
     ]);
@@ -165,6 +181,8 @@ fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
             net: Arc::new(RealNet),
             log: log.clone(),
             spending: Arc::new(MemorySpending::default()),
+            sites: Arc::new(MemorySites::default()),
+            own_addresses: Vec::new(),
         },
         Box::new(FakeWarden {
             sessions: Mutex::new(sessions),
@@ -268,6 +286,27 @@ fn a_ticket_opens_one_socket_for_its_box_once() {
         lines.iter().all(|l| !l.contains(&ticket(1)[4..])),
         "{lines:?}"
     );
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
+#[test]
+fn only_a_ticket_that_says_so_opens_tunnels() {
+    let Some(rig) = start("sites", &[me()]) else {
+        return;
+    };
+    // The test's warden has no lists to give, which only a dispatcher's box is told.
+    for (n, says) in [(1, "no CONNECT"), (6, "can't read which sites")] {
+        let reply = open(
+            &rig,
+            &format!("{{\"op\":\"open\",\"ticket\":\"{}\"}}\n", ticket(n)),
+        );
+        let mut conn = UnixStream::connect(reply["socket"].as_str().unwrap()).unwrap();
+        conn.write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        conn.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains(says), "{n}: {answer}");
+    }
     let _ = std::fs::remove_dir_all(&rig.dir);
 }
 

@@ -10,9 +10,11 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::secret::{Secret, wipe};
+use crate::sites::Lists;
 use crate::usage::{Charge, warden_name};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -26,10 +28,13 @@ const REVOKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// already as no request carried them, leaves a few at most.
 const END_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REPLY: u64 = 64 * 1024;
-/// Most connections the proxy holds to the warden at once, well inside the warden's 16, which
-/// the box launcher and the gate's clients share: half for boxes' sessions, whose mints can take
-/// a minute, and half for spending, which no slow mint holds up.
-const MAX_ASKING: usize = 8;
+/// Most connections the proxy holds to the warden at once for one kind of request, ten in all,
+/// well inside the warden's 16, which the box launcher and the gate's clients share: boxes'
+/// sessions, whose mints can take a minute, spending, which no slow mint holds up, and a
+/// dispatcher's sites, which hold up neither.
+static SESSIONS: Pool = Pool::new(4);
+static SPENDING: Pool = Pool::new(4);
+static SITES: Pool = Pool::new(2);
 
 /// The session a ticket was issued for, as the warden says.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -41,6 +46,9 @@ pub struct TicketSession {
     pub expires_at: u64,
     /// Unix seconds: when the session's access ends, whatever it renews.
     pub deadline: u64,
+    /// Whether its box may open tunnels to the sites its project's owner allows: a dispatcher's.
+    #[serde(default)]
+    pub sites: bool,
 }
 
 /// A ticket claimed: the box's session, the key it renews and ends by, and its first token.
@@ -93,6 +101,12 @@ pub trait Spending: Send + Sync {
     ) -> Result<(), String>;
 }
 
+/// The warden's answer on the sites a dispatcher's box may reach.
+pub trait Sites: Send + Sync {
+    /// The lists for the live step `step` of `run`, or why they can't be had.
+    fn sites(&self, run: &str, step: &str) -> Result<Lists, String>;
+}
+
 pub struct SocketWarden<'a> {
     pub socket: &'a Path,
 }
@@ -136,6 +150,21 @@ struct SessionReply {
     deadline: u64,
     key: Option<String>,
     token: String,
+    /// Any value but `true` is no error, and no.
+    sites: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct AskSites<'a> {
+    op: &'static str,
+    run: &'a str,
+    step: &'a str,
+}
+
+#[derive(Deserialize)]
+struct SitesReply {
+    decision: String,
+    sites: Option<Lists>,
 }
 
 impl Drop for SessionReply {
@@ -177,23 +206,22 @@ struct Usage<'a> {
     model: Option<&'a str>,
 }
 
-/// Connections to the warden in use for one kind of request, of its share of `MAX_ASKING`.
+/// Connections to the warden in use for one kind of request, `most` at once.
 struct Pool {
+    most: usize,
     asking: Mutex<usize>,
     freed: Condvar,
 }
 
 impl Pool {
-    const fn new() -> Pool {
+    const fn new(most: usize) -> Pool {
         Pool {
+            most,
             asking: Mutex::new(0),
             freed: Condvar::new(),
         }
     }
 }
-
-static SESSIONS: Pool = Pool::new();
-static SPENDING: Pool = Pool::new();
 
 /// A connection's place in its pool, given back when dropped.
 struct Turn(&'static Pool);
@@ -203,7 +231,7 @@ impl Turn {
     fn take(pool: &'static Pool) -> Result<Turn, String> {
         let until = Instant::now() + TIMEOUT;
         let mut asking = pool.asking.lock().unwrap_or_else(|e| e.into_inner());
-        while *asking >= MAX_ASKING / 2 {
+        while *asking >= pool.most {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err("the warden is busy".into());
@@ -238,12 +266,12 @@ pub fn ticket_shape(ticket: &str) -> bool {
 impl SocketWarden<'_> {
     /// Sends `request` as one line, over a connection of `pool`'s, and reads the warden's
     /// one-line reply, each read waiting `within` at most.
-    fn ask(
+    fn ask<R: DeserializeOwned>(
         &self,
         request: &impl Serialize,
         pool: &'static Pool,
         within: Duration,
-    ) -> Result<Reply, String> {
+    ) -> Result<R, String> {
         let _turn = Turn::take(pool)?;
         let mut stream = connect_within(self.socket, TIMEOUT)
             .map_err(|e| format!("can't reach the warden: {}", e.kind()))?;
@@ -319,7 +347,7 @@ impl SocketWarden<'_> {
         token: &Secret,
         within: Duration,
     ) -> Result<(), String> {
-        let reply = self.ask(
+        let reply: Reply = self.ask(
             &Retire {
                 op,
                 session: text(key)?,
@@ -441,6 +469,37 @@ impl Spending for SocketWarden<'_> {
     }
 }
 
+impl Sites for SocketWarden<'_> {
+    fn sites(&self, run: &str, step: &str) -> Result<Lists, String> {
+        let request = AskSites {
+            op: "sites",
+            run,
+            step,
+        };
+        let reply: SitesReply = self.ask(&request, &SITES, TIMEOUT)?;
+        reply
+            .sites
+            .filter(|_| reply.decision == "allow")
+            .ok_or_else(|| "the warden gave no lists".to_owned())
+    }
+}
+
+/// Lists kept in memory, for tests: None can't be had.
+#[derive(Default)]
+pub struct MemorySites {
+    pub lists: Mutex<Option<Lists>>,
+    pub asked: Mutex<Vec<(String, String)>>,
+}
+
+impl Sites for MemorySites {
+    fn sites(&self, run: &str, step: &str) -> Result<Lists, String> {
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        asked.push((run.to_owned(), step.to_owned()));
+        let lists = self.lists.lock().unwrap_or_else(|e| e.into_inner());
+        lists.clone().ok_or_else(|| "no lists".to_owned())
+    }
+}
+
 /// A ledger kept in memory, for tests: it reserves while `refuse` is unset, and keeps every
 /// reservation and settlement.
 #[derive(Default)]
@@ -475,7 +534,7 @@ impl Spending for MemorySpending {
 }
 
 /// Reads the warden's one-line reply, its text wiped once parsed.
-fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
+fn read_line<R: DeserializeOwned>(mut reader: impl BufRead) -> Result<R, String> {
     // As long as the longest reply from the first, so it never grows and leaves a copy behind.
     let mut reply = Vec::with_capacity(MAX_REPLY as usize);
     let read = reader.read_until(b'\n', &mut reply);
@@ -570,6 +629,7 @@ fn claimed_of(reply: Reply) -> Result<Claimed, String> {
                     repo: std::mem::take(&mut session.repo),
                     expires_at: session.expires_at,
                     deadline: session.deadline,
+                    sites: session.sites == Some(true.into()),
                 },
             })
         }
@@ -696,8 +756,93 @@ mod tests {
         let mut long = br#"{"decision":"deny","reasons":[""#.to_vec();
         long.extend(std::iter::repeat_n(b'x', 10_000));
         long.extend_from_slice(b"\"]}\n");
-        let reply = read_line(Wiping::new(&long[..])).unwrap();
+        let reply: Reply = read_line(Wiping::new(&long[..])).unwrap();
         assert_eq!(reply.reasons[0].len(), 10_000);
+    }
+
+    #[test]
+    fn only_true_makes_a_session_a_dispatcher_s() {
+        let sites = |field: &str| {
+            let reply = format!(
+                r#"{{"decision":"allow","session":{{"run":"r","step":"s","repo":"o/r","expires_at":5,"deadline":9,"key":"k","token":"t"{field}}}}}"#
+            );
+            let read = read_reply(format!("{reply}\n").as_bytes());
+            read.unwrap().session.sites
+        };
+        assert!(sites(r#","sites":true"#));
+        for no in [
+            "",
+            r#","sites":false"#,
+            r#","sites":null"#,
+            r#","sites":"true""#,
+            r#","sites":1"#,
+            r#","sites":{}"#,
+        ] {
+            assert!(!sites(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn asks_for_a_step_s_sites_and_takes_only_whole_lists() {
+        let dir = std::env::temp_dir().join(format!("loop-proxy-sites-{}", std::process::id()));
+        let _ = std::fs::create_dir(&dir);
+        let path = dir.join("w.sock");
+        let _ = std::fs::remove_file(&path);
+        let whole = r#"{"all":false,"allowed":["example.com"],"refused":[],"more":1}"#;
+        let replies = [
+            (
+                format!(r#"{{"decision":"allow","reasons":[],"sites":{whole}}}"#),
+                true,
+            ),
+            (
+                format!(r#"{{"decision":"deny","reasons":[],"sites":{whole}}}"#),
+                false,
+            ),
+            (r#"{"decision":"allow","reasons":[]}"#.to_owned(), false),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[]}}"#.to_owned(),
+                false,
+            ),
+            (
+                r#"{"decision":"allow","sites":{"all":1,"allowed":[],"refused":[]}}"#.to_owned(),
+                false,
+            ),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[1],"refused":[]}}"#
+                    .to_owned(),
+                false,
+            ),
+        ];
+        let listener = match std::os::unix::net::UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(why) => {
+                let _ = std::fs::remove_dir(&dir);
+                assert!(
+                    std::env::var_os("LOOP_BOX_CI").is_none(),
+                    "LOOP_BOX_CI is set, so this can't be skipped: {why}"
+                );
+                eprintln!("skipped: can't make a Unix socket here: {why}");
+                return;
+            }
+        };
+        let warden = SocketWarden { socket: &path };
+        for (reply, taken) in &replies {
+            let got = std::thread::scope(|threads| {
+                let asked = threads.spawn(|| warden.sites("run-1", "wake"));
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                io::BufReader::new(&stream).read_line(&mut line).unwrap();
+                assert_eq!(
+                    line,
+                    "{\"op\":\"sites\",\"run\":\"run-1\",\"step\":\"wake\"}\n"
+                );
+                stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
+                asked.join().unwrap()
+            });
+            assert_eq!(got.is_ok(), *taken, "{reply}");
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

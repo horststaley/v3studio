@@ -1,6 +1,6 @@
 //! One box's connection: a request on a route, which the proxy sends on to the route's host
-//! itself, or a request to V3 Studio's MCP endpoint. Anything else, a CONNECT among it, is
-//! refused.
+//! itself, or a request to V3 Studio's MCP endpoint, or a dispatcher's CONNECT to a site its
+//! owner allows. Anything else, any other session's CONNECT among it, is refused.
 
 use std::io::{self, Read, Write};
 use std::net::IpAddr;
@@ -15,8 +15,9 @@ use crate::links::{Links, Rewriter};
 use crate::log::{Entry, Log, Unwritten};
 use crate::net::{self, Conn, DialError, Net, Upstream};
 use crate::secret::{Scanner, Secret, base64, wipe};
+use crate::sites::{self, Held, Standing, Tunnel};
 use crate::usage::{self, Charge, Reader};
-use crate::warden::Spending;
+use crate::warden::{Sites, Spending};
 
 /// A box's whole request head must arrive within this.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -26,7 +27,7 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Most a read or a write waits before it looks again at when its session ends: a renewal moves
 /// the end later, and a refusal or the box's exit ends it at once.
-const SLICE: Duration = Duration::from_secs(1);
+pub(crate) const SLICE: Duration = Duration::from_secs(1);
 
 /// The session a box's ticket was issued for, its project's allowlist, and its GitHub token. Its
 /// end moves with each renewal, never past its deadline, and is now once it has ended.
@@ -38,6 +39,9 @@ pub struct Session {
     pub allowlist: Arc<Allowlist>,
     /// Unix seconds: the box's time limit, which no renewal passes.
     pub deadline: u64,
+    /// The lists a dispatcher's tunnels are opened by. None for every other session, which opens
+    /// no tunnel.
+    pub sites: Option<Held>,
     /// Unix seconds: the current grant's end, after which the box's socket takes nothing more.
     end: AtomicU64,
     /// The session's GitHub token, shared with each request that carries it.
@@ -61,6 +65,7 @@ impl Session {
             repo,
             allowlist,
             deadline,
+            sites: None,
             end: AtomicU64::new(expires_at.min(deadline)),
             token: Mutex::new(Arc::new(token)),
         }
@@ -171,6 +176,10 @@ pub struct Proxy {
     pub log: Arc<dyn Log>,
     /// The warden's ledger, which a model route's every request reserves from first.
     pub spending: Arc<dyn Spending>,
+    /// The warden's lists of the sites a dispatcher's box may reach.
+    pub sites: Arc<dyn Sites>,
+    /// The config's `own_addresses`, which no tunnel goes to.
+    pub own_addresses: Vec<IpAddr>,
 }
 
 /// What became of one request, for the log.
@@ -234,7 +243,11 @@ impl Proxy {
                 return;
             }
         };
-        if req.method == "CONNECT" {
+        if req.method == "CONNECT"
+            && let Some(held) = &session.sites
+        {
+            self.tunnel(input, out, session, held, &req.target);
+        } else if req.method == "CONNECT" {
             let asked = addr::authority(&req.target, 443).ok();
             let o = Outcome {
                 kind: "connect",
@@ -281,6 +294,8 @@ impl Proxy {
     ) {
         self.log_deny(s, o, why);
         let reason = match status {
+            // A client often shows a refused CONNECT's status line alone.
+            _ if s.sites.is_some() && o.kind == "connect" => why,
             400 => "Bad Request",
             403 => "Forbidden",
             431 => "Request Header Fields Too Large",
@@ -436,8 +451,114 @@ impl Proxy {
             s,
             &o,
             403,
-            "requests go only to a route or V3 Studio's MCP endpoint",
+            if s.sites.is_some() {
+                "requests go only to a route or V3 Studio's MCP endpoint: use https for a site"
+            } else {
+                "requests go only to a route or V3 Studio's MCP endpoint"
+            },
         );
+    }
+
+    /// Opens a dispatcher's tunnel to the site `target` names, if its owner allows it, and keeps
+    /// it until it ends. Nothing is resolved before the lists allow the site, or dialled before
+    /// the log has its line.
+    fn tunnel(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        held: &Held,
+        target: &str,
+    ) {
+        let outcome = |host, port| Outcome {
+            kind: "connect",
+            host,
+            port,
+            route: None,
+        };
+        let host = match sites::site(target) {
+            Ok(host) => host,
+            Err((status, named, why)) => {
+                let named = named.as_ref();
+                let o = outcome(named.map(|(h, _)| h.as_str()), named.map(|(_, p)| *p));
+                self.refuse(&mut out, s, &o, status, &why);
+                return;
+            }
+        };
+        let o = outcome(Some(&host), Some(443));
+        let standing = || held.standing(&host, || self.sites.sites(&s.run, &s.step));
+        let refusal = match standing() {
+            Standing::Allowed => None,
+            Standing::Refused => Some((403, format!("the owner said no to {host}"))),
+            Standing::NotAsked => Some((
+                403,
+                format!("the owner hasn't allowed {host}: ask with t3_dispatch, action `site`"),
+            )),
+            Standing::Unreadable => Some((
+                503,
+                "can't read which sites are allowed just now: try again later".to_owned(),
+            )),
+        };
+        if let Some((status, why)) = refusal {
+            self.refuse(&mut out, s, &o, status, &why);
+            return;
+        }
+        let addrs = match net::resolve_public_until(&self.net, &host, 443, SLICE, &|| s.expired()) {
+            Some(found) => found.and_then(|addrs| {
+                let networks = self.net.networks().map_err(|_| DialError::Failed)?;
+                let near = |ip| sites::near(ip, &self.own_addresses, &networks);
+                match addrs.iter().any(|a| near(a.ip())) {
+                    true => Err(DialError::NotPublic),
+                    false => Ok(addrs),
+                }
+            }),
+            None => {
+                self.refuse(&mut out, s, &o, 403, ENDED);
+                return;
+            }
+        };
+        let addrs = match addrs {
+            Ok(addrs) => addrs,
+            Err(e) => {
+                let status = if e == DialError::NotPublic { 403 } else { 502 };
+                self.refuse(&mut out, s, &o, status, dial_reason(&e));
+                return;
+            }
+        };
+        if s.expired() {
+            self.refuse(&mut out, s, &o, 403, ENDED);
+            return;
+        }
+        // The box alone is told of what fails from here: the log has its line, or can't take one.
+        let tell = |out: &mut Box<dyn Conn>, status, why| {
+            let _ = out.write_all(&http::answer(status, why, &format!("loop-proxy: {why}\n")));
+        };
+        if (self.record(s, &o, "allow", "a site the owner allows")).is_err() {
+            tell(&mut out, 503, "can't log the request");
+            return;
+        }
+        let far = match net::connect(self.net.as_ref(), &addrs, 443, &|| s.expired()) {
+            Ok(far) => far,
+            Err(_) if s.expired() => {
+                tell(&mut out, 403, ENDED);
+                return;
+            }
+            Err(e) => {
+                tell(&mut out, 502, dial_reason(&e));
+                return;
+            }
+        };
+        let _ = far.set_nodelay(true);
+        let allowed = || standing() == Standing::Allowed;
+        let (conn, early) = input.into_parts();
+        let (from_box, to_box) =
+            Tunnel::new(s, &allowed, IDLE_TIMEOUT).run(conn, &early, Box::new(far));
+        let o = Outcome {
+            kind: "tunnel",
+            ..o
+        };
+        let reason = format!("ended: {from_box} bytes from the box, {to_box} to it");
+        let _ = self.record(s, &o, "end", &reason);
     }
 
     fn route(
@@ -724,7 +845,7 @@ fn route_host(authority: &str) -> Option<(String, u16)> {
 }
 
 /// `IP:port` or `[IPv6]:port`, as V3 Studio's MCP address is written.
-fn ip_authority(authority: &str) -> Option<(IpAddr, u16)> {
+pub(crate) fn ip_authority(authority: &str) -> Option<(IpAddr, u16)> {
     let (ip, port) = match authority.strip_prefix('[') {
         Some(rest) => rest.split_once("]:")?,
         None => authority.rsplit_once(':')?,
@@ -1284,7 +1405,7 @@ mod tests {
 
     #[test]
     fn the_github_header_holds_the_token_s_own_base64() {
-        let token = Secret::new(b"ghs_0123456789abcdefghijklmnopqrstuv".to_vec());
+        let token = Secret::new(b"a made-up token".to_vec());
         let header = github_authorization(&token);
         let encoded = base64(token.expose());
         assert!(

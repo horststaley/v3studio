@@ -2,6 +2,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+/// Why a host that is an IP address, in any spelling, is refused.
+pub const AN_ADDRESS: &str = "an IP address isn't a host name";
+
 /// A host name as the allowlist compares it: lowercase letters, digits, `-` and `.`, in labels of
 /// 1 to 63, 253 at most, with no trailing dot. An IP address is never a host name here.
 pub fn host_name(text: &str) -> Result<String, &'static str> {
@@ -25,7 +28,7 @@ pub fn host_name(text: &str) -> Result<String, &'static str> {
     }
     // All digits and dots would be read as an IPv4 address by a resolver, in any of its forms.
     if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') || host.parse::<IpAddr>().is_ok() {
-        return Err("an IP address isn't a host name");
+        return Err(AN_ADDRESS);
     }
     // `0x7f.1` and the like are IPv4 to inet_aton; the last label of a real name isn't a number.
     let last = host.rsplit('.').next().unwrap_or_default();
@@ -33,7 +36,7 @@ pub fn host_name(text: &str) -> Result<String, &'static str> {
         .strip_prefix("0x")
         .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_hexdigit()));
     if hex || last.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("an IP address isn't a host name");
+        return Err(AN_ADDRESS);
     }
     Ok(host)
 }
@@ -42,7 +45,7 @@ pub fn host_name(text: &str) -> Result<String, &'static str> {
 /// 65535. A bracketed IPv6 address is refused like any other address.
 pub fn authority(text: &str, default_port: u16) -> Result<(String, u16), &'static str> {
     if text.starts_with('[') {
-        return Err("an IP address isn't a host name");
+        return Err(AN_ADDRESS);
     }
     let (host, port) = match text.rsplit_once(':') {
         Some((host, port)) => {

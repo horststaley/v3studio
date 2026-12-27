@@ -55,10 +55,41 @@ pub trait Net: Send + Sync {
     fn own(&self) -> io::Result<Vec<IpAddr>> {
         own_addresses()
     }
+    /// Each address on this machine's interfaces, with its netmask.
+    fn networks(&self) -> io::Result<Vec<(IpAddr, IpAddr)>> {
+        own_networks()
+    }
 }
 
 /// Every address on this machine's interfaces, as they are now.
 pub fn own_addresses() -> io::Result<Vec<IpAddr>> {
+    Ok(own_networks()?.into_iter().map(|(ip, _)| ip).collect())
+}
+
+/// An interface's address, or its netmask, which has the address's form.
+///
+/// # Safety
+/// `at` is null or points at a sockaddr of `family`.
+unsafe fn ip_of(family: i32, at: *const libc::sockaddr) -> Option<IpAddr> {
+    if at.is_null() {
+        return None;
+    }
+    match family {
+        libc::AF_INET => {
+            // SAFETY: an AF_INET address is a sockaddr_in.
+            let a = unsafe { &*at.cast::<libc::sockaddr_in>() };
+            Some(IpAddr::from(u32::from_be(a.sin_addr.s_addr).to_be_bytes()))
+        }
+        libc::AF_INET6 => {
+            // SAFETY: an AF_INET6 address is a sockaddr_in6.
+            let a = unsafe { &*at.cast::<libc::sockaddr_in6>() };
+            Some(IpAddr::from(a.sin6_addr.s6_addr))
+        }
+        _ => None,
+    }
+}
+
+fn own_networks() -> io::Result<Vec<(IpAddr, IpAddr)>> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs fills `list`, freed below.
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
@@ -70,19 +101,22 @@ pub fn own_addresses() -> io::Result<Vec<IpAddr>> {
         // SAFETY: `at` is a node of the list getifaddrs made, not yet freed.
         let node = unsafe { &*at };
         if !node.ifa_addr.is_null() {
-            // SAFETY: ifa_addr points at a sockaddr whose family says which kind it is.
-            match i32::from(unsafe { (*node.ifa_addr).sa_family }) {
-                libc::AF_INET => {
-                    // SAFETY: an AF_INET address is a sockaddr_in.
-                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in>() };
-                    found.push(IpAddr::from(u32::from_be(a.sin_addr.s_addr).to_be_bytes()));
-                }
-                libc::AF_INET6 => {
-                    // SAFETY: an AF_INET6 address is a sockaddr_in6.
-                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in6>() };
-                    found.push(IpAddr::from(a.sin6_addr.s6_addr));
-                }
-                _ => {}
+            // SAFETY: ifa_addr points at a sockaddr whose family says which kind it is, and
+            // ifa_netmask, unless null, at one of the same kind.
+            let (ip, mask) = unsafe {
+                let family = i32::from((*node.ifa_addr).sa_family);
+                (
+                    ip_of(family, node.ifa_addr),
+                    ip_of(family, node.ifa_netmask),
+                )
+            };
+            if let Some(ip) = ip {
+                // One with no netmask is a network of its own address alone.
+                let alone = match ip {
+                    IpAddr::V4(_) => IpAddr::from([0xff; 4]),
+                    IpAddr::V6(_) => IpAddr::from([0xff; 16]),
+                };
+                found.push((ip, mask.unwrap_or(alone)));
             }
         }
         at = node.ifa_next;
