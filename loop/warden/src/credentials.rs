@@ -79,6 +79,9 @@ pub struct ProxySession {
     pub key: Option<Secret>,
     /// The session's GitHub token, which the proxy adds on GitHub's routes.
     pub token: Secret,
+    /// Whether the proxy may ask for the sites its box may reach: in a dispatcher's claim alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sites: bool,
 }
 
 /// Who may ask, and the services and limits credentials come from.

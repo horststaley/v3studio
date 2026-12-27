@@ -555,5 +555,6 @@ pub fn live(repo: Option<&str>) -> StepView {
         project: Some("p".into()),
         repo: repo.map(str::to_owned),
         role: Some("builder".into()),
+        sites: None,
     }
 }

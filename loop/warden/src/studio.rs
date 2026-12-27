@@ -1,7 +1,7 @@
 //! What the warden asks V3 Studio, with a read-only token: is this run's step live, and whose is
 //! it; and, for the gate, what a step produced and what a question asked.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::http::{self, Base, encode_segment};
 use crate::secret::{Matcher, Secret};
@@ -23,6 +23,21 @@ pub struct StepView {
     /// The step's role, from its thread's workflow origin as V3 Studio holds it; None for a step
     /// with no thread on that server, or none V3 Studio names.
     pub role: Option<String>,
+    /// The internet sites the step may reach; None but for a dispatcher's step on that server.
+    pub sites: Option<Sites>,
+}
+
+/// The role of a project's dispatcher, the only one that has sites.
+pub const DISPATCHER: &str = "dispatcher";
+
+/// The internet sites a dispatcher may reach, as its project's owner set them. The egress proxy
+/// judges a site by them; the warden passes them on as V3 Studio gives them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Sites {
+    /// Whether every site not refused is allowed.
+    pub all: bool,
+    pub allowed: Vec<String>,
+    pub refused: Vec<String>,
 }
 
 impl StepView {
@@ -104,6 +119,10 @@ pub struct StepRead {
     #[serde(default)]
     pub role: Option<String>,
     pub project: Option<ProjectRead>,
+    /// A dispatcher's sites. Absent or null is none; anything else but whole lists makes the
+    /// answer unreadable.
+    #[serde(default, deserialize_with = "sites")]
+    pub sites: Option<Sites>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -146,6 +165,17 @@ fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D:
     Option::<String>::deserialize(d)
 }
 
+/// An object of a `Sites`, or null. Read as a map first, since serde takes a struct from an array
+/// of its fields too.
+fn sites<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Sites>, D::Error> {
+    let Some(fields) = Option::<serde_json::Map<String, serde_json::Value>>::deserialize(d)? else {
+        return Ok(None);
+    };
+    serde_json::from_value(fields.into())
+        .map(Some)
+        .map_err(|_| serde::de::Error::custom("sites isn't all, allowed and refused"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ProjectRead {
     pub id: String,
@@ -176,6 +206,7 @@ impl StepRead {
             .is_some_and(|id| !id.trim().is_empty())
             && self.step.environment_id.is_none();
         let role = self.role.filter(|_| here);
+        let sites = self.sites.filter(|_| role.as_deref() == Some(DISPATCHER));
         let (project, repo) = match self.project.filter(|_| here) {
             Some(project) => {
                 let repo = project
@@ -196,6 +227,7 @@ impl StepRead {
             project,
             repo,
             role,
+            sites,
         }
     }
 }
@@ -348,6 +380,7 @@ mod tests {
             project: Some("p".into()),
             repo: Some("o/r".into()),
             role: Some("builder".into()),
+            sites: None,
         }
     }
 
@@ -461,6 +494,63 @@ mod tests {
         none.project = None;
         let none = none.view("github.com");
         assert_eq!((none.project, none.repo), (None, None));
+    }
+
+    #[test]
+    fn a_dispatchers_step_here_alone_has_sites() {
+        // The answer for a step of role `role`, with `sites` as given, or without the field.
+        let answer = |role: &str, sites: Option<&str>| {
+            let sites = sites.map_or(String::new(), |sites| format!(r#", "sites": {sites}"#));
+            serde_json::from_str::<serde_json::Value>(&format!(
+                r#"{{"run": {{"runId": "r", "workflow": "loop", "status": "running"}},
+                    "step": {{"name": "s", "kind": "agent", "status": "running",
+                              "threadId": "t", "environmentId": null}},
+                    "role": "{role}", "project": null{sites}}}"#
+            ))
+            .and_then(serde_json::from_value::<StepRead>)
+        };
+        let given = r#"{"all": false, "allowed": ["b.example", "", "b.example", "\u0000*"],
+                        "refused": ["é"], "note": 1}"#;
+        let lists = Sites {
+            all: false,
+            allowed: ["b.example", "", "b.example", "\0*"]
+                .map(String::from)
+                .into(),
+            refused: vec!["é".into()],
+        };
+        let read = answer("dispatcher", Some(given)).unwrap();
+        assert_eq!(read.clone().view("github.com").sites, Some(lists));
+
+        for role in ["builder", "dispatch", "Dispatcher", " dispatcher", ""] {
+            let read = answer(role, Some(given)).unwrap();
+            assert_eq!(read.view("github.com").sites, None, "{role:?}");
+        }
+        let mut elsewhere = read.clone();
+        elsewhere.step.environment_id = Some("env-2".into());
+        assert_eq!(elsewhere.view("github.com").sites, None);
+        let mut blank_thread = read;
+        blank_thread.step.thread_id = Some(" ".into());
+        assert_eq!(blank_thread.view("github.com").sites, None);
+
+        for absent in [None, Some("null")] {
+            let read = answer("dispatcher", absent).unwrap();
+            assert_eq!(read.view("github.com").sites, None);
+        }
+        // Lists that aren't whole make the answer unreadable, whatever the role.
+        for broken in [
+            "{}",
+            "[]",
+            "true",
+            r#"[true, [], []]"#,
+            r#"{"all": true, "allowed": []}"#,
+            r#"{"all": 1, "allowed": [], "refused": []}"#,
+            r#"{"all": true, "allowed": null, "refused": []}"#,
+            r#"{"all": true, "allowed": [], "refused": [1]}"#,
+        ] {
+            for role in ["dispatcher", "builder"] {
+                assert!(answer(role, Some(broken)).is_err(), "{role}: {broken}");
+            }
+        }
     }
 
     #[test]

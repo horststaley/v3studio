@@ -27,11 +27,12 @@ use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
     Check, CredentialsRequest, EndRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef,
-    ReleaseRequest, RenewRequest, Request, Resource, ResourceKind, RevokeRequest, SpendRequest,
-    TicketRequest, UsageRequest, clip, parse_request,
+    ReleaseRequest, RenewRequest, Request, Resource, ResourceKind, RevokeRequest, SitesRequest,
+    SpendRequest, TicketRequest, UsageRequest, clip, parse_request,
 };
 use crate::runs::{Runs, Step, read_run};
 use crate::secret::Secret;
+use crate::studio::{DISPATCHER, Sites};
 
 const OVER_RATE: &str = "over the connection's request rate";
 const NOT_CONFIGURED: &str = "credentials and spending aren't configured on this warden";
@@ -75,6 +76,9 @@ pub struct Reply {
     pub credentials: Option<Granted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spend: Option<SpendState>,
+    /// The sites a dispatcher's box may reach, for an allowed `sites` request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sites: Option<Sites>,
     /// The holds in force, for a `holds` request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holds: Option<Vec<Hold>>,
@@ -125,6 +129,7 @@ impl Reply {
             truncated: None,
             credentials: None,
             spend: None,
+            sites: None,
             holds: None,
             session: None,
             settings: None,
@@ -273,6 +278,7 @@ impl Warden {
             }
             Request::Credentials(asked) => return self.credentials(record, asked, peer, now),
             Request::Spend(asked) => return self.spend(record, asked, peer, now),
+            Request::Sites(asked) => return self.sites(record, asked, peer),
             Request::Usage(asked) => return self.usage(record, asked, peer, now),
             Request::Ticket(asked) => return self.ticket(record, asked, peer, now),
             Request::Renew(asked) => return self.renew(record, asked, peer, now),
@@ -1149,6 +1155,7 @@ impl Warden {
                 repo: of.repo.clone(),
                 expires_at,
                 deadline: of.deadline,
+                sites: key.is_none() && of.role == DISPATCHER,
                 key: opened,
                 token: minted.token,
             });
@@ -1421,6 +1428,39 @@ impl Warden {
             spent_today,
             daily_floor: floor,
         });
+        reply
+    }
+
+    /// Tells the egress proxy which sites a dispatcher's box may reach, as V3 Studio has them now.
+    /// The proxy asks every few seconds while a box is busy, so an answer makes no record: the
+    /// proxy logs what the box then reaches. A refusal is recorded like any other.
+    fn sites(&self, mut record: Record, asked: &SitesRequest, peer: Option<Peer>) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_the_proxy(peer, "ask for a box's sites")];
+            return self.record(record);
+        }
+        let view = match service.live_step(&asked.run, &asked.step) {
+            Ok(view) => view,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        let Some(sites) = view.sites else {
+            record.reasons = vec!["V3 Studio names no sites for the step".to_owned()];
+            return self.record(record);
+        };
+        let mut reply = Reply::new(
+            Verdict::Allow,
+            vec!["the sites the project's owner allows its dispatcher".to_owned()],
+            record.policy_version,
+        );
+        reply.sites = Some(sites);
         reply
     }
 
@@ -1782,6 +1822,10 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
         }
+        Request::Sites(asked) => {
+            record.run = Some(asked.run.clone());
+            record.step = Some(asked.step.clone());
+        }
         Request::Usage(asked) => {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
@@ -1944,6 +1988,7 @@ fn op_name(request: &Request) -> &'static str {
         Request::Explain(_) => "explain",
         Request::Credentials(_) => "credentials",
         Request::Spend(_) => "spend",
+        Request::Sites(_) => "sites",
         Request::Usage(_) => "usage",
         Request::Hold(_) => "hold",
         Request::Release(_) => "release",
@@ -2029,6 +2074,7 @@ mod tests {
                 project: Some("p".into()),
                 repo: Some("o/r".into()),
                 role: Some("builder".into()),
+                sites: None,
             })
         }
     }

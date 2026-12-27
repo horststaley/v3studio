@@ -62,10 +62,12 @@ One JSON object per line, answered by one JSON object per line:
   reserved for a model request; see "Spending" below.
 - `ticket`, `renew`, `revoke` and `end` are the egress proxy's, for a box's session; see "A box's
   session" below.
+- `sites` is the egress proxy's too: the internet sites a project's dispatcher may reach; see "A
+  dispatcher's sites" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
-or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
+an allowed `sites`, or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
 decision gives at most 20 policy reasons, each cut to 500 characters, then how many more there
 were. A `credentials`, `ticket` or `renew` reply may add the warden's own lines after those: the
 grant, or a token it couldn't revoke.
@@ -192,7 +194,9 @@ once its ticket or key names a session, never a ticket, key or token.
   warden mints the session's first token as "Credentials" says, every check made again, and
   answers with `"session":{"run","step","repo","expires_at","deadline","key","token"}` (Unix
   seconds): `expires_at` is when the token stops serving the box (its hour, or the deadline if
-  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. The warden keeps the
+  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. A dispatcher's session
+  also has `"sites":true`, here alone and for no other role: its box may open tunnels to the sites
+  `sites` names. The warden keeps the
   key's SHA-256 alone, and each live token of the session, so that ending it revokes them all,
   in memory alone and wiped as it's dropped. A refusal spends the ticket; one whose record
   couldn't be written leaves it as it was, to expire. A minted token that isn't handed out is
@@ -229,6 +233,25 @@ session's, to be revoked at its end. A token taken from a session to be revoked 
 held until GitHub has revoked it, so no other session is handed it meanwhile; one GitHub won't
 revoke goes back to its session, or, that session ended, counts as held until its hour is surely
 over.
+
+## A dispatcher's sites
+
+```json
+{"op":"sites","run":"run-52","step":"wake/3/0"}
+{"decision":"allow","reasons":["the sites the project's owner allows its dispatcher"],"policy_version":"9f2c…","sites":{"all":false,"allowed":["docs.example.com","*.example.org"],"refused":["tracker.example.net"]}}
+```
+
+The egress proxy asks this before it opens a tunnel for a dispatcher's box, and again while one is
+open (`loop/boxes/README.md`, "A dispatcher's sites"). The caller must be one of `proxies`, and the
+step live, as for spending. V3 Studio is asked each time, so the owner's change counts at the next
+request. It gives sites only for a step whose role is `dispatcher`, while the project's dispatcher
+is on, and the warden takes them only for a thread on V3 Studio's own server. The lists go on
+exactly as V3 Studio has them: the proxy judges a site by them, and no policy is asked. An answer
+whose `sites` isn't whole lists is unreadable, for every request that reads the step.
+
+An allowed `sites` makes no audit record, as the proxy asks every few seconds while a box is busy;
+the proxy's own log has each site a box reached. A refusal is recorded, with its reason and never a
+site.
 
 ## Spending
 
@@ -654,13 +677,13 @@ explanation in the question's title or its choices' descriptions, not the body.
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject` (a gate's head, a
 forbid's or permit's policy id, a release's hold, a usage report's reservation), a credentials,
-spend or usage request's `step` (a hold or release question's name), a hold or release's `hold`
+spend, usage or `sites` request's `step` (a hold or release question's name), a hold or release's `hold`
 (see "Holds"), an allowed spend or usage's `spend` (see "Spending"), the SHA-256 of each
 input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
 `decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
 record is written and synced (with the log's folder, when the log is new) before its reply is sent,
-and nothing is allowed if its record can't be written. A write that fails partway is cut back
-off the file, so the log stays whole; if that fails too, every request is denied until a restart.
+and nothing is allowed if its record can't be written, but for `sites`, which has none when
+allowed. A write that fails partway is cut back off the file, so the log stays whole; if that fails too, every request is denied until a restart.
 `explain` reads the file without holding up other requests. A forbid or permit is saved before
 its record is written, so a crash between the two leaves it saved but unrecorded; on start the
 warden finds any such policy and records it under the op `recover`. A forbid stays in force, as
