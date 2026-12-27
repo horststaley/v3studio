@@ -15,6 +15,9 @@ describe("a dispatcher's sites in the loop's settings", () => {
       "*",
     ];
     expect(notSites(["ok.example.com", ...wrong].join(" "))).toEqual(wrong);
+    // The proxy reads no name over 253 characters.
+    const longest = `${"a.".repeat(125)}com`;
+    expect(notSites(`${longest} *.${longest} a${longest}`)).toEqual([`a${longest}`]);
   });
 
   it("moves a site between the lists, whatever it was before", () => {

@@ -75,8 +75,9 @@ const loaded = Effect.fn("loaded")(function* (
   const service = registry.service({
     runsUnderWay: () => Effect.succeed(2),
     changed: (file) => Effect.sync(() => reloads.push(file)),
+    // Loading a file lets other work in, as it does on the server.
     verify: (_file, name, values) =>
-      Effect.sync(() => {
+      Effect.map(Effect.yieldNow, () => {
         try {
           declare(name, input, { get: () => ({ version: 99, values }) });
           return breaks(values);
@@ -361,6 +362,23 @@ it.effect("a card's answer from a signed-in app saves as that app would, and no 
       .save((now) => now, { answeredBySession: "session-1" }, "Answered a card")
       .pipe(Effect.flip);
     assert.include(nowhere.message, "can't be saved here");
+  }),
+);
+
+it.effect("two cards answered at once are both saved", () =>
+  Effect.gen(function* () {
+    const { made } = yield* loaded(loop(seeded()));
+    const answer = (change: Readonly<Record<string, unknown>>) =>
+      made.handle.save(
+        (now) => withEntry(now, "app", change),
+        { answeredBy: "Phone", answeredBySession: "session-1" },
+        "Answered a card",
+      );
+    yield* Effect.all([answer({ rounds: 4 }), answer({ brief: "Two at once" })], {
+      concurrency: "unbounded",
+    });
+    assert.strictEqual(made.handle.now().version, 3);
+    assert.deepInclude(made.handle.entry("app"), { rounds: 4, brief: "Two at once" });
   }),
 );
 
