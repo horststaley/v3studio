@@ -295,12 +295,12 @@ in it, to move there unless the file is there already.
 In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
 start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
-from no signed-in app, and the step's own lines on that answer, which can repeat them. What a
-workflow puts in its run's own title, outcome or result it reads as it is. It can't start a run
-there, answer or withdraw a question, or see what workflows store. Like any thread, it resumes and
-cancels only with full access: where new threads start with less, it can read the runs alone. A run
-it cancels says so. A resume runs the failed steps again and needs no card: what they spend still
-counts to the project's daily limit, which the warden holds.
+from no signed-in app, or in withdrawing a question, and the step's own lines on them: of such an
+answer it reads the choice alone. What a workflow puts in its run's own title, outcome or result it
+reads as it is. It can't start a run there, answer or withdraw a question, or see what workflows
+store. Like any thread, it resumes and cancels only with full access: where new threads start with
+less, it can read the runs alone. A run it cancels says so. A resume runs the failed steps again and
+needs no card: what they spend still counts to the project's daily limit, which the warden holds.
 
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
 role, box, repo and daily limit: while it runs, the step the warden reads (`GET
@@ -370,8 +370,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   judges without the dispatcher's word.
 - sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
   that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
-  tells a proposal's end, so it counts to "Messages an hour" like any other news. T3's own scheduled
-  tasks aren't its: a message from one would run in its thread outside the run's steps.
+  tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled
+  tells it nothing. T3's own scheduled tasks aren't its: a message from one would run in its thread
+  outside the run's steps.
 
 A ticket whose last run ended without a merge starts again only on a new Yes: to the ticket as it
 now reads, answered after that run ended, and not used by another start. The dispatcher asks for it

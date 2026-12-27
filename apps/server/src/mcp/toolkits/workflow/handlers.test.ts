@@ -336,6 +336,7 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
     const told = [
       { name: "cli", result: { choice: "Go on" } },
       { name: "long", result: null },
+      { name: "withdrawn", detail: "withdrawn", result: null },
       {
         name: "app",
         result: { choice: "Go on", reason: "Typed in app", answeredBySession: "s-1" },
@@ -368,6 +369,12 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
               answered("cli"),
               // One too long to keep whole is kept as its JSON cut short.
               { ...answered("cli"), name: "long", result: '{"reason":"Typed in cli…' },
+              {
+                ...answered("cli"),
+                name: "withdrawn",
+                detail: "withdrawn by cli: Typed in cli",
+                result: { withdrawn: { by: "cli", reason: "Typed in cli" } },
+              },
               answered("app", "s-1"),
             ],
           });

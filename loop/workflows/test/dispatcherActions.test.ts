@@ -287,7 +287,7 @@ describe("a project's dispatcher proposing and starting", () => {
     return { told, cards, versions, last: wakes(w.turns).at(-1)?.prompt ?? "" };
   };
 
-  it("wakes the dispatcher when the time it set comes, with what it set it for", async () => {
+  it("wakes the dispatcher when the time it set comes, with what it set it for, and for none taken back", async () => {
     const w = world({ runs: 2, wakes: 6 });
     await w.run(
       Effect.gen(function* () {
@@ -296,16 +296,25 @@ describe("a project's dispatcher proposing and starting", () => {
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
             yield* dispatcherOf(w);
-            const { runId } = yield* workflows.start(
-              "loop-dispatcher-wake",
-              { ...mine, minutes: 0.01, text: "Look at the nightly run" },
-              { idempotencyKey: `${keys.dispatcherWakes(mine.projectId)}${++runs}/` },
-            );
-            yield* workflows
-              .waitFor(runId, (run) => ENDED.includes(run.status))
-              .pipe(Effect.timeout("30 seconds"));
+            const set = (minutes: number, text: string) =>
+              workflows.start(
+                "loop-dispatcher-wake",
+                { ...mine, minutes, text },
+                { idempotencyKey: `${keys.dispatcherWakes(mine.projectId)}${++runs}/` },
+              );
+            const over = (runId: string) =>
+              workflows
+                .waitFor(runId, (run) => ENDED.includes(run.status))
+                .pipe(Effect.timeout("30 seconds"));
+            yield* over((yield* set(0.01, "Look at the nightly run")).runId);
             yield* w.watch;
             yield* w.restsAt("events/3");
+            // Seen going, then cancelled: nothing to tell, so the watcher's pass skips.
+            const { runId } = yield* set(30, "Look again");
+            yield* w.watch;
+            yield* workflows.cancel(runId, "Not needed");
+            yield* over(runId);
+            expect((yield* w.watch).status).toBe("skipped");
           }),
         );
       }),

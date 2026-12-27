@@ -57,7 +57,12 @@ const withoutUnsignedWords = (step: WorkflowStep): WorkflowStep => {
   const { outcome: _outcome, points: _points, ...rest } = step;
   // Only what it chose: an answer's other fields hold whatever its sender put there.
   const { choice } = answer;
-  return { ...rest, result: choice === undefined ? null : { choice } };
+  return {
+    ...rest,
+    // One withdrawn says by whom and why, in words anyone who may withdraw it typed.
+    detail: step.detail?.startsWith("withdrawn by ") === true ? "withdrawn" : step.detail,
+    result: choice === undefined ? null : { choice },
+  };
 };
 
 /** Run `runId`, if it is one of `projectId`'s. */

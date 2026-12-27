@@ -236,12 +236,10 @@ const message = Effect.fn("dispatch.message")(function* (
           );
         if (reply === null) return false;
         if (reply.delivery === "steered") return true;
-        const stopped = yield* orchestrator.interruptThread(scope, {
-          threadId,
-          runId: reply.runId,
-        });
-        // One that ended before the stop did take the message.
-        return stopped.status === "completed";
+        yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId });
+        return yield* invalid(
+          `The builder of run ${runId} had no turn under way to take your message, so the message's own turn was stopped. The builder may have read it.`,
+        );
       }),
     );
     if (!sent) continue;

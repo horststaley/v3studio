@@ -549,7 +549,8 @@ export const dispatcherWorkflow = (
             const proposals = [
               ...proposalsNow,
               ...ended.filter((one) => ownOf(one.key) !== undefined),
-            ];
+              // A wake-up taken back wakes no one.
+            ].filter((one) => one.status !== "cancelled" || ownOf(one.key)?.workflow !== WAKES);
             const answers = new Map<string, Answered>();
             for (const one of proposals) {
               if (going(one) || ownOf(one.key)?.workflow !== QUESTIONS) continue;
