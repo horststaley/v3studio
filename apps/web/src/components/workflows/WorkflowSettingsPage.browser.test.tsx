@@ -335,7 +335,7 @@ it("offers every model of an installed agent the server says isn't signed in", a
     .getByRole("button", { name: /DeepSeek/ })
     .first()
     .click();
-  await expect.element(option(/DeepSeek/)).toHaveTextContent("Unavailable");
+  await expect.element(option(/DeepSeek/)).toHaveTextContent(/Unavailable$/);
   await option(/Sonnet 5\.6/).click();
   await expect.element(screen.getByText(/can't run in this role/)).not.toBeInTheDocument();
   await expect
