@@ -7,7 +7,8 @@ head the warden gated.
   and the ticket. `loop-intake` starts it when a ticket with the project's labels is opened.
   `loop-sweep` starts it on a timer for every open labelled ticket, so a missed intake still
   gets its run. A key keeps its run, ended or not, so neither one starts a second run for a
-  ticket.
+  ticket. Only a project's dispatcher starts one again, on your new Yes (see "A project's
+  dispatcher").
 - `lib/` holds what the runs use. `schemas.ts` has what agents return, `keys.ts` has every
   store key and comment marker, `decide.ts` has the pure decisions, `warden.ts` talks to the
   warden's socket, `github.ts` talks to GitHub as the loop's App, `cards.ts` asks every
@@ -323,7 +324,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
   time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
   by when each started, so a run resumed or paused while they are read is still counted). A
-  ticket's run starts once: one that ended isn't started again. A run started so skips the
+  ticket whose run ended without a merge can start again, as below. A run started so skips the
   pickup question only while the text the run read at its start, which its agents get, is the
   approved text, the ticket still reads so when the run reaches the question, read afresh then,
   and the project's dispatcher is on; an edit after the Yes asks again, and with the dispatcher
@@ -333,6 +334,26 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
   for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
   the warden's own words in `warden.rs`, which a test pins.
+
+A ticket whose last run ended without a merge starts again only on a new Yes: to the ticket as it
+now reads, answered after that run ended, and not used by another start. The dispatcher asks for it
+as for a changed ticket, with new text or the same, and the card says in a line above the text that
+the ticket ran before and how that run ended. A permit never starts a ticket a second time. A
+ticket with a run going, waiting or paused doesn't start, nor does one that merged: a run of it
+completed, or GitHub shows a merged pull request from any of its runs' branches. If GitHub can't
+be read, nothing starts.
+
+- The first run keeps the ticket's key, and each later one adds `try:<n>/` to it. Everything that
+  looks up a ticket's run takes the one with the highest number (`ticketTry` in `lib/keys.ts`).
+- The start marks the Yes as used by the new run's key just before it starts that key, in one step.
+  Cut off by a restart, the step finds its own mark and starts the same key, which is one run.
+- The Yes counts from when the owner answered, not from when it was kept: a proposal can pause in
+  between, and a run can end meanwhile.
+- Each later run builds on a branch of its own, `loop/<key>-<digest>-<n>`, and opens a new pull
+  request. Before it builds, it comments once on any pull request an earlier run left open, naming
+  itself and its branch, and leaves it open and unchanged. Closing it is yours.
+- If the ticket no longer reads as you said yes to when a later run reaches the pickup question, it
+  asks you, whatever a permit allows.
 
 Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
 with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved
@@ -346,7 +367,8 @@ timer otherwise, so a server that uses none runs nothing new. It reads a project
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
-are going and no open ticket of the project's labels is left without a run. While fewer are going
+are going and no open ticket of the project's labels is left without a run (or with an ended one
+and a Yes given since, which waits for its next run). While fewer are going
 and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
 same store key). The tracker is read for that at most every five minutes, and at once after a run
@@ -484,7 +506,8 @@ loads it again.
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
-answers reaching the next round (and with nothing pushed), a push during review, rounds running out,
+answers reaching the next round (and with nothing pushed), a ticket started again after its run
+ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
 and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate

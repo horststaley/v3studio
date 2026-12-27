@@ -44,6 +44,9 @@ describe("branchOf", () => {
     expect(branchOf(ticket)).toBe(branchOf({ ...ticket }));
     // Two scopes of one project can share a key; their branches can't.
     expect(branchOf({ ...ticket, scope: "upstream" })).not.toBe(branchOf(ticket));
+    // Its first run's branch as it always was, and one of its own for each later run.
+    expect(branchOf(ticket, 1)).toBe(branchOf(ticket));
+    expect(branchOf(ticket, 2)).toBe(`${branchOf(ticket)}-2`);
   });
 });
 

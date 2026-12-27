@@ -29,6 +29,18 @@ const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.sli
 export const agentWord = (model: Model | undefined, otherwise: string) =>
   family(model) ?? otherwise;
 
+/** What a ticket started again did about its earlier runs' open pull requests, `left`. */
+export const earlierOutcome = (
+  left:
+    | { readonly outcome: "done"; readonly value: ReadonlyArray<number> }
+    | { readonly outcome: "failed"; readonly reason: string },
+) =>
+  left.outcome === "failed"
+    ? `Couldn't say on the earlier pull request that this run builds the ticket again: ${left.reason}`
+    : left.value.length === 0
+      ? "No earlier pull request is open"
+      : `Left ${left.value.map((number) => `pull request #${number}`).join(" and ")} open, and said there that this run builds the ticket again`;
+
 /**
  * What each reviewer is called, by name: its model's family when no other reviewer shares it,
  * else its own name from the settings.

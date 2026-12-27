@@ -85,7 +85,12 @@ const WORKFLOW = "loop-ticket";
 const loop = T3.settings("loop", LOOP);
 const entries = Object.entries(projectsOn(loop));
 
-const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
+const TicketRun = Schema.Struct({
+  project: Schema.String,
+  issue: Issue,
+  /** Which of the ticket's runs this is, once a dispatcher starts it again; absent, the first. */
+  attempt: Schema.optional(Schema.Number),
+});
 
 /**
  * The one project entry a ticket is for: the first whose V3 Studio project and labels it has.
@@ -199,7 +204,10 @@ const cleanup = Effect.fn("cleanup")(function* (
           // An agent that never returned left no path; the builder's checkout is on the run's
           // branch, so it is found by that.
           const onBranch = listedWorktrees
-            .filter((listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue)}`)
+            .filter(
+              (listedTree) =>
+                listedTree.branch === `refs/heads/${branchOf(payload.issue, payload.attempt)}`,
+            )
             .flatMap((listedTree) => (listedTree.path === undefined ? [] : [listedTree.path]));
           // Only a worktree of the project's checkout, directly in its worktrees folder.
           for (const path of new Set([...paths, ...onBranch])) {
@@ -240,7 +248,7 @@ export const ticket = workflow(
     asks: cards.ASKS,
     onEnd: cleanup,
   },
-  Effect.fn(function* ({ project: name, issue }, run) {
+  Effect.fn(function* ({ project: name, issue, attempt = 1 }, run) {
     yield* title(`${issue.displayKey} ${issue.title}`);
     yield* subject(issue);
     const p = yield* step(
@@ -329,15 +337,16 @@ export const ticket = workflow(
         }
       }).pipe(
         Effect.flatMap((on) => (on ? approvedNow(name, issue, facts) : Effect.succeed(false))),
-        Effect.flatMap((approved) =>
-          approved
-            ? Effect.succeed(true)
-            : warden.allows(p.warden, {
-                run: run.id,
-                principal: WORKFLOW,
-                action: "run_workflow",
-                repo: p.repo,
-              }),
+        // A permit never picks a ticket up a second time: a Yes that no longer fits asks you.
+        Effect.filterOrElse(
+          (approved) => approved || attempt > 1,
+          () =>
+            warden.allows(p.warden, {
+              run: run.id,
+              principal: WORKFLOW,
+              action: "run_workflow",
+              repo: p.repo,
+            }),
         ),
       ),
     );
@@ -430,7 +439,38 @@ export const ticket = workflow(
       );
     }
 
-    const branch = branchOf(issue);
+    const branch = branchOf(issue, attempt);
+    // An earlier run's pull request stays open, untouched; it says where the ticket is built now.
+    if (attempt > 1) {
+      yield* step.try(
+        "earlier",
+        {
+          returns: Schema.Array(Schema.Number),
+          retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+          label: {
+            title: "Looking for an earlier run's open pull request",
+            outcome: words.earlierOutcome,
+            bookkeeping: (left) => left.outcome === "done" && left.value.length === 0,
+          },
+        },
+        Effect.gen(function* () {
+          const branches = Array.from({ length: attempt - 1 }, (_, n) => branchOf(issue, n + 1));
+          const open = (yield* github.pullsFrom(p.github, p.repo, branches)).filter(
+            (pull) => pull.state === "open",
+          );
+          for (const pull of open) {
+            yield* github.comment(
+              p.github,
+              p.repo,
+              pull.number,
+              `The loop is building ${facts.displayKey} again, in run ${run.id}, on the branch \`${branch}\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.`,
+              keys.commentMarker(run.id, "earlier"),
+            );
+          }
+          return open.map((pull) => pull.number);
+        }),
+      );
+    }
     const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),

@@ -2,17 +2,23 @@
 // or no to on a card, and it starts the run of a ticket the owner said yes to, within the owner's
 // number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
 // V3 Studio project, which is how each finds the project entry it acts for.
-import { spelled, written } from "./briefs.ts";
+import { inline, spelled, written } from "./briefs.ts";
+import { branchOf } from "./decide.ts";
+import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
-import { GOING, going, ofAnotherProject } from "./wakes.ts";
+import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
 const { workflow, step, ask, stop, start, store, issues, within } = T3;
 type Issue = typeof T3.Issue.Type;
 /** The ticket workflow, which a start runs. */
 type TicketWorkflow = Parameters<
-  typeof start<{ readonly project: string; readonly issue: Issue }>
+  typeof start<{
+    readonly project: string;
+    readonly issue: Issue;
+    readonly attempt?: number | undefined;
+  }>
 >[0];
 
 const kept = { bookkeeping: true } as const;
@@ -34,7 +40,10 @@ export const Approval = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   sessionId: Schema.String,
+  /** When the owner answered. */
   at: Schema.String,
+  /** The key of the run it started: one Yes covers one start. */
+  used: Schema.optional(Schema.String),
 });
 
 /** The project entry whose dispatcher acts, with what its actions need. */
@@ -61,19 +70,21 @@ interface Reads {
 const matches = (approval: typeof Approval.Type, now: Reads) =>
   approval.url === now.url && approval.title === now.title && approval.body === now.body;
 
-const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
+export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
   store.entry(keys.dispatcherApproval(name, issue), Approval);
 
-/** Whether the ticket, read just now, still reads as the owner approved it. */
-const approvedAsItReads = (
-  name: string,
-  issue: { readonly scope: string; readonly key: string },
-  now: Reads,
+/**
+ * Whether a Yes covers the start of the run `key`, the ticket's last run being `last`: given after
+ * that one ended, and not used by another start.
+ */
+export const covers = (
+  approval: typeof Approval.Type,
+  last: Pick<Listed, "endedAt"> | undefined,
+  key: string,
 ) =>
-  Effect.map(
-    approvalOf(name, issue).get,
-    (approval) => Option.isSome(approval) && matches(approval.value, now),
-  );
+  (approval.used === undefined || approval.used === key) &&
+  (last === undefined ||
+    (last.endedAt !== null && Date.parse(approval.at) > Date.parse(last.endedAt)));
 
 /**
  * Whether the owner approved the ticket both as the run read it, `read`, which its agents work
@@ -93,6 +104,27 @@ export const approvedNow = (name: string, issue: Issue, read: Reads) =>
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/** What the card says of a ticket's last run: a line above its text, and what a Yes then does. */
+const ranBefore = (displayKey: string, last: Pick<Listed, "status" | "detail">) => {
+  if (going(last)) {
+    return {
+      line: `${displayKey}'s run is still going: a Yes given before it ends doesn't start it again.`,
+      yes: "Change it as written; the run going now keeps the text it began with.",
+    };
+  }
+  if (last.status === "completed") {
+    return {
+      line: `${displayKey} ran before, and that run merged its pull request, so it doesn't run again.`,
+      yes: "Change it as written; no run starts.",
+    };
+  }
+  const said = last.detail?.trim() ? `: ${inline(cut(spelled(last.detail), 300))}` : ".";
+  return {
+    line: `${displayKey} ran before, and that run ${ENDINGS[last.status] ?? "ended"}${said}`,
+    yes: "Change it as written; the dispatcher may then start it again, in a new pull request. An earlier one stays as it is.",
+  };
+};
 
 /** The ticket's text as the card shows it: its title, then its body, as they are filed. */
 const shown = (text: { readonly title: string; readonly body: string }) =>
@@ -162,6 +194,17 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
     }
   });
 
+  /** Every run of a ticket, the last one first. */
+  const triesOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
+    Effect.map(
+      T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRun(name, issue) }),
+      (found) =>
+        found
+          .map((one) => ({ ...one, ...keys.ticketTry(one.key) }))
+          .filter((one) => one.ticket === keys.ticketRun(name, issue))
+          .toSorted((a, b) => b.attempt - a.attempt),
+    );
+
   /**
    * Why `detail` can't be changed or started for `who`, if it can't: not the project's own, or
    * closed. Read in the step that acts, so a card that waited days acts on the ticket as it is.
@@ -220,16 +263,20 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   // Optional so a proposal journaled before it was kept still replays.
                   title: Schema.optional(Schema.String),
                   body: Schema.optional(Schema.String),
+                  // Optional for the same reason; absent too when the ticket never ran.
+                  ran: Schema.optional(Schema.Struct({ line: Schema.String, yes: Schema.String })),
                 }),
                 label: { title: "Reading the ticket it would change", ...kept },
               },
               Effect.gen(function* () {
                 const detail = yield* issues.read({ project: who.project, url: changing });
+                const last = (yield* triesOf(who.name, detail))[0];
                 return {
                   displayKey: detail.displayKey,
                   unfit: (yield* unfit(who, changing, detail)) ?? null,
                   title: detail.title,
                   body: detail.body,
+                  ...(last === undefined ? {} : { ran: ranBefore(detail.displayKey, last) }),
                 };
               }),
             );
@@ -250,11 +297,14 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             description:
               before === null
                 ? "File it as written; the dispatcher may then start its run."
-                : "Change it as written; the dispatcher may then start its run.",
+                : (before.ran?.yes ??
+                  "Change it as written; the dispatcher may then start its run."),
           },
           { value: "No", description: "Leave it; nothing is filed or changed." },
         ],
-        data: { body: shown(text) },
+        data: {
+          body: before?.ran === undefined ? shown(text) : `${before.ran.line}\n\n${shown(text)}`,
+        },
         timeout: PROPOSAL_WAITS,
       });
       if (Option.isNone(answer)) {
@@ -265,6 +315,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
       // or a thread is no one's.
       const session = answer.value.answeredBySession;
+      // The server always says when; an answer without it would cover no second start.
+      const answeredAt = answer.value.answeredAt ?? "";
       if (answer.value.choice !== "Yes") return { text: "The owner said no" };
       if (typeof session !== "string" || session === "") {
         return {
@@ -364,15 +416,14 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         "approved",
         { returns: Schema.Void, label: kept },
         asApproved
-          ? Effect.flatMap(Effect.sync(Date.now), (now) =>
-              approvalOf(written.name, written).set({
-                url: written.url,
-                title: written.title,
-                body: written.body,
-                sessionId: session,
-                at: new Date(now).toISOString(),
-              }),
-            )
+          ? approvalOf(written.name, written).set({
+              url: written.url,
+              title: written.title,
+              body: written.body,
+              sessionId: session,
+              // When the owner answered, not when this step ran: a run may have ended in between.
+              at: answeredAt,
+            })
           : Effect.void,
       );
       const did = before === null ? "Filed" : "Changed";
@@ -431,8 +482,29 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                 refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
               };
             }
+            const tries = yield* triesOf(who.name, issue);
+            const last = tries[0];
+            if (tries.some(going)) {
+              return { refused: `${detail.displayKey}'s run is already going` };
+            }
+            if (tries.some((one) => one.status === "completed")) {
+              return {
+                refused: `${detail.displayKey}'s run merged its pull request, so it doesn't start again`,
+              };
+            }
+            const attempt = (last?.attempt ?? 0) + 1;
+            const key = keys.ticketRun(who.name, issue, attempt);
             const p = yield* readProject(loop, who.name);
-            const approved = yield* approvedAsItReads(who.name, issue, detail);
+            const approval = approvalOf(who.name, issue);
+            const isYes = (kept: typeof Approval.Type) =>
+              matches(kept, detail) && covers(kept, last, key);
+            const approved = Option.exists(yield* approval.get, isYes);
+            // A permit picks a ticket up once: after its run ended, only the owner's new Yes does.
+            if (!approved && last !== undefined) {
+              return {
+                refused: `${detail.displayKey} ran before, and that run ${ENDINGS[last.status] ?? "ended"}: it starts again only on the owner's Yes to it as it reads now, given after that run ended. Propose it again, changed or as it reads`,
+              };
+            }
             const permitted =
               approved ||
               (yield* (
@@ -451,26 +523,50 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                 refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
               };
             }
-            const key = keys.ticketRun(who.name, issue);
             const goingNow = yield* goingRuns(who.name, who.project);
-            if (goingNow.some((one) => one.key === key)) {
-              return { refused: `${detail.displayKey}'s run is already going` };
-            }
             if (goingNow.length >= who.runs) {
               return {
                 refused: `${goingNow.length} runs are going, the owner's number is ${who.runs}: wait for one to end`,
               };
             }
+            if (last !== undefined) {
+              // Merged by hand after its run ended, or by a run cancelled just after its merge.
+              const branches = tries.map((one) => branchOf(issue, one.attempt));
+              const merged = (yield* github.pullsFrom(p.github, p.repo, branches)).find(
+                (pull) => pull.state === "merged",
+              );
+              if (merged !== undefined) {
+                return {
+                  refused: `${detail.displayKey}'s pull request #${merged.number} is merged, so it doesn't start again`,
+                };
+              }
+            }
+            if (approved) {
+              // Used before the start: this step run again after a restart starts the same key,
+              // which is one run, and no other start can take this Yes.
+              let took = false;
+              yield* approval.update((kept) => {
+                took = Option.exists(kept, isYes);
+                return Option.getOrUndefined(
+                  Option.map(kept, (value) => (took ? { ...value, used: key } : value)),
+                );
+              });
+              if (!took) {
+                return {
+                  refused: `the owner's Yes to ${detail.displayKey} changed just now: start it again`,
+                };
+              }
+            }
             const started = yield* start(
               ticket,
-              { project: who.name, issue },
+              { project: who.name, issue, ...(attempt === 1 ? {} : { attempt }) },
               { key, subject: issue },
             );
-            // Its key's run ended before: a ticket's run starts once.
+            // Its key has a run the list no longer gives.
             if (!started.created) {
               return { refused: `${detail.displayKey}'s run has already run and ended` };
             }
-            return { started: issue.displayKey };
+            return { started: `${issue.displayKey}${attempt === 1 ? "" : " again"}` };
           }),
         ),
       );

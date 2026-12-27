@@ -11,14 +11,18 @@ const GATE_DESCRIPTION_MAX = 120;
 
 /**
  * The branch a ticket's builder works on: the loop names it, never the agent. Its key to read,
- * and a digest of the whole ticket, since two scopes of one project can share a key.
+ * and a digest of the whole ticket, since two scopes of one project can share a key. A ticket
+ * started again gets a branch of its own, so it never touches what its earlier run pushed.
  */
-export const branchOf = (ticket: {
-  readonly tracker: string;
-  readonly host: string;
-  readonly scope: string;
-  readonly key: string;
-}) => {
+export const branchOf = (
+  ticket: {
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+    readonly key: string;
+  },
+  attempt = 1,
+) => {
   const readable = ticket.key
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -27,7 +31,7 @@ export const branchOf = (ticket: {
     .update(JSON.stringify([ticket.tracker, ticket.host, ticket.scope, ticket.key]))
     .digest("hex")
     .slice(0, 8);
-  return `loop/${readable}-${digest}`;
+  return `loop/${readable}-${digest}${attempt === 1 ? "" : `-${attempt}`}`;
 };
 
 /**

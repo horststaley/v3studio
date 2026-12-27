@@ -193,6 +193,8 @@ export interface Scenario {
     /** The ticket it was given for; the run's own by default. */
     readonly url?: string;
   };
+  /** Which of the ticket's runs it is, as a dispatcher starts it again; the first by default. */
+  readonly attempt?: number;
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -483,6 +485,23 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     const prefix = `/repos/${REPO}`;
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     const path = url.pathname.slice(prefix.length);
+    if (path === "/pulls" && request.method === "GET") {
+      const listed = [...state.pulls.values()].filter(
+        (pull) => url.searchParams.get("head") === `${REPO.split("/")[0]}:${pull.headRef}`,
+      );
+      // A listed PR has no `merged`, only when it was.
+      return send(
+        200,
+        listed.map((pull) => ({
+          number: pull.number,
+          state: pull.state,
+          merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
+          html_url: `https://github.com/${REPO}/pull/${pull.number}`,
+          head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
+          base: { ref: pull.base },
+        })),
+      );
+    }
     let match = /^\/pulls\/(\d+)$/.exec(path);
     if (match !== null && request.method === "GET") {
       const pull = state.pulls.get(Number(match[1]));
@@ -1054,7 +1073,11 @@ export const runTicket = async (scenario: Scenario) => {
         ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
         : (yield* workflows.start(
             "loop-ticket",
-            { project: "example", issue },
+            {
+              project: "example",
+              issue,
+              ...(scenario.attempt === undefined ? {} : { attempt: scenario.attempt }),
+            },
             { idempotencyKey: "ticket-under-test" },
           )).runId;
     });

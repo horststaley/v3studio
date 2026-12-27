@@ -199,6 +199,22 @@ const readPullWith = async (
 export const readPull = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
 
+/** Every PR, open or not, from one of the repo's own `branches`. */
+export const pullsFrom = (config: GitHubConfig, repo: string, branches: ReadonlyArray<string>) =>
+  withRepo(config, repo, async (call) => {
+    const found: Array<Pull> = [];
+    for (const branch of branches) {
+      const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
+      const listed = (await ok(
+        call,
+        `/pulls?state=all&head=${head}&per_page=100`,
+      )) as ReadonlyArray<PullJson>;
+      // GitHub ignores a `head` it can't read, and lists every PR.
+      found.push(...listed.map(pullOf).filter((pull) => pull.headRef === branch));
+    }
+    return found;
+  });
+
 /**
  * Where CI stands on the PR's head now: its check runs and the latest status of each context.
  * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.

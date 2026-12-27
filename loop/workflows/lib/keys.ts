@@ -1,11 +1,24 @@
 // Every key the loop's workflows keep things under: run keys and store keys. Each ends with a
 // separator, so one ticket's prefix never matches another's.
 
-/** The one run of the ticket workflow for an issue of a project entry. */
+/**
+ * The run of the ticket workflow for an issue of a project entry. One started again after it ended
+ * adds its number, in a form no tracker's scope or key has, so every run of a ticket starts with
+ * its first one's key.
+ */
 export const ticketRun = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
-) => `${ticketRuns(project)}${issue.scope}/${issue.key}/`;
+  attempt = 1,
+) => `${ticketRuns(project)}${issue.scope}/${issue.key}/${attempt === 1 ? "" : `try:${attempt}/`}`;
+
+/** Which ticket a `ticketRun` key is for, by its first run's key, and which of its runs it is. */
+export const ticketTry = (key: string) => {
+  const again = /^(.*\/)try:(\d+)\/$/.exec(key);
+  return again === null
+    ? { ticket: key, attempt: 1 }
+    : { ticket: again[1]!, attempt: Number(again[2]) };
+};
 
 /**
  * The checkouts the server made for a run's agents, which its cleanup removes. Its own prefix:

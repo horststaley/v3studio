@@ -39,20 +39,37 @@ T3.workflow(
 // may tell fewer events a message, to show a batch split, and may read the tracker every look.
 dispatcherWorkflow(
   loop,
-  "stand-in-ticket",
+  process.env["LOOP_TEST_WATCHES"] ?? "stand-in-ticket",
   Number(process.env["LOOP_TEST_NEWEST"] ?? "500"),
   Number(process.env["LOOP_TEST_BATCH"] ?? "50"),
   Number(process.env["LOOP_TEST_TRACKER"] ?? String(5 * 60_000)),
 );
 
 // A stand-in for the ticket workflow as a dispatcher's start runs it: it waits, going, until the
-// test ends it.
+// test says how it goes on.
 const picked = T3.workflow(
   "stand-in-picked",
-  { version: 1, payload: Schema.Struct({ project: Schema.String, issue: T3.Issue }) },
+  {
+    version: 1,
+    payload: Schema.Struct({
+      project: Schema.String,
+      issue: T3.Issue,
+      attempt: Schema.optional(Schema.Number),
+    }),
+    asks: { merge: "Merge?" },
+  },
   Effect.fn(function* ({ issue }) {
     yield* T3.title(`${issue.displayKey} ${issue.title}`);
-    yield* T3.wait("hold", { channel: "hold", returns: Schema.Unknown, timeout: "1 day" });
+    const how = Option.getOrUndefined(
+      yield* T3.wait("hold", { channel: "hold", returns: Schema.String, timeout: "1 day" }),
+    );
+    if (how === "fail") {
+      yield* T3.step("build", { returns: Schema.Void }, Effect.fail(new Error("no such file")));
+    }
+    if (how === "ask") {
+      yield* T3.ask("merge/1", { title: "Merge it?", choices: ["Merge", "Hold"], kind: "merge" });
+    }
+    if (how?.startsWith("stop: ")) return yield* T3.stop(how.slice(6));
     return "picked";
   }),
 );
