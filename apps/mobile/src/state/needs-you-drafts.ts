@@ -64,15 +64,17 @@ export function createNeedsYouDrafts(input: {
   );
 }
 
-/** Whether a thread's draft was for a request it no longer asks, now that it asks another. */
-export function draftIsForAnother(
+/** Whether a thread's draft is for a request that is no longer pending. */
+export const draftIsResolved = (
   draft: NeedsYouDraft | null,
-  requestIds: ReadonlyArray<string>,
-): boolean {
-  return (
-    draft?.kind === "answers" && requestIds.length > 0 && !requestIds.includes(draft.requestId)
-  );
-}
+  pendingRequestIds: ReadonlyArray<string>,
+): boolean => draft?.kind === "answers" && !pendingRequestIds.includes(draft.requestId);
+
+/** Whether the item's card shows a started answer: a thread's shows an approval before a question. */
+export const answerStarted = (
+  item: { readonly kind: "question" } | { readonly kind: "thread"; readonly request: string },
+  draft: NeedsYouDraft | null,
+): boolean => draft !== null && (item.kind === "question" || item.request === "input");
 
 /**
  * The started card beside the list, by its item's key: the one to go on with on a page of its own

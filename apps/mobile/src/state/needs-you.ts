@@ -1,9 +1,15 @@
-import { createNeedsYouAtoms, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import {
+  createNeedsYouAtoms,
+  needsYouThreadKey,
+  type NeedsYouItem,
+} from "@t3tools/client-runtime/state/needs-you";
+import { onThreadRequestsResolved } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { createNeedsYouDrafts } from "./needs-you-drafts";
+import { appAtomRegistry } from "./atom-registry";
+import { createNeedsYouDrafts, draftIsResolved } from "./needs-you-drafts";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
@@ -32,4 +38,12 @@ export const needsYouDraftAtom = createNeedsYouDrafts({
       return Option.isSome(list) && (list.value.unlisted?.questions ?? 0) === 0;
     });
   }),
+});
+
+// A thread can ask something new and never leave the list, so its item can't say that it was answered.
+onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
+  const draft = needsYouDraftAtom(needsYouThreadKey(environmentId, threadId));
+  if (draftIsResolved(appAtomRegistry.get(draft), pendingRequestIds)) {
+    appAtomRegistry.set(draft, null);
+  }
 });

@@ -13,7 +13,7 @@ import { cn } from "../../lib/cn";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
 import { needsYou, needsYouDraftAtom } from "../../state/needs-you";
-import { startedCardBeside } from "../../state/needs-you-drafts";
+import { answerStarted, startedCardBeside } from "../../state/needs-you-drafts";
 import { NeedsYouCard, useNeedsYouProjectTitle } from "./NeedsYouCard";
 
 // From this width the open card sits beside the list, as on the web.
@@ -118,7 +118,7 @@ export function NeedsYouScreen() {
   const [picked, setPicked] = useState<string | null>(null);
   const wide = width >= SIDE_BY_SIDE_WIDTH;
   const open = wide ? (items.find((item) => item.key === picked) ?? items[0]) : undefined;
-  const started = useAtomValue(needsYouDraftAtom(open?.key ?? "")) !== null;
+  const openDraft = useAtomValue(needsYouDraftAtom(open?.key ?? ""));
   // Tab panes stay mounted when hidden, and must not open a page over the shown one.
   const tabShown = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const homeOnTop = useNavigationState((state) => state.routes[state.index]?.name === "Home");
@@ -131,10 +131,14 @@ export function NeedsYouScreen() {
     wide,
     listOnTop,
     cardPageOpen,
-    open: started ? open?.key : undefined,
+    open: open !== undefined && answerStarted(open, openDraft) ? open.key : undefined,
   });
   if (beside !== previousBeside) setBeside(beside);
-  const goOnWith = !wide && listOnTop && items.some((item) => item.key === beside) ? beside : null;
+  const besideDraft = useAtomValue(needsYouDraftAtom(beside ?? ""));
+  const besideStarted = items.some(
+    (item) => item.key === beside && answerStarted(item, besideDraft),
+  );
+  const goOnWith = !wide && listOnTop && besideStarted ? beside : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folding phone closed on a started answer: the card beside the list goes on as a page of its own
   useEffect(() => {
     if (goOnWith !== null)

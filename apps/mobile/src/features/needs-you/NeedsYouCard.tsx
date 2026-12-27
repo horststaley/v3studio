@@ -24,14 +24,14 @@ import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtim
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
-import { draftIsForAnother, type NeedsYouDraft } from "../../state/needs-you-drafts";
+import type { NeedsYouDraft } from "../../state/needs-you-drafts";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -280,15 +280,6 @@ function ThreadCard({
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
-  const [draft, setDraft] = useAtom(needsYouDraftAtom(item.key));
-  const outdated = draftIsForAnother(
-    draft,
-    (requests?.userInputs ?? []).map((asked) => asked.requestId),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread asked again after its last question was answered elsewhere, and stayed in the list
-  useEffect(() => {
-    if (outdated) setDraft(null);
-  }, [outdated, setDraft]);
   // A question answered by a message, or one the provider can no longer take, is the thread's.
   const answerable =
     input !== undefined && input.responseCapability === "live" && input.responseMode === undefined;

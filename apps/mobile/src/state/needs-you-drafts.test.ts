@@ -2,7 +2,12 @@ import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createNeedsYouDrafts, draftIsForAnother, startedCardBeside } from "./needs-you-drafts";
+import {
+  createNeedsYouDrafts,
+  answerStarted,
+  draftIsResolved,
+  startedCardBeside,
+} from "./needs-you-drafts";
 
 const question = (runId: string, asking: string) => ({
   runId,
@@ -97,12 +102,20 @@ describe("a started answer in Needs you", () => {
     expect(read(rain)).toEqual(draft);
   });
 
-  it("is outdated when its thread asks another question without leaving the list", () => {
+  it("is resolved once its thread waits on something else", () => {
     const answers = { kind: "answers", requestId: "r1", answers: {} } as const;
-    expect(draftIsForAnother(answers, ["r2"])).toBe(true);
-    expect(draftIsForAnother(answers, ["r0", "r1"])).toBe(false);
-    // Not loaded yet, or not known.
-    expect(draftIsForAnother(answers, [])).toBe(false);
+    expect(draftIsResolved(answers, ["r0", "r1"])).toBe(false);
+    expect(draftIsResolved(answers, ["r2"])).toBe(true);
+    expect(draftIsResolved(answers, [])).toBe(true);
+    expect(draftIsResolved(null, [])).toBe(false);
+  });
+
+  it("isn't started on a thread that now shows an approval", () => {
+    const answers = { kind: "answers", requestId: "r1", answers: {} } as const;
+    expect(answerStarted({ kind: "thread", request: "input" }, answers)).toBe(true);
+    expect(answerStarted({ kind: "thread", request: "approval" }, answers)).toBe(false);
+    expect(answerStarted({ kind: "question" }, draft)).toBe(true);
+    expect(answerStarted({ kind: "question" }, null)).toBe(false);
   });
 
   const open = { wide: true, listOnTop: true, cardPageOpen: false, open: "rain" };
