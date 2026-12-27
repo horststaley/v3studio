@@ -289,13 +289,13 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { windowsDrivePaths } = props;
+  const { windowsDrivePaths, linkFilePaths = true } = props;
   const { markdown, fileHrefs } = useMemo(() => {
     const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, fileLink),
+          markdownForNativeRendering(props.markdown, linkFilePaths ? fileLink : undefined),
           mathEnabled,
         ),
         fileHrefs: new Set<string>(),
@@ -307,7 +307,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
     };
-  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
+  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, linkFilePaths]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
