@@ -348,6 +348,8 @@ export interface FakeAristotle {
       readonly watches: number;
       /** An answer set it going again after it ended. */
       readonly again?: boolean;
+      /** When it last changed, as the CLI gives it. */
+      readonly updated: string;
     }>;
   }>;
 }

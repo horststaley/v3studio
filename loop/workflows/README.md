@@ -145,7 +145,9 @@ maintainer could get wrong:
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,
   that finds the proof still working. `standOf` in `lib/aristotle.ts` tells the two apart, as the CLI
-  also says COMPLETE of a proof that only stopped to wait for an answer. A status that is neither
+  also says COMPLETE of a proof that only stopped to wait for an answer. A later proof in the same
+  project is told by what it changed itself: the properties it stated or reopened, and the questions
+  it asked, compared with what the run stored before it sent. A status that is neither
   one under way nor one ended sends nothing: the run looks again.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many

@@ -434,6 +434,9 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
       "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
     );
+    // One an earlier proof refuted and never sent back counts, but its time isn't this proof's.
+    const unsent = progressOf([listed[1]!], [], AT, [{ id: "1", mark: "refuted" }]);
+    expect([unsent.refuted, unsent.changed]).toEqual([1, null]);
     // Before Aristotle lists anything, no number is made up.
     expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
