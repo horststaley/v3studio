@@ -178,6 +178,7 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
                   : `Its project's dispatcher cancelled it${input.reason === undefined ? "" : `: ${input.reason}`}`,
               )
         ).pipe(Effect.mapError(refused));
+        if (own !== undefined) return yield* ownRun(workflows, own, runId);
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
       }),
     ),

@@ -3,8 +3,10 @@ import {
   OrchestratorMcpFailure,
   WorkflowReferenceKind,
   type WorkflowRun,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type * as Workflows from "../workflows/Workflows.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -41,6 +43,19 @@ const runOfProject = (run: WorkflowRun, projectId: string) =>
   aboutTicketOf(run, projectId) ||
   (run.subject?.kind === WorkflowReferenceKind.thread && projectOf(run) === projectId);
 
+/**
+ * `step` without the words typed in an answer no signed-in app sent: the loop takes those as no
+ * one's and passes them to no agent, so its dispatcher doesn't read them here either.
+ */
+const withoutUnsignedWords = (step: WorkflowStep): WorkflowStep => {
+  const { kind, result } = step;
+  if (kind !== "ask" || result === null || typeof result !== "object" || Array.isArray(result)) {
+    return step;
+  }
+  const { reason: _, ...answer } = result as Schema.JsonObject;
+  return answer["answeredBySession"] ? step : { ...step, result: answer };
+};
+
 /** Run `runId`, if it is one of `projectId`'s. */
 export const ownRun = Effect.fn("dispatcherProject.ownRun")(function* (
   workflows: Workflows.Workflows["Service"],
@@ -53,7 +68,7 @@ export const ownRun = Effect.fn("dispatcherProject.ownRun")(function* (
   if (!runOfProject(found.run, projectId)) {
     return yield* invalid(`Run ${runId} is not one of your project's.`);
   }
-  return found;
+  return { ...found, steps: found.steps.map(withoutUnsignedWords) };
 });
 
 /** How many runs one read lists, to pick the project's among them. */

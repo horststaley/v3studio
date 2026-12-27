@@ -312,6 +312,31 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
       subject: { kind, key: runId, address: { projectId }, title: "", url: null },
     });
     const OWN = "project:mcp-test";
+    const answered = (name: string, session?: string) => ({
+      name,
+      kind: "ask" as const,
+      status: "completed" as const,
+      attempts: 1,
+      detail: null,
+      threadId: null,
+      environmentId: null,
+      said: null,
+      result: {
+        choice: "Go on",
+        reason: `Typed in ${name}`,
+        ...(session === undefined ? {} : { answeredBySession: session }),
+      },
+      startedAt: "2026-11-20T00:00:00.000Z",
+      endedAt: "2026-11-20T00:00:00.000Z",
+    });
+    /** What a dispatcher gets of the two: no word of an answer no signed-in app sent. */
+    const told = [
+      { name: "cli", result: { choice: "Go on" } },
+      {
+        name: "app",
+        result: { choice: "Go on", reason: "Typed in app", answeredBySession: "s-1" },
+      },
+    ];
     const others = Array.from({ length: 500 }, (_, at) =>
       about(`other-${at}`, "issue", "project:another"),
     );
@@ -330,7 +355,11 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
           Effect.succeed(filter?.before === "other-499" ? older : others),
         get: (runId: string) => {
           const run = [...others, ...older].find((one) => one.runId === runId)!;
-          return Effect.succeed({ ...emptyRun, run });
+          return Effect.succeed({
+            ...emptyRun,
+            run,
+            steps: [answered("cli"), answered("app", "s-1")],
+          });
         },
         questions: Effect.succeed(
           ["other-1", "ticket"].map((runId) => ({
@@ -373,10 +402,11 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
     expect(ids(paged)).toEqual(["ticket", "wake-up"]);
     expect(paged).toMatchObject({ more: true });
     expect(yield* run({ action: "questions" })).toMatchObject({ questions: [{ runId: "ticket" }] });
-    expect(yield* run({ action: "read", runId: "ticket" })).toMatchObject({
-      run: { runId: "ticket" },
-    });
-    yield* run({ action: "resume", runId: "ticket" });
+    const read = yield* run({ action: "read", runId: "ticket" });
+    expect(read).toMatchObject({ run: { runId: "ticket" }, steps: told });
+    const resumed = yield* run({ action: "resume", runId: "ticket" });
+    expect(resumed).toMatchObject({ steps: told });
+    expect(JSON.stringify([read, resumed])).not.toContain("Typed in cli");
     yield* run({ action: "cancel", runId: "ticket", reason: "The ticket changed" });
     yield* run({ action: "cancel", runId: "wake-up" });
     const expected = [

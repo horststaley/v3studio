@@ -293,11 +293,12 @@ but its thread lasts between wakes. A file an earlier version kept in the store,
 
 In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
-start or a wake-up. A read gives every step's output. It can't start a run there, answer or withdraw a
-question, or see what workflows store. Like any thread, it resumes and cancels only with full
-access: where new threads start with less, it can read the runs alone. A run it cancels says so. A
-resume runs the failed steps again and needs no card: what they spend still counts to the project's
-daily limit, which the warden holds.
+start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
+from no signed-in app. It can't start a run there, answer or withdraw a question, or see what
+workflows store. Like any thread, it resumes and cancels only with full access: where new threads
+start with less, it can read the runs alone. A run it cancels says so. A resume runs the failed
+steps again and needs no card: what they spend still counts to the project's daily limit, which the
+warden holds.
 
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
 role, box, repo and daily limit: while it runs, the step the warden reads (`GET
