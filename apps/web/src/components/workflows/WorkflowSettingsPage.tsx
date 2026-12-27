@@ -44,7 +44,12 @@ import { type ReactNode, type RefObject, type SetStateAction, useRef, useState }
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
-import { type ProviderInstanceEntry, providerInstanceEntriesFor } from "../../providerInstances";
+import {
+  isProviderInstancePickerReady,
+  offeredSignedOut,
+  type ProviderInstanceEntry,
+  providerInstanceEntriesFor,
+} from "../../providerInstances";
 import { getProviderModelCapabilities } from "../../providerModels";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
@@ -1821,7 +1826,9 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
   const settings = useEnvironmentSettings(environmentId);
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
-  const entries = providerInstanceEntriesFor(providers, settings, project ?? null);
+  const entries = providerInstanceEntriesFor(providers, settings, project ?? null).map(
+    offeredSignedOut,
+  );
   const selection =
     typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as unknown as ModelSelection)
@@ -1862,8 +1869,9 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           standardModel,
           entries.find((candidate) => candidate.instanceId === standard?.instanceId)?.driverKind,
         );
-  // With none set, the picker opens on the first agent's models and marks none of them.
-  const shown = selection ?? (entries[0] ? { instanceId: entries[0].instanceId, model: "" } : null);
+  // With none set, the picker opens on the first agent with models to offer and marks none of them.
+  const first = entries.find(isProviderInstancePickerReady) ?? entries[0];
+  const shown = selection ?? (first ? { instanceId: first.instanceId, model: "" } : null);
   return (
     <div className="space-y-2">
       {selection === null && !field.optional ? (
@@ -1882,6 +1890,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             instanceEntries={entries}
             modelOptionsByInstance={optionsByInstance}
             isComposerOwned={false}
+            opensOnModel
             // As wide as the selects around it, and with their arrow.
             triggerClassName={cn(
               SETTINGS_PICKER_TRIGGER_CLASSNAME,

@@ -1,4 +1,4 @@
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
+import { T, useGT, useLocale, useMessages, plural, part, Var } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -207,12 +207,15 @@ function modelJumpLabelsByKey(
 
 function ModelPickerProviderNotices({
   setupEntries,
+  signedOutProvider,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
+  /** The open tab's provider, offered though the server says it isn't signed in. */
+  signedOutProvider: string | undefined;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
     instanceId: ProviderInstanceId;
@@ -250,6 +253,14 @@ function ModelPickerProviderNotices({
         </div>
       ) : (
         <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
+      )}
+      {signedOutProvider === undefined ? null : (
+        <p className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground">
+          <T>
+            The server says <Var>{signedOutProvider}</Var> isn't signed in. The workflow's agents
+            may sign in another way.
+          </T>
+        </p>
       )}
       {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
         <p
@@ -375,6 +386,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
+  opensOnModel?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -445,6 +457,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     () => {
       if (
         props.lockedProvider !== null ||
+        props.opensOnModel ||
         activeInstanceHasSelectableUnavailableModel ||
         activeInstanceNeedsSetup
       ) {
@@ -1262,6 +1275,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             />
             <ModelPickerProviderNotices
               setupEntries={providerSetupEntries}
+              signedOutProvider={
+                !isSearching && selectedEntry?.offersSignedOut
+                  ? selectedEntry.displayName
+                  : undefined
+              }
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={
                 selectedInstanceId === "favorites" && !isSearching

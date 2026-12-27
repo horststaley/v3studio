@@ -12378,6 +12378,11 @@
   "d4c37d2d4ca7393d": "No disponible",
   "228a4d50a9bcd113": ["Quitar de favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Añadir a favoritos: ", ["provider"], ", ", ["model"]],
+  "374ae6cee21d460c": [
+    "Según el servidor, ",
+    ["provider"],
+    " no tiene la sesión iniciada. Los agentes del flujo de trabajo pueden iniciar sesión de otra forma."
+  ],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",

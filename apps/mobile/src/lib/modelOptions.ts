@@ -55,6 +55,8 @@ export type ModelOption = {
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
+  /** The server says its provider isn't signed in. */
+  readonly isProviderSignedOut?: boolean;
   readonly providerSubProviders?: T3ServerConfig["providers"][number]["subProviders"];
 };
 
@@ -67,6 +69,7 @@ export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly models: ReadonlyArray<ModelOption>;
+  readonly isSignedOut?: boolean;
   readonly updateRequired?: ProviderUpdateRequired;
   readonly subProviders?: ModelOption["providerSubProviders"];
 };
@@ -348,6 +351,11 @@ export function buildModelOptions(
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden = false,
+  /**
+   * For a model that is a setting: a workflow's agent may sign in another way than the server does,
+   * so a provider the server says isn't signed in is offered too.
+   */
+  includeSignedOut = false,
 ): ReadonlyArray<ModelOption> {
   if (!config) {
     return computeModelOptions(
@@ -356,6 +364,7 @@ export function buildModelOptions(
       providerInstanceId,
       projectId,
       includeHidden,
+      includeSignedOut,
     );
   }
   let byArguments = modelOptionsCache.get(config);
@@ -368,6 +377,7 @@ export function buildModelOptions(
     providerInstanceId ?? null,
     projectId,
     includeHidden,
+    includeSignedOut,
   ]);
   let options = byArguments.get(key);
   if (!options) {
@@ -377,6 +387,7 @@ export function buildModelOptions(
       providerInstanceId,
       projectId,
       includeHidden,
+      includeSignedOut,
     );
     byArguments.set(key, options);
   }
@@ -389,6 +400,7 @@ function computeModelOptions(
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden: boolean,
+  includeSignedOut: boolean,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const lockedProvider = config?.providers.find(
@@ -446,12 +458,13 @@ function computeModelOptions(
   };
 
   for (const provider of config?.providers ?? []) {
+    const isSignedOut = provider.auth.status === "unauthenticated";
     if (
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
+      (isSignedOut && !includeSignedOut) ||
       (provider.driver === "antigravity" && provider.availability === "unavailable")
     ) {
       continue;
@@ -498,6 +511,7 @@ function computeModelOptions(
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
+        ...(isSignedOut ? { isProviderSignedOut: true } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
         selection: { instanceId: provider.instanceId, model: model.slug },
@@ -579,6 +593,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     {
       providerLabel: string;
       models: ModelOption[];
+      isSignedOut: boolean;
       updateRequired: ProviderUpdateRequired | undefined;
       subProviders: ModelOption["providerSubProviders"];
     }
@@ -593,6 +608,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerLabel: option.providerLabel,
         models: [option],
+        isSignedOut: option.isProviderSignedOut === true,
         updateRequired: option.providerUpdateRequired,
         subProviders: option.providerSubProviders,
       });
@@ -603,6 +619,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     providerKey,
     providerLabel: group.providerLabel,
     models: group.models,
+    ...(group.isSignedOut ? { isSignedOut: true } : {}),
     ...(group.updateRequired ? { updateRequired: group.updateRequired } : {}),
     ...(group.subProviders ? { subProviders: group.subProviders } : {}),
   }));

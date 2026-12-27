@@ -83,6 +83,17 @@ export const PAGES: ReadonlyArray<Page> = [
     shows: "DEMO-15: Water the beds by weather",
   },
   { name: "settings", press: ["control:Settings"], shows: "Appearance" },
+  {
+    name: "workflow-settings",
+    press: ["control:Workflows", "control:Workflow settings"],
+    shows: "Settings for",
+  },
+  // Its agent isn't signed in on the demo server, and still all of its models are there to pick.
+  {
+    name: "workflow-model",
+    press: ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
+    shows: "Kimi K3.1 Pro",
+  },
 ];
 
 interface Options {

@@ -663,7 +663,7 @@ function ModelRow({
   const config = useEnvironmentServerConfig(target.environmentId);
   const selection = selectionOf(value);
   const optionFor = (wanted: ModelSelection | null) =>
-    buildModelOptions(config, wanted, undefined, project).find(
+    buildModelOptions(config, wanted, undefined, project, true, true).find(
       (candidate) =>
         candidate.selection.instanceId === wanted?.instanceId &&
         candidate.selection.model === wanted?.model,

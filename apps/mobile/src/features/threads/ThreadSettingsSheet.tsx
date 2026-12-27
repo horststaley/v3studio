@@ -3,7 +3,7 @@ import {
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -313,8 +313,11 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-  /** For a model that is a setting rather than a thread's: no runtime to pick. */
-  readonly hidesRuntime?: boolean;
+  /**
+   * For a model that is a setting rather than a thread's: it has no runtime to pick, opens on the
+   * model's own provider even with favorites, and keeps providers that aren't signed in.
+   */
+  readonly isSetting?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -334,7 +337,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-  readonly hidesRuntime: boolean;
+  readonly isSetting: boolean;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -386,6 +389,7 @@ function ThreadSettingsSessionProvider(
             props.lockedProviderInstanceId,
             props.projectId,
             true,
+            props.isSetting,
           ).filter((model) => !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
@@ -432,7 +436,7 @@ function ThreadSettingsSessionProvider(
     railChoice === FAVORITES_SECTION_KEY ||
     (railChoice !== undefined && providerGroups.some((group) => group.providerKey === railChoice))
       ? railChoice
-      : favoriteCatalogModels(providerGroups, favoriteKeys).length > 0
+      : props.isSetting !== true && favoriteCatalogModels(providerGroups, favoriteKeys).length > 0
         ? FAVORITES_SECTION_KEY
         : (providerGroups.find((group) => group.providerKey === props.selectedModel?.instanceId)
             ?.providerKey ??
@@ -598,7 +602,7 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
-    hidesRuntime: props.hidesRuntime === true,
+    isSetting: props.isSetting === true,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -797,6 +801,15 @@ function buildThreadSettingsCatalogItems(
     if (!searching && group.providerKey !== session.rail) continue;
     if (!searching) {
       items.push({ kind: "header", key: `header:${group.providerKey}`, group });
+      if (group.isSignedOut) {
+        items.push({
+          kind: "notice",
+          key: `signed-out:${group.providerKey}`,
+          text: resolve(
+            msg`The server says ${{ provider: group.providerLabel }} isn't signed in. The workflow's agents may sign in another way.`,
+          ),
+        });
+      }
       const key = `legacy:${group.providerKey}`;
       const expanded = session.providerExpansionOverrides.has(key);
       const models = group.models.filter(isCatalogModelVisible);
@@ -836,7 +849,7 @@ function ThreadSettingsOptionsItem(props: {
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
   // Without the runtime row, the last option closes the card.
-  const lastDescriptor = session.hidesRuntime ? session.displayedDescriptors.length - 1 : -1;
+  const lastDescriptor = session.isSetting ? session.displayedDescriptors.length - 1 : -1;
   const selectedProvider = session.environmentId
     ? (configs
         .get(session.environmentId)
@@ -928,7 +941,7 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        {session.hidesRuntime ? null : (
+        {session.isSetting ? null : (
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <OptionMenu
               isLast

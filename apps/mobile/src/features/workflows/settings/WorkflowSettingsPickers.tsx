@@ -154,7 +154,7 @@ function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
   const selection = selectionOf(handle.value);
   // A saved model its instance no longer offers stays in the list, shown as unavailable.
   const providerGroups = groupByProvider(
-    buildModelOptions(config, selection, undefined, handle.project).map((option) =>
+    buildModelOptions(config, selection, undefined, handle.project, false, true).map((option) =>
       option.isRetired === true ? { ...option, isUnavailable: true } : option,
     ),
   );
@@ -186,7 +186,7 @@ function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
       }}
       runtimeMode={DEFAULT_RUNTIME_MODE}
       onUpdateRuntimeMode={() => undefined}
-      hidesRuntime
+      isSetting
       onClose={() => navigation.goBack()}
     />
   );

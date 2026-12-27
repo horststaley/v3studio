@@ -42,7 +42,22 @@ export interface ProviderInstanceEntry {
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
+  /** Set by `offeredSignedOut`. */
+  readonly offersSignedOut?: true;
 }
+
+/**
+ * For a model that is a setting, not a chat's: a workflow's agent may sign in another way than the
+ * server does, so an installed provider keeps its models though the server says it isn't signed in.
+ */
+export const offeredSignedOut = (entry: ProviderInstanceEntry): ProviderInstanceEntry =>
+  entry.enabled &&
+  entry.isAvailable &&
+  entry.installed &&
+  entry.snapshot.auth.status === "unauthenticated" &&
+  entry.models.length > 0
+    ? { ...entry, offersSignedOut: true }
+    : entry;
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
 export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>): boolean {
@@ -69,7 +84,7 @@ function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
 
 /** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  if (isProviderInstanceHealthy(entry)) return true;
+  if (isProviderInstanceHealthy(entry) || entry.offersSignedOut) return true;
   const { subProviders, auth, modelsRetained } = entry.snapshot;
   if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
   if (modelsRetained === true) return true;

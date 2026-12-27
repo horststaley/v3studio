@@ -11167,6 +11167,14 @@
   "08434be2072a0dad": "Nie masz jeszcze ulubionych",
   "a6979d1580d6e58e": "Wyszukiwanie modeli projektu...",
   "1c0ea80db888744e": "Nie znaleziono modeli",
+  "bf50224c387c97bf": [
+    "Według serwera ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest zalogowany. Agenci przepływu pracy mogą logować się w inny sposób."
+  ],
   "1b4fa45dbaca4b1d": "Ustawienia dostawcy",
   "573648d51e8407c4": [["label"], ": Wyłączone w ustawieniach."],
   "4133fd562fbb0859": [["label"], ": Niedostępne. ", ["message"]],

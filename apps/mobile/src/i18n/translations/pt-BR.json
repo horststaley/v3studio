@@ -12377,6 +12377,11 @@
   "d4c37d2d4ca7393d": "Indisponível",
   "228a4d50a9bcd113": ["Remover dos favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Adicionar aos favoritos: ", ["provider"], ", ", ["model"]],
+  "374ae6cee21d460c": [
+    "Segundo o servidor, ",
+    ["provider"],
+    " não está conectado. Os agentes do workflow podem se conectar de outra forma."
+  ],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",
