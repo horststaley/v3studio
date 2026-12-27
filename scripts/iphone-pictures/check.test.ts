@@ -97,6 +97,21 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("opens the sidebar for the tabs, also when the app is still starting", () =>
+    Effect.gen(function* () {
+      // Neither the tab nor the sidebar's button is there at first.
+      let presses = 0;
+      const { calls, result } = yield* walk((call) => {
+        if (call.includes("activate control:Show sidebar")) return ++presses < 3;
+        return call.includes("expect control:Workflows") && presses < 3;
+      });
+      assert.deepEqual(result, []);
+      assert.equal(presses, 3);
+      assert.include(calls, "ax-action activate control:Workflows");
+      assert.notInclude(calls.join("\n"), "FAILED");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("deletes the phone and never shows the pairing code when connecting fails", () =>
     Effect.gen(function* () {
       // The stand-in prints each call, as x86sim prints the screen: with the code in it.

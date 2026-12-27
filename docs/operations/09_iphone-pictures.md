@@ -34,8 +34,8 @@ scripts/iphone-pictures/pictures.sh check <commit>
 It builds the commit's JavaScript, puts it into main's newest simulator build of the app, connects
 both phones to a throwaway server with made-up projects, threads and workflow questions, and walks
 the chats, a thread, Needs you, a question, answering it, the workflows and the settings. The Duo is
-folded, open, and open and turned; the iPhone 17 Pro is upright and turned. Every page is taken in
-light and in dark.
+folded, open, and open and turned. The iPhone 17 Pro is only upright: the app turns only on a phone
+with a hinge. Every page is taken in light and in dark.
 
 The command ends with the folder it saved, under `~/.local/share/iphone-pictures/pictures`. Each
 `.png` has a `.txt` beside it with what a screen reader reads there. `report.txt` names the commit and

@@ -37,7 +37,8 @@ const PHONES: ReadonlyArray<Phone> = [
       { name: "open-turned", fold: "open", turned: true },
     ],
   },
-  { saved: "pro", port: 3999, poses: [{ name: "upright" }, { name: "turned", turned: true }] },
+  // The app doesn't turn on a phone without a hinge (T3WorkspaceOrientationSubscriber.swift).
+  { saved: "pro", port: 3999, poses: [{ name: "upright" }] },
 ];
 
 interface Page {
@@ -115,9 +116,10 @@ export const photograph = Effect.fn("photograph")(function* (
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
   const pressTab = (tab: string) =>
     expected(tab, 1).pipe(
-      // On an open Duo that is turned, the tabs are in the sidebar.
-      Effect.catch(() => activate("control:Show sidebar").pipe(Effect.ignore)),
-      Effect.andThen(press(tab)),
+      // On an open Duo that is turned, the tabs are in the sidebar. An app that is still starting has neither.
+      Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
+      Effect.retry({ times: 10 }),
+      Effect.andThen(activate(tab)),
     );
   const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
   // x86Sim folds a phone only from a flow file.
