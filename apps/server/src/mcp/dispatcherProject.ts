@@ -37,7 +37,7 @@ export const aboutTicketOf = (run: WorkflowRun, projectId: string) =>
  * Whether a dispatcher of `projectId` may read, resume and cancel `run`: one about a ticket of the
  * project, or one its dispatcher started for itself (`aboutDispatcher`), as a card or a wake-up.
  */
-export const runOfProject = (run: WorkflowRun, projectId: string) =>
+const runOfProject = (run: WorkflowRun, projectId: string) =>
   aboutTicketOf(run, projectId) ||
   (run.subject?.kind === WorkflowReferenceKind.thread && projectOf(run) === projectId);
 

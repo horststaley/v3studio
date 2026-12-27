@@ -315,11 +315,14 @@ it.effect("proposes and starts for its own project, for its own project", () =>
       { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
     ]);
     expect(started[0]!.key.startsWith(proposalsKey(OWN))).toBe(true);
-    // The proposal is about the dispatcher's thread, which shows its card, and names its project.
-    expect(started[0]!.subject).toMatchObject({
-      kind: "thread",
-      address: { threadId: "thread-dispatcher", projectId: OWN },
-    });
+    // Each is about the dispatcher's thread, which shows a proposal's card, and names its project:
+    // so the dispatcher can read a start that ends after its call did.
+    for (const { subject } of started) {
+      expect(subject).toMatchObject({
+        kind: "thread",
+        address: { threadId: "thread-dispatcher", projectId: OWN },
+      });
+    }
     // Each call its own run: two starts are two checks.
     expect(new Set(started.map((one) => one.key)).size).toBe(3);
   }),

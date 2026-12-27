@@ -156,7 +156,10 @@ const start = Effect.fn("dispatch.start")(function* (
     .start(
       "loop-dispatcher-start",
       { projectId, ticket: input.ticket },
-      { idempotencyKey: yield* newKey(`loop/dispatcher-starts/${projectId}/`) },
+      {
+        idempotencyKey: yield* newKey(`loop/dispatcher-starts/${projectId}/`),
+        ...(yield* aboutDispatcher(projectId)),
+      },
     )
     .pipe(Effect.mapError(refused));
   const run = yield* workflows
@@ -166,7 +169,7 @@ const start = Effect.fn("dispatch.start")(function* (
     return {
       runId,
       status: "running" as const,
-      text: "Still checking, behind another start or waiting for the tracker. If the ticket's run isn't among your runs in a few minutes, start it again: a start that ends says why it didn't.",
+      text: "Still checking, behind another start or waiting for the tracker. Read this run with `t3_workflow` in a few minutes: once it ends, it says whether it started the ticket's run, or why not.",
     };
   }
   if (run.value.status === "paused") {

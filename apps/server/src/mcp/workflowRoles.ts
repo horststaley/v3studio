@@ -85,6 +85,10 @@ export const callerIsDispatcher = (): boolean => {
   return scope?.thread?.workflowRole === "dispatcher";
 };
 
+/** `McpSchema.EnabledWhen` for a tool outside clients drive that a project's dispatcher has too. */
+export const hiddenFromThreadsButDispatchers = (): boolean =>
+  McpInvocationContext.hiddenFromThreads() || callerIsDispatcher();
+
 /** How much a role may do: none is everything, a builder less, a reviewer or dispatcher least. */
 const width = (role: WorkflowAgentRole | undefined) =>
   role === undefined ? 2 : role === "builder" ? 1 : 0;

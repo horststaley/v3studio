@@ -7,7 +7,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { callerIsDispatcher } from "../../workflowRoles.ts";
+import { hiddenFromThreadsButDispatchers } from "../../workflowRoles.ts";
 
 export const WORKFLOW_READ_ACTIONS = ["list", "read", "questions", "store"] as const;
 
@@ -79,9 +79,6 @@ const WorkflowTool = Tool.make("t3_workflow", {
   .annotate(Tool.Destructive, true)
   // Outside clients and the CLI drive workflows. An agent in a thread reaches them through the
   // CLI, so the tool costs no thread any context but a project's dispatcher, whose box has no CLI.
-  .annotate(
-    McpSchema.EnabledWhen,
-    () => McpInvocationContext.hiddenFromThreads() || callerIsDispatcher(),
-  );
+  .annotate(McpSchema.EnabledWhen, hiddenFromThreadsButDispatchers);
 
 export const WorkflowToolkit = Toolkit.make(WorkflowTool);

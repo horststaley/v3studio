@@ -33,9 +33,9 @@ const NOT_SHOWN =
 export const oneLine = (text: string) => text.trim() !== "" && !NOT_SHOWN.test(text);
 
 /**
- * What a run that asks the owner for a dispatcher is about: the dispatcher's thread, which shows
- * its card. It names the project it is for, which stays when the thread moves; the loop reads
- * that as this project's run.
+ * What a run a dispatcher starts for itself is about: the dispatcher's thread, which shows the card
+ * of one that asks the owner. It names the project it is for, which stays when the thread moves;
+ * the loop reads that as this project's run.
  */
 export const aboutDispatcher = Effect.fn("dispatch.aboutDispatcher")(function* (projectId: string) {
   const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
