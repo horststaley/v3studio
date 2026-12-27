@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
 
 import { wardenView } from "../lib/outside.ts";
 import type { Machine } from "../lib/projects.ts";

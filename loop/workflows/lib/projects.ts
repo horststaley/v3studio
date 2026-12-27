@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
 
 import { BLANKS } from "./briefs.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";

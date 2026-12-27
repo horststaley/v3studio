@@ -1,11 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  NO_PROJECT_ID,
-  type EnvironmentId,
-  type IssueDetail,
-  type IssueRef,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { NO_PROJECT_ID, type IssueDetail, type IssueRef } from "@t3tools/contracts/issue";
 import { ChevronDownIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useState } from "react";

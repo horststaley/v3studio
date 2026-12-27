@@ -1,5 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { FileBackedComposerAttachment } from "../../lib/composerImages";
 import type { AttachPreviewFile, MediaActionsSource } from "../../lib/mediaActionsSource";
 
@@ -12,6 +12,8 @@ interface FilePreviewMetadata {
   readonly actionsSource?: MediaActionsSource;
   /** The URL as written, when the resource fetches another; the remote image gate checks it. */
   readonly directUrl?: string;
+  /** A web link named like a file; a page or HTTP error in its place opens in the browser instead. */
+  readonly webLink?: boolean;
 }
 
 export type FilePreviewItem = FilePreviewMetadata &

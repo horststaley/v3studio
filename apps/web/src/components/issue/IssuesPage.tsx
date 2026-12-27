@@ -8,15 +8,15 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
-  newIssueTargets,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
+  newIssueTargets,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueInvolvement,
   IssueListCursors,
   IssueListInput,
@@ -24,8 +24,7 @@ import type {
   IssueListState,
   IssueTrackerKind,
   IssueTrackerSummary,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
@@ -36,11 +35,11 @@ import {
   LayersIcon,
   PenLineIcon,
   Plug2Icon,
-  PlusIcon,
   UserCheckIcon,
   UsersIcon,
+  PlusIcon,
 } from "lucide-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   Fragment,
@@ -51,7 +50,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
@@ -111,6 +109,7 @@ import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   ISSUES_PANEL_REF,
+  isRightPanelOpen,
   selectActiveRightPanelSurface,
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
@@ -119,7 +118,6 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { NewIssueDialog } from "./NewIssueDialog";
 import { IssuesModeSwitch, ProjectTickets } from "./ProjectTickets";
 import { ticketsProjectToOpen } from "@t3tools/client-runtime/state/project-tickets";
 import { readTicketsProject } from "./projectTicketsLink";
@@ -127,10 +125,12 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
+import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
+import { NewIssueDialog } from "./NewIssueDialog";
 
 export interface IssuesSearch extends IssueListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -179,6 +179,7 @@ function getShortcutContext() {
     terminalOpen: false,
     previewFocus: false,
     previewOpen: false,
+    rightPanelOpen: isRightPanelOpen(readPagePanelRef("/issues")),
     modelPickerOpen: false,
     isWeb: !isElectron,
     isDesktop: isElectron,
@@ -279,7 +280,22 @@ export function IssuesPage() {
     connections.filter((connection) => targetIds.has(connection.environmentId)),
   );
   const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
-  const list = useIssueList(targets);
+  const read = useIssueList(targets);
+  // A saved list settles while its machine connects. It counts as loading then, as without one, but
+  // not once connecting has failed before the first answer: a machine that is down holds up no other.
+  const list = {
+    ...read,
+    isPending:
+      read.isPending ||
+      read.answers.some(([environmentId, answer]) =>
+        connections.some(
+          (each) =>
+            each.environmentId === environmentId &&
+            (each.connectionState === "connecting" || each.connectionState === "reconnecting") &&
+            (each.connectionError === null || !("saved" in answer)),
+        ),
+      ),
+  };
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
@@ -408,7 +424,10 @@ export function IssuesPage() {
   );
   const [composing, setComposing] = useState(false);
 
-  const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
+  const updateSearch = (
+    patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined },
+    options?: { readonly replace: boolean },
+  ) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
@@ -432,8 +451,10 @@ export function IssuesPage() {
       ...(merged.ticketsHost ? { ticketsHost: merged.ticketsHost } : {}),
     };
     writeIssueListPreferences(issueListPreferences(next));
-    void navigate({ search: next });
+    void navigate({ search: next, ...options });
   };
+  // Typing must not add a history entry per character.
+  const updateQuery = (q: string) => updateSearch({ q: q || undefined }, { replace: true });
   const clearedSelection = {
     selectedEnvironmentId: undefined,
     selectedProjectId: undefined,
@@ -504,7 +525,9 @@ export function IssuesPage() {
       group.rows.some(
         (row) =>
           row.environmentId === target.environmentId &&
-          issueEntryKey(row) === issueEntryKey(target),
+          issueEntryKey(row) === issueEntryKey(target) &&
+          // The issue of a saved row can be closed since, so the row loads nothing ahead.
+          !("saved" in (held.get(row.environmentId)?.answer ?? {})),
       ),
     ),
   );
@@ -589,7 +612,7 @@ export function IssuesPage() {
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
     const command = resolveShortcutCommand(event, keybindings, {
-      context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
+      context: getShortcutContext(),
     });
     if (command === "thread.copyReference") {
       const target = readActiveCopyTarget();
@@ -654,7 +677,7 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
     />
-  ) : noneAnswered && list.isPending ? (
+  ) : noneAnswered && list.awaitingFirstAnswer ? (
     <PullRequestListGhost ariaLabel={gt`Loading issues`} />
   ) : noneAnswered && list.error ? (
     <PullRequestsUnavailableState
@@ -889,8 +912,8 @@ export function IssuesPage() {
                           (search.q ?? "") !== debouncedQuery ||
                           (debouncedQuery.length > 0 && list.isPending)
                         }
-                        onChange={(q) => updateSearch({ q: q || undefined })}
-                        onSubmit={(q) => updateSearch({ q: q || undefined })}
+                        onChange={updateQuery}
+                        onSubmit={updateQuery}
                       />
                     </div>
                     <PullRequestCompactFilterMenu

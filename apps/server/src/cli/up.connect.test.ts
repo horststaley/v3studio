@@ -10,9 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
-
+import * as Command from "effect/cli/Command";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
@@ -20,6 +18,7 @@ import * as CliState from "../cloud/CliState.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveCliAuthConfig } from "./config.ts";
 import { UpConnectHooks, upCommand } from "./up.ts";
+import { vi } from "vite-plus/test";
 
 // V3 Studio's running servers and CLI refuse T3 Connect; these tests drive `up --connect` with it allowed.
 vi.mock("../policy/ManagedPolicy.ts", async (importOriginal) => {

@@ -8,11 +8,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import {
-  type EnvironmentId,
-  type ProjectId,
-  type ModelSelection,
-  type ProviderOptionSelection,
   type WorkflowSettingsEntry,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
@@ -20,7 +19,7 @@ import {
   type WorkflowSettingsProblem,
   type WorkflowSettingsValues,
   WorkflowSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import {
   createModelSelection,
   getProviderOptionDescriptors,
@@ -63,7 +62,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -2140,7 +2139,7 @@ function History({
             <div className="min-w-0 space-y-0.5">
               <p className="text-xs text-muted-foreground">
                 <T>
-                  <Var>{formatRelativeTimeLabel(version.savedAt, undefined, m)}</Var> ·{" "}
+                  <Var>{formatRelativeTimeLabel(version.savedAt, m)}</Var> ·{" "}
                   <Var>{version.savedBy}</Var>
                 </T>
                 {version.note ? ` · ${version.note}` : null}

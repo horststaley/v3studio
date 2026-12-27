@@ -5,6 +5,9 @@ import {
   workflowAgentSummary,
   isOwnWorkflowAnswer,
   workflowAnswer,
+  workflowWithdrawal,
+  type WorkflowBeat,
+  type WorkflowRunNode,
   workflowCommitUrl,
   workflowFailureCause,
   workflowShownResult,
@@ -14,36 +17,34 @@ import {
   workflowShortCommit,
   workflowStepCommits,
   workflowStepReferences,
-  workflowWithdrawal,
-  type WorkflowBeat,
-  type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import { plainLine } from "@t3tools/shared/String";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import {
-  EnvironmentId,
-  ThreadId,
-  type WorkflowRunDetail,
-  type WorkflowRunReference,
-} from "@t3tools/contracts";
+  answeredAgo,
+  answeredByAgo,
+  answeredByYouAgo,
+} from "@t3tools/client-runtime/relative-time";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunDetail, WorkflowRunReference } from "@t3tools/contracts/workflow";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import { getMessages, T, Var, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
-
+import type { ReactNode } from "react";
+import { View, Pressable } from "react-native";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
+import { plainLine } from "@t3tools/shared/String";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import { useState } from "react";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentThreadDetails } from "../../state/threads";
 import { plain } from "./plainText.logic";
@@ -299,28 +300,16 @@ export function BeatCard(props: {
       )}
       {answer?.answeredAt == null ? null : (
         <Text className="text-xs text-foreground-muted">
-          {isOwnWorkflowAnswer(answer, props.sessionId) ? (
-            <T>
-              by you,{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          ) : answer.answeredBy === null ? (
-            <T>
-              answered{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          ) : (
-            <T>
-              by <Var>{answer.answeredBy}</Var>,{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          )}
+          <RelativeTime
+            timestamp={answer.answeredAt}
+            sentence={
+              isOwnWorkflowAnswer(answer, props.sessionId)
+                ? answeredByYouAgo
+                : answer.answeredBy === null
+                  ? answeredAgo
+                  : answeredByAgo(answer.answeredBy)
+            }
+          />
         </Text>
       )}
       {withdrawal === null ? null : (

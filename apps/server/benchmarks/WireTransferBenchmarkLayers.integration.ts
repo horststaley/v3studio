@@ -6,32 +6,31 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import {
-  AuthEnvironmentScope,
   AuthSessionId,
-  CALM_HOST_PRESSURE,
   EventId,
   NodeId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   TurnItemId,
-  VcsProcessSpawnError,
   type EnvironmentId,
-  type ProjectEntry,
-  type PullRequestDiffResult,
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import type { VcsStatusLocalResult, VcsStatusRemoteResult } from "@t3tools/contracts/git";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import {
+  CALM_HOST_PRESSURE,
   type ResourceMonitorSnapshotEvent,
-  type ReviewDiffPreviewResult,
-  type ServerProvider,
-  type VcsStatusLocalResult,
-  type VcsStatusRemoteResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as Clock from "effect/Clock";
 import type * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -42,10 +41,10 @@ import * as PubSub from "effect/PubSub";
 import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
@@ -124,6 +123,7 @@ import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { FLEET_PROJECT_IDENTITY } from "./TransferBudgetV2Fixture.integration.ts";
 import type { WireTransportMode } from "./WireTransferBenchmarkReport.integration.ts";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
@@ -321,6 +321,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
+    ServerSelfUpdate.layerRefusedUpdates,
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({

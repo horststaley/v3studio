@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { WorkflowAgentRole } from "@t3tools/contracts";
+import type { WorkflowAgentRole } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import { readOnlyStep } from "../../../apps/server/src/mcp/workflowRoles.ts";

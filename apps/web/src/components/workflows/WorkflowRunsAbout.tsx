@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { readWorkflowQuestion, workflowRunTitle } from "@t3tools/client-runtime/workflows";
-import type { WorkflowRunsAboutInput } from "@t3tools/contracts";
+import type { WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-
-import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { serverEnvironment } from "../../state/server";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { WorkflowChip, WorkflowStateWord } from "./WorkflowRunFeed";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 
 /** The workflow runs about `item` or that touched it on any connected server, on its own view. */
 export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutInput }) {
@@ -34,11 +33,11 @@ export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutIn
                 className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
               >
                 <WorkflowChip name={node.run.workflow} />
-                <span className="min-w-0 flex-1 truncate text-foreground">
+                <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
                   {workflowRunTitle(node.run, undefined, locale)}
                 </span>
                 {question === undefined ? null : (
-                  <span className="min-w-0 max-w-1/2 truncate text-muted-foreground">
+                  <span dir="auto" className="min-w-0 max-w-1/2 truncate text-muted-foreground">
                     {readWorkflowQuestion(question).title}
                   </span>
                 )}

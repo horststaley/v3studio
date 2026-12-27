@@ -1,9 +1,5 @@
-import {
-  type OrchestrationV2WorkflowOrigin,
-  ProviderInstanceId,
-  ThreadId,
-  type WorkflowAgentRole,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -11,13 +7,16 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { routineSpan } from "@t3tools/shared/observability";
+import type {
+  OrchestrationV2WorkflowOrigin,
+  WorkflowAgentRole,
+} from "@t3tools/contracts/orchestrationV2";
 
 export interface McpCredentialRequest {
   readonly threadId: ThreadId;

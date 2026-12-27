@@ -104,11 +104,15 @@ it("lists Notifications in Settings only in builds that can get workflow notific
       workflowPush: buildHasIosPush(platform, extra),
     });
   };
-  expect(await connections("ios")).toEqual(["SettingsEnvironments", "SettingsNotifications"]);
-  expect(await connections("android")).toEqual(["SettingsEnvironments"]);
+  expect(await connections("ios")).toEqual([
+    "SettingsEnvironments",
+    "SettingsAccess",
+    "SettingsNotifications",
+  ]);
+  expect(await connections("android")).toEqual(["SettingsEnvironments", "SettingsAccess"]);
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
-  expect(await connections("ios")).toEqual(["SettingsEnvironments"]);
+  expect(await connections("ios")).toEqual(["SettingsEnvironments", "SettingsAccess"]);
 });
 
 it.each(["abcde12345", "ABCDE1234", "ABCDE-1234"])(

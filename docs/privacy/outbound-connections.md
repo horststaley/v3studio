@@ -140,7 +140,8 @@ and `v3studio triage --agent codex`, with `-c analytics.enabled=false`, unless t
 `config.toml` or launch arguments set `analytics` (`apps/server/src/provider/codexLaunchArgs.ts`).
 Kiro gets `KIRO_DISABLE_TELEMETRY=1` the same way (#15): its docs name only a saved setting, and
 Kiro CLI 3.8.2's binary names the variable beside `Q_DISABLE_TELEMETRY`, which the Amazon Q Developer
-CLI it grew from reads as off when set. `cloudflared`, Antigravity, and the fx, Muse and ACP
+CLI it grew from reads as off when set. GitHub Copilot (GEN-238) gets `COPILOT_TELEMETRY_DISABLED=true`,
+which its SDK's README names for the whole process. `cloudflared`, Antigravity, and the fx, Muse and ACP
 registry agents have no switch the server can set; `docs/user/telemetry.md` lists them with what
 the user can do and the release each was checked at. The Cursor SDK has none either, so #17 drops
 its analytics events in the patch the SDK is installed with (see Limits). Of the
@@ -156,7 +157,7 @@ Connections the user asked for: model providers they configured
 ([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C21). T3 Connect
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C22). T3 Connect
 ([C1](#c1-t3-connect)), its agent activity publishing
 ([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
 ([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
@@ -890,7 +891,7 @@ its destination; entries don't repeat that.
   (`apps/desktop/src/app/clerkRemoved.ts`, `apps/desktop/vite.config.ts`). Its preload exposes no
   Clerk bridge, which `apps/desktop/scripts/verify-preload-bundle.mjs` checks, and packaging stages
   no Clerk passkey binaries. The mobile app resolves `@clerk/expo` to a stand-in
-  (`apps/mobile/src/features/cloud/clerkRemoved.tsx`, `apps/mobile/metro.config.js`), leaves
+  (`apps/mobile/src/features/cloud/clerkRemoved.tsx`, `apps/mobile/metro.base.js`), leaves
   Clerk's native components out of autolinking (`apps/mobile/package.json`), and drops Clerk's
   config plugin and its `clerk.t3.codes` associated domains (`apps/mobile/app.config.ts`). The Clerk
   packages are only development dependencies now, kept for types, development and upstream's
@@ -965,8 +966,8 @@ its destination; entries don't repeat that.
 #### C4. Model providers
 
 - **Component:** server and provider packages; the provider CLIs and SDKs it runs
-  (`@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`, `@muse-code/sdk`, Codex, OpenCode, Pi, Kiro,
-  fx, ACP agents).
+  (`@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`, `@microsoft/copilot-sdk`, `@muse-code/sdk`,
+  Codex, OpenCode, Pi, Kiro, fx, ACP agents).
 - **Code:** `apps/server/src/provider/` and `packages/provider-*/`; direct calls include
   `apps/server/src/provider/CodexChatGptModels.ts:39` (`api.openai.com/v1/models`),
   `apps/server/src/provider/CodexChatGptAuth.ts:35` (`auth.openai.com`),
@@ -1007,6 +1008,18 @@ its destination; entries don't repeat that.
   (`apps/server/src/provider/Drivers/ClaudeDriver.ts:225`, `:388`) and OpenCode's legacy Go-key
   usage (`packages/provider-opencode/src/server/driver.ts:567`); title generation sends the first
   message to the selected text generation model.
+  GitHub Copilot, which came with upstream under GEN-238, is off until the user turns it on
+  (`packages/provider-copilot/src/settings.ts`). The server then starts the `copilot` command the
+  user installed, through `@microsoft/copilot-sdk`, with its telemetry off and
+  `--no-auto-update`; that command signs in to and talks to GitHub (or the user's `ghe.com`
+  address). V3 Studio's own code makes no request to GitHub for it.
+  Two more calls came with that sync. With a Cursor API key set and no custom endpoint, each Cursor
+  status check asks `api2.cursor.sh` which of the account's plugins are on
+  (`GetEffectiveUserPlugins`, `packages/provider-cursor/src/server/enabledPlugins.ts:66`), at most
+  every 30 seconds, sending only the sign-in made from that key. When Codex makes a sound, the
+  server downloads the WAV once from the link Codex's result carries, which must be on an
+  `sdmnt….oaiusercontent.com` host (OpenAI's file storage), with no sign-in and no redirects
+  (`apps/server/src/provider/CodexSound.ts:95`).
 - **Data sent:** prompts, conversation and file content the agent reads, and the user's
   credentials for that provider.
 - **User's control:** which providers are enabled and configured; the health refresh interval;
@@ -1083,6 +1096,8 @@ its destination; entries don't repeat that.
   `packages/source-control-github/src/server/gitHubMediaFetch.ts`,
   `packages/source-control-github/src/server/gitHubPullRequestEvents.ts`,
   `packages/source-control-bitbucket/src/server/BitbucketApi.ts`,
+  `packages/source-control-bitbucket-data-center/src/server/BitbucketDataCenterApi.ts` (GEN-238: only
+  the company server whose address the user enters, with the token they enter, no redirects followed),
   `packages/source-control-gitcafe/src/server/GitCafeApi.ts`,
   `packages/source-control-tanstack-source/src/server/TanStackSourceApi.ts`,
   `packages/source-control-cursor-origin/src/server/OriginCli.ts:31`,
@@ -1654,14 +1669,15 @@ its destination; entries don't repeat that.
 - **Component:** server.
 - **Code:** `apps/server/src/mcp/McpClientOAuth.ts` (sign-in: OAuth discovery, client registration,
   token exchange and refresh); `apps/server/src/mcp/McpGatewayHttp.ts` (the gateway, `/mcp/up/<name>`);
-  `apps/server/src/mcpApps/McpSignIn.ts` (the status check at `:524`, `McpClientOAuth.ts:751`,
-  asked for by `apps/web/src/components/settings/ToolsSettingsPanel.tsx:194` and
-  `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:522`;
-  and after an agent's thread saves a server, at `:771`, from `t3_mcp_server_update`
-  (`apps/server/src/mcp/toolkits/environment/handlers.ts:353`), gated by `gatewayCandidate` in
-  `apps/server/src/mcp/mcpGatewayPolicy.ts:86`);
+  `apps/server/src/mcpApps/McpSignIn.ts` (the status check, `status`, and `McpClientOAuth.ts`,
+  asked for by `apps/web/src/components/settings/ToolsSettingsPanel.tsx` and
+  `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:494`;
+  and after an agent's thread saves a server, at `:805`, from `t3_mcp_server_update`
+  (`apps/server/src/mcp/toolkits/environment/handlers.ts:382`), gated by `gatewayCandidate` in
+  `apps/server/src/mcp/mcpGatewayPolicy.ts:132`);
   the switch `mcpGatewayEnabled`
-  (`packages/contracts/src/settings.ts:1610`, off by default) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
+  (`packages/contracts/src/settings.ts:1681`, off by default; upstream took the switch out and
+  always runs the gateway since GEN-238, so V3 Studio keeps its own) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
 - **Destination:** an HTTP MCP server the user added, and the authorization server it names: its
   protected-resource and authorization-server metadata, its client registration and token endpoints.
 - **Trigger:** with the gateway switched on (Labs, off by default), the user presses Sign in for an
@@ -1685,7 +1701,7 @@ its destination; entries don't repeat that.
   `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no request while the gateway
   is off, from Settings or when an agent adds it, and `scripts/lib/privacy-check.ts` fails if either
   gate goes. With the gateway off, Sign in on a thread's card uses the agent's own MCP sign-in
-  instead (`McpSignIn.ts:318`; Claude's `mcpAuthenticate`, for one): the agent contacts the server
+  instead (`resolve` in `McpSignIn.ts`; Claude's `mcpAuthenticate`, for one): the agent contacts the server
   and its authorization server itself, as it does for any MCP server it uses (its behaviour, see
   C4), and V3 Studio only opens the page it returns.
 - **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
@@ -1761,6 +1777,22 @@ its destination; entries don't repeat that.
 - **Risk:** low: a project name and a random ID go to Apple, only after both the owner and the phone
   opt in.
 - **Recommendation:** keep (added under GEN-182).
+
+#### C22. An administrator's remote policy
+
+- **Component:** server, desktop.
+- **Code:** `packages/shared/src/managedPolicyFile.ts` (`readRemotePolicy`), read at startup by the
+  server and by `apps/desktop/src/app/DesktopManagedPolicy.ts:39`.
+- **Destination:** the one `https` address an administrator wrote in the policy file, profile or
+  registry value they installed on the machine. V3 Studio ships none.
+- **Trigger:** each start of the server or desktop app, only on a machine whose installed policy has a
+  `remote` block. With no policy, or one without that block, nothing is requested.
+- **Data sent:** a plain `GET` with no sign-in, cookies or identifiers; redirects are refused.
+- **User's control:** the administrator's: remove the `remote` block. The answer counts only when a
+  key in the installed policy signed it for that address; the last good copy is kept in `~/.v3studio`.
+- **Category:** user-requested service.
+- **Risk:** low.
+- **Recommendation:** keep (came with upstream under GEN-238).
 
 #### O1. Hosted web app links
 
@@ -2114,7 +2146,8 @@ its destination; entries don't repeat that.
 - **Code:** `apps/web/src/components/files/office/fonts.ts` (`configureFontCdn({ baseUrl: false })`).
 - **Destination:** none. Without that call, `@betteroffice/fonts` loads its font faces from
   `cdn.jsdelivr.net`.
-- **Trigger:** opening a Word, PowerPoint or Excel file preview.
+- **Trigger:** opening a Word, PowerPoint or Excel file preview. The server also reads such a file's
+  text for an agent (`apps/server/src/provider/officeText.ts`); that uses no fonts and loads nothing.
 - **Data sent:** nothing; the faces load from the app's own files.
 - **User's control:** none needed.
 - **Category:** other.
@@ -2280,11 +2313,11 @@ its destination; entries don't repeat that.
   ([Telemetry](#telemetry-removed-under-gen-4), `docs/user/telemetry.md`), and so were their update
   checks ([U3](#u3-provider-version-checks)); anything else they send by themselves, and what the
   provider CLIs, SDKs and package managers send, is outside this audit.
-  One bundled SDK is known: the bundled `@cursor/sdk@1.5.5` carries an analytics client
+  One bundled SDK is known: the bundled `@cursor/sdk@1.7.0` carries an analytics client
   (`aiserver.v1.AnalyticsService` with `TrackEvents`, a SHA-256 prompt hash module) and Statsig's
   client (`statsigapi.net`, `featureassets.org`, `prodregistryv2.org`, `api.statsigcdn.com`, and
   `cloudflare-dns.com` for a DNS-over-HTTPS TXT lookup of `featureassets.org` from its fallback
-  resolver), as `patches/@cursor__sdk@1.5.5.patch` shows. V3 Studio loads that SDK only for a Cursor
+  resolver), as `patches/@cursor__sdk@1.7.0.patch` shows. V3 Studio loads that SDK only for a Cursor
   provider with the user's API key (C4), through `createRequire`
   (`packages/provider-cursor/src/server/sdk.ts`), so the package's `require` entry,
   `dist/cjs/index.js`, kept outside the server's bundle (`scripts/lib/cli-external-packages.ts`).
@@ -2294,10 +2327,10 @@ its destination; entries don't repeat that.
   architecture, the model, the prompt's length and SHA-256 hash, error codes and request ids, to
   `TrackEvents` on Cursor's backend (`CURSOR_BACKEND_URL`, or `api2.cursor.sh`), batched every 3
   seconds with an access token for the user's API key; no setting turns it off, so #17 empties the
-  function every event goes through (`tt` in the `require` and `import` builds, `w0e` in the Bun
-  build) in `patches/@cursor__sdk@1.5.5.patch`: no event is queued, batched or sent, and the
+  function every event goes through (`Z` in the `require` and `import` builds, `OA` in the Bun
+  build) in `patches/@cursor__sdk@1.7.0.patch`: no event is queued, batched or sent, and the
   Privacy check guards all three. The Statsig client
-  never reaches Statsig: the SDK builds it (`dist/cjs/977.js`) with
+  never reaches Statsig: the SDK builds it (`dist/cjs/858.js`) with
   `networkConfig.preventAllNetworkTraffic`, `disableLogging` and `disableStorage`, and hands it the
   configuration it fetches from Cursor's own `AnalyticsService/BootstrapStatsig`;
   `@statsig/client-core` 3.31.0 returns before every GET and POST and every error report when
@@ -2321,14 +2354,17 @@ its destination; entries don't repeat that.
   `apps/web/src/terminal/ghostty/vendor/`) were not audited beyond a string search, which finds no
   host they connect to and no crash-reporting code (the iOS archive is libghostty-vt's
   release build). The three committed package tarballs
-  (`apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f770272a.tgz`,
-  `apps/mobile/deps/react-native-screens-5.0.0-t3.63.tgz`,
-  `apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz`) are outside `git grep`; reviewers extracted
+  (`apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz`,
+  `apps/mobile/deps/react-native-screens-5.0.0-t3.64.tgz`,
+  `apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz`) are outside `git grep`; reviewers extracted
   and string-searched them and found no runtime host beyond documentation links and
   `react-native-enriched-markdown`'s Markdown image downloader (O2). Local-network and link-local
   probes were left out: for example the background service connects to the cloud metadata address
-  `169.254.169.254:80` once per process, sending nothing
-  (`apps/server/src/environment/DirectEndpoints.ts:149`, `:183`).
+  `169.254.169.254:80` once per process, sending only `GET /` with that address as its host, to tell
+  whether it runs in a cloud (`apps/server/src/environment/DirectEndpoints.ts:160`, `:206`). Upstream
+  also makes a server that listens on this machine alone listen on its private addresses while T3
+  Connect serves it (`apps/server/src/environment/PrivateNetworkListener.ts`); V3 Studio refuses
+  Connect, so that listener never opens (`apps/server/src/cloud/ManagedEndpointRuntime.ts:1248`).
 - **Left out:** the vendored references under `.repos/` (no shipped build imports them, per
   `AGENTS.md`); the marketing site `apps/marketing`, since removed (GEN-15); the services under `infra/`, beyond what
   the app sends them (C1, C3, T6); CI workflows, which a separate ticket replaces, except where
