@@ -455,7 +455,7 @@ describe("a project's dispatcher proposing and starting", () => {
     );
   });
 
-  it("starts a ticket's run once: one that ended isn't started again", async () => {
+  it("starts a ticket's run once for a Yes: one that ended isn't started again on it", async () => {
     const w = world({ runs: 2, wakes: 6 });
     const told: Array<string | null> = [];
     await w.run(
@@ -484,7 +484,7 @@ describe("a project's dispatcher proposing and starting", () => {
     );
     expect(told).toEqual([
       "Started GEN-1901",
-      "Not started: GEN-1901's run has already run and ended",
+      "Not started: GEN-1901 ran before, and that run was cancelled: it starts again only on the owner's Yes to it as it reads now, given after that run ended. Propose it again, changed or as it reads",
     ]);
   });
 

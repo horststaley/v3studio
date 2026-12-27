@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { ciOn, comment, land, withKnownLimits } from "../lib/github.ts";
+import { ciOn, comment, land, pullsFrom, withKnownLimits } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -46,6 +46,46 @@ const landed = (
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
   gate: Parameters<typeof land>[2] = Effect.succeed(allowed),
 ) => land(github.config, { ...at, method: "squash" }, gate, holds);
+
+describe("pullsFrom", () => {
+  it.live(
+    "gives the PRs from the repo's own branch, however the settings spell it, and no fork's",
+    () =>
+      Effect.gen(function* () {
+        const github = yield* gated();
+        const mine = github.state.pulls.get(7)!;
+        github.state.pulls.set(8, { ...mine, number: 8, headRepo: "owner/fork" });
+        github.state.pulls.set(9, { ...mine, number: 9, headRef: "other" });
+        const numbers = Effect.map(pullsFrom(github.config, REPO, [BRANCH]), (found) =>
+          found.map((pull) => pull.number),
+        );
+        expect(yield* numbers).toEqual([7]);
+        github.state.named = REPO.toUpperCase();
+        mine.headRepo = REPO.toUpperCase();
+        mine.merged = true;
+        expect(yield* pullsFrom(github.config, REPO, [BRANCH])).toMatchObject([
+          { number: 7, state: "merged" },
+        ]);
+        // Renamed or moved, it can't be read under its old name, rather than reading as empty.
+        github.state.moved = true;
+        const refused = yield* Effect.flip(pullsFrom(github.config, REPO, [BRANCH]));
+        expect(refused.message).toContain("HTTP 301: Moved Permanently");
+      }),
+  );
+
+  it.live("reads past GitHub's first page of 100", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const mine = github.state.pulls.get(7)!;
+      for (let number = 8; number < 108; number++)
+        github.state.pulls.set(number, { ...mine, number, state: "closed" });
+      mine.merged = true;
+      const found = yield* pullsFrom(github.config, REPO, [BRANCH]);
+      expect(found).toHaveLength(101);
+      expect(found.find((pull) => pull.state === "merged")?.number).toBe(7);
+    }),
+  );
+});
 
 describe("ciOn", () => {
   it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>

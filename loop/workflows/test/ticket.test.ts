@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { branchOf } from "../lib/decide.ts";
 import {
   BRANCH,
   builds,
@@ -973,6 +974,81 @@ describe("the ticket run", () => {
     );
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
     expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch"]);
+  });
+
+  /** What an earlier run left: PR 5, still open, and PR 6, closed. */
+  const leftBehind = (state: World["github"]) => {
+    for (const [number, attempt] of [
+      [5, 1],
+      [6, 2],
+    ] as const) {
+      state.pulls.set(number, {
+        number,
+        state: number === 5 ? "open" : "closed",
+        merged: false,
+        head: sha(`left ${number}`),
+        headRef: branchOf(issue, attempt),
+        headRepo: REPO,
+        base: "main",
+      });
+    }
+  };
+  /** Agents whose builder opens PR 7 from the branch of the ticket's third run. */
+  const third = () => {
+    const base = agents();
+    return (turn: Parameters<Scenario["agent"]>[0], world: World) => {
+      const output = base(turn, world);
+      if (turn.step === "build") world.github.pulls.get(7)!.headRef = branchOf(issue, 3);
+      return output;
+    };
+  };
+
+  it("started again, builds on a branch of its own and leaves the earlier pull request open, saying so once", async () => {
+    const ended = await runTicket(
+      scenario({
+        attempt: 3,
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body: "Please add the thing." },
+        github: leftBehind,
+        agent: third(),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    expect(ended.world.turns.find((turn) => turn.step === "build")?.workspace).toMatchObject({
+      branch: `${BRANCH}-3`,
+    });
+    const { pulls, comments } = ended.world.github;
+    expect(pulls.get(5)).toMatchObject({ state: "open", head: sha("left 5") });
+    expect(comments.get(5)?.map((comment) => comment.body)).toEqual([
+      `The loop is building GEN-89 again, in the ticket's run 3, on the branch \`${BRANCH}-3\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.\n\n<!-- loop ${ended.run.runId} earlier -->`,
+    ]);
+    expect(comments.has(6)).toBe(false);
+    expect(ended.steps.find((step) => step.name === "earlier")?.outcome).toBe(
+      "Left pull request #5 open, and said there that this run builds the ticket again",
+    );
+  });
+
+  it("started again, asks before it builds text the owner hasn't said yes to, permit or not", async () => {
+    const ended = await runTicket(
+      scenario({
+        attempt: 2,
+        warden: { permitted: true },
+        project: ON,
+        approved: { title: "Add a thing", body: "Please add the other thing." },
+        github: leftBehind,
+        answer: (name) => (name === "pickup" ? "Decline" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+    expect(ended.steps.find((step) => step.name === "pickup/check")?.outcome).toBe(
+      "You haven't said yes to it as it reads now, so it asks you",
+    );
+    // Nothing is built, so nothing is said on the earlier pull request.
+    expect(ended.world.github.comments.size).toBe(0);
   });
 
   it("stops without building when the owner declines the pickup", async () => {
