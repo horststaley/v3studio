@@ -171,6 +171,45 @@ export function reconcileStackScreens<T extends { readonly key: string }>(
   return screens;
 }
 
+export interface ColumnScreens<T> {
+  /** The column's pages these screens were made for. */
+  readonly observedRoutes: readonly T[];
+  /** Those pages, and the ones still animating away. */
+  readonly routes: readonly T[];
+  readonly completed: ReadonlySet<string>;
+  /** The native screen of a page that took over another's, by route key. */
+  readonly screenKeys: ReadonlyMap<string, string>;
+}
+
+/**
+ * The column's screens once it shows `detail`. A first page that `swaps` takes over the native
+ * screen of the first page it replaces; that page and any above it just go. A page keeps its screen
+ * from then on, at any width: the native stack can't replace a screen below the top one, and
+ * closes the top page instead.
+ */
+export function reconcileColumnScreens<T extends { readonly key: string }>(
+  previous: ColumnScreens<T>,
+  detail: readonly T[],
+  swaps: (route: T) => boolean,
+): ColumnScreens<T> {
+  const active = new Set(detail.map((route) => route.key));
+  const first = detail[0] && swaps(detail[0]) ? detail[0] : undefined;
+  const routes = reconcileStackScreens(previous.routes, detail, previous.completed).filter(
+    (route) => !first || active.has(route.key) || !swaps(route),
+  );
+  const retained = new Set(routes.map((route) => route.key));
+  const screenKeys = new Map([...previous.screenKeys].filter(([key]) => retained.has(key)));
+  const replaced = previous.observedRoutes[0];
+  if (first && replaced && replaced.key !== first.key && swaps(replaced))
+    screenKeys.set(first.key, previous.screenKeys.get(replaced.key) ?? replaced.key);
+  return {
+    observedRoutes: detail,
+    routes,
+    completed: new Set([...previous.completed].filter((key) => active.has(key))),
+    screenKeys,
+  };
+}
+
 /** Whether a route is presented over the stack (a sheet or modal) rather than pushed. */
 export function isPresentedRoute(options: { readonly presentation?: string } | undefined) {
   const presentation = options?.presentation;

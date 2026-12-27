@@ -1,7 +1,8 @@
 import { createContext, use, useState, type ReactNode } from "react";
-import { Platform } from "react-native";
+import { Platform, useWindowDimensions } from "react-native";
 import { deriveDeviceType, isDuoDevice, type DeviceType } from "../lib/device-type";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
+import { useUnchangedFor } from "../lib/useUnchangedFor";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
 
 const IS_PAD = Platform.OS === "ios" && Platform.isPad;
@@ -63,6 +64,21 @@ export function NativeLayoutMetricsProvider(props: { readonly children: ReactNod
 
 export function useNativeLayoutMetrics() {
   return use(NativeLayoutContext);
+}
+
+// Meant to outlast UIKit's animation from one size to the next: the app isn't told when that ends.
+const LAYOUT_SETTLED_MS = 1000;
+
+/**
+ * Whether the window has kept its size and bars for a while. A page pushed while a phone folds or
+ * turns keeps a header laid out for the size it had on the way.
+ */
+export function useLayoutSettled() {
+  const metrics = use(NativeLayoutContext);
+  const { width, height } = useWindowDimensions();
+  const metricsSettled = useUnchangedFor(metrics, LAYOUT_SETTLED_MS);
+  const windowSettled = useUnchangedFor(`${width}x${height}`, LAYOUT_SETTLED_MS);
+  return metricsSettled && windowSettled;
 }
 
 /** Epoch ms after which a consumer still waiting for the first metrics gives up. */

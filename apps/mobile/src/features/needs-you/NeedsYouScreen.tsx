@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { T, part, plural, useGT } from "gt-react-native";
-import { useState } from "react";
+import { use, useEffect, useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,8 +10,11 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { useLayoutSettled } from "../../native/native-layout-metrics";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
-import { needsYou } from "../../state/needs-you";
+import { needsYou, needsYouDraftAtom } from "../../state/needs-you";
+import { answerStarted, startedCardBeside } from "../../state/needs-you-drafts";
 import { NeedsYouCard, useNeedsYouProjectTitle } from "./NeedsYouCard";
 
 // From this width the open card sits beside the list, as on the web.
@@ -116,6 +119,33 @@ export function NeedsYouScreen() {
   const [picked, setPicked] = useState<string | null>(null);
   const wide = width >= SIDE_BY_SIDE_WIDTH;
   const open = wide ? (items.find((item) => item.key === picked) ?? items[0]) : undefined;
+  const openDraft = useAtomValue(needsYouDraftAtom(open?.key ?? ""));
+  // Tab panes stay mounted when hidden, and must not open a page over the shown one.
+  const tabShown = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const homeOnTop = useNavigationState((state) => state.routes[state.index]?.name === "Home");
+  const cardPageOpen = useNavigationState((state) =>
+    state.routes.some((route) => route.name === "NeedsYouItem"),
+  );
+  const listOnTop = tabShown && homeOnTop;
+  const [previousBeside, setBeside] = useState<string | null>(null);
+  const beside = startedCardBeside(previousBeside, {
+    wide,
+    listOnTop,
+    cardPageOpen,
+    open: open !== undefined && answerStarted(open, openDraft) ? open.key : undefined,
+  });
+  if (beside !== previousBeside) setBeside(beside);
+  const besideDraft = useAtomValue(needsYouDraftAtom(beside ?? ""));
+  const besideStarted = items.some(
+    (item) => item.key === beside && answerStarted(item, besideDraft),
+  );
+  const layoutSettled = useLayoutSettled();
+  const goOnWith = !wide && layoutSettled && listOnTop && besideStarted ? beside : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folding phone closed on a started answer: the card beside the list goes on as a page of its own
+  useEffect(() => {
+    if (goOnWith !== null)
+      navigation.dispatch(StackActions.push("NeedsYouItem", { item: goOnWith }));
+  }, [goOnWith, navigation]);
   const servers = new Set(items.map((item) => item.environmentId));
   const serverLabel = (item: NeedsYouItem) =>
     servers.size > 1
