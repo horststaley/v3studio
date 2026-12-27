@@ -289,7 +289,8 @@ Its tools are its own project's tickets (`list_issues`, `read_issue`), its runs 
 `t3_dispatch`, beside what its box gives it. It keeps its project file, its goals, rules and
 decisions, in its home folder, so set one up for it (`loop/boxes/README.md`): without one, nothing
 but its thread lasts between wakes. A file an earlier version kept in the store, under
-`dispatcher/<project id>/notes`, is told to each new thread, to move there.
+`dispatcher/<project id>/notes`, comes with every brief, so when a run starts its thread or goes on
+in it, to move there unless the file is there already.
 
 In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
