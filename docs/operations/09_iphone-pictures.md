@@ -61,6 +61,10 @@ scripts/iphone-pictures/pictures.sh mac <commit>    # a commit whose release fil
 A commit needs its release files built in the last seven days: start Fork CI by hand on a branch at
 that commit with `release_build` ([Release](./03_release.md)). The Mac needs 16 GB of free memory.
 
+It takes the first page, the main window and the settings. The simulated Mac can't be read like the
+phones, so the command compares each picture with the bare desktop and with the page before it. It
+fails if the app isn't there or a page didn't open, and keeps what was there as `FAILED-….png`.
+
 ## What it may reach
 
 Everything runs in a container without capabilities, with at most 10 processors and 20 GB of memory.
@@ -79,8 +83,8 @@ stay until you delete `~/.local/share/iphone-pictures`.
 
 ## Known limits
 
-- The pictures show main's native parts with the commit's JavaScript, never a commit's own native
-  change.
+- The pictures show main's native parts with the commit's JavaScript. A commit's own native change
+  shows only with a build of its branch, as above.
 - Parts are pressed the way VoiceOver presses them, so a picture doesn't show that a finger would hit
   them.
 - The simulated Mac is pressed by position: if the first page's layout changes, the places in

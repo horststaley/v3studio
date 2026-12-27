@@ -106,19 +106,52 @@ check() { # COMMIT BUILD-COMMIT
   exec node scripts/iphone-pictures/check.ts --app "$app" --out /sim/out --commit "$1" --build "$2"
 }
 
-# The simulated Mac has no accessibility to press by: places are fractions of its screen.
+# Whether more than PERCENT of the second picture isn't as in the first. x86Sim answers 1 for that alone.
+differs() { # PICTURE PICTURE PERCENT
+  local status=0
+  x86sim compare "$1" --image "$2" --threshold "$3%" > /dev/null || status=$?
+  [ "$status" = 1 ]
+}
+
+# The simulated Mac has no accessibility to press or read by: places are fractions of its screen, and
+# what is on it shows by how much of the picture has changed.
 mac() {
-  local app mac=run-mac kernel applications
+  local app mac=run-mac kernel applications desktop=/sim/desktop.png last ready=false
   rm -rf /sim/out
   mkdir -p /sim/out
   app=$(unpack_app)
   on_mac() { x86sim --phone "$mac" "$@"; }
+  on_disk() { nsenter -t "$kernel" -U -m --preserve-credentials "$@"; }
   click() { on_mac pointer at "$1" "$2"; on_mac pointer click left; }
-  shot() {
+  look() { # PICTURE
     on_mac wait still 10 > /dev/null || true
     # Right after a start the first tries find no screen yet.
-    for _ in 1 2 3 4 5; do on_mac screenshot "/sim/out/$1.png" --fresh=1500 && return; sleep 3; done
+    for _ in 1 2 3 4 5; do on_mac screenshot "$1" --fresh=1500 > /dev/null && return; sleep 3; done
     return 1
+  }
+  # The app's window covers three quarters of the desktop, Terminal's and the widgets less than half.
+  shown() { # NAME PERCENT-CHANGED-SINCE-THE-LAST-PAGE TRIES
+    for _ in $(seq "$3"); do
+      sleep 5
+      look "/sim/out/$1.png"
+      if differs "$desktop" "/sim/out/$1.png" 60 && differs "$last" "/sim/out/$1.png" "$2"; then
+        last=/sim/out/$1.png
+        return
+      fi
+    done
+    return 1
+  }
+  failed() { # NAME WHAT
+    mv "/sim/out/$1.png" "/sim/out/FAILED-$1.png" || true
+    echo "$2" >&2
+    exit 1
+  }
+  page() { # NAME X Y
+    for _ in 1 2 3; do
+      click "$2" "$3"
+      if shown "$1" 2 3; then return; fi
+    done
+    failed "$1" "V3 Studio did not show its $1 page. FAILED-$1.png is what was there."
   }
   trap 'x86sim device delete run-mac --stop > /dev/null 2>&1 || true' EXIT
   x86sim device delete "$mac" --stop > /dev/null 2>&1 || true
@@ -130,24 +163,39 @@ mac() {
   on_mac type darwin
   on_mac key 40
   sleep 20
-  # No program can be started on this Mac from outside, so Terminal opens the app.
   kernel=$(pgrep -f '^[^ ]*ikernel' | head -n 1)
   applications=$X86SIM_DATA/var/device-a64-$mac/root/Users/darwin/Applications
   # shellcheck disable=SC2016 # The inner shell expands these.
-  nsenter -t "$kernel" -U -m --preserve-credentials \
-    sh -c 'mkdir -p "$1" && cp -a "$2" "$1/V3 Studio.app"' sh "$applications" "$app"
-  click 0.431 0.941
-  sleep 9
-  on_mac type 'open ~/Applications/V3*'
-  on_mac key 40
-  sleep 25
-  shot 1-welcome
-  click 0.663 0.745
-  sleep 5
-  shot 2-main
-  click 0.089 0.857
-  sleep 5
-  shot 3-settings
+  on_disk sh -c 'mkdir -p "$1" && cp -a "$2" "$1/V3 Studio.app"' sh "$applications" "$app"
+
+  # No program can be started on this Mac from outside, so Terminal opens the app. A desktop that is still
+  # loading ignores the click, so this goes on until the typed command has left its file.
+  say "opening V3 Studio"
+  for _ in 1 2 3 4 5 6; do
+    # Escape, in case the last try's keys went to the Finder.
+    on_mac key 41
+    look "$desktop"
+    click 0.431 0.941
+    sleep 9
+    on_mac type 'touch ~/Applications/ready; open ~/Applications/V3*'
+    on_mac key 40
+    for _ in 1 2 3 4; do
+      sleep 5
+      if on_disk test -e "$applications/ready"; then ready=true; break 2; fi
+    done
+  done
+  if [ "$ready" = false ]; then
+    look /sim/out/1-welcome.png
+    failed 1-welcome "The Mac's Terminal did not open. FAILED-1-welcome.png is what was there."
+  fi
+  last=$desktop
+  shown 1-welcome 60 12 || failed 1-welcome "V3 Studio did not open. FAILED-1-welcome.png is what was there."
+  # Its window comes up before its page does.
+  sleep 20
+  last=$desktop
+  shown 1-welcome 60 1 || failed 1-welcome "V3 Studio did not stay open. FAILED-1-welcome.png is what was there."
+  page 2-main 0.663 0.745
+  page 3-settings 0.089 0.857
 }
 
 case ${1:-} in
