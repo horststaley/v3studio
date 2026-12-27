@@ -1023,7 +1023,7 @@ describe("the ticket run", () => {
     const { pulls, comments } = ended.world.github;
     expect(pulls.get(5)).toMatchObject({ state: "open", head: sha("left 5") });
     expect(comments.get(5)?.map((comment) => comment.body)).toEqual([
-      `The loop is building GEN-89 again, in run ${ended.run.runId}, on the branch \`${BRANCH}-3\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.\n\n<!-- loop ${ended.run.runId} earlier -->`,
+      `The loop is building GEN-89 again, in the ticket's run 3, on the branch \`${BRANCH}-3\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.\n\n<!-- loop ${ended.run.runId} earlier -->`,
     ]);
     expect(comments.has(6)).toBe(false);
     expect(ended.steps.find((step) => step.name === "earlier")?.outcome).toBe(
@@ -1044,6 +1044,9 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("stopped");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+    expect(ended.steps.find((step) => step.name === "pickup/check")?.outcome).toBe(
+      "You haven't said yes to it as it reads now, so it asks you",
+    );
     // Nothing is built, so nothing is said on the earlier pull request.
     expect(ended.world.github.comments.size).toBe(0);
   });

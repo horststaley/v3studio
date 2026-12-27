@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { ciOn, comment, land, withKnownLimits } from "../lib/github.ts";
+import { ciOn, comment, land, pullsFrom, withKnownLimits } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -46,6 +46,29 @@ const landed = (
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
   gate: Parameters<typeof land>[2] = Effect.succeed(allowed),
 ) => land(github.config, { ...at, method: "squash" }, gate, holds);
+
+describe("pullsFrom", () => {
+  it.live(
+    "gives the PRs from the repo's own branch, also since it was renamed, and no fork's",
+    () =>
+      Effect.gen(function* () {
+        const github = yield* gated();
+        const mine = github.state.pulls.get(7)!;
+        github.state.pulls.set(8, { ...mine, number: 8, headRepo: "owner/fork" });
+        github.state.pulls.set(9, { ...mine, number: 9, headRef: "other" });
+        const numbers = Effect.map(pullsFrom(github.config, REPO, [BRANCH]), (found) =>
+          found.map((pull) => pull.number),
+        );
+        expect(yield* numbers).toEqual([7]);
+        github.state.renamed = "owner/shop";
+        mine.headRepo = "owner/shop";
+        mine.merged = true;
+        expect(yield* pullsFrom(github.config, REPO, [BRANCH])).toMatchObject([
+          { number: 7, state: "merged" },
+        ]);
+      }),
+  );
+});
 
 describe("ciOn", () => {
   it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>

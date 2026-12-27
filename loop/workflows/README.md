@@ -369,7 +369,7 @@ runs and every one still going, however old. It tells the dispatcher once when a
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
-and a Yes given since, which waits for its next run). While fewer are going
+and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are going
 and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
 same store key). The tracker is read for that at most every five minutes, and at once after a run

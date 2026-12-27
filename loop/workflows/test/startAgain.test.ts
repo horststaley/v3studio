@@ -494,6 +494,23 @@ describe("starting a ticket again", () => {
     expect(wakes(w.turns).at(-1)?.prompt).toContain("no ready ticket is left");
   });
 
+  it("doesn't count a ticket edited since the Yes as waiting", async () => {
+    const w = world({ runs: 2, wakes: 60 }, { watches: "stand-in-picked", trackerEvery: 0 });
+    await served(
+      w,
+      Effect.fn(function* (workflows) {
+        yield* approve(workflows);
+        yield* startTicket(workflows);
+        yield* goesOn(workflows, "stop: declined: too vague");
+        yield* approve(workflows);
+        w.tickets.get(URL_7)!.body = "It drops every item.";
+        yield* w.watch;
+        yield* w.restsAt("events/3");
+      }),
+    );
+    expect(wakes(w.turns).at(-1)?.prompt).toContain("no ready ticket is left");
+  });
+
   it("tells how a run ended when the next one started before the watcher looked", () =>
     withGitHub(async (github) => {
       const w = world(

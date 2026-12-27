@@ -1,7 +1,7 @@
 // A project's dispatcher: one long-lived run whose first agent step makes its thread, and whose
 // every later wake is a step that continues it, in a loop box under the `dispatcher` role. The
 // watcher queues each event once in the store; the run sends what is queued, one message a batch.
-import { approvalOf, covers, PROPOSALS } from "./dispatcherActions.ts";
+import { approvalOf, covers, matches, PROPOSALS } from "./dispatcherActions.ts";
 import * as keys from "./keys.ts";
 import {
   type Dispatching as DispatchingType,
@@ -633,10 +633,11 @@ export const dispatcherWorkflow = (
       if (run.status === "completed") return false;
       const approval = yield* approvalOf(name, issue).get;
       const next = keys.ticketRun(name, issue, keys.ticketTry(run.key).attempt + 1);
-      return (
-        Option.isSome(approval) &&
-        approval.value.url === issue.url &&
-        covers(approval.value, run, next)
+      if (Option.isNone(approval) || !covers(approval.value, run, next)) return false;
+      // An edit since the Yes needs a new one. One that can't be read waits: the start reads it.
+      return yield* issues.read(issue).pipe(
+        Effect.map((now) => matches(approval.value, now)),
+        Effect.orElseSucceed(() => true),
       );
     });
     const ready: Array<string> = [];

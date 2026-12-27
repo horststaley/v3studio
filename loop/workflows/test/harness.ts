@@ -118,6 +118,8 @@ export class GitHubState {
   readonly unknown = new Map<number, number>();
   /** What happens on GitHub after each read of a commit's check runs. */
   afterChecksRead: ((commit: string) => void) | undefined;
+  /** The repo's name since it was renamed; GitHub still answers under the old one. */
+  renamed: string | undefined;
   /** The paths the PR changes. */
   changed: Array<string> = ["a.ts"];
   /** Each file's text, the same at every commit. */
@@ -498,7 +500,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
           merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
           html_url: `https://github.com/${REPO}/pull/${pull.number}`,
           head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
-          base: { ref: pull.base },
+          base: { ref: pull.base, repo: { full_name: state.renamed ?? REPO } },
         })),
       );
     }

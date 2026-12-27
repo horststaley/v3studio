@@ -69,7 +69,7 @@ interface Reads {
  * Whether `now` is the ticket the owner approved, reading exactly as it did. A Yes covers the
  * ticket and text the owner saw, never what the ticket became after.
  */
-const matches = (approval: typeof Approval.Type, now: Reads) =>
+export const matches = (approval: typeof Approval.Type, now: Reads) =>
   approval.url === now.url && approval.title === now.title && approval.body === now.body;
 
 export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>

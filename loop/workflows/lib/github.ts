@@ -172,7 +172,7 @@ interface PullJson {
     readonly ref: string;
     readonly repo: { readonly full_name: string } | null;
   };
-  readonly base: { readonly ref: string };
+  readonly base: { readonly ref: string; readonly repo?: { readonly full_name: string } };
 }
 
 const pullOf = (json: PullJson): Pull => ({
@@ -209,8 +209,12 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
         call,
         `/pulls?state=all&head=${head}&per_page=100`,
       )) as ReadonlyArray<PullJson>;
-      // GitHub ignores a `head` it can't read, and lists every PR.
-      found.push(...listed.map(pullOf).filter((pull) => pull.headRef === branch));
+      // `head` names an owner, not a repo, and one GitHub can't read lists every PR. Compared with
+      // the PR's own base, as the settings may still have a renamed repo's old name.
+      const own = listed.filter(
+        ({ head, base }) => head.ref === branch && head.repo?.full_name === base.repo?.full_name,
+      );
+      found.push(...own.map(pullOf));
     }
     return found;
   });

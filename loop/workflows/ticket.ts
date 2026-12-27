@@ -324,7 +324,13 @@ export const ticket = workflow(
         label: {
           title: "Looking for your Yes or a permit to pick it up",
           outcome: (allowed) =>
-            allowed ? "Your Yes or a permit lets the loop pick it up" : "No permit, so it asks you",
+            attempt > 1
+              ? allowed
+                ? "Your Yes lets the loop pick it up again"
+                : "You haven't said yes to it as it reads now, so it asks you"
+              : allowed
+                ? "Your Yes or a permit lets the loop pick it up"
+                : "No permit, so it asks you",
           ...kept,
         },
       },
@@ -463,7 +469,7 @@ export const ticket = workflow(
               p.github,
               p.repo,
               pull.number,
-              `The loop is building ${facts.displayKey} again, in run ${run.id}, on the branch \`${branch}\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.`,
+              `The loop is building ${facts.displayKey} again, in the ticket's run ${attempt}, on the branch \`${branch}\`, which gets a pull request of its own. This one stays as it is: close it if the new one replaces it.`,
               keys.commentMarker(run.id, "earlier"),
             );
           }
