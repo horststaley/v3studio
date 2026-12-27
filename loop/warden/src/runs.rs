@@ -48,31 +48,21 @@ pub trait Runs: Send + Sync {
 /// then counts for nothing, so a run's read ends within about 75 seconds.
 pub const READ_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The steps the gate decides on: every review step the run lists, `review/<round>/<reviewer>`
-/// for a configured reviewer in any round, so the latest round is the run's own, and the merge
-/// question for `head`, named `merge/<head>`. A review under a reviewer the config doesn't name
-/// is never read. A run whose list can't be read, a configured reviewer's review step whose round
-/// isn't a number from 1 up, a listed review that can't then be read, or a read that takes longer
-/// than `READ_DEADLINE` is refused.
-pub fn read_run<'a>(
-    studio: &dyn Runs,
-    run_id: &str,
-    reviewers: impl IntoIterator<Item = &'a String> + Clone,
-    head: &str,
-) -> Result<Run, String> {
-    read_run_by(
-        studio,
-        run_id,
-        reviewers,
-        head,
-        Instant::now() + READ_DEADLINE,
-    )
+/// The step a run journals the names of its reviewers in, a list of strings.
+pub const REVIEWERS: &str = "reviewers";
+
+/// The steps the gate decides on: the run's `reviewers` step, which names them; every
+/// review step the run lists, `review/<round>/<reviewer>` in any round, so the latest round is the
+/// run's own; and the merge question for `head`, named `merge/<head>`. A run whose list can't be
+/// read, a review step that names no reviewer or whose round isn't a number from 1 up, a listed
+/// review that can't then be read, or a read that takes longer than `READ_DEADLINE` is refused.
+pub fn read_run(studio: &dyn Runs, run_id: &str, head: &str) -> Result<Run, String> {
+    read_run_by(studio, run_id, head, Instant::now() + READ_DEADLINE)
 }
 
-fn read_run_by<'a>(
+fn read_run_by(
     studio: &dyn Runs,
     run_id: &str,
-    reviewers: impl IntoIterator<Item = &'a String> + Clone,
     head: &str,
     deadline: Instant,
 ) -> Result<Run, String> {
@@ -111,16 +101,18 @@ fn read_run_by<'a>(
         else {
             continue;
         };
-        let Some(reviewer) = reviewers.clone().into_iter().find(|r| *r == reviewer) else {
-            continue;
-        };
-        // Its round isn't quoted: it's V3 Studio's text, and could be anything.
-        let round = round_number(round).ok_or_else(|| {
-            format!("the run has a review step for {reviewer} whose round isn't a number from 1 up")
-        })?;
+        // Not quoted: it's V3 Studio's text, and could be anything.
+        if reviewer.is_empty() {
+            return Err("the run has a review step that names no reviewer".into());
+        }
+        let round = round_number(round)
+            .ok_or("the run has a review step whose round isn't a number from 1 up")?;
         reviews.push((round, reviewer, name));
     }
     reviews.sort();
+    if let Some(step) = read(REVIEWERS)? {
+        keep(&mut run, step)?;
+    }
     for (_, _, name) in reviews {
         match read(name)? {
             Some(step) => keep(&mut run, step)?,
@@ -250,11 +242,11 @@ mod tests {
     }
 
     #[test]
-    fn reads_every_listed_review_of_a_configured_reviewer_in_any_round() {
-        let reviewers = [String::from("a"), String::from("b")];
+    fn reads_the_reviewers_and_every_listed_review_in_any_round() {
         // A gap, then a round far past any limit: every one is read, in round order.
         let run = read_run(
             &listed(&[
+                "reviewers",
                 "build",
                 "review/1000/b",
                 "review/2/other",
@@ -265,13 +257,20 @@ mod tests {
                 "merge/abc",
             ]),
             "r1",
-            &reviewers,
             "abc",
         )
         .unwrap();
         assert_eq!(
             names(&run),
-            ["review/1/a", "review/41/a", "review/1000/b", "merge/abc"]
+            [
+                "reviewers",
+                "review/1/a",
+                "review/2/a/extra",
+                "review/2/other",
+                "review/41/a",
+                "review/1000/b",
+                "merge/abc"
+            ]
         );
         // A run V3 Studio doesn't have has no steps.
         struct Gone;
@@ -283,51 +282,45 @@ mod tests {
                 Ok(None)
             }
         }
-        assert!(
-            read_run(&Gone, "r1", &reviewers, "abc")
-                .unwrap()
-                .steps
-                .is_empty()
-        );
+        assert!(read_run(&Gone, "r1", "abc").unwrap().steps.is_empty());
     }
 
     #[test]
     fn refuses_a_run_it_cant_list_or_read_whole() {
-        let reviewers = [String::from("a")];
         let failed = Listed {
             names: Err("V3 Studio: it answered HTTP 500".into()),
             unreadable: None,
         };
-        let why = read_run(&failed, "r1", &reviewers, "abc").unwrap_err();
+        let why = read_run(&failed, "r1", "abc").unwrap_err();
         assert!(why.starts_with("listing the run's steps: "), "{why}");
         let vanished = Listed {
             names: Ok(vec!["review/1/a", "review/2/a"]),
             unreadable: Some("review/2/a"),
         };
-        let why = read_run(&vanished, "r1", &reviewers, "abc").unwrap_err();
+        let why = read_run(&vanished, "r1", "abc").unwrap_err();
         assert!(why.contains("listed review/2/a"), "{why}");
         let merge_gone = Listed {
             names: Ok(vec!["review/1/a", "merge/abc"]),
             unreadable: Some("merge/abc"),
         };
-        let why = read_run(&merge_gone, "r1", &reviewers, "abc").unwrap_err();
+        let why = read_run(&merge_gone, "r1", "abc").unwrap_err();
         assert!(why.contains("listed merge/abc"), "{why}");
-        // A configured reviewer's review whose round isn't one could hide the latest round.
+        // A review whose round isn't one could hide the latest round, whoever's it is.
         for odd in [
             "review/01/a",
             "review/x/a",
             "review//a",
             "review/99999999999999999999/a",
+            "review/2/",
         ] {
-            let why = read_run(&listed(&["review/1/a", odd]), "r1", &reviewers, "abc").unwrap_err();
-            assert!(why.contains("isn't a number from 1 up"), "{odd}: {why}");
+            let why = read_run(&listed(&["review/1/a", odd]), "r1", "abc").unwrap_err();
+            assert!(why.contains("the run has a review step"), "{odd}: {why}");
             assert!(!why.contains(odd), "{why}");
         }
     }
 
     #[test]
     fn a_slow_studio_counts_for_nothing_past_the_deadline() {
-        let reviewers = [String::from("a")];
         // A read that starts in time and ends past the deadline counts for nothing.
         struct Slow;
         impl Runs for Slow {
@@ -340,11 +333,11 @@ mod tests {
             }
         }
         let soon = Instant::now() + Duration::from_millis(10);
-        let crossed = read_run_by(&Slow, "r1", &reviewers, "abc", soon).unwrap_err();
+        let crossed = read_run_by(&Slow, "r1", "abc", soon).unwrap_err();
         assert!(crossed.contains("took longer"), "{crossed}");
         // Nor does a slow V3 Studio hold the gate past its deadline.
         let late = Instant::now() - Duration::from_secs(1);
-        let slow = read_run_by(&listed(&["review/1/a"]), "r1", &reviewers, "abc", late);
+        let slow = read_run_by(&listed(&["review/1/a"]), "r1", "abc", late);
         assert!(slow.unwrap_err().contains("took longer"));
     }
 

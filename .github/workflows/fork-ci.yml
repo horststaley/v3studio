@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      simulator_build:
+        description: Also build the iPhone app for the simulator (simulator-build.yml)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -989,3 +994,13 @@ jobs:
       # A version no release will use, so its files can't be mistaken for one.
       version: 0.0.0
       ref: ${{ github.sha }}
+
+  # Keeps a simulator build of main's iPhone app for scripts/iphone-pictures. It isn't part of
+  # `check`: a commit is fine without its pictures.
+  simulator_build:
+    name: Simulator build
+    if: github.event_name == 'push' || inputs.simulator_build
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/simulator-build.yml

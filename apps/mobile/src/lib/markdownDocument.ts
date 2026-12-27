@@ -819,7 +819,7 @@ export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
-export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
+export function markdownForNativeRendering(markdown: string, fileLink: RegExp | undefined): string {
   return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true, true);
 }
 

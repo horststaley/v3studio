@@ -264,12 +264,12 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.turns.map((turn) => turn.step)).toEqual([
       "dispatch",
       "build",
-      "review/1/first",
-      "review/1/second",
+      "review/1/reviewer-1",
+      "review/1/reviewer-2",
       "proof/1/offer",
       "fix/1",
-      "review/2/first",
-      "review/2/second",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
       "proof/2/offer",
     ]);
     expect(ended.world.answered.map((answered) => answered.name)).toEqual([
@@ -1124,7 +1124,7 @@ describe("proving a PR with Aristotle", () => {
     );
     expect(ended.run.status).toBe("completed");
     // The next round's reviewers read Aristotle's point with the builder's answer.
-    const review = ended.world.turns.find((turn) => turn.step === "review/2/first")!;
+    const review = ended.world.turns.find((turn) => turn.step === "review/2/reviewer-1")!;
     expect(review.prompt).toContain("from Aristotle");
     expect(review.prompt).toContain("Not a real problem: head never reaches 8.");
     // The same head isn't proved again, and the merge question still says what was refuted.
@@ -1173,11 +1173,11 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.turns.map((turn) => turn.step).slice(0, 8)).toEqual([
       "dispatch",
       "build",
-      "review/1/first",
-      "review/1/second",
+      "review/1/reviewer-1",
+      "review/1/reviewer-2",
       "proof/1/offer",
-      "review/2/first",
-      "review/2/second",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
       "proof/2/offer",
     ]);
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
@@ -1645,7 +1645,7 @@ describe("the owner's instructions", () => {
         agent: (turn, world) => {
           if (turn.step === "build" || turn.step.startsWith("fix/"))
             return builds(world, turn, heads[pushed++]!);
-          if (/^review\/[1-5]\/second$/.test(turn.step)) return reviews(world, turn, "changes");
+          if (/^review\/[1-5]\/reviewer-2$/.test(turn.step)) return reviews(world, turn, "changes");
           if (turn.step === "proof/6/offer") {
             return {
               worth: false,
@@ -1731,7 +1731,7 @@ describe("the role the builder's model runs in", () => {
           agent: (turn, world) => {
             if (turn.step === "build" || turn.step.startsWith("fix/"))
               return builds(world, turn, heads[pushed++]!);
-            return /^review\/[12]\/second$/.test(turn.step)
+            return /^review\/[12]\/reviewer-2$/.test(turn.step)
               ? reviews(world, turn, "changes")
               : undefined;
           },
@@ -1744,14 +1744,14 @@ describe("the role the builder's model runs in", () => {
       expect(ended.world.turns.map((turn) => [turn.step, turn.role])).toEqual([
         ["dispatch", "dispatch"],
         ["build", "builder"],
-        ["review/1/first", "reviewer"],
-        ["review/1/second", "reviewer"],
+        ["review/1/reviewer-1", "reviewer"],
+        ["review/1/reviewer-2", "reviewer"],
         ["fix/1", "builder"],
-        ["review/2/first", "reviewer"],
-        ["review/2/second", "reviewer"],
+        ["review/2/reviewer-1", "reviewer"],
+        ["review/2/reviewer-2", "reviewer"],
         ["fix/2", "builder"],
-        ["review/3/first", "reviewer"],
-        ["review/3/second", "reviewer"],
+        ["review/3/reviewer-1", "reviewer"],
+        ["review/3/reviewer-2", "reviewer"],
         ["proof/3/offer", "reviewer"],
         ["proof/3/offer", "reviewer"],
         ["proof/3/offer", "dispatch"],
@@ -1789,8 +1789,8 @@ describe("runs in flight when the proof steps land", () => {
       expect(ended.world.turns.map((turn) => turn.step)).toEqual([
         "dispatch",
         "build",
-        "review/1/first",
-        "review/1/second",
+        "review/1/reviewer-1",
+        "review/1/reviewer-2",
       ]);
       expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
       expect(steps(ended).some((name) => name.startsWith("proof/"))).toBe(false);

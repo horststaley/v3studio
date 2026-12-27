@@ -8,7 +8,18 @@ import type { WardenSettings } from "../lib/warden.ts";
 const values: WorkflowSettingsValues = {
   shared: {},
   entries: {
-    app: { on: true, values: { project: "p1", repo: "Owner/App", base: "main" } },
+    app: {
+      on: true,
+      values: {
+        project: "p1",
+        repo: "Owner/App",
+        base: "main",
+        reviewers: [
+          { name: "a", model: { instanceId: "x", model: "k" }, images: true },
+          { name: "b", model: { instanceId: "x", model: "g" }, images: false },
+        ],
+      },
+    },
     web: { on: false, values: { project: "p2", repo: "owner/web", base: "dev" } },
   },
 };
@@ -23,10 +34,6 @@ const machine = {
   projects: {
     app: {
       briefs: "/briefs/app",
-      reviewers: [
-        { name: "kimi", model: { instanceId: "x", model: "k" } },
-        { name: "glm", model: { instanceId: "x", model: "g" } },
-      ],
       checkout: "/code/app",
       worktrees: "/worktrees/app",
     },
@@ -37,7 +44,7 @@ const settings: WardenSettings = {
   daily_floors: { p1: 20_000_000 },
   builders_change_ci: ["p1"],
   gate: {
-    reviewers: ["glm", "kimi"],
+    reviewers: 2,
     repos: { "owner/app": { required_checks: ["ci"] } },
     confirmed_sessions: 2,
   },
@@ -61,7 +68,7 @@ describe("what the settings page shows as set at the warden", () => {
     const shown = view({ settings });
     expect(shown.problem).toBeNull();
     expect(shown.shared).toEqual([
-      { label: "Reviewers the gate requires", value: "glm, kimi" },
+      { label: "Fewest reviewers the gate merges with", value: "2" },
       { label: "Your confirmed devices", value: "2" },
       { label: "Policy files", value: "loop.json" },
     ]);
@@ -75,21 +82,28 @@ describe("what the settings page shows as set at the warden", () => {
       "Not gated",
       "No",
     ]);
-    // Gated, limited, listed, its reviewers match, a worktree folder missing, and two only GitHub
-    // and the proxy can show.
+    // Gated, limited, listed, enough reviewers, a worktree folder missing, and two only GitHub and
+    // the proxy can show.
     expect(done(shown, "app")).toEqual([true, true, true, true, false, null, null]);
-    // Not in the file, so there's nothing yet to match its reviewers or folders against.
-    expect(done(shown, "web")).toEqual([false, false, false, null, null, null]);
+    // No reviewers yet, and not in the file, so there are no folders to look for.
+    expect(done(shown, "web")).toEqual([false, false, false, false, null, null, null]);
   });
 
-  it("says when the reviewers in the file aren't the ones the gate requires", () => {
-    const shown = view({
-      settings: { ...settings, gate: { ...settings.gate!, reviewers: ["glm", "kimi", "qwen"] } },
-    });
+  it("says when a project has fewer reviewers than the gate asks for", () => {
+    const shown = view({ settings: { ...settings, gate: { ...settings.gate!, reviewers: 3 } } });
     expect(shown.entries["app"]?.checklist[3]).toMatchObject({
-      label: "Its reviewers there are the ones the gate requires",
+      label: "It has as many reviewers as the gate asks for",
       done: false,
+      how: "The gate merges only what at least 3 reviewers approved: add a reviewer above.",
     });
+  });
+
+  it("says when the warden is from before the reviewers were set here", () => {
+    const shown = view({
+      settings: { ...settings, gate: { ...settings.gate!, reviewers: ["glm", "kimi"] } },
+    });
+    expect(shown.shared[0]?.value).toContain("Update the warden");
+    expect(shown.entries["app"]?.checklist[3]).toMatchObject({ done: false });
   });
 
   it("leaves the warden's parts unknown when it can't be read, saying why", () => {
@@ -97,7 +111,7 @@ describe("what the settings page shows as set at the warden", () => {
     expect(old.problem).toContain("doesn't show its settings yet");
     expect(old.shared).toEqual([]);
     expect(old.entries["app"]?.items).toEqual([]);
-    // Without the gate there are no reviewers to match; the file's parts still show.
+    // Without the gate there is no number to reach; the file's parts still show.
     expect(done(old, "app")).toEqual([null, null, true, false, null, null]);
 
     const down = view({ problem: "connect ENOENT" });

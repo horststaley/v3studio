@@ -56,8 +56,10 @@ pub struct GateConfig {
     /// The V3 Studio sessions of the owner's own apps. The only answers the warden acts on are
     /// those V3 Studio recorded from one of these. The warden never adds to it.
     pub confirmed_sessions: BTreeSet<String>,
-    /// The names of a round's review steps: `review/<round>/<name>` for each.
-    pub reviewers: BTreeSet<String>,
+    /// The fewest reviewers a run may merge with. Every reviewer the run had must approve,
+    /// however many; this is the owner's floor under that. A list of names counts as its number.
+    #[serde(deserialize_with = "reviewer_count")]
+    pub reviewers: usize,
     /// The repos the gate serves, by `owner/repo`.
     pub repos: BTreeMap<String, RepoConfig>,
 }
@@ -92,6 +94,20 @@ pub struct StudioConfig {
     /// A V3 Studio access token with only `orchestration:read`, in a file only the warden's
     /// user can read.
     pub token: PathBuf,
+}
+
+/// A number, or the list of names this setting was before runs named their own reviewers.
+fn reviewer_count<'de, D: serde::Deserializer<'de>>(from: D) -> Result<usize, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Reviewers {
+        Count(usize),
+        Names(BTreeSet<String>),
+    }
+    Ok(match Reviewers::deserialize(from)? {
+        Reviewers::Count(count) => count,
+        Reviewers::Names(names) => names.len(),
+    })
 }
 
 fn default_api() -> String {
@@ -267,17 +283,8 @@ impl Config {
         {
             return Err("gate.confirmed_sessions: a session is blank or has spaces".into());
         }
-        if gate.reviewers.is_empty() {
-            return Err("gate.reviewers names no review step".into());
-        }
-        let step_part = |name: &String| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        };
-        if !gate.reviewers.iter().all(step_part) {
-            return Err("gate.reviewers: a name isn't a step name's last part".into());
+        if gate.reviewers == 0 {
+            return Err("gate.reviewers must be at least 1".into());
         }
         for (repo, settings) in &gate.repos {
             let name = RepoName::parse(repo)
@@ -580,6 +587,32 @@ mod tests {
     /// A gate section serving `repos`.
     fn gate(repos: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"confirmed_sessions": ["phone"], "reviewers": ["glm"], "repos": repos})
+    }
+
+    #[test]
+    fn reviewers_is_a_number_or_the_names_it_was() {
+        let read = |reviewers: serde_json::Value| {
+            let mut config: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+            config["gate"] = gate(serde_json::json!({}));
+            config["gate"]["reviewers"] = reviewers;
+            let parsed: Config = serde_json::from_value(config).map_err(|e| e.to_string())?;
+            parsed.check()?;
+            Ok::<_, String>(parsed.gate.unwrap().reviewers)
+        };
+        assert_eq!(read(serde_json::json!(3)), Ok(3));
+        assert_eq!(read(serde_json::json!(["glm", "kimi"])), Ok(2));
+        // One name twice is one reviewer, as it was.
+        assert_eq!(read(serde_json::json!(["glm", "glm"])), Ok(1));
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!([]),
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+            serde_json::json!("2"),
+            serde_json::json!(null),
+        ] {
+            assert!(read(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

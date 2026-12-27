@@ -258,6 +258,17 @@ export const ticket = workflow(
       { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
       readProject(loop, name),
     );
+    // Only their names, for the warden's gate. It reads what V3 Studio shows of a step, which cuts
+    // a long result short, and the settings above hold whole briefs. A run from before this step
+    // takes it as it next goes on, from the settings it started with.
+    yield* step(
+      "reviewers",
+      {
+        returns: Schema.Array(Schema.String),
+        label: { title: "Noting the run's reviewers", ...kept },
+      },
+      Effect.succeed(p.reviewers.map((reviewer) => reviewer.name)),
+    );
     const facts = yield* step(
       "ticket",
       { returns: TicketFacts, label: { title: "Reading the ticket", ...kept } },

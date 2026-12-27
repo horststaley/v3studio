@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   changedCount,
+  changeLines,
   fieldGroups,
   firstLine,
   newEntry,
@@ -29,7 +30,7 @@ import {
 } from "@t3tools/contracts";
 import { usePreventRemove, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
-import { part, plural, T, useGT, Var } from "gt-react-native";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -49,6 +50,7 @@ import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
+import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { saveMobilePreferences } from "../../../state/preferences";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -571,6 +573,7 @@ function GroupForm({
       )}
 
       <History
+        environmentId={environmentId}
         group={group}
         busy={busy || !canSave}
         onUndo={(version) =>
@@ -805,44 +808,19 @@ function FieldBlock({
 }
 
 function History({
+  environmentId,
   group,
   busy,
   onUndo,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
   readonly busy: boolean;
   readonly onUndo: (version: number) => void;
 }) {
   const gt = useGT();
-  const fields = new Map(
-    [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
-  );
-  const describe = (change: WorkflowSettingsGroup["history"][number]["changes"][number]) => {
-    const where = change.entry === null ? "" : `${change.entry}: `;
-    if (change.field === null) {
-      return change.before === undefined
-        ? gt`${{ where }}added`
-        : change.after === undefined
-          ? gt`${{ where }}removed`
-          : change.after === false
-            ? gt`${{ where }}turned off`
-            : gt`${{ where }}turned on`;
-    }
-    const field = fields.get(change.field);
-    const title = field?.title ?? change.field;
-    if (field === undefined || field.kind === "long-text")
-      return gt`${{ where }}${{ title }} edited`;
-    // valueText leaves a switch to its caller.
-    const text = (value: Json | undefined) =>
-      field.kind === "switch" && typeof value === "boolean"
-        ? value
-          ? gt`on`
-          : gt`off`
-        : (valueText(field, value) ?? gt`none`);
-    const before = text(change.before);
-    const after = text(change.after);
-    return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;
-  };
+  const m = useMessages();
+  const providers = useEnvironmentServerConfig(environmentId)?.providers ?? [];
   return (
     <SettingsSection title={gt`History`}>
       {group.history.length === 0 ? (
@@ -859,14 +837,13 @@ function History({
               <RelativeTime timestamp={version.savedAt} />
               {` · ${version.savedBy}${version.note ? ` · ${version.note}` : ""}`}
             </Text>
-            {version.changes.map((change) => (
-              <Text
-                key={`${change.entry ?? ""}/${change.field ?? ""}`}
-                className="text-sm text-foreground"
-              >
-                {describe(change)}
-              </Text>
-            ))}
+            {version.changes
+              .flatMap((change) => changeLines(group.declaration, change, providers, m))
+              .map((line) => (
+                <Text key={line} className="text-sm text-foreground">
+                  {line}
+                </Text>
+              ))}
             {version.version > 1 && version.changes.length > 0 ? (
               <View className="self-start pt-1">
                 <Button

@@ -158,7 +158,7 @@ export const mergeWords = (asked: {
   return {
     title,
     approves: [
-      "CI passed and both reviewers approved this head. Merge it once the gate passes.",
+      "CI passed and every reviewer approved this head. Merge it once the gate passes.",
       asked.note ?? "",
       title === whole ? "" : why,
     ]
@@ -244,7 +244,7 @@ const goOn = (
 
 /**
  * Whether a run whose reviews don't settle goes on, when its rounds run out or its points stop
- * falling: to go on, `go`; to go on with an instruction the builder and both reviewers get in
+ * falling: to go on, `go`; to go on with an instruction the builder and every reviewer get in
  * every later round; or to stop.
  */
 export const stuck = (
@@ -280,7 +280,7 @@ export const stuck = (
         { value: asked.go, description: asked.goes },
         {
           value: INSTRUCT,
-          description: `${asked.goes} Type an instruction, such as what to leave out or how to settle a disagreement: the builder and both reviewers get it in every later round, as your own words.`,
+          description: `${asked.goes} Type an instruction, such as what to leave out or how to settle a disagreement: the builder and every reviewer get it in every later round, as your own words.`,
           requireReason: true,
         },
         { value: "Stop", description: "The run stops, and the PR stays open." },

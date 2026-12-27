@@ -246,7 +246,7 @@ export interface Review {
   readonly pr: number;
   readonly head: string;
   readonly round: number;
-  /** The project's screens, as globs, when it names them, and whether this reviewer reads images. */
+  /** The project's screens, as globs, when it names them, and whether this reviewer looks at pictures. */
   readonly screens?: ReadonlyArray<string> | undefined;
   readonly seesImages?: boolean | undefined;
 }
@@ -377,6 +377,6 @@ export const reviewerBrief = (
       : [
           review.seesImages === true
             ? `This project's screens are ${globs(review.screens)}. If the change touches one, look at the run's pictures with \`t3_pictures_view\` against the diff, and take your own of this head when they look off or don't show what changed. The run counts you as having looked once you were shown them.`
-            : `This project's screens are ${globs(review.screens)}. Your model is declared unable to read images, so the run doesn't count you as having looked at them.`,
+            : `This project's screens are ${globs(review.screens)}. You aren't set to look at pictures, so the run doesn't count you as having looked at them.`,
         ]),
   ]);

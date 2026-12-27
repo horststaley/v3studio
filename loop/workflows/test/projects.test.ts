@@ -49,6 +49,10 @@ const settingsWith = (
   process.env["LOOP_PROJECTS"] = file;
 };
 
+const withoutFile = () => {
+  process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
+};
+
 const declared = () => T3.settings("loop", LOOP);
 
 /** The loop's settings as they would be saved, with `example` as `change` leaves it. */
@@ -338,7 +342,7 @@ describe("readProject", () => {
     settingsWith({});
     const saved = savedAs((values) => values);
     expect(Object.keys(projectsOn(saved))).toEqual(["example"]);
-    process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
+    withoutFile();
     expect(projectsOn(saved)).toEqual({});
   });
   it.effect(
@@ -439,58 +443,186 @@ describe("proving in the app", () => {
 });
 
 describe("reviewers in the app", () => {
-  it.effect("a reviewer's model changes in the app, and a run reads the new one", () =>
+  type Slot = {
+    readonly name: string;
+    readonly model: { readonly instanceId: string; readonly model: string };
+    readonly images?: boolean;
+  };
+  const owner = { label: "Laptop", sessionId: "session" };
+  const slot = (name: string, model: string, images: boolean): Slot => ({
+    name,
+    model: { instanceId: "codex", model },
+    images,
+  });
+  /** The loop's settings in the app over `store`, loaded from the file as it is. */
+  const inApp = Effect.fn(function* (store = WorkflowSettings.memoryStore()) {
+    const registry = yield* WorkflowSettings.makeRegistry(store);
+    const load = Effect.suspend(() =>
+      registry.accept("ticket.ts", [declare("loop", LOOP, registry.source)]),
+    );
+    yield* load;
+    const service = registry.service({
+      runsUnderWay: () => Effect.succeed(0),
+      changed: () => Effect.void,
+      verify: () => Effect.undefined,
+    });
+    const group = Effect.map(service.list, (list) => list.groups[0]!);
+    const slots = Effect.map(
+      group,
+      (read) =>
+        read.values.entries["example"]!.values["reviewers"] as unknown as ReadonlyArray<Slot>,
+    );
+    const save = Effect.fn(function* (reviewers: ReadonlyArray<Slot>) {
+      const read = yield* group;
+      const example = read.values.entries["example"]!;
+      const values = { ...example.values, reviewers } as unknown as typeof example.values;
+      return yield* service.save(
+        {
+          name: "loop",
+          baseVersion: read.version,
+          values: { ...read.values, entries: { example: { ...example, values } } },
+        },
+        owner,
+      );
+    });
+    const project = Effect.suspend(() =>
+      readProject(declare("loop", LOOP, registry.source).handle, "example"),
+    );
+    return { load, service, group, slots, save, project };
+  });
+  const words = (slots: ReadonlyArray<Slot>) =>
+    slots.map((each) => `${each.name} ${each.model.model} ${String(each.images)}`);
+
+  it.effect("are added, removed and changed there, and the next run has them by their places", () =>
     Effect.gen(function* () {
       settingsWith({});
-      const registry = yield* WorkflowSettings.makeRegistry(WorkflowSettings.memoryStore());
-      yield* registry.accept("ticket.ts", [declare("loop", LOOP, registry.source)]);
-      const service = registry.service({
-        runsUnderWay: () => Effect.succeed(0),
-        changed: () => Effect.void,
-        verify: () => Effect.undefined,
-      });
-      const owner = { label: "Laptop", sessionId: "session" };
-      const group = (yield* service.list).groups[0]!;
-      const example = group.values.entries["example"]!;
-      const reviewers = example.values["reviewers"] as ReadonlyArray<{
-        readonly name: string;
-        readonly model: { readonly instanceId: string; readonly model: string };
-      }>;
-      const save = (slots: WorkflowSettingsValues["shared"][string]) =>
-        service.save(
-          {
-            name: "loop",
-            baseVersion: group.version,
-            values: {
-              ...group.values,
-              entries: {
-                example: { ...example, values: { ...example.values, reviewers: slots } },
-              },
-            },
-          },
-          owner,
-        );
-      const changed = reviewers.map((reviewer, at) =>
-        at === 0 ? { ...reviewer, model: { instanceId: "codex", model: "gpt-5.5" } } : reviewer,
-      );
-      // Two reviewers on one model is still refused, and so is a name the file doesn't give.
-      const same = yield* save(
-        reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[1]!.model })),
-      ).pipe(Effect.flip);
-      expect(same.message).toContain("each reviewer needs a model of its own");
-      const renamed = yield* save(
-        changed.map((reviewer, at) => (at === 0 ? { ...reviewer, name: "third" } : reviewer)),
-      ).pipe(Effect.flip);
-      expect(renamed.message).toContain(
-        "The names and number of reviewers come from projects.json",
-      );
+      const app = yield* inApp();
+      const [first, second] = yield* app.slots;
+      expect([first!.images, second!.images]).toEqual([true, false]);
 
-      yield* save(changed);
-      const project = yield* readProject(declare("loop", LOOP, registry.source).handle, "example");
-      expect(project.reviewers.map((reviewer) => [reviewer.name, reviewer.model.model])).toEqual([
-        ["first", "gpt-5.5"],
-        ["second", "gpt-5"],
+      yield* app.save([first!, second!, slot("r-new", "gpt-5.5", true)]);
+      const more = yield* app.project;
+      expect(more.reviewers.map((each) => [each.name, each.model.model])).toEqual([
+        ["reviewer-1", "claude-sonnet-5-6"],
+        ["reviewer-2", "gpt-5"],
+        ["reviewer-3", "gpt-5.5"],
       ]);
+      expect(more.pictures?.seeing).toEqual(["reviewer-1", "reviewer-3"]);
+
+      yield* app.save([second!, slot("r-new", "gpt-5.5", true)]);
+      const fewer = yield* app.project;
+      expect(fewer.reviewers.map((each) => [each.name, each.model.model])).toEqual([
+        ["reviewer-1", "gpt-5"],
+        ["reviewer-2", "gpt-5.5"],
+      ]);
+      expect(fewer.pictures?.seeing).toEqual(["reviewer-2"]);
+
+      // The removal undone: the first is back in its place.
+      const removed = (yield* app.group).version;
+      yield* app.service.undo({ name: "loop", baseVersion: removed, version: removed }, owner);
+      expect((yield* app.slots).map((each) => each.name)).toEqual(["first", "second", "r-new"]);
     }),
+  );
+
+  it.effect("are never fewer than two, two on one model, or silent about pictures", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const app = yield* inApp();
+      const [first, second] = yield* app.slots;
+      const refused = (slots: ReadonlyArray<Slot>) =>
+        Effect.map(Effect.flip(app.save(slots)), (error) => error.message);
+      expect(yield* refused([first!])).toContain("Reviewers");
+      expect(yield* refused([first!, { ...second!, model: first!.model }])).toContain(
+        "each reviewer needs a model of its own",
+      );
+      const { images: _, ...silent } = second!;
+      expect(yield* refused([first!, silent])).toContain("whether it looks at pictures");
+      expect((yield* app.group).version).toBe(1);
+    }),
+  );
+
+  it.effect("saved before pictures were set here can be changed on a server without the file", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const store = WorkflowSettings.memoryStore();
+      const { shared, entries } = declared().now();
+      const { on, values } = entries["example"]!;
+      const reviewers = [
+        { name: "first", model: { instanceId: "codex", model: "gpt-5.4" } },
+        { name: "second", model: { instanceId: "codex", model: "gpt-5" } },
+      ];
+      const old = { shared, entries: { example: { on, values: { ...values, reviewers } } } };
+      yield* store.insert("loop", 0, old, owner, null);
+      withoutFile();
+      const app = yield* inApp(store);
+      const shown = yield* app.slots;
+      expect(words(shown)).toEqual(["first gpt-5.4 false", "second gpt-5 false"]);
+      expect((yield* app.group).version).toBe(1);
+      yield* app.save([shown[0]!, slot("second", "gpt-5.5", false)]);
+      expect(words(yield* app.slots)).toEqual(["first gpt-5.4 false", "second gpt-5.5 false"]);
+    }),
+  );
+
+  it.effect(
+    "saved while the file said which there are are taken over once, on the app's models",
+    () =>
+      Effect.gen(function* () {
+        settingsWith({});
+        // As the version before this saved them: names and models only, the first's from the app.
+        const store = WorkflowSettings.memoryStore();
+        const imported = declared().now();
+        const { images: _, ...third } = slot("third", "gpt-5.6", false);
+        const saved = (model: string, ...more: ReadonlyArray<object>): WorkflowSettingsValues => {
+          const entry = imported.entries["example"]!;
+          const reviewers = (entry.values["reviewers"] as unknown as ReadonlyArray<Slot>).map(
+            ({ images: _, ...each }, at) =>
+              at === 0 ? { ...each, model: { instanceId: "codex", model } } : each,
+          );
+          const all = [...reviewers, ...more];
+          const values = { ...entry.values, reviewers: all } as unknown as typeof entry.values;
+          return { shared: imported.shared, entries: { example: { on: true, values } } };
+        };
+        yield* store.insert("loop", 0, saved("gpt-5.4"), { label: "projects.json" }, null);
+        // The file got a third, so the next save has it too, though it changed only the first.
+        yield* store.insert("loop", 1, saved("gpt-5.5", third), owner, null);
+        const listed = example.projects.example["reviewers"] as ReadonlyArray<unknown>;
+        settingsWith({
+          reviewers: [...listed, third],
+        });
+
+        const app = yield* inApp(store);
+        const taken = ["first gpt-5.5 true", "second gpt-5 false", "third gpt-5.6 false"];
+        expect(words(yield* app.slots)).toEqual(taken);
+        const group = yield* app.group;
+        expect(group.version).toBe(3);
+        expect(group.history[0]).toMatchObject({ note: "Took over reviewers from projects.json" });
+
+        // From here the file no longer says anything about them, whatever names it has.
+        settingsWith({ reviewers: listed.map((_, at) => slot(`other-${at}`, `gpt-${at}`, true)) });
+        yield* app.load;
+        expect(words(yield* app.slots)).toEqual(taken);
+        expect((yield* app.group).history[1]?.changes).toMatchObject([
+          { field: "reviewers", after: [{ name: "first" }, { name: "second" }] },
+        ]);
+
+        // It may leave them out too.
+        settingsWith({ reviewers: undefined, pictures: undefined });
+        yield* app.load;
+        expect(words(yield* app.slots)).toEqual(taken);
+        const since = yield* app.group;
+        expect(since.version).toBe(3);
+
+        // Taking them over is no change to undo, though the file no longer says who looks at pictures.
+        expect(since.history[0]?.changes).toEqual([]);
+        const refusal = yield* Effect.flip(
+          app.service.undo({ name: "loop", baseVersion: 3, version: 3 }, owner),
+        );
+        expect(refusal.message).toContain("nothing to undo");
+        expect(words(yield* app.slots)).toEqual(taken);
+
+        // A change from before the takeover still undoes, and takes nothing else with it.
+        yield* app.service.undo({ name: "loop", baseVersion: 3, version: 2 }, owner);
+        expect(words(yield* app.slots)).toEqual(["first gpt-5.4 true", ...taken.slice(1)]);
+      }),
   );
 });

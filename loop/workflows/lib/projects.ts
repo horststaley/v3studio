@@ -1,7 +1,7 @@
-// The loop's settings: each project's rounds, models (reviewers' too), time limits, labels, states,
-// merge method and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps
-// the machine's part (warden, GitHub, keys, boxes, folders, screens), which reviewers there are, and
-// the reviewer's brief. `projects.example.json` shows it all.
+// The loop's settings: each project's rounds, models, reviewers, time limits, labels, states, merge
+// method and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps the
+// machine's part (warden, GitHub, keys, boxes, folders, screens) and the reviewer's brief.
+// `projects.example.json` shows it all.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -56,12 +56,15 @@ const Entry = Schema.Struct({
   briefs: Schema.String,
   dispatch: Schema.optional(Model),
   builder: Model,
-  /** Two or more, on different models. Each name is one the warden's gate config lists. */
+  /**
+   * Two or more, on different models. The app takes them over once (`adopt`), and from then on
+   * says which there are; a run names its own by their places (`runName`).
+   */
   reviewers: Reviewers,
   /**
    * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
-   * (whose model reads images) looked at, or the owner is asked. A change to a `phone` path,
-   * which no box can run, always asks. Unset, no change needs pictures.
+   * (the ones the app says look at pictures) looked at, or the owner is asked. A change to a
+   * `phone` path, which no box can run, always asks. Unset, no change needs pictures.
    */
   pictures: Schema.optional(
     Schema.Struct({
@@ -102,6 +105,7 @@ const FileEntry = Schema.Struct({
   done: Moved,
   dispatch: Moved,
   builder: Moved,
+  reviewers: Moved,
   rounds: Moved,
   merge_method: Moved,
   timeouts: Moved,
@@ -207,6 +211,56 @@ const DISPATCHER = "Project dispatcher";
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
 
+/**
+ * A reviewer as the app holds it. Its name only tells it from the others as they change, and is
+ * never shown: a run calls them Reviewer 1, 2 and so on, in this order.
+ */
+interface Slot {
+  readonly name: string;
+  readonly model: typeof Model.Type;
+  /** Whether it looks at the pictures of a change to a screen. */
+  readonly images: boolean;
+}
+type FileSlot = Omit<Slot, "images"> & { readonly images?: unknown };
+const slotsIn = (value: unknown): ReadonlyArray<FileSlot> | undefined =>
+  Array.isArray(value) &&
+  value.every(
+    (slot: unknown) =>
+      slot !== null && typeof slot === "object" && "name" in slot && "model" in slot,
+  )
+    ? (value as ReadonlyArray<FileSlot>)
+    : undefined;
+
+/**
+ * Reviewers saved while `projects.json` said which there are, as the app holds them now: the
+ * file's, each on the model the app had given it, and looking at pictures where the file said so.
+ * Ones the app already holds whole stay as they are, whatever the file says since.
+ */
+const adopt = (
+  values: WorkflowSettingsValues,
+  files: { readonly entries?: Readonly<Record<string, { readonly values: object }>> },
+): WorkflowSettingsValues => ({
+  ...values,
+  entries: Object.fromEntries(
+    Object.entries(values.entries).map(([name, entry]) => {
+      const own = slotsIn(entry.values["reviewers"]);
+      if (own?.every((slot) => typeof slot.images === "boolean")) return [name, entry];
+      const file =
+        files.entries !== undefined && Object.hasOwn(files.entries, name)
+          ? (files.entries[name]?.values as Record<string, unknown>)
+          : undefined;
+      const from = slotsIn(file?.["reviewers"]) ?? own;
+      if (from === undefined) return [name, entry];
+      const reviewers = from.map((slot) => ({
+        name: slot.name,
+        model: own?.find((saved) => saved.name === slot.name)?.model ?? slot.model,
+        images: slot.images === true,
+      }));
+      return [name, { ...entry, values: { ...entry.values, reviewers } }];
+    }),
+  ),
+});
+
 /** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
 interface Fields {
   readonly project: string;
@@ -216,7 +270,7 @@ interface Fields {
   readonly started?: string;
   readonly done: string;
   readonly rounds: number;
-  readonly reviewers: typeof Reviewers.Type;
+  readonly reviewers?: ReadonlyArray<Slot>;
   readonly dispatch?: typeof Model.Type;
   readonly builder: typeof Model.Type;
   readonly timeout_dispatch: string;
@@ -270,7 +324,11 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     started: entry.started,
     done: entry.done,
     rounds: entry.rounds,
-    reviewers: entry.reviewers,
+    reviewers:
+      slotsIn(entry.reviewers)?.map((slot) => ({
+        ...slot,
+        images: entry.pictures?.seeing?.includes(slot.name) ?? false,
+      })) ?? entry.reviewers,
     dispatch: entry.dispatch,
     builder: entry.builder,
     timeout_dispatch: inside(entry.timeouts, "dispatch"),
@@ -326,7 +384,7 @@ const problems = (values: WorkflowSettingsValues) => {
         : [],
     ),
     ...entries.flatMap(([entry, fields, on]) => {
-      // A project added in the app has no reviewers until the file lists it, and stays off.
+      // One that is off may have none yet.
       const reviewers = fields.reviewers ?? [];
       const models = reviewers.map(
         (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
@@ -347,6 +405,12 @@ const problems = (values: WorkflowSettingsValues) => {
         found.push({
           field: "reviewers",
           message: `name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
+        });
+      }
+      if (reviewers.some((reviewer) => typeof reviewer.images !== "boolean")) {
+        found.push({
+          field: "reviewers",
+          message: "say of each reviewer whether it looks at pictures",
         });
       }
       if (fields.dispatcher && machine?.projects[entry]?.environment !== undefined) {
@@ -381,7 +445,7 @@ const problems = (values: WorkflowSettingsValues) => {
       }
       if (on && machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
         found.push({
-          message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder and reviewers: add one there`,
+          message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder: add one there`,
         });
       }
       return found.map((problem) => ({ entry, ...problem }));
@@ -466,9 +530,8 @@ export const LOOP = {
     reviewers: {
       kind: "model-slots",
       title: "Reviewers",
-      help: "Each on a model of its own. Their names and how many there are change in projects.json and the warden's gate config on the server",
+      help: "Every one must approve a change before it merges. At least two, each on a model of its own",
       min: 2,
-      fixedNames: true,
       group: REVIEW,
     },
     builder: {
@@ -479,6 +542,7 @@ export const LOOP = {
     },
     dispatch: {
       kind: "model",
+      project: "project",
       title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
       optional: true,
@@ -649,6 +713,7 @@ export const LOOP = {
     },
   },
   check: problems,
+  adopt,
   outside: (values) => {
     const machine = loadMachine();
     const read: Promise<WardenRead> =
@@ -705,6 +770,9 @@ export const projectsOn = (loop: Loop) =>
     ),
   );
 
+/** What a run calls its reviewer at `at`, in its review steps' names: "reviewer-1". */
+const runName = (at: number) => `reviewer-${at + 1}`;
+
 /** The project entry `name` with the machine's part beside it, read for a run's `project` step. */
 export const readProject = (loop: Loop, name: string) =>
   Effect.try({
@@ -732,6 +800,7 @@ export const readProject = (loop: Loop, name: string) =>
             ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
           }
         : undefined;
+      const reviewers = fields.reviewers ?? [];
       return {
         project: fields.project,
         ...(entry.environment === undefined ? {} : { environment: entry.environment }),
@@ -743,7 +812,10 @@ export const readProject = (loop: Loop, name: string) =>
         briefs: entry.briefs,
         ...(fields.dispatch === undefined ? {} : { dispatch: fields.dispatch }),
         builder: fields.builder,
-        reviewers: fields.reviewers,
+        reviewers: reviewers.map(({ name: _, images: __, ...reviewer }, at) => ({
+          name: runName(at),
+          ...reviewer,
+        })),
         rounds: fields.rounds,
         merge_method: fields.merge_method,
         timeouts: {
@@ -755,7 +827,14 @@ export const readProject = (loop: Loop, name: string) =>
         ci: { poll: fields.ci_poll, polls: fields.ci_polls },
         ...(entry.checkout === undefined ? {} : { checkout: entry.checkout }),
         ...(entry.worktrees === undefined ? {} : { worktrees: entry.worktrees }),
-        ...(entry.pictures === undefined ? {} : { pictures: entry.pictures }),
+        ...(entry.pictures === undefined
+          ? {}
+          : {
+              pictures: {
+                ...entry.pictures,
+                seeing: reviewers.flatMap((reviewer, at) => (reviewer.images ? [runName(at)] : [])),
+              },
+            }),
         name,
         warden: machine.warden,
         github: machine.github,

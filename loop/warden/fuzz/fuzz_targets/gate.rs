@@ -28,6 +28,14 @@ fuzz_target!(|data: &[u8]| {
     let Ok(read) = parse_step(&value, "run-1", &format!("merge/{HEAD}")) else {
         return;
     };
+    let reviewers = Step {
+        name: "reviewers".into(),
+        kind: "step".into(),
+        status: "completed".into(),
+        result: json!(["glm"]),
+        request: Value::Null,
+        asking: None,
+    };
     let review = Step {
         name: "review/1/glm".into(),
         kind: "agent".into(),
@@ -39,7 +47,7 @@ fuzz_target!(|data: &[u8]| {
     let run = Run {
         run_id: "run-1".into(),
         workflow: read.workflow,
-        steps: vec![review, read.step],
+        steps: vec![reviewers, review, read.step],
     };
     let gate = Gate {
         run: "run-1".into(),
@@ -62,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
         app: None,
         holds: Vec::new(),
         run,
-        reviewers: BTreeSet::from(["glm".to_owned()]),
+        reviewers: 1,
         confirmed: BTreeSet::from(["phone".to_owned()]),
     };
     let answered = facts.run.steps.iter().any(|s| {
