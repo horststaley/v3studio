@@ -13,6 +13,8 @@ describe("a dispatcher's sites in the loop's settings", () => {
       "10.0.0.1",
       "*.com",
       "*",
+      "docs.localhost",
+      "*.loop.internal",
     ];
     expect(notSites(["ok.example.com", ...wrong].join(" "))).toEqual(wrong);
     // The proxy reads no name over 253 characters.

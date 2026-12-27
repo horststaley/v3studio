@@ -2,7 +2,9 @@
 // with spaces between. The server reads them for the box's proxy (`dispatcherSites.ts` there),
 // beside the usual sites it knows itself.
 
-const NAME = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** No name of the box's own or the proxy's, which the proxy opens to no one. */
+const NAME =
+  "(?!(?:.*\\.)?(?:localhost|loop\\.internal)$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A site as the settings list it: its name, or `*.` and a name for it and every site under it. */
 const SITE = new RegExp(`^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`);
 

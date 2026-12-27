@@ -335,8 +335,10 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   owner allows the site, allows all sites from now on, or says no; only an answer from an app the
   owner signed in to counts, and it is saved in the project's workflow settings ("Sites it may
   reach", "Sites it may not reach", "All other sites"), where the owner can change it. A site the
-  owner said no to can't be asked for again, and stays closed with all sites allowed. The watcher
-  tells the dispatcher how each ended.
+  owner said no to can't be asked for again, and stays closed with all sites allowed; so does one
+  allowed on a card while a wider No, such as `*.example.com`, covers it, and the card's run says
+  so. The box has its sites only while the loop has the dispatcher on, by the same rule as your own
+  turns in its thread (above). The watcher tells the dispatcher how each ended.
 - starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
   start that pauses gives its place back, and checks again when it resumes), checking in the same
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of

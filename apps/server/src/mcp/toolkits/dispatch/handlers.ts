@@ -170,7 +170,7 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   const site = input.site.trim().toLowerCase().replace(/\.$/, "");
   if (!DispatcherSites.isSiteName(site)) {
     return yield* invalid(
-      "`site` is one site's whole name, such as docs.example.com: no address, port, path or *.",
+      "`site` is one site's whole name, such as docs.example.com: no address, local name, port, path or *.",
     );
   }
   const why = input.text.trim();
