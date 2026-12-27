@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId, WorkflowRunSubject } from "@t3tools/cont
 
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { RemoteImagesBar, useRemoteImageMayLoad } from "../../native/remoteImageGate";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
@@ -39,6 +40,7 @@ export function WorkflowMarkdown(props: {
   const { nativeTextStyle } = useMarkdownPreviewStyles();
   const { appearance } = useAppearancePreferences();
   const theme = useUniwindTheme();
+  const mayLoad = useRemoteImageMayLoad();
   const navigateToPullRequest = useNavigateToPullRequest({ replace: props.replace });
   const { fontSize, lineHeight } = resolveScaledTextRole("footnote", appearance.baseFontSize);
   const line = theme["--color-warning-border"];
@@ -53,6 +55,12 @@ export function WorkflowMarkdown(props: {
         ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
       }}
       linkFilePaths={false}
+      // A held-back picture shows as the bar that loads it, not as the empty box it would fill;
+      // null leaves one that may load to the native view.
+      serverFetchesImage={() => true}
+      renderImage={({ href }) =>
+        mayLoad(href) ? null : <RemoteImagesBar kind="images" hrefs={[href]} />
+      }
       onLinkPress={(href) => void navigateToPullRequest(href, props.project)}
     />
   );
