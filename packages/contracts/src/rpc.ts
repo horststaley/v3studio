@@ -232,8 +232,6 @@ import {
   IssueCreateResult,
   IssueDetail,
   IssueLinkedThreadsResult,
-  ProjectTicketsInput,
-  ProjectTicketsResult,
   IssueDetailInput,
   IssueListInput,
   IssueListResult,
@@ -253,6 +251,7 @@ import {
   IssueUpdateInput,
   ThreadIssueKey,
 } from "./issue.ts";
+import { ProjectTicketsInput, ProjectTicketsResult } from "./projectTickets.ts";
 import {
   GuestShareCreateError,
   GuestShareCreateInput,

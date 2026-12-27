@@ -696,7 +696,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 onRefresh={() =>
                   void pager.refresh(registry, () =>
                     pullRefresh.onRefresh(async () =>
-                      issueEnvironment.oweDetailRefresh(registry, detailAtom),
+                      issueEnvironment.oweRefresh(registry, detailAtom),
                     ),
                   )
                 }

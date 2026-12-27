@@ -35,6 +35,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  FolderIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
@@ -96,6 +97,7 @@ import {
   issueStatePresentation,
   linkedPullRequestTarget,
 } from "./issuePresentation";
+import { TicketProjectPicker } from "./TicketProjectPicker";
 
 function IssueReactionBar({
   reactions,
@@ -765,7 +767,7 @@ export function IssueDetailPanel({
               disabled={detailQuery.isPending}
               onClick={() =>
                 void pager.refresh(registry, () => {
-                  issueEnvironment.oweDetailRefresh(registry, detailAtom);
+                  issueEnvironment.oweRefresh(registry, detailAtom);
                   return executeAtomQuery(registry, detailAtom, {
                     refresh: true,
                     reportFailure: false,
@@ -918,6 +920,16 @@ export function IssueDetailPanel({
         </PullRequestSection>
 
         <div className="space-y-2 px-4 pb-3">
+          {detail.capabilities.projects === true ? (
+            <PullRequestMetaRow icon={<FolderIcon className="size-3.5" />} label={gt`Project`}>
+              <TicketProjectPicker
+                environmentId={environmentId}
+                reference={reference}
+                detail={detail}
+                allowed={canEdit}
+              />
+            </PullRequestMetaRow>
+          ) : null}
           <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
             <span className="flex min-w-0 flex-wrap items-center gap-1">
               {detail.labels.length === 0 ? (

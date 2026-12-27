@@ -21,6 +21,7 @@ import {
   type ProjectTicketRun,
   type ProjectTicketsInput,
   type ProjectTicketsResult,
+  type WorkflowRunStatus,
 } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Effect from "effect/Effect";
@@ -71,11 +72,13 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray
     readonly ticket: string;
     readonly run_id: string;
     readonly title: string;
-    readonly status: string;
+    readonly status: WorkflowRunStatus;
+    readonly detail: string | null;
+    readonly needs_you: number;
     readonly address_json: string | null;
     readonly url: string | null;
   }>`
-    WITH ticket_runs AS (
+    WITH RECURSIVE ticket_runs AS (
       SELECT r.subject_key AS ticket, r.run_id FROM workflow_runs r
       WHERE r.subject_kind = ${WorkflowReferenceKind.issue}
         AND r.subject_key IN (SELECT value FROM json_each(${BuiltInIssueTracker.jsonList(keys)}))
@@ -84,12 +87,22 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray
       WHERE ref.kind = ${WorkflowReferenceKind.issue} AND ref.origin = 'trigger'
         AND ref.key IN (SELECT value FROM json_each(${BuiltInIssueTracker.jsonList(keys)}))
     ), newest AS (
-      SELECT t.ticket, r.run_id, r.title, r.status,
+      SELECT t.ticket, r.run_id, r.title, r.status, r.detail,
         ROW_NUMBER() OVER (PARTITION BY t.ticket ORDER BY r.started_at DESC, r.rowid DESC) AS place
       FROM ticket_runs t JOIN workflow_runs r ON r.run_id = t.run_id
       WHERE r.parent_run_id IS NULL AND r.status <> 'skipped'
+    ), below (top, run_id, status) AS (
+      SELECT run_id, run_id, 'top' FROM newest WHERE place = 1
+      UNION
+      SELECT b.top, r.run_id, r.status FROM below b JOIN workflow_runs r ON r.parent_run_id = b.run_id
     )
-    SELECT n.ticket, n.run_id, n.title, n.status, pr.address_json, pr.url
+    SELECT n.ticket, n.run_id, n.title, n.status, n.detail, pr.address_json, pr.url,
+      EXISTS (
+        SELECT 1 FROM below b WHERE b.top = n.run_id AND (b.status = 'paused' OR EXISTS (
+          SELECT 1 FROM workflow_waits w WHERE w.run_id = b.run_id
+            AND w.request_json IS NOT NULL AND w.signalled_at IS NULL
+        ))
+      ) AS needs_you
     FROM newest n
     LEFT JOIN workflow_run_references pr ON pr.rowid = (
       SELECT MAX(p.rowid) FROM workflow_run_references p
@@ -103,7 +116,13 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray
         ? undefined
         : Option.getOrUndefined(decodePullRequestAddress(row.address_json));
     found.set(row.ticket, {
-      run: { runId: row.run_id, title: row.title, status: row.status },
+      run: {
+        runId: row.run_id,
+        title: row.title,
+        status: row.status,
+        detail: row.detail,
+        needsYou: row.needs_you === 1,
+      },
       pullRequest:
         address?.host === undefined
           ? null

@@ -414,6 +414,17 @@ describe("a project's tickets", () => {
           .map((ticket) => [ticket.key, [ticket.run?.runId, ticket.pullRequest?.number]]),
       );
       expect(work.get(built.key)).toEqual(["new", 9]);
+      const needsYou = board(ORCHARD).pipe(
+        Effect.map((read) =>
+          read.groups.flatMap((group) => group.tickets).filter((ticket) => ticket.run?.needsYou),
+        ),
+      );
+      expect(yield* needsYou).toEqual([]);
+      yield* sql`
+        INSERT INTO workflow_waits (run_id, name, workflow, token, schema_json, request_json, opened_at)
+        VALUES ('child', 'ask', 'loop', 't', '{}', '{}', 'x')
+      `;
+      expect((yield* needsYou).map((ticket) => ticket.key)).toEqual([built.key]);
       expect(work.get(told.key)).toEqual([undefined, 4]);
       expect(work.get(bare.key)).toEqual([undefined, undefined]);
     }),
