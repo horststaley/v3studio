@@ -24,8 +24,8 @@ export function workflowSubjectProject(
     : null;
 }
 
-// From h1 to h6, against the text's own size: a card's headings stay under its title.
-const HEADING_SCALE = [1.2, 1.14, 1.07, 1, 1, 1];
+// From h1 to h6, against the text's own size: none is larger than the title of its card.
+const HEADING_SCALE = [1.14, 1.14, 1.07, 1, 1, 1];
 
 /** A workflow's or its agent's own words, formatted at a card's text size. */
 export function WorkflowMarkdown(props: {
@@ -52,6 +52,7 @@ export function WorkflowMarkdown(props: {
         headingFontSizes: HEADING_SCALE.map((scale) => Math.round(fontSize * scale)),
         ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
       }}
+      linkFilePaths={false}
       onLinkPress={(href) => void navigateToPullRequest(href, props.project)}
     />
   );
