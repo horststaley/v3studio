@@ -23935,13 +23935,14 @@
   "420d6223a90d1083": "Einheit",
   "81d6edcfb8f05e58": "Wähle zuerst das Projekt.",
   "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
-  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
-  "22273dfc41687f93": "Server's default",
-  "f7ffabe4c0006fea": "Pick a model",
+  "b969e9f2ce8b9130": ["Reviewer ", ["number"], " entfernen"],
+  "22273dfc41687f93": "Standard des Servers",
+  "baaa710ad7e50bc7": ["Standard des Servers (", ["model"], ")"],
+  "f7ffabe4c0006fea": "Modell wählen",
   "4eca866525b47030": "Standard des Servers verwenden",
   "3e38a1728bc3bed7": "Reasoning",
-  "247f76f4c42e77ec": "Pick a level",
-  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
+  "247f76f4c42e77ec": "Stufe wählen",
+  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", sieht sich Bilder an"],
   "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
   "83557aa9b4d1c4a9": [["where"], "ausgeschaltet"],
   "25778e90bcffb8c0": [["where"], "hinzugefügt"],
@@ -24008,15 +24009,15 @@
     },
     " ist gerade kein Branch des Projekts. Er bleibt, bis du einen anderen wählst."
   ],
-  "8634598df9d2d4d6": "Looks at pictures",
-  "511f788a19356b08": "Add a reviewer",
+  "8634598df9d2d4d6": "Sieht sich Bilder an",
+  "511f788a19356b08": "Reviewer hinzufügen",
   "0427bf9168ecf55e": [
-    "At least ",
+    "Mindestens ",
     {
       "i": 1,
       "v": "v"
     },
-    " stay. Add one to remove another."
+    " bleiben. Füge einen hinzu, um einen anderen zu entfernen."
   ],
   "52907942889a7b58": "Kein Modell festgelegt.",
   "5fd07b52c386807b": [
@@ -24027,9 +24028,9 @@
     " ist nicht auf diesem Server (nicht gefunden)"
   ],
   "048bc479ac53722a": "Reasoning",
-  "1baf9d0d1d24f8f4": "Pick a model to choose its reasoning",
-  "96f581f2e6d2f4a7": "This model has no reasoning levels",
-  "1dc2bcfc1eaf4b70": "Not known for this model",
+  "1baf9d0d1d24f8f4": "Wähle ein Modell, um sein Reasoning festzulegen",
+  "96f581f2e6d2f4a7": "Dieses Modell hat keine Reasoning-Stufen",
+  "1dc2bcfc1eaf4b70": "Für dieses Modell nicht bekannt",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
   "bb54549f70c0fa56": [
     {

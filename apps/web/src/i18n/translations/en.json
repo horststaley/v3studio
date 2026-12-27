@@ -23567,6 +23567,7 @@
   "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
   "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
   "22273dfc41687f93": "Server's default",
+  "baaa710ad7e50bc7": ["Server's default (", ["model"], ")"],
   "f7ffabe4c0006fea": "Pick a model",
   "4eca866525b47030": "Use the server's default",
   "3e38a1728bc3bed7": "Reasoning",

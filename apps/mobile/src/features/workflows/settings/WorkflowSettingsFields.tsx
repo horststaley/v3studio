@@ -27,6 +27,7 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -677,11 +678,22 @@ function ModelRow({
   const navigation = useNavigation();
   const config = useEnvironmentServerConfig(target.environmentId);
   const selection = selectionOf(value);
-  const option = buildModelOptions(config, selection, undefined, project).find(
-    (candidate) =>
-      candidate.selection.instanceId === selection?.instanceId &&
-      candidate.selection.model === selection?.model,
+  const optionFor = (wanted: ModelSelection | null) =>
+    buildModelOptions(config, wanted, undefined, project).find(
+      (candidate) =>
+        candidate.selection.instanceId === wanted?.instanceId &&
+        candidate.selection.model === wanted?.model,
+    );
+  const option = optionFor(selection);
+  // What a step with no model runs on: the project's default model, or the server's.
+  const setProject = useProjects().find(
+    (candidate) => candidate.environmentId === target.environmentId && candidate.id === project,
   );
+  const standard =
+    selection === null && field.optional && config !== null
+      ? resolveProjectSettings(config.settings, project, setProject).settings.defaultModelSelection
+      : null;
+  const standardName = optionFor(standard)?.label ?? standard?.model;
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: option?.capabilities,
     selections: selection?.options,
@@ -718,7 +730,10 @@ function ModelRow({
         value={
           selection === null
             ? field.optional
-              ? (field.empty ?? gt`Server's default`)
+              ? (field.empty ??
+                (standardName === undefined
+                  ? gt`Server's default`
+                  : gt`Server's default (${{ model: standardName }})`))
               : gt`Pick a model`
             : [option?.label ?? selection.model, ...traits].join(" · ")
         }

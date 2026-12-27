@@ -23,6 +23,7 @@ import {
   WorkflowSettingsError,
 } from "@t3tools/contracts";
 import { createModelSelection, getProviderOptionDescriptors } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { plural, part, T, useGT, useMessages, Var } from "gt-react";
@@ -48,6 +49,7 @@ import { type ProviderInstanceEntry, providerInstanceEntriesFor } from "../../pr
 import { getProviderModelCapabilities } from "../../providerModels";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { cn } from "~/lib/utils";
 import { usePaginatedBranches } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -55,6 +57,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { BranchPicker } from "../BranchPicker";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
@@ -1842,6 +1845,24 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           ...listedModels,
           { slug: selection.model, name: selection.model, isUnavailable: true },
         ]);
+  // What a step with no model runs on: the project's default model, or the server's.
+  const setProject = useProjects().find(
+    (candidate) => candidate.environmentId === environmentId && candidate.id === project,
+  );
+  const standard = field.optional
+    ? resolveProjectSettings(settings, project ?? null, setProject).settings.defaultModelSelection
+    : null;
+  const standardModel =
+    standard === null
+      ? undefined
+      : offered.get(standard.instanceId)?.find((option) => option.slug === standard.model);
+  const standardName =
+    standardModel === undefined
+      ? standard?.model
+      : getTriggerDisplayModelName(
+          standardModel,
+          entries.find((candidate) => candidate.instanceId === standard?.instanceId)?.driverKind,
+        );
   // With none set, the picker opens on the first agent's models and marks none of them.
   const shown = selection ?? (entries[0] ? { instanceId: entries[0].instanceId, model: "" } : null);
   const choose = (instanceId: ProviderInstanceId, model: string) =>
@@ -1864,11 +1885,22 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             instanceEntries={entries}
             modelOptionsByInstance={optionsByInstance}
             isComposerOwned={false}
-            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            // As wide as the selects around it, and with their arrow.
+            triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "w-full sm:max-w-none")}
+            triggerSuffix={
+              <ChevronDownIcon
+                aria-hidden
+                data-composer-control-chevron
+                className="order-last size-3.5"
+              />
+            }
             {...(selection === null
               ? {
                   triggerLabel: field.optional
-                    ? (field.empty ?? gt`Server's default`)
+                    ? (field.empty ??
+                      (standardName === undefined
+                        ? gt`Server's default`
+                        : gt`Server's default (${{ model: standardName }})`))
                     : gt`Pick a model`,
                 }
               : {})}
@@ -1890,23 +1922,18 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             <Var>{selection.instanceId}</Var> is not on this server (not found)
           </T>
         </p>
-      ) : (
-        <ModelTraits
-          entry={entry ?? null}
-          selection={selection}
-          disabled={disabled}
-          onChange={(options) => {
-            if (selection === null) return;
-            onChange(
-              createModelSelection(
-                selection.instanceId,
-                selection.model,
-                options,
-              ) as unknown as Json,
-            );
-          }}
-        />
-      )}
+      ) : null}
+      <ModelTraits
+        entry={entry ?? null}
+        selection={selection}
+        disabled={disabled}
+        onChange={(options) => {
+          if (selection === null) return;
+          onChange(
+            createModelSelection(selection.instanceId, selection.model, options) as unknown as Json,
+          );
+        }}
+      />
     </div>
   );
 }
@@ -1958,11 +1985,7 @@ function ModelTraits({
           </span>
         ) : reasoning === undefined ? (
           <span className="text-right text-xs text-muted-foreground">
-            {known ? (
-              <T>This model has no reasoning levels</T>
-            ) : (
-              (kept[0]?.value ?? <T>Not known for this model</T>)
-            )}
+            {known ? <T>This model has no reasoning levels</T> : <T>Not known for this model</T>}
           </span>
         ) : (
           <Select

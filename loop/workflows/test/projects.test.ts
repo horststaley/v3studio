@@ -549,10 +549,19 @@ describe("reviewers in the app", () => {
         expect(group.history[0]).toMatchObject({ note: "Took over reviewers from projects.json" });
 
         // From here the file no longer says anything about them, and may leave them out.
-        settingsWith({ reviewers: undefined });
+        settingsWith({ reviewers: undefined, pictures: undefined });
         yield* app.load;
         expect(words(yield* app.slots)).toEqual(taken);
-        expect((yield* app.group).version).toBe(3);
+        const since = yield* app.group;
+        expect(since.version).toBe(3);
+
+        // Taking them over is no change to undo, though the file no longer says who looks at pictures.
+        expect(since.history[0]?.changes).toEqual([]);
+        const refusal = yield* Effect.flip(
+          app.service.undo({ name: "loop", baseVersion: 3, version: 3 }, owner),
+        );
+        expect(refusal.message).toContain("nothing to undo");
+        expect(words(yield* app.slots)).toEqual(taken);
 
         // A change from before the takeover still undoes, and takes nothing else with it.
         yield* app.service.undo({ name: "loop", baseVersion: 3, version: 2 }, owner);

@@ -23871,15 +23871,16 @@
   "ac3140520860ff19": "semanas",
   "420d6223a90d1083": "Unidad",
   "81d6edcfb8f05e58": "Elige primero el proyecto.",
-  "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
-  "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
-  "22273dfc41687f93": "Server's default",
-  "f7ffabe4c0006fea": "Pick a model",
+  "73c9cd1de8c1ccb8": ["Revisor ", ["number"]],
+  "b969e9f2ce8b9130": ["Quitar el revisor ", ["number"]],
+  "22273dfc41687f93": "Predeterminado del servidor",
+  "baaa710ad7e50bc7": ["Predeterminado del servidor (", ["model"], ")"],
+  "f7ffabe4c0006fea": "Elegir modelo",
   "4eca866525b47030": "Usar el predeterminado del servidor",
-  "3e38a1728bc3bed7": "Reasoning",
-  "247f76f4c42e77ec": "Pick a level",
-  "f5d6074a24ab8ffd": ["Reviewer ", ["number"], ": ", ["model"], ", looks at pictures"],
-  "5105896d90c2c16c": ["Reviewer ", ["number"], ": ", ["model"]],
+  "3e38a1728bc3bed7": "Razonamiento",
+  "247f76f4c42e77ec": "Elegir nivel",
+  "f5d6074a24ab8ffd": ["Revisor ", ["number"], ": ", ["model"], ", mira las imágenes"],
+  "5105896d90c2c16c": ["Revisor ", ["number"], ": ", ["model"]],
   "83557aa9b4d1c4a9": [["where"], "desactivado"],
   "25778e90bcffb8c0": [["where"], "añadido"],
   "cf578c48e354b003": [["where"], "eliminado"],
@@ -23945,15 +23946,15 @@
     },
     " no es ahora una rama del proyecto. Se mantiene hasta que elijas otra."
   ],
-  "8634598df9d2d4d6": "Looks at pictures",
-  "511f788a19356b08": "Add a reviewer",
+  "8634598df9d2d4d6": "Mira las imágenes",
+  "511f788a19356b08": "Añadir un revisor",
   "0427bf9168ecf55e": [
-    "At least ",
+    "Quedan al menos ",
     {
       "i": 1,
       "v": "v"
     },
-    " stay. Add one to remove another."
+    ". Añade uno para quitar otro."
   ],
   "52907942889a7b58": "No hay ningún modelo definido.",
   "5fd07b52c386807b": [
@@ -23963,10 +23964,10 @@
     },
     " no está en este servidor (no encontrado)"
   ],
-  "048bc479ac53722a": "Reasoning",
-  "1baf9d0d1d24f8f4": "Pick a model to choose its reasoning",
-  "96f581f2e6d2f4a7": "This model has no reasoning levels",
-  "1dc2bcfc1eaf4b70": "Not known for this model",
+  "048bc479ac53722a": "Razonamiento",
+  "1baf9d0d1d24f8f4": "Elige un modelo para definir su razonamiento",
+  "96f581f2e6d2f4a7": "Este modelo no tiene niveles de razonamiento",
+  "1dc2bcfc1eaf4b70": "No se sabe para este modelo",
   "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
   "bb54549f70c0fa56": [
     {

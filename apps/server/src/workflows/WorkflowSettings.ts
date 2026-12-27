@@ -189,6 +189,13 @@ export class WorkflowSettings extends Context.Service<
 
 const HISTORY_SHOWN = 50;
 
+const TOOK_OVER = "Took over ";
+/**
+ * Whether a version is what `adopt` made of the one before it. That was the files' doing, not a
+ * change to undo, and the files may no longer say what they gave then.
+ */
+const tookOver = (row: SettingsRow) => row.note?.startsWith(TOOK_OVER) === true;
+
 const refusal = (message: string, found: ReadonlyArray<WorkflowSettingsProblem> = []) =>
   new WorkflowSettingsError({ message, problems: found });
 
@@ -268,7 +275,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           values,
           { label: one.seed.from },
           [
-            ...(taken.length === 0 ? [] : [`Took over ${taken.join(", ")}`]),
+            ...(taken.length === 0 ? [] : [`${TOOK_OVER}${taken.join(", ")}`]),
             ...(brought.length === 0
               ? []
               : [`Brought in ${brought.map(([entry]) => entry).join(", ")}`]),
@@ -357,7 +364,10 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
             savedAt: row.savedAt,
             savedBy: row.savedBy,
             note: row.note,
-            changes: before === undefined ? [] : changedBy(one, before.values, row.values),
+            changes:
+              before === undefined || tookOver(row)
+                ? []
+                : changedBy(one, before.values, row.values),
           };
         });
       const now = one.handle.now();
@@ -516,6 +526,11 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
             input.version === 1
               ? "The first version is where the history starts: there is nothing before it to go back to."
               : `There is no version ${input.version} to undo.`,
+          );
+        }
+        if (tookOver(after)) {
+          return yield* refusal(
+            `Version ${input.version} only took over what the files on the server said, so there is nothing to undo.`,
           );
         }
         const now = at.declared.handle.now();
