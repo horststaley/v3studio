@@ -116,11 +116,12 @@ describe("the loop's settings", () => {
       weekly: { times: ["09:00"], zone, day: 5 },
     });
   });
-  it("refuses a time or a time zone that isn't one", () => {
+  it("refuses a time or a time zone that isn't one, and a brief no message could hold", () => {
     settingsWith({});
     const wrong = {
       dispatcher_digest_times: "8.30",
       dispatcher_weekly_time: "09:00 10:00",
+      brief_weekly: "a".repeat(20_001),
       dispatcher_zone: "Paris time",
     };
     const saved = savedAs((now) => ({ ...now, ...wrong })).now();

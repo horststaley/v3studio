@@ -49,7 +49,13 @@ describe("a project's digest", () => {
     });
     const w = world(
       { runs: 1, wakes: 60 },
-      { saves: true, warden: warden.port, replies: (prompt) => `Hello.\n\n${factsIn(prompt)}` },
+      {
+        saves: true,
+        warden: warden.port,
+        // GEN-2 ends outside the newest runs a look reads.
+        newest: 1,
+        replies: (prompt) => `Hello.\n\n${factsIn(prompt)}`,
+      },
     );
     let told: ReadonlyArray<unknown> = [];
     await w
@@ -63,6 +69,7 @@ describe("a project's digest", () => {
               expect(reports(w)).toHaveLength(0);
               w.file({ key: "GEN-1", title: "Sort the orders", body: "By date." });
               yield* w.ticket("end", "GEN-2 Add a dark mode toggle");
+              yield* w.ticket("end", "GEN-4 Fix the logo");
               yield* w.ticket("ask", "GEN-3 Show prices with tax");
               const today = Math.floor(((yield* backdate(3)) + 3 * DAY) / DAY);
               // Tomorrow too, for a test that runs past midnight.
@@ -121,7 +128,10 @@ describe("a project's digest", () => {
     expect(told).toHaveLength(1);
   });
 
-  it("isn't sent once turned off while it waits for a busy thread", async () => {
+  it.each([
+    ["", false],
+    [", even if turned on again before its next try", true],
+  ])("isn't sent once turned off while it waits for a busy thread%s", async (_, again) => {
     const w = world({ runs: 1, wakes: 60 }, { saves: true, busy: new Set(["wake/3/0"]) });
     let told: ReadonlyArray<unknown> = [];
     await w.run(
@@ -138,6 +148,10 @@ describe("a project's digest", () => {
           }),
         );
         yield* w.change({ dispatcher_digest: false });
+        if (again) {
+          yield* w.serve(w.watch);
+          yield* w.change({ dispatcher_digest: true });
+        }
         yield* w.wakeSleepers;
         yield* w.serve(
           Effect.gen(function* () {

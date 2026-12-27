@@ -40,6 +40,7 @@ type IssuePage =
   ReturnType<typeof issues.listPage> extends Effect.Effect<infer A, infer _E, infer _R> ? A : never;
 
 const kept = { bookkeeping: true } as const;
+const ENDED = ["completed", "stopped", "skipped", "cancelled"] as const;
 /** Wakes a run sends before it ends and the watcher starts the next generation in its thread. */
 const WAKES_PER_RUN = 200;
 /** How often the watcher looks at the tracker for ready tickets while runs are short. */
@@ -114,15 +115,22 @@ export const dispatcherWorkflow = (
   /** How often, at most, the tracker is read for ready tickets; more often in tests. */
   trackerEvery = TRACKER_EVERY,
 ) => {
-  /** Every going run under `keyPrefix`, in one read paged by start, so none moves off its page. */
-  const allGoing = Effect.fn("allGoing")(function* (workflow: string, keyPrefix: string) {
+  /**
+   * Every run under `keyPrefix` in one of `status`, in one read paged by start, so none moves off
+   * its page.
+   */
+  const allRuns = Effect.fn("allRuns")(function* (
+    workflow: string,
+    keyPrefix: string,
+    status: typeof GOING | typeof ENDED,
+  ) {
     const found: Array<Listed> = [];
     let before: string | undefined;
     for (;;) {
       const page: ReadonlyArray<Listed> = yield* T3.runs({
         workflow,
         keyPrefix,
-        status: GOING,
+        status,
         limit: newest,
         ...(before === undefined ? {} : { before }),
       });
@@ -131,6 +139,7 @@ export const dispatcherWorkflow = (
       if (page.length < newest || before === undefined) return found;
     }
   });
+  const allGoing = (workflow: string, keyPrefix: string) => allRuns(workflow, keyPrefix, GOING);
   /**
    * A dispatcher's proposals, questions, site requests or wake-ups, runs of `workflow`, started
    * since the last look at `since`, however many, or the newest on a first look: so one that
@@ -191,14 +200,9 @@ export const dispatcherWorkflow = (
     const plan = entry.plans[asked.kind];
     const warden = loadMachine()?.warden;
     if (plan === undefined || warden === undefined) return undefined;
-    const now = yield* Effect.sync(Date.now);
     const known = yield* ticketRunsOf(name, entry.project);
-    const ended: ReadonlyArray<Listed> = yield* T3.runs({
-      workflow: ticketWorkflow,
-      keyPrefix: keys.ticketRuns(name),
-      status: ["completed", "stopped", "skipped", "cancelled"],
-      limit: newest,
-    });
+    // All of them: one that ran for long started before the newest.
+    const ended = yield* allRuns(ticketWorkflow, keys.ticketRuns(name), ENDED);
     const cards = yield* Effect.forEach(
       [
         { workflow: PROPOSALS, at: keys.dispatcherProposals(entry.project) },
@@ -216,7 +220,7 @@ export const dispatcherWorkflow = (
         ]),
       ).values(),
     ];
-    const held = { ...asked, now, zone: plan.zone, project: entry.project, runs };
+    const held = { ...asked, now: asked.upTo, zone: plan.zone, project: entry.project, runs };
     const facts = { ...held, cards: cards.flat(), ready: undefined, warden: null };
     if (factsOf(facts) === undefined) return undefined;
     return factsOf({
@@ -226,6 +230,8 @@ export const dispatcherWorkflow = (
         Effect.orElseSucceed(() => undefined),
       ),
       warden: yield* wardenSettings(warden).pipe(Effect.orElseSucceed(() => null)),
+      // Read after the warden answered, so no day asked of it is one it has let go since.
+      now: yield* Effect.sync(Date.now),
     });
   });
   const dispatcher = workflow(
@@ -406,7 +412,10 @@ export const dispatcherWorkflow = (
           Effect.gen(function* () {
             const now = yield* hereNow;
             if (now !== "on" || report === undefined) return now;
-            if (dispatchersOf(loop)[name]?.plans[report.kind] !== undefined) return now;
+            const held = Option.getOrUndefined(yield* watched.get);
+            // A look that found it turned off counted it as told, on again since or not.
+            const told = held !== undefined && held.delivered >= (held.batch?.upTo ?? 0);
+            if (!told && dispatchersOf(loop)[name]?.plans[report.kind] !== undefined) return now;
             yield* dropBatch;
             return "dropped" as const;
           }),

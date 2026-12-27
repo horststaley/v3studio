@@ -269,6 +269,9 @@ export const afterReply = (report: Report, facts: string, reply: string): Report
 /** The standard brief of the weekly report, which the owner can change in the settings. */
 export const WEEKLY_BRIEF = `Look back on the week for someone who didn't follow it day by day. Start with two or three sentences on what the week achieved and whether the project is on course. Then say what went wrong or took too long, and why. End with what you plan for next week, and what you need from the owner. Keep it under one page, in plain words, and say so when something didn't work.`;
 
+/** The longest brief a message has room for beside the longest facts. */
+export const BRIEF_MOST = 20_000;
+
 /** The message that asks for a digest or report, or gives its facts alone. */
 export const reportText = (
   project: string,

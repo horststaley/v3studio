@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import "./globals.ts";
 import {
   afterReply,
+  BRIEF_MOST,
   factsOf,
   type Held,
   isZone,
@@ -209,9 +210,9 @@ describe("a digest's reply", () => {
       }) ?? "";
     const again = afterReply(asked, worst, "Noted.")!;
     expect(again.again?.missing.length).toBeGreaterThan(60);
-    const text = reportText("example", again, worst, undefined);
+    const text = reportText("example", again, worst, "a".repeat(BRIEF_MOST));
     expect(text).toContain("more.\n\nThe owner reads it on a phone.");
-    expect(text.length).toBeLessThan(100_000);
+    expect(text.length).toBeLessThan(120_000);
   });
   it("gives the weekly report the owner's brief", () => {
     const text = reportText("example", { ...asked, kind: "weekly" }, facts, "Say it in a poem.");
@@ -252,9 +253,9 @@ describe("a digest in the queue", () => {
     // One a batch took is on its way: the next comes after it.
     const taken = markReport(take(late, "r", 1).state, "digest", { ...plan, from: 5 }, 9);
     expect(taken.queue.map(({ event }) => event.report?.from)).toEqual([1, 5]);
-    // Turned off, the one still queued goes too.
+    // Turned off, both go, and the batch that holds one counts as told.
     const off = markReport(taken, "digest", undefined, undefined);
-    expect([off.reports, off.queue.map(({ event }) => event.report?.from)]).toEqual([{}, [1]]);
+    expect([off.reports, off.queue, off.delivered]).toEqual([{}, [], taken.batch?.upTo]);
   });
   it("comes after one asked for again, telling only its own time", () => {
     const first = take(markReport(quiet, "digest", plan, 5), "r", 1).state;

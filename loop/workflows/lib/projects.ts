@@ -9,7 +9,7 @@ import * as NodeURL from "node:url";
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
 import { BLANKS } from "./briefs.ts";
-import { isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
+import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
 import { type WardenRead, wardenView } from "./outside.ts";
 import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
@@ -492,6 +492,12 @@ const problems = (
         found.push({
           field: "dispatcher_weekly_time",
           message: "Write one time as hours and minutes on a 24-hour clock, such as 09:00",
+        });
+      }
+      if ((fields.brief_weekly ?? "").length > BRIEF_MOST) {
+        found.push({
+          field: "brief_weekly",
+          message: `Write at most ${BRIEF_MOST.toLocaleString("en-US")} characters`,
         });
       }
       if (!isZone((fields.dispatcher_zone ?? SERVER_ZONE).trim())) {
