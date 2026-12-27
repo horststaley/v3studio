@@ -78,14 +78,25 @@ describe("a dispatcher's sites", () => {
 
   it("takes one site's whole name to ask for", () => {
     expect(isSiteName("docs.example.com")).toBe(true);
-    for (const text of ["*.example.com", "example", "10.0.0.1", "a.example.com:8443", "a..b.com"]) {
+    for (const text of [
+      "*.example.com",
+      "example",
+      "10.0.0.1",
+      "a.example.com:8443",
+      "a..b.com",
+      "docs.localhost",
+      "loop.internal",
+      "npm.loop.internal",
+    ]) {
       expect(isSiteName(text), text).toBe(false);
     }
+    expect(isSiteName("localhost.example.com")).toBe(true);
   });
 });
 
 describe("dispatcherEntryIn", () => {
   const project = ProjectId.make("project-1");
+  const now = 10 * 60_000;
   const entry = (sites: string, fields: Record<string, unknown> = {}, on = true) => ({
     on,
     values: { project: "project-1", dispatcher: true, dispatcher_sites: sites, ...fields },
@@ -98,16 +109,17 @@ describe("dispatcherEntryIn", () => {
       new Map([["loop", { version: 1, values: { shared: {}, entries } }]]) as never,
       Object.entries(watched).map(([name, value]) => ({
         key: `loop/dispatcher/${name}/watched/`,
-        value: { project: "project-1", looked: 1, ...value },
+        value: { project: "project-1", looked: now, ...value },
       })),
       project,
+      now,
     )?.["dispatcher_sites"];
 
   it("is the entry the loop watches, not the first by name", () => {
     // Saved with two on; the first runs in a linked environment, so the loop has only the second.
     const entries = { a: entry("a.example.com"), b: entry("b.example.com") };
     expect(read(entries, { b: {} })).toBe("b.example.com");
-    expect(read(entries, { a: { looked: 5 }, b: { looked: 9 } })).toBe("b.example.com");
+    expect(read(entries, { a: { looked: now - 9 }, b: { looked: now - 5 } })).toBe("b.example.com");
   });
 
   it("is none for an entry turned off, moved, unwatched or without a dispatcher", () => {
@@ -118,5 +130,15 @@ describe("dispatcherEntryIn", () => {
     );
     expect(read({ a: entry("a.example.com") }, { a: { project: "project-2" } })).toBeUndefined();
     expect(read({ a: entry("a.example.com") }, {})).toBeUndefined();
+    // Not looked at lately: gone from the machine file, or no watcher runs.
+    for (const [looked, on] of [
+      [now - 60_000, true],
+      [now - 4 * 60_000, false],
+      [now + 60_000, false],
+    ] as const) {
+      expect(read({ a: entry("a.example.com") }, { a: { looked } })).toBe(
+        on ? "a.example.com" : undefined,
+      );
+    }
   });
 });

@@ -342,6 +342,16 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(last).toContain('It said: "The owner said no to tracker.example.net"');
   });
 
+  it("says a site the owner allowed stays closed under a wider No", async () => {
+    const { told } = await sitesAsked([
+      { site: "*.example.com", choice: "No" },
+      { site: "docs.example.com", choice: "Allow this site" },
+    ]);
+    expect(told[1]).toBe(
+      "The owner allowed docs.example.com, but docs.example.com stays closed: the settings still refuse *.example.com",
+    );
+  });
+
   it("opens every site on that answer, and nothing on an answer from no signed-in app", async () => {
     const { told, versions } = await sitesAsked([
       { site: "docs.example.com", choice: "Allow this site", unsigned: true },

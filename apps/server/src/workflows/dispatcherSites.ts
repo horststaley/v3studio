@@ -2,6 +2,7 @@
 // refused, and the owner's switch for all of them. The loop's settings hold the owner's part; the
 // box's egress proxy, which asks through the warden, is what lets a connection out or not.
 import type { ProjectId, WorkflowDispatcherSites } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,9 +13,11 @@ import * as Workflows from "./Workflows.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
-export const LOOP_SETTINGS = "loop";
+const LOOP_SETTINGS = "loop";
 /** Where the loop's watcher keeps, for each project entry, what it saw at its last look. */
-export const WATCHED = /^loop\/dispatcher\/([^/]+)\/watched\/$/;
+const WATCHED = /^loop\/dispatcher\/([^/]+)\/watched\/$/;
+/** The watcher looks each minute at each dispatcher the loop has on, and at no other. */
+const WATCHED_WITHIN_MS = 3 * 60_000;
 
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, at) => from + at);
@@ -46,7 +49,9 @@ export const USUAL_SITES: ReadonlyArray<string> = [
   "rubygems.org",
 ];
 
-const NAME = "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** No name of the box's own or the proxy's, which the proxy opens to no one. */
+const NAME =
+  "(?!(?:.*\\.)?(?:localhost|loop\\.internal)$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** One site by its whole name, as a dispatcher asks for it. */
 const SITE_NAME = new RegExp(`^${NAME}$`);
 /** A site as the owner lists it: its name, or `*.` and a name for it and every site under it. */
@@ -96,14 +101,14 @@ export const standingOf = (
       : "unasked";
 
 /**
- * The values of the entry whose dispatcher is on for `projectId`: of those the loop's watcher
- * looks at, the one it looked at last. Settings saved with two for one project have only one the
- * loop runs (`dispatchersOf` in `loop/workflows`), which the machine's file, not read here, decides.
+ * The values of the entry whose dispatcher the loop has on for `projectId`: on as saved now, and
+ * looked at lately, as the watcher looks only at one a project, on by the machine file too.
  */
 export const dispatcherEntryIn = (
   saved: ReadonlyMap<string, Stored>,
   stored: ReadonlyArray<{ readonly key: string; readonly value: Schema.Json }>,
   projectId: ProjectId,
+  now: number,
 ): Readonly<Record<string, Schema.Json>> | undefined => {
   const entries = saved.get(LOOP_SETTINGS)?.values.entries ?? {};
   let latest: { readonly looked: number; readonly name: string } | undefined;
@@ -116,6 +121,7 @@ export const dispatcherEntryIn = (
     if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
     const { project, looked } = value as { readonly project?: unknown; readonly looked?: unknown };
     if (project !== projectId || typeof looked !== "number") continue;
+    if (looked > now || now - looked > WATCHED_WITHIN_MS) continue;
     if (latest === undefined || looked > latest.looked) latest = { looked, name };
   }
   return latest === undefined ? undefined : entries[latest.name]?.values;
@@ -146,6 +152,7 @@ export const layer = Layer.effect(
           saved,
           yield* workflows.stored("loop/dispatcher/"),
           projectId,
+          yield* Clock.currentTimeMillis,
         );
         return values === undefined ? null : sitesOf(values);
       }),

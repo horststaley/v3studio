@@ -222,8 +222,9 @@ session's `CONNECT` is refused.
   It counts as one of its box's connections.
 - **What the box is told:** one line, in the answer's status line and its body: that the owner
   hasn't allowed the site and how to ask, that the owner said no, or what else is wrong.
-- **What's logged:** a `connect` line for each `CONNECT`, before anything is dialled, and a
-  `tunnel` line at the end with how many bytes went each way.
+- **What's logged:** one `connect` line for each `CONNECT`, before anything is dialled, with what
+  was decided, and for a tunnel that opened a `tunnel` line at its end with how many bytes went each
+  way. One allowed that then fails, or whose site is closed as it is dialled, has the first alone.
 
 ### Model routes and spending
 

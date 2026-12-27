@@ -525,12 +525,17 @@ impl Proxy {
                 return;
             }
         };
-        if s.expired() {
-            self.refuse(&mut out, s, &o, 403, ENDED);
-            return;
-        }
+        // The session can end while the lists are asked for, so it is looked at after them too.
+        let closed = || {
+            let refused = if s.expired() { None } else { refusal() };
+            if s.expired() {
+                Some((403, ENDED.to_owned()))
+            } else {
+                refused
+            }
+        };
         // The owner may have refused the site while its name was looked up.
-        if let Some((status, why)) = refusal() {
+        if let Some((status, why)) = closed() {
             self.refuse(&mut out, s, &o, status, &why);
             return;
         }
@@ -543,15 +548,10 @@ impl Proxy {
             return;
         }
         // An address can take seconds to fail: each is dialled only if the site is allowed still.
-        let stop = || s.expired() || refusal().is_some();
+        let stop = || closed().is_some();
         let far = net::connect(self.net.as_ref(), &addrs, 443, &stop);
         // The session may have ended, or the owner refused the site, as it was reached.
-        let late = if s.expired() {
-            Some((403, ENDED.to_owned()))
-        } else {
-            refusal()
-        };
-        let far = match (late, far) {
+        let far = match (closed(), far) {
             (None, Ok(far)) => far,
             (Some((status, why)), _) => {
                 tell(&mut out, status, &why);

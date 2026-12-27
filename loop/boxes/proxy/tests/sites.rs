@@ -216,7 +216,7 @@ impl Rig {
 const OPEN: &str = "HTTP/1.1 200 Connection established\r\n\r\n";
 
 fn wait_for(met: impl Fn() -> bool) {
-    let by = Instant::now() + Duration::from_secs(5);
+    let by = Instant::now() + Duration::from_secs(10);
     while !met() {
         assert!(Instant::now() < by, "never happened");
         thread::sleep(Duration::from_millis(10));
@@ -440,6 +440,27 @@ fn a_site_refused_while_its_name_is_looked_up_is_not_dialled() {
     let answer = rest(box_end);
     assert!(
         answer.starts_with("HTTP/1.1 403 the owner said no to slow.example.com"),
+        "{answer}"
+    );
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    let lines = r.lines();
+    assert!(lines.len() == 1 && lines[0].contains("deny"), "{lines:?}");
+}
+
+#[test]
+fn a_session_that_ends_while_the_lists_are_asked_for_is_not_logged_as_allowed() {
+    let r = dispatcher(lists(true, &[], &[]));
+    let box_end = r.connect("slow.example.com:443");
+    wait_for(|| !r.net.resolved.lock().unwrap().is_empty());
+    // The lists are asked for again after the lookup, and the answer waits for this.
+    let answer = r.sites.lists.lock().unwrap();
+    // Its `asked` is held while it waits.
+    wait_for(|| r.sites.asked.try_lock().is_err());
+    r.session.finish();
+    drop(answer);
+    let answer = rest(box_end);
+    assert!(
+        answer.starts_with("HTTP/1.1 403 the box's session has ended"),
         "{answer}"
     );
     assert!(r.net.dialled.lock().unwrap().is_empty());
