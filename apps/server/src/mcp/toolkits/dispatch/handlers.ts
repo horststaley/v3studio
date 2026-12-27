@@ -14,6 +14,7 @@ import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
+import { aboutDispatcher, ask, oneLine, openQuestions, takeBack } from "./questions.ts";
 import {
   DispatchNotes,
   DispatchRetries,
@@ -110,7 +111,6 @@ const propose = Effect.fn("dispatch.propose")(function* (
   input: ActInput,
 ) {
   if (input.title === undefined) return yield* invalid("propose needs `title`.");
-  const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-propose",
@@ -122,18 +122,7 @@ const propose = Effect.fn("dispatch.propose")(function* (
       },
       {
         idempotencyKey: yield* newKey(proposalsKey(projectId)),
-        // About the dispatcher's thread, which shows its card. It names the project it is for,
-        // which stays when the thread moves; the loop reads that as this project's run.
-        ...(threadId === undefined
-          ? {}
-          : {
-              subject: {
-                kind: WorkflowReferenceKind.thread,
-                key: threadId,
-                address: { threadId, projectId },
-                title: "",
-              },
-            }),
+        ...(yield* aboutDispatcher(projectId)),
       },
     )
     .pipe(Effect.mapError(refused));
@@ -255,11 +244,6 @@ const retry = Effect.fn("dispatch.retry")(function* (
   };
 });
 
-// Line ends, tabs and what no app draws or what reorders the text beside it, but not a joiner or a
-// selector that writing or an emoji needs: `UNSEEN` in `loop/workflows/lib/briefs.ts`.
-const NOT_SHOWN =
-  /(?!(?<=[^\p{ASCII}\p{DI}]\p{VS}?)[\u200c\u200d](?=[^\p{ASCII}\p{DI}])|(?<=[^\p{ASCII}\p{DI}]|[0-9#*])\p{VS})[\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]/u;
-
 /** One line under an open question of a run of the project, as the dispatcher's own advice. */
 const advise = Effect.fn("dispatch.advise")(function* (
   workflows: Workflows.Workflows["Service"],
@@ -270,7 +254,7 @@ const advise = Effect.fn("dispatch.advise")(function* (
     return yield* invalid("advise needs `runId`, `question` and `text`.");
   }
   const text = input.text.trim();
-  if (text.length === 0 || text.length > ADVICE_LIMIT || NOT_SHOWN.test(text)) {
+  if (text.length > ADVICE_LIMIT || !oneLine(text)) {
     return yield* invalid(
       `Advice is one line of at most ${ADVICE_LIMIT} characters, none of them invisible.`,
     );
@@ -354,6 +338,14 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
           return { done: yield* retrying.withPermits(1)(retry(workflows, projectId, input)) };
         }
         if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
+        if (input.action === "ask") {
+          return { done: yield* ask(workflows, projectId, input, aboutProject) };
+        }
+        if (input.action === "withdraw") {
+          return input.runId === undefined
+            ? { runs: (yield* openQuestions(workflows, projectId)).map(shown) }
+            : { done: yield* takeBack(workflows, projectId, input.runId) };
+        }
         if (input.text === undefined) return yield* invalid("notes_set needs `text`.");
         const before = yield* storedValue(workflows, notesKey(projectId));
         const earlier = yield* storedValue(workflows, notesHistoryKey(projectId));

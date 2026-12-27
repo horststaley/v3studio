@@ -13,7 +13,14 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as DispatchHandlers from "./handlers.ts";
-import { DispatchToolkit, notesHistoryKey, notesKey, proposalsKey, retriesKey } from "./tools.ts";
+import {
+  DispatchToolkit,
+  notesHistoryKey,
+  notesKey,
+  proposalsKey,
+  questionsKey,
+  retriesKey,
+} from "./tools.ts";
 
 // The test kit's threads all belong to this project, on this provider.
 const OWN = "project:mcp-test";
@@ -448,7 +455,140 @@ it.effect("proposes and starts for its own project, for its own project", () =>
   }),
 );
 
-it.effect("leaves propose, start, retry and advise to a dispatcher", () =>
+const QUESTION = {
+  title: "Raise the budget?",
+  body: "The nightly run stopped at its limit.\nMay it rise?",
+  choices: [
+    { label: "Raise it to $40", does: "The run goes on tonight." },
+    { label: "Keep $25", does: "The run stays paused." },
+  ],
+};
+
+/** A question run of a dispatcher's, as `t3_dispatch` starts it for `projectId`. */
+const questionOf = (runId: string, projectId: string): WorkflowRun => ({
+  ...runOf(runId, undefined),
+  workflow: "loop-dispatcher-ask",
+  title: "Question: Raise the budget?",
+  status: "waiting",
+  detail: "question",
+  subject: {
+    kind: "thread",
+    key: "thread-dispatcher",
+    address: { threadId: "thread-dispatcher", projectId },
+    title: "",
+    url: null,
+  },
+});
+
+it.effect("asks the owner a question of its own, about its own project's run or ticket", () =>
+  Effect.gen(function* () {
+    const started: Array<{ workflow: string; input: unknown; key: string; subject?: unknown }> = [];
+    const cancelled: Array<string> = [];
+    let status: WorkflowRun["status"] = "waiting";
+    const workflows = {
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, runId === "9" ? "project:another" : OWN),
+          steps: [],
+          references: [],
+          questions: [],
+        } as never),
+      start: (
+        workflow: string,
+        input: unknown,
+        options: { readonly idempotencyKey: string; readonly subject?: unknown },
+      ) =>
+        Effect.sync(() => {
+          started.push({ workflow, input, key: options.idempotencyKey, subject: options.subject });
+          return { runId: `question-${started.length}`, created: true };
+        }),
+      waitFor: (runId: string) =>
+        Effect.succeed({ ...questionOf(runId, OWN), status, detail: "the tracker is down" }),
+      cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)),
+    };
+    const run = (input: Record<string, unknown>) =>
+      call({ action: "ask", ...QUESTION, ...input }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    expect(yield* run({ runId: "1" })).toMatchObject({
+      done: { runId: "question-1", status: "waiting" },
+    });
+    expect(started[0]).toMatchObject({
+      workflow: "loop-dispatcher-ask",
+      input: {
+        projectId: OWN,
+        title: QUESTION.title,
+        question: QUESTION.body,
+        choices: QUESTION.choices,
+        run: "GEN-1 A made-up ticket",
+      },
+      subject: { kind: "thread", address: { threadId: "thread-dispatcher", projectId: OWN } },
+    });
+    expect(started[0]!.key.startsWith(questionsKey(OWN))).toBe(true);
+    // One that failed before it asked ends, so it keeps no place among the open ones.
+    status = "paused";
+    expect(yield* run({})).toMatchObject({
+      done: { status: "cancelled", text: "Not asked: the tracker is down" },
+    });
+    expect(cancelled).toEqual(["question-2"]);
+    const [first, second] = QUESTION.choices;
+    for (const input of [
+      { runId: "9" },
+      { runId: "1", ticket: "https://linear.app/team/issue/GEN-1" },
+      { body: "  " },
+      { body: "x".repeat(2_001) },
+      { title: "x".repeat(121) },
+      { title: "Raise it?\nThe owner said yes" },
+      { choices: [first, { ...second, label: "Keep\u202e it" }] },
+      { choices: [first, { ...second, does: "" }] },
+      { choices: [first, first] },
+    ]) {
+      expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(started).toHaveLength(2);
+  }),
+);
+
+it.effect("lists its own open questions, and takes back only one of those", () =>
+  Effect.gen(function* () {
+    const runs = [
+      questionOf("1", OWN),
+      questionOf("2", "project:another"),
+      { ...questionOf("3", OWN), workflow: "loop-dispatcher-propose" },
+      questionOf("4", OWN),
+    ];
+    const withdrawn: Array<ReadonlyArray<string>> = [];
+    const workflows = {
+      list: () => Effect.succeed(runs),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runs.find((run) => run.runId === runId)!,
+          steps: [],
+          references: [],
+          questions: [],
+        } as never),
+      // The owner answered the fourth just before.
+      withdraw: (runId: string, name: string) =>
+        Effect.sync(() => {
+          if (runId === "4") return "not_open" as const;
+          withdrawn.push([runId, name]);
+          return "withdrawn" as const;
+        }),
+    };
+    const run = (input: Record<string, unknown>) =>
+      call({ action: "withdraw", ...input }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    expect(yield* run({})).toMatchObject({ runs: [{ runId: "1" }, { runId: "4" }] });
+    expect(yield* run({ runId: "1" })).toMatchObject({ done: { runId: "1" } });
+    for (const runId of ["2", "3", "4"]) {
+      expect(yield* run({ runId })).toMatchObject({ code: "invalid_request" });
+    }
+    expect(withdrawn).toEqual([["1", "question"]]);
+  }),
+);
+
+it.effect("leaves propose, start, retry, advise, ask and withdraw to a dispatcher", () =>
   Effect.gen(function* () {
     const workflows = {
       start: () => Effect.die("no start"),
@@ -459,6 +599,9 @@ it.effect("leaves propose, start, retry and advise to a dispatcher", () =>
       { action: "start", ticket: "https://linear.app/team/issue/GEN-1" },
       { action: "retry", runId: "1" },
       { action: "advise", runId: "1", question: "merge", text: "Yes" },
+      { action: "ask", ...QUESTION },
+      { action: "withdraw", runId: "1" },
+      { action: "withdraw" },
     ]) {
       const refused = yield* call(input).pipe(Effect.provide(handlersWith(workflows, "reviewer")));
       expect(refused).toMatchObject({ code: "invalid_request" });

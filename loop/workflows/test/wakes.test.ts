@@ -116,6 +116,36 @@ describe("waking a project's dispatcher", () => {
     expect(second.events[0]?.id).toBe(`${BATCH_MOST + 1}/ended`);
   });
 
+  it("tells long answers whole, over more messages, and cuts only one no message could hold", () => {
+    const ids = ["q1", "q2", "q3"];
+    const questions = ids.map((id) =>
+      run(id, "completed", { key: `loop/dispatcher-questions/project-1/${id}/` }),
+    );
+    const answers = (words: string) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          { title: "Go on?", question: "May it?", about: null, choice: null, words },
+        ]),
+      );
+    const start = watch(undefined, [], busy, 0).state;
+    const told = (words: string) => watch(start, [], undefined, 1, questions, answers(words)).state;
+    const words = "Yes, but not before Monday. ".repeat(1_500);
+    const first = take(told(words), "run-1", 1);
+    expect([first.events.length, first.more]).toEqual([2, true]);
+    const text = wakeText("example", first.events, { going: 0, number: 2 });
+    expect(text).toContain(JSON.stringify(words));
+    expect(text.length).toBeLessThan(120_000);
+    // The one left over goes in the next, and a batch run again takes the same.
+    expect(take(first.state, "run-1", 1).events).toEqual(first.events);
+    const next = take(sentAt(first.state, 100, { run: "run-1", n: 1 }), "run-1", 2);
+    expect([next.events.map((event) => event.runId), next.more]).toEqual([["q3"], false]);
+    const huge = take(told("\u0001".repeat(200_000)), "run-1", 1).events;
+    const cut = wakeText("example", huge, { going: 0, number: 2 });
+    expect(cut).toContain("(cut here, as it is too long for a message)");
+    expect(cut.length).toBeLessThan(120_000);
+  });
+
   it("doesn't tell again the end of a run that comes back among the newest it reads", () => {
     const endedAt = new Date(500).toISOString();
     const start = watch(undefined, [], busy, 1000).state;

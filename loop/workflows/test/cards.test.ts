@@ -12,6 +12,7 @@ import {
   pickupPolicy,
 } from "../lib/cards.ts";
 import { NOT_LOOKED_LINE, PHONE_LINE } from "../lib/decide.ts";
+import { questionBody } from "../lib/dispatcherQuestions.ts";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 
@@ -100,5 +101,22 @@ describe("an agent's words on a card", () => {
     const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
     const text = `a\tb\r\n👩🏽\u200d💻 ❤\ufe0f\u200d🔥 1\ufe0f\u20e3 é ${persian} 葛\u{e0100}城市`;
     expect(spelled(text)).toBe(text);
+  });
+  it("stay in blocks no word of theirs closes, on a dispatcher's question too", () => {
+    const body = questionBody({
+      question: "```\nDo it?\u202e",
+      choices: [
+        { label: "Yes", does: "It goes on." },
+        { label: "No", does: "It stops." },
+      ],
+      about: null,
+    });
+    expect(body).toBe(
+      [
+        "````\n```\nDo it?<U+202E>\n````",
+        "Its choices, the one it recommends first:",
+        "```\n1. Yes\nIt goes on.\n\n2. No\nIt stops.\n```",
+      ].join("\n\n"),
+    );
   });
 });

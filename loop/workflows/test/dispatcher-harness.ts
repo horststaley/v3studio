@@ -88,6 +88,8 @@ export const world = (
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
     readonly failed?: ReadonlyMap<string, string>;
+    /** How long the project's questions wait for the owner. */
+    readonly questionsWait?: string;
     /** Steps the server refuses outright, as it does a thread that was archived. */
     readonly refused?: ReadonlySet<string>;
   } = {},
@@ -121,6 +123,14 @@ export const world = (
             briefs: NodePath.join(folder, "briefs"),
             checkout: undefined,
             worktrees: undefined,
+            ...(options.questionsWait === undefined
+              ? {}
+              : {
+                  timeouts: {
+                    ...(example.projects.example["timeouts"] as Record<string, unknown>),
+                    question: options.questionsWait,
+                  },
+                }),
             ...(on === undefined ? {} : { dispatcher: on }),
           },
         },
