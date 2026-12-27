@@ -1196,7 +1196,8 @@ function ThreadSettingsMainContent(props: {
         <Text className="p-4 text-[15px] text-foreground-muted">
           {searching
             ? gt`No matching models`
-            : session.rail === FAVORITES_SECTION_KEY && session.providerGroups.length > 0
+            : session.rail === FAVORITES_SECTION_KEY &&
+                !(session.isSetting && session.providerGroups.length === 0)
               ? gt`No favorite models`
               : gt`No available models`}
         </Text>

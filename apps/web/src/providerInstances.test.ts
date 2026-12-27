@@ -5,7 +5,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
-  offeredSignedOut,
+  offeredAsSetting,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
@@ -52,7 +52,7 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
 });
 
 describe("isProviderInstancePickerReady", () => {
-  it("offers a signed-out agent's models only where a model is a setting", () => {
+  it("offers an agent that isn't known to be signed in only where a model is a setting", () => {
     const signedOut = (change: Partial<ServerProvider> = {}) => {
       const [entry] = deriveProviderInstanceEntries([
         {
@@ -70,12 +70,14 @@ describe("isProviderInstancePickerReady", () => {
     };
 
     expect(isProviderInstancePickerReady(signedOut())).toBe(false);
-    expect(isProviderInstancePickerReady(offeredSignedOut(signedOut()))).toBe(true);
+    expect(isProviderInstancePickerReady(offeredAsSetting(signedOut()))).toBe(true);
+    // As when the check of its sign-in failed or timed out.
+    const unknown = signedOut({ auth: { status: "unknown" }, status: "warning" });
+    expect(isProviderInstancePickerReady(unknown)).toBe(false);
+    expect(isProviderInstancePickerReady(offeredAsSetting(unknown))).toBe(true);
     for (const change of [{ installed: false }, { enabled: false }, { models: [] }]) {
-      expect(isProviderInstancePickerReady(offeredSignedOut(signedOut(change)))).toBe(false);
+      expect(isProviderInstancePickerReady(offeredAsSetting(signedOut(change)))).toBe(false);
     }
-    const signedIn = signedOut({ auth: { status: "authenticated" } });
-    expect(offeredSignedOut(signedIn)).toBe(signedIn);
   });
 
   it("rejects a disabled instance even while its last probe status is ready", () => {

@@ -478,13 +478,12 @@ function computeModelOptions(
   };
 
   for (const provider of config?.providers ?? []) {
-    const isSignedOut = provider.auth.status === "unauthenticated";
     if (
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
-      (isSignedOut && !includeSignedOut) ||
+      (!includeSignedOut && provider.auth.status === "unauthenticated") ||
       (provider.driver === "antigravity" && provider.availability === "unavailable")
     ) {
       continue;
@@ -531,7 +530,7 @@ function computeModelOptions(
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
-        ...(isSignedOut ? { isProviderSignedOut: true } : {}),
+        ...(provider.auth.status === "unauthenticated" ? { isProviderSignedOut: true } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
         selection: { instanceId: provider.instanceId, model: model.slug },

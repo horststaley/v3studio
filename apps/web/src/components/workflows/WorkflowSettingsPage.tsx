@@ -50,7 +50,7 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import {
   isProviderInstancePickerReady,
-  offeredSignedOut,
+  offeredAsSetting,
   type ProviderInstanceEntry,
   providerInstanceEntriesFor,
 } from "../../providerInstances";
@@ -1831,7 +1831,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, project ?? null).map(
-    offeredSignedOut,
+    offeredAsSetting,
   );
   const selection =
     typeof value === "object" && value !== null && !Array.isArray(value)

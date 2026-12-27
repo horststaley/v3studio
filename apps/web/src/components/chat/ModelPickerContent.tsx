@@ -1276,7 +1276,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             <ModelPickerProviderNotices
               setupEntries={providerSetupEntries}
               signedOutProvider={
-                !isSearching && selectedEntry?.offersSignedOut
+                !isSearching &&
+                selectedEntry?.isSetting &&
+                selectedEntry.snapshot.auth.status === "unauthenticated"
                   ? selectedEntry.displayName
                   : undefined
               }
