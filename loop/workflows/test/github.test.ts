@@ -49,7 +49,7 @@ const landed = (
 
 describe("pullsFrom", () => {
   it.live(
-    "gives the PRs from the repo's own branch, also since it was renamed, and no fork's",
+    "gives the PRs from the repo's own branch, however the settings spell it, and no fork's",
     () =>
       Effect.gen(function* () {
         const github = yield* gated();
@@ -60,12 +60,16 @@ describe("pullsFrom", () => {
           found.map((pull) => pull.number),
         );
         expect(yield* numbers).toEqual([7]);
-        github.state.renamed = "owner/shop";
-        mine.headRepo = "owner/shop";
+        github.state.named = REPO.toUpperCase();
+        mine.headRepo = REPO.toUpperCase();
         mine.merged = true;
         expect(yield* pullsFrom(github.config, REPO, [BRANCH])).toMatchObject([
           { number: 7, state: "merged" },
         ]);
+        // Renamed or moved, it can't be read under its old name, rather than reading as empty.
+        github.state.moved = true;
+        const refused = yield* Effect.flip(pullsFrom(github.config, REPO, [BRANCH]));
+        expect(refused.message).toContain("HTTP 301: Moved Permanently");
       }),
   );
 

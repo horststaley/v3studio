@@ -118,8 +118,10 @@ export class GitHubState {
   readonly unknown = new Map<number, number>();
   /** What happens on GitHub after each read of a commit's check runs. */
   afterChecksRead: ((commit: string) => void) | undefined;
-  /** The repo's name since it was renamed; GitHub still answers under the old one. */
-  renamed: string | undefined;
+  /** The repo's name as GitHub has it, where the settings spell it in another case. */
+  named: string = REPO;
+  /** Whether the repo was renamed or moved: GitHub then only points from the old name to the new. */
+  moved = false;
   /** The paths the PR changes. */
   changed: Array<string> = ["a.ts"];
   /** Each file's text, the same at every commit. */
@@ -486,6 +488,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     const prefix = `/repos/${REPO}`;
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
+    if (state.moved) return send(301, { message: "Moved Permanently" });
     const path = url.pathname.slice(prefix.length);
     if (path === "/pulls" && request.method === "GET") {
       const page = Number(url.searchParams.get("page") ?? "1");
@@ -503,7 +506,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
           merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
           html_url: `https://github.com/${REPO}/pull/${pull.number}`,
           head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
-          base: { ref: pull.base, repo: { full_name: state.renamed ?? REPO } },
+          base: { ref: pull.base, repo: { full_name: state.named } },
         })),
       );
     }

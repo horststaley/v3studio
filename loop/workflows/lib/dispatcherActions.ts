@@ -3,7 +3,7 @@
 // number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
 // V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
-import { branchOf } from "./decide.ts";
+import { branchesOf } from "./decide.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
@@ -539,7 +539,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             }
             if (last !== undefined) {
               // Merged by hand after its run ended, or by a run cancelled just after its merge.
-              const branches = tries.map((one) => branchOf(issue, one.attempt));
+              // Every run's branch by its number: the list may no longer give the oldest runs.
+              const branches = branchesOf(issue, last.attempt);
               const merged = (yield* github.pullsFrom(p.github, p.repo, branches)).find(
                 (pull) => pull.state === "merged",
               );

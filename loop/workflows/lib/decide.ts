@@ -34,6 +34,10 @@ export const branchOf = (
   return `loop/${readable}-${digest}${attempt === 1 ? "" : `-${attempt}`}`;
 };
 
+/** The branches of a ticket's first `runs` runs. */
+export const branchesOf = (ticket: Parameters<typeof branchOf>[0], runs: number) =>
+  Array.from({ length: runs }, (_, n) => branchOf(ticket, n + 1));
+
 /**
  * Whether a picked-up ticket moves to `started`: only forward, so not from that state, the done
  * state, a closed one, one the tracker's workflow lists after it, or one it doesn't list. Never

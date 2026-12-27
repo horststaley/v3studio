@@ -334,6 +334,30 @@ describe("starting a ticket again", () => {
       ]);
     }));
 
+  it("finds a merge from a run the server no longer lists", () =>
+    withGitHub(async (github) => {
+      const w = world({ runs: 2, wakes: 6 }, { github: github.config });
+      github.state.pulls.set(41, pull(1, { state: "closed", merged: true }));
+      let told: string | null = null;
+      await served(
+        w,
+        Effect.fn(function* (workflows) {
+          // Only the second run is listed, as once the server pruned the first.
+          yield* workflows.start(
+            "stand-in-picked",
+            { project: "example", issue: { ...sample, ...issue }, attempt: 2 },
+            { idempotencyKey: keys.ticketRun("example", issue, 2) },
+          );
+          yield* goesOn(workflows, "stop: declined: too vague");
+          yield* approve(workflows);
+          told = yield* startTicket(workflows);
+        }),
+      );
+      expect(told).toBe(
+        "Not started: GEN-7's pull request #41 is merged, so it doesn't start again",
+      );
+    }));
+
   it("doesn't start again while GitHub can't say whether it merged", async () => {
     const w = world({ runs: 2, wakes: 6 });
     await served(

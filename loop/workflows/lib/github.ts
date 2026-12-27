@@ -211,7 +211,7 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
           `/pulls?state=all&head=${head}&per_page=100&page=${page}`,
         )) as ReadonlyArray<PullJson>;
         // `head` names an owner, not a repo, and one GitHub can't read lists every PR. Compared
-        // with the PR's own base, as the settings may still have a renamed repo's old name.
+        // with the PR's own base, as the settings may spell the repo's name in another case.
         const own = listed.filter(
           ({ head, base }) => head.ref === branch && head.repo?.full_name === base.repo?.full_name,
         );

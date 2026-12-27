@@ -20,6 +20,7 @@ import * as cards from "./lib/cards.ts";
 import {
   afterReviews,
   asksSooner,
+  branchesOf,
   branchOf,
   movesToStarted,
   notOurs,
@@ -461,7 +462,7 @@ export const ticket = workflow(
           },
         },
         Effect.gen(function* () {
-          const branches = Array.from({ length: attempt - 1 }, (_, n) => branchOf(issue, n + 1));
+          const branches = branchesOf(issue, attempt - 1);
           const open = (yield* github.pullsFrom(p.github, p.repo, branches)).filter(
             (pull) => pull.state === "open",
           );
