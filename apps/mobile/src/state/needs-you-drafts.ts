@@ -70,6 +70,10 @@ export const draftIsResolved = (
   pendingRequestIds: ReadonlyArray<string>,
 ): boolean => draft?.kind === "answers" && !pendingRequestIds.includes(draft.requestId);
 
+/** The draft left once a request's answer is taken: the thread's next question can have one by then. */
+export const draftAfterAnswer = (draft: NeedsYouDraft | null, answeredRequestId: string) =>
+  draft?.kind === "answers" && draft.requestId === answeredRequestId ? null : draft;
+
 /** Whether the item's card shows a started answer: a thread's shows an approval before a question. */
 export const answerStarted = (
   item: { readonly kind: "question" } | { readonly kind: "thread"; readonly request: string },

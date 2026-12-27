@@ -31,7 +31,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
-import type { NeedsYouDraft } from "../../state/needs-you-drafts";
+import { draftAfterAnswer, type NeedsYouDraft } from "../../state/needs-you-drafts";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -184,7 +184,7 @@ function UserInputForm(props: {
     sendingNow.current = false;
     setSending(false);
     if (result._tag === "Success") {
-      setDraft(null);
+      setDraft((current) => draftAfterAnswer(current, input.requestId));
       props.onAnswered?.();
     }
   };

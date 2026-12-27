@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createNeedsYouDrafts,
   answerStarted,
+  draftAfterAnswer,
   draftIsResolved,
   startedCardBeside,
 } from "./needs-you-drafts";
@@ -108,6 +109,12 @@ describe("a started answer in Needs you", () => {
     expect(draftIsResolved(answers, ["r2"])).toBe(true);
     expect(draftIsResolved(answers, [])).toBe(true);
     expect(draftIsResolved(null, [])).toBe(false);
+  });
+
+  it("stays when the answer to the thread's question before it is taken late", () => {
+    const next = { kind: "answers", requestId: "r2", answers: {} } as const;
+    expect(draftAfterAnswer(next, "r1")).toBe(next);
+    expect(draftAfterAnswer(next, "r2")).toBeNull();
   });
 
   it("isn't started on a thread that now shows an approval", () => {
