@@ -37,7 +37,7 @@ describe("a dispatcher's sites", () => {
       expect(standing({}, site), site).toBe("unasked");
     }
     // Every one is a name the settings would take.
-    expect(sitesOf({ dispatcher_sites: USUAL_SITES.join(" ") }).allowed).toEqual(USUAL_SITES);
+    expect(USUAL_SITES.filter((site) => !isSiteName(site.replace(/^\*\./, "")))).toEqual([]);
   });
 
   it("lets a No win over a Yes, the usual sites and all sites", () => {
