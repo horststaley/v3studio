@@ -345,6 +345,47 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 }
 
 #[test]
+fn a_real_dispatcher_s_home_lasts_from_box_to_box() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
+    let Some(podman) = podman() else { return };
+    let _image = shared_image();
+    // A bed each, as a ticket opens one box; the home is one folder, as two wakes of one
+    // dispatcher see it.
+    let first = bed("home-first", podman.clone(), 600);
+    let home = first.with_homes(&["dispatcher"]);
+    std::fs::create_dir_all(&home).unwrap();
+    first.set("mode", "run");
+    first.set(
+        "script",
+        r#"echo kept > "$HOME/note" && printf '#!/bin/sh\necho ran\n' > "$HOME/tool" && chmod +x "$HOME/tool""#,
+    );
+    let run = run_id("home-first");
+    let out = run_with(&mut first.inner_run_role(&run, "dispatcher", &[]), b"");
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(
+        std::fs::read_to_string(home.join("note")).unwrap(),
+        "kept\n"
+    );
+
+    let read =
+        r#"cat "$HOME/note" 2>/dev/null || echo none; "$HOME/tool" 2>/dev/null || echo none"#;
+    for (role, wanted) in [("dispatcher", "kept\nran\n"), (ROLE, "none\nnone\n")] {
+        let next = bed("home-next", podman.clone(), 600);
+        next.with_homes(&["dispatcher"]);
+        let homes = first.root.join("homes");
+        next.edit_config(|config| {
+            config.insert("homes".into(), homes.to_str().unwrap().into());
+        });
+        next.set("mode", "run");
+        next.set("script", read);
+        let run = run_id(&format!("home-next-{role}"));
+        let out = run_with(&mut next.inner_run_role(&run, role, &[]), b"");
+        assert!(out.status.success(), "{role}: {}", show(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), wanted, "{role}");
+    }
+}
+
+#[test]
 fn a_real_box_s_checkout_goes_with_it() {
     let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };

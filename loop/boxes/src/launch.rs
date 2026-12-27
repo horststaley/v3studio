@@ -8,7 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::config::Config;
+use crate::config::{Config, Project};
 use crate::podman::{self, LABEL_RUN, LABEL_STEP};
 use crate::{acl, checkout, names, proxy, warden};
 
@@ -193,9 +193,16 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     }
     // The outer half's checks (the owner's ACL walk, the warden) are the caller's; the inner half
     // can be asked for directly, so it lends a box only objects its caller owns.
-    let objects = match checked_objects(&project.objects(), caller) {
+    let objects = match checked_folder(&project.objects(), caller, "the caller's") {
         Ok(path) => path,
         Err(e) => return e,
+    };
+    let home = match &config.homes {
+        Some(homes) if role == "dispatcher" => match checked_home(project, homes) {
+            Ok(path) => Some(path),
+            Err(e) => return e,
+        },
+        _ => None,
     };
     let ticket = match secret_from_env("LOOP_BOX_PROXY_TICKET") {
         Ok(v) => v,
@@ -227,6 +234,7 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         step,
         checkout: worktree,
         objects: &objects,
+        home: home.as_deref(),
         limits: &config.limits,
         image,
         proxy_socket: &socket,
@@ -438,30 +446,41 @@ fn same_repository(common_dir: &Path, checkout: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The project's objects folder: its own canonical path, no link in it, and the caller's.
-fn checked_objects(objects: &Path, caller: u32) -> Result<PathBuf, String> {
-    let canonical = objects
+/// A folder a box gets of the host: its own canonical path, no link in it, and `owner`'s, whom
+/// `whose` names in the refusal.
+fn checked_folder(folder: &Path, owner: u32, whose: &str) -> Result<PathBuf, String> {
+    let canonical = folder
         .canonicalize()
-        .map_err(|e| format!("can't resolve {}: {e}", objects.display()))?;
-    if canonical != objects {
-        return Err(format!(
-            "{} isn't its own canonical path",
-            objects.display()
-        ));
+        .map_err(|e| format!("can't resolve {}: {e}", folder.display()))?;
+    if canonical != folder {
+        return Err(format!("{} isn't its own canonical path", folder.display()));
     }
     let meta = std::fs::metadata(&canonical)
-        .map_err(|e| format!("can't read {}: {e}", objects.display()))?;
+        .map_err(|e| format!("can't read {}: {e}", folder.display()))?;
     if !meta.is_dir() {
-        return Err(format!("{} isn't a folder", objects.display()));
+        return Err(format!("{} isn't a folder", folder.display()));
     }
-    if meta.uid() != caller {
+    if meta.uid() != owner {
         return Err(format!(
-            "{} is uid {}'s, not the caller's (uid {caller})",
-            objects.display(),
+            "{} is uid {}'s, not {whose} (uid {owner})",
+            folder.display(),
             meta.uid()
         ));
     }
     Ok(canonical)
+}
+
+/// The home the project's dispatcher keeps, which must be the agents' user's: the folder under
+/// one that isn't mounted is root's.
+fn checked_home(project: &Project, homes: &Path) -> Result<PathBuf, String> {
+    // SAFETY: getuid can't fail.
+    let agent = unsafe { libc::getuid() };
+    checked_folder(&project.home(homes), agent, "the agents' user's").map_err(|e| {
+        format!(
+            "the dispatcher's home isn't ready: {e}; `sudo ./home.sh {}` in loop/boxes makes and mounts it",
+            project.repo
+        )
+    })
 }
 
 /// A worktree's `.git` must be a file of the worktree's owner naming the project's repository:

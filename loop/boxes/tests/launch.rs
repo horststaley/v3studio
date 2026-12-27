@@ -607,6 +607,85 @@ fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
 }
 
 #[test]
+fn only_a_dispatcher_s_box_has_its_project_s_lasting_home() {
+    const TMPFS: &str = "--tmpfs=/home/box:rw,nosuid,nodev,mode=1777";
+    // One bed each: a ticket opens one box.
+    let options = |role: &str, homes: bool| {
+        let bed = Bed::new("home-mount");
+        bed.proxy()?;
+        let home = bed.with_homes(&["reviewer", "dispatch", "dispatcher"]);
+        fs::create_dir_all(&home).unwrap();
+        // Another project's home beside it, which nothing may mount.
+        fs::create_dir_all(bed.root.join("homes/o/other/home")).unwrap();
+        if !homes {
+            bed.edit_config(|config| {
+                config.remove("homes");
+            });
+        }
+        let out = bed.inner_run_role(RUN, role, &[]).output().unwrap();
+        assert!(out.status.success(), "{role}: {}", show(&out));
+        let podman = bed.recorded("podman-run.args").unwrap();
+        let image = podman.iter().position(|a| a == IMAGE).unwrap();
+        // The box's name is random, and each bed has folders of its own.
+        let options: Vec<String> = podman[..image]
+            .iter()
+            .filter(|a| !a.starts_with("--name="))
+            .map(|a| a.replace(bed.root.to_str().unwrap(), "ROOT"))
+            .map(|a| a.replace(bed.proxy_dir.to_str().unwrap(), "PROXY"))
+            .collect();
+        Some(options)
+    };
+    let Some(builder) = options("builder", false) else {
+        return;
+    };
+    assert_eq!(builder.iter().filter(|a| *a == TMPFS).count(), 1);
+    // Every other role's box is the same, option for option, with homes in the config or without.
+    for role in ["builder", "reviewer", "dispatch"] {
+        assert_eq!(options(role, true).unwrap(), builder, "{role}");
+    }
+    assert_eq!(options("dispatcher", false).unwrap(), builder);
+    // A dispatcher's differs in its home alone.
+    let wanted: Vec<String> = builder
+        .iter()
+        .map(|a| match a.as_str() {
+            TMPFS => "--mount=type=bind,source=ROOT/homes/o/r/home,destination=/home/box".into(),
+            _ => a.clone(),
+        })
+        .collect();
+    assert_eq!(options("dispatcher", true).unwrap(), wanted);
+}
+
+#[test]
+fn a_dispatcher_whose_home_isn_t_there_starts_no_box() {
+    let bed = Bed::new("home-missing");
+    let home = bed.with_homes(&["dispatcher"]);
+    let refuses = |why: &str| {
+        let out = bed.inner_run_role(RUN, "dispatcher", &[]).output().unwrap();
+        refused(&out, why);
+        assert!(show(&out).contains("home.sh"), "{}", show(&out));
+    };
+    refuses("can't resolve");
+    let elsewhere = bed.root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::create_dir_all(home.parent().unwrap()).unwrap();
+    symlink(&elsewhere, &home).unwrap();
+    refuses("isn't its own canonical path");
+    fs::remove_file(&home).unwrap();
+    fs::write(&home, "").unwrap();
+    refuses("isn't a folder");
+    // Refused before the image is pulled and before the ticket is spent.
+    for command in ["podman-image.args", "podman-pull.args", "podman-run.args"] {
+        assert!(bed.recorded(command).is_none(), "{command}");
+    }
+    if let Some(proxy) = &bed.proxy {
+        assert!(
+            proxy.tickets.lock().unwrap().is_empty(),
+            "the proxy was asked"
+        );
+    }
+}
+
+#[test]
 fn a_box_reaches_the_proxy_only_through_its_own_socket() {
     let bed = Bed::new("own-socket");
     let Some(proxy) = bed.proxy() else { return };

@@ -1,0 +1,44 @@
+# The loop boxes' dispatcher image: the project's own builder image, plain or with a browser, so a
+# project's dispatcher can build and test it, with Python beside its git, gh and Node, and the
+# dispatcher's settings and instructions in place of the builder's. Build the project's builder
+# image first, then this on it, from `loop/boxes`:
+#
+#   podman build --build-arg BUILDER=loop-box:builder -f image/dispatcher/Containerfile \
+#     -t loop-box:dispatcher .
+#
+# and name it in the launcher's config by the digest podman prints, as the builder's is.
+
+# The project's builder image, by the tag or digest it was built as.
+ARG BUILDER
+
+FROM ${BUILDER}
+COPY image/browser/pins /usr/local/share/loop-box/browser-pins
+# apt reads Ubuntu's archive as the browser image's pinned snapshot has it. The builder image's
+# proxy variables name the box's relay, which isn't there at build time.
+RUN set -eu; unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; \
+    . /usr/local/share/loop-box/browser-pins; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
+    printf '%s\n' 'Types: deb' \
+      "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
+      'Suites: noble noble-updates noble-security' 'Components: main universe' \
+      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+      > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    rm -rf /var/lib/apt/lists/*; \
+    apt-get update --error-on=any; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      python3 python3-pip python3-venv; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /etc/claude-code/.claude/skills/box-builder; \
+    echo dispatcher > /etc/loop-box-role
+COPY --chown=root:root --chmod=0644 image/roles/dispatcher/managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chown=root:root --chmod=0644 image/roles/dispatcher/CLAUDE.md /etc/claude-code/CLAUDE.md
+
+LABEL org.opencontainers.image.description="The loop boxes' dispatcher image"
+
+# The root is read-only and the home lasts, so tools are installed in the home. npm looks for its
+# global config under its prefix, so the image's, which names npm's route, is named too. pip needs
+# telling that the system's Python, which it can't write anyway, isn't what it would change.
+ENV PATH=/home/box/.local/bin:/home/box/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
+    NPM_CONFIG_PREFIX=/home/box/.local \
+    NPM_CONFIG_GLOBALCONFIG=/usr/local/etc/npmrc \
+    PIP_BREAK_SYSTEM_PACKAGES=1

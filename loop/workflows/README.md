@@ -421,9 +421,13 @@ What a maintainer could get wrong:
 Before a project turns it on, the server's machine needs:
 
 1. The warden and `loop-box` built from this version, which know the `dispatcher` role. The
-   warden gives its sessions a reviewer's token: the code, the PRs and their checks, read-only.
-2. An image for the `dispatcher` role in the project's `images` in the box config (the `dispatch`
-   image will do), so its steps start a box.
+   warden gives its sessions a token to use `git` and `gh` on the project's repo, but not to merge:
+   the GitHub App needs two more permissions for it, and the base branch its rules
+   (`loop/warden/README.md`, "The GitHub App" and "The rules the owner sets on GitHub").
+2. The dispatcher image, built on the project's builder image, as the `dispatcher` role's in the
+   project's `images` in the box config, so its steps start a box; and the project's home folder,
+   which it keeps between wakes (`loop/boxes/README.md`, "The dispatcher image" and "The
+   dispatcher's home").
 3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
    the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
 4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without

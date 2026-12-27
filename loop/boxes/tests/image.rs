@@ -532,6 +532,7 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         a_box_commits_in_its_own_checkout(&podman, &tag, role);
         if role == "builder" {
             the_browser_image_pictures_a_local_page_in_a_box(&podman, &tag);
+            the_dispatcher_image_keeps_what_it_installs(&podman, &tag);
         }
         if role == "reviewer" {
             a_fireworks_reviewer_reviews_through_its_route(&podman, &tag);
@@ -595,6 +596,7 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
         step: "checkout",
         checkout: "/w/proj/wt-1",
         objects: &objects,
+        home: None,
         limits: &limits,
         image: tag,
         proxy_socket: &socket,
@@ -675,6 +677,129 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
         "{role}: gh never sent the session's token to GitHub's API route: {firsts:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The dispatcher image, built on the project's builder image: the dispatcher's own rules in the
+/// builder's place, and ordinary tools. With the launcher's own options and a lasting home, what
+/// one box installs with npm, pip and venv runs in the next.
+fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
+    let tag = format!("localhost/loop-box-test:dispatcher-{}", std::process::id());
+    let built = run_within(
+        Command::new(podman)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["build", "--pull=missing", "--build-arg"])
+            .arg(format!("BUILDER={builder}"))
+            .args(["-f", "image/dispatcher/Containerfile", "-t", &tag, "."]),
+        b"",
+        BUILD_LIMIT,
+    );
+    assert!(
+        built.status.success(),
+        "building the dispatcher image failed: {}",
+        common::show(&built)
+    );
+    let out = sh(
+        podman,
+        &tag,
+        &[],
+        "cat /etc/loop-box-role; npm config get registry; \
+         stat -c '%u %a' /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md; \
+         cat /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md; \
+         ls /etc/claude-code/.claude/skills",
+    );
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.starts_with("dispatcher\nhttp://npm.loop.internal/\n0 644\n0 644\n"),
+        "{said}"
+    );
+    assert!(!said.contains("box-builder"), "{said}");
+    for file in ["managed-settings.json", "CLAUDE.md"] {
+        let wanted = std::fs::read_to_string(image_dir().join("roles/dispatcher").join(file));
+        assert!(said.contains(wanted.unwrap().trim()), "{said}");
+    }
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("image-dispatcher-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (repo, home) = (root.join("repo"), root.join("home"));
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(repo.join("README"), "from the project\n").unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "README"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let objects = repo.join(".git/objects");
+    let limits = loop_box::config::Limits::default();
+    let in_a_box = |n: u32, script: &str| {
+        let socket = root.join(format!("proxy-{n}.sock"));
+        let _heads = stand_in_proxy(&socket);
+        let program_args: Vec<std::ffi::OsString> = vec!["-c".into(), script.into()];
+        let args = loop_box::podman::run_args(&loop_box::podman::Box {
+            name: &format!("loop-box-image-dispatcher-{n}-{}", std::process::id()),
+            run: "image-test",
+            step: "dispatcher",
+            checkout: "/w/proj/wt-1",
+            objects: &objects,
+            home: Some(&home),
+            limits: &limits,
+            image: &tag,
+            proxy_socket: &socket,
+            program: "sh",
+            caller: 0,
+            // SAFETY: getuid and getgid can't fail.
+            user: unsafe { (libc::getuid(), libc::getgid()) },
+            args: &program_args,
+        });
+        let out = run_within(
+            Command::new(podman)
+                .args(args)
+                .env("GH_TOKEN", "ghs_imagetest0123")
+                .env("T3CODE_WORKFLOW_RUN_ID", "image-test")
+                .env("T3CODE_WORKFLOW_STEP", "dispatcher")
+                .env("LOOP_BOX_COMMIT", &commit)
+                .env("LOOP_BOX_BRANCH", "loop/image-test")
+                .env("LOOP_BOX_REPO", "o/r"),
+            b"",
+            RUN_LIMIT,
+        );
+        assert!(out.status.success(), "box {n}: {}", text(&out));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // Packages made on the spot, as this test has no registry to ask.
+    in_a_box(
+        1,
+        "set -e
+         mkdir /tmp/n && cd /tmp/n
+         printf '{\"name\":\"n-tool\",\"version\":\"1.0.0\",\"bin\":\"n.js\"}' > package.json
+         printf '#!/usr/bin/env node\\nconsole.log(\"from npm\")\\n' > n.js
+         npm install --global --install-links --offline /tmp/n
+         cd /tmp && python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile('p_tool-1.0-py3-none-any.whl', 'w') as wheel:
+    wheel.writestr('p_tool.py', 'print(\"from pip\")\\n')
+    info = 'p_tool-1.0.dist-info/'
+    wheel.writestr(info + 'METADATA', 'Metadata-Version: 2.1\\nName: p-tool\\nVersion: 1.0\\n')
+    wheel.writestr(info + 'WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
+    wheel.writestr(info + 'RECORD', '')
+PY
+         pip3 install --no-index ./p_tool-1.0-py3-none-any.whl
+         python3 -m venv \"$HOME/venv\"",
+    );
+    assert_eq!(
+        in_a_box(
+            2,
+            "n-tool; python3 -m p_tool; \"$HOME/venv/bin/python\" -c 'print(\"from venv\")'"
+        ),
+        "from npm\nfrom pip\nfrom venv\n"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    run_within(
+        Command::new(podman).args(["rmi", "--force", &tag]),
+        b"",
+        RUN_LIMIT,
+    );
 }
 
 /// The browser image, built on the role's image: its pinned Chrome and Playwright, root's and
@@ -773,6 +898,7 @@ fn the_browser_image_pictures_a_local_page_in_a_box(podman: &Path, box_image: &s
         step: "build",
         checkout: "/w/proj/wt-1",
         objects: &repo.join(".git/objects"),
+        home: None,
         limits: &limits,
         image: &tag,
         proxy_socket: &socket,
@@ -900,6 +1026,7 @@ fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str)
         step: "review",
         checkout: "/w/proj/wt-1",
         objects: &repo.join(".git/objects"),
+        home: None,
         limits: &limits,
         image: &tag,
         proxy_socket: &socket,
