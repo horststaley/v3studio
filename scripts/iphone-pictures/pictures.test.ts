@@ -423,4 +423,50 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.isBelow(waited, ran.podman.indexOf(inside(ran.podman)[0]!));
     }).pipe(Effect.scoped),
   );
+
+  linux("the container's job starts check.ts with flags it takes, on both walks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
+      const at = (...parts: ReadonlyArray<string>) => path.join(root, ...parts);
+      for (const folder of ["bin", "sim/out", "sim/tree/apps/mobile/node_modules/.bin"]) {
+        yield* fs.makeDirectory(at(folder), { recursive: true });
+      }
+      yield* fs.symlink(path.join(import.meta.dirname, ".."), at("sim", "tree", "scripts"));
+      const job = yield* fs.readFileString(path.join(import.meta.dirname, "job.sh"));
+      yield* fs.writeFileString(
+        at("job.sh"),
+        job
+          .replace(/^.*CapBnd.*$/m, "")
+          .replaceAll("/sim/", `${at("sim")}/`)
+          .replaceAll("/in/", `${at("in")}/`),
+      );
+      const program = (file: string, text: string) =>
+        fs.writeFileString(at(file), `#!/bin/bash\n${text}\n`, { mode: 0o755 });
+      yield* program("bin/unzip", `mkdir -p "\${@: -1}/V3.app"`);
+      yield* program("sim/tree/apps/mobile/node_modules/.bin/expo", "");
+      // Only check.ts runs for real.
+      yield* program("bin/node", `[[ $1 != */check.ts ]] || PATH=\${PATH#*:} exec node "$@"`);
+
+      // With no folder for its demo server each phone stops at once, so every step is missed.
+      const start =
+        'PATH="$1/bin:$PATH" HOME="$1/home" TMPDIR="$1/none" exec bash "$1/job.sh" "$2" a b';
+      const walk = (name: string) =>
+        run("bash", ["-c", start, "bash", root, name], { allowExit: [0, 1, 4] }).pipe(
+          Effect.flatMap(({ exitCode, stderr }) =>
+            fs.readFileString(at("sim", "out", "status.txt")).pipe(
+              Effect.orElseSucceed(() => stderr),
+              Effect.map((status) => ({ exitCode, status })),
+            ),
+          ),
+        );
+      const first = yield* walk("check");
+      assert.match(first.status, /^Missed (\d+) of \1 steps: duo-folded chats/);
+      assert.equal(first.exitCode, 4);
+      const second = yield* walk("again");
+      assert.match(second.status, /^Missed (\d+) of \1 steps, also when tried again: /);
+      assert.equal(second.exitCode, 4);
+    }).pipe(Effect.scoped),
+  );
 });

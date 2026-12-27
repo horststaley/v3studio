@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -46,18 +47,18 @@ const walk = Effect.fnUntraced(function* (
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
   };
-  const result = yield* photograph(PHONE, demo, {
+  const lostPresses = yield* Ref.make(0);
+  const missed = yield* photograph(PHONE, demo, {
     app: "/app",
     out,
     pages,
     steps: new Set(steps),
+    lostPresses,
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.catch((error) =>
-      Effect.succeed({ missed: [{ step: "", why: error.message }], lostPresses: 0 }),
-    ),
+    Effect.catch((error) => Effect.succeed([{ step: "", why: error.message }])),
   );
-  return { calls, missed: result.missed, lostPresses: result.lostPresses };
+  return { calls, missed, lostPresses: yield* Ref.get(lostPresses) };
 });
 
 it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
@@ -134,7 +135,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each([CODE, "SECRTCDE12"])(
+  it.effect.each([CODE, "SECRTCDE12", "ERC12"])(
     "takes no picture with %s of the code on the screen",
     (left) =>
       Effect.gen(function* () {
@@ -172,8 +173,10 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it.effect("misses every step when no press selects the tab", () =>
     Effect.gen(function* () {
-      const { missed } = yield* walk((call) => call.includes("--selected"));
+      const { missed, lostPresses } = yield* walk((call) => call.includes("--selected"));
       assert.match(missed[0]?.why ?? "", /Chats tab was pressed 5 times/);
+      // The phone never connected, and the lost presses of its three tries still count.
+      assert.equal(lostPresses, 12);
     }).pipe(Effect.scoped),
   );
 

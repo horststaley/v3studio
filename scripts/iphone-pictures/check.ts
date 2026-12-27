@@ -7,6 +7,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
@@ -127,6 +128,8 @@ interface Options {
   readonly pages: ReadonlyArray<Page>;
   /** The names of the steps to walk; the others are left out. */
   readonly steps: ReadonlySet<string>;
+  /** Counts the lost tab presses, also of a phone that stops before its end. */
+  readonly lostPresses: Ref.Ref<number>;
 }
 
 const succeeds = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -139,21 +142,21 @@ const says = (error: { readonly message: string }) => error.message.replaceAll(/
 
 const TAB_PRESSES = 5;
 
-/** Whether `word` is what is left of `code` after some of its letters were lost. */
+/** Whether `word` is what is left of `code` after some of its letters were lost. Up to four could be any word. */
 const isLeftOf = (word: string, code: string) => {
   let at = 0;
   for (const letter of word) {
     at = code.indexOf(letter, at) + 1;
     if (at === 0) return false;
   }
-  return word.length * 2 >= code.length;
+  return word.length > 4;
 };
 
 /** Takes the steps' pictures, and returns what went wrong; one bad page doesn't stop the rest. */
 export const photograph = Effect.fn("photograph")(function* (
   phone: Phone,
   demo: Demo,
-  { app, out, pages, steps }: Options,
+  { app, out, pages, steps, lostPresses }: Options,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -184,7 +187,6 @@ export const photograph = Effect.fn("photograph")(function* (
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const activate = (target: string) => sim("ax-action", "activate", target);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
-  let lostPresses = 0;
   // Now and then a press is lost, most often the first after the app starts.
   const pressTab = Effect.fnUntraced(function* (tab: string) {
     yield* expected(tab, 1).pipe(
@@ -204,7 +206,7 @@ export const photograph = Effect.fn("photograph")(function* (
           message: `The ${label} tab was pressed ${TAB_PRESSES} times and never selected.`,
         });
       }
-      lostPresses++;
+      yield* Ref.update(lostPresses, (count) => count + 1);
     }
   });
   const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
@@ -319,7 +321,7 @@ export const photograph = Effect.fn("photograph")(function* (
       yield* Effect.log(`${phone.saved} ${pose.name} ${page.name}`);
     }
   }
-  return { missed, lostPresses } satisfies Walked;
+  return missed;
 }, Effect.scoped);
 
 /** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
@@ -369,29 +371,28 @@ const check = Effect.fn("check")(function* (options: {
     : undefined;
   const steps = new Set(before?.missed.map(({ step }) => step) ?? all);
 
-  const walks = yield* Effect.forEach(
+  const lostPresses = yield* Ref.make(before?.lostPresses ?? 0);
+  const missed = yield* Effect.forEach(
     PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
     (phone) =>
       startDemo(phone.port).pipe(
-        Effect.flatMap((demo) => photograph(phone, demo, { ...options, pages, steps })),
+        Effect.flatMap((demo) =>
+          photograph(phone, demo, { ...options, pages, steps, lostPresses }),
+        ),
         Effect.scoped,
         // The other phone's pictures are still worth having. No step of this one counts.
         Effect.catch((error) =>
-          Effect.succeed<Walked>({
-            missed: stepsOf(phone, pages)
+          Effect.succeed(
+            stepsOf(phone, pages)
               .filter((step) => steps.has(step))
               .map((step) => ({ step, why: `The ${phone.saved} stopped: ${says(error)}` })),
-            lostPresses: 0,
-          }),
+          ),
         ),
       ),
     // A step is tried again alone: a busy machine is one reason to miss it.
     { concurrency: options.again ? 1 : "unbounded" },
   );
-  const walked: Walked = {
-    missed: walks.flatMap(({ missed }) => missed),
-    lostPresses: walks.reduce((sum, walk) => sum + walk.lostPresses, before?.lostPresses ?? 0),
-  };
+  const walked: Walked = { missed: missed.flat(), lostPresses: yield* Ref.get(lostPresses) };
   const line = statusLine(all.length, walked, before?.missed.length);
   const reasons = (misses: Walked["missed"]) =>
     [...new Set(misses.map(({ why }) => why))].map(
@@ -429,6 +430,7 @@ if (import.meta.main) {
         ),
         again: Flag.Boolean("again").pipe(
           Flag.withDescription("Walk only what the last walk missed, one phone at a time"),
+          Flag.withDefault(false),
         ),
       },
       check,

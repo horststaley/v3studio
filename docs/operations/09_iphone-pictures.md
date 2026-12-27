@@ -60,11 +60,12 @@ scripts/iphone-pictures/pictures.sh gate <pull request's number>
 ```
 
 Run it from a checkout of main: the script, the container and the walk come from the checkout it is
-started from, and only the app and its demo server from the pull request. It takes the pull request's
-head as it is on GitHub, walks the same pages as `check`, and posts the commit status `iPhone check` on
-that head: pending while it runs, then success only if every step passed, or failure with what was
-missed. A later push has no status until `gate` runs again. The status says that the steps passed, not
-that a person looked at the pictures.
+started from, with the made-up projects and questions on the demo server. The app, the server itself
+and steps of its own are the pull request's. It takes the pull request's head as it is on GitHub,
+walks the same pages as `check`, and posts the commit status `iPhone check` on that head: pending
+while it runs, then success only if every step passed, or failure with what was missed. A later push
+has no status until `gate` runs again. The status says that the steps passed, not that a person
+looked at the pictures.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
@@ -103,9 +104,9 @@ changes, after the standing pages, on every phone in light and dark:
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
 
-Text is what a screen reader reads, as in a picture's `.txt`. The demo server's data is all there is to
-press. After the merge nothing reads the file, and any later pull request may delete it. A page worth
-walking every time belongs in `PAGES` in `check.ts`.
+Text is what a screen reader reads, as in a picture's `.txt`. The demo server's data is all there is
+to press, as the checkout has it. After the merge nothing reads the file, and any later pull request
+may delete it. A page worth walking every time belongs in `PAGES` in `check.ts`.
 
 ### Requiring it
 
