@@ -1382,6 +1382,51 @@ const slotApp = Effect.fn("slotApp")(function* () {
   return { group, read, save, undo };
 });
 
+it.effect("a saved model that can't run any more stops no other save", () =>
+  Effect.gen(function* () {
+    const runs = ["gpt", "opus", "glm"];
+    const input = slotLoop();
+    const { service, load } = yield* loaded({
+      ...input,
+      fields: {
+        ...input.fields,
+        reviewers: { ...input.fields.reviewers, models: runs },
+        builder: { kind: "model", title: "Builder", optional: true, models: runs },
+        proud: { kind: "switch", title: "Proud", default: false },
+      },
+    });
+    const save = Effect.fn(function* (change: Readonly<Record<string, unknown>>) {
+      const now = (yield* service.list).groups[0]!;
+      return yield* service.save(
+        { name: "loop", baseVersion: now.version, values: withEntry(now.values, "app", change) },
+        app,
+      );
+    });
+    const reviewers = (...models: ReadonlyArray<string>) => ({
+      reviewers: models.map((slug, at) => ({ name: `r${at}`, model: model(slug) })),
+    });
+    yield* save({ ...reviewers("gpt", "opus"), builder: model("opus") });
+    runs.splice(runs.indexOf("opus"), 1);
+    yield* load();
+
+    yield* save({ proud: true });
+    yield* save({ brief: "Water the beds first." });
+    // The other reviewer, one more, and the untouched one's level or place.
+    yield* save(reviewers("glm", "opus"));
+    yield* save(reviewers("gpt", "opus", "glm"));
+    yield* save(reviewers("opus", "gpt"));
+
+    const changed = yield* Effect.flip(save(reviewers("opus", "kimi")));
+    assert.include(changed.message, "Reviewer 2 is on kimi, which can't run as a reviewer");
+    assert.notInclude(changed.message, "Reviewer 1");
+    yield* save({ ...reviewers("gpt", "glm"), builder: model("gpt") });
+    const again = yield* Effect.flip(save(reviewers("gpt", "opus")));
+    assert.include(again.message, "Reviewer 2 is on opus");
+    const builder = yield* Effect.flip(save({ builder: model("opus") }));
+    assert.include(builder.message, "Builder is on opus");
+  }),
+);
+
 it.effect("model slots are added, removed and changed in the app, each in the history", () =>
   Effect.gen(function* () {
     const { group, read, save } = yield* slotApp();

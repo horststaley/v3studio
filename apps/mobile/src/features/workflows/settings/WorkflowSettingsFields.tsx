@@ -91,6 +91,7 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 }
 
 export function FieldControl(props: ControlProps) {
+  const gt = useGT();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -128,6 +129,7 @@ export function FieldControl(props: ControlProps) {
         <FormField
           label={field.title}
           value={typeof value === "string" ? value : ""}
+          {...(field.optional ? { placeholder: gt`None` } : {})}
           disabled={disabled}
           onChange={(text) => onChange(text === "" && field.optional ? undefined : text)}
         />

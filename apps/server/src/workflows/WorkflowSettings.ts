@@ -489,7 +489,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       const found = [
         ...unlisted,
         ...unconfirmed,
-        ...problems(at.declared, values, waiting, nameOf),
+        ...problems(at.declared, values, waiting, { nameOf, from: current }),
       ];
       if (found.length > 0) {
         // With one entry there is no other to tell it from.
