@@ -4,6 +4,7 @@
 // V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchOf } from "./decide.ts";
+import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
@@ -228,6 +229,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           ? `${detail.displayKey} is closed`
           : undefined,
     );
+
+  dispatcherQuestions(loop, acting, ownTicket);
 
   workflow(
     PROPOSALS,

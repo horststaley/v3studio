@@ -316,6 +316,21 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
   key once it ends).
+- asks the owner a question of its own, as a `loop-dispatcher-ask` run: a short title, the
+  question, and two to four choices, the recommended one first, each with a line on what happens.
+  It may name one of the project's tickets, or a run about one. The owner taps a choice or types an
+  answer, in an app they signed in to; an answer from anywhere else counts as no, and its words
+  are told to no one. The card waits as long as the project's other questions ("Your answer" in its
+  settings), and no answer counts as no. At most five are open at once: each run counts those
+  started before it, so two asked together can't both take the last place. One that fails before
+  its card is up, as when the tracker can't be read, ends and says why, so it holds no place. The
+  dispatcher can take one back. One whose project has no dispatcher on any more (turned off, or its
+  entry moved) is taken back by the watcher's next look, or, when no project has one on and so no
+  watcher looks, by the next `loop-sweep`.
+  The answer is kept whole under `loop/dispatcher-answers/<run id>/`, as a run's list entry cuts
+  its outcome short, and the watcher tells it as it tells a proposal's end: once, with what was
+  asked, the choice and the owner's exact words. An answer is only told. It starts, files, merges
+  and permits nothing: a ticket still needs its own Yes.
 - starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
   start that pauses gives its place back, and checks again when it resumes), checking in the same
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
@@ -390,6 +405,8 @@ What a maintainer could get wrong:
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
+  The owner's answer to a dispatcher's question, and the question, are quoted whole; a message
+  that would grow too long leaves the rest of its events to the next.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
   loop's settings are next saved or the server starts again (turning the dispatcher off and on
@@ -417,9 +434,10 @@ A project whose agents run in a linked `environment` can't turn it on.
 ## What the cards show
 
 An agent's words that your answer acts on (a plan, a proposed ticket, what to prove and why, a
-question the proof asks, the reviewers' points when reviews don't settle) are in a fenced block: on the web Markdown and HTML in them show as text,
+question the proof asks, a dispatcher's own question and its choices, the reviewers' points when
+reviews don't settle) are in a fenced block: on the web Markdown and HTML in them show as text,
 and the phone shows the same text without the block. The loop's own words around them stay outside the block.
-In the block, in a card's title and in a proof question's choices, a character no app draws, or
+In the block, in a card's title and beside the choices of a proof's or a dispatcher's question, a character no app draws, or
 one that reorders the text beside it, is spelled out, as `<U+202E>`. One that writing or emoji
 need stays: a joiner within an emoji or a script such as Persian, or a variation selector right
 after what it changes. A

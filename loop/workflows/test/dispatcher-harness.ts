@@ -79,6 +79,8 @@ const detailOf = (ticket: Ticket) =>
 
 const HERE = import.meta.dirname;
 const MODULE = NodePath.join(HERE, "dispatching.ts");
+/** The loop's own workflow file, for what only it registers, such as its sweep. */
+export const TICKET = NodePath.join(HERE, "..", "ticket.ts");
 
 interface Turn {
   readonly runId: string;
@@ -108,6 +110,8 @@ export const world = (
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
     readonly failed?: ReadonlyMap<string, string>;
+    /** How long the project's questions wait for the owner. */
+    readonly questionsWait?: string;
     /** Steps the server refuses outright, as it does a thread that was archived. */
     readonly refused?: ReadonlySet<string>;
     /** The GitHub the project's repo, `REPO`, is on; none answers by default. */
@@ -147,6 +151,14 @@ export const world = (
             briefs: NodePath.join(folder, "briefs"),
             checkout: undefined,
             worktrees: undefined,
+            ...(options.questionsWait === undefined
+              ? {}
+              : {
+                  timeouts: {
+                    ...(example.projects.example["timeouts"] as Record<string, unknown>),
+                    question: options.questionsWait,
+                  },
+                }),
             ...(on === undefined ? {} : { dispatcher: on }),
           },
         },
@@ -275,9 +287,9 @@ export const world = (
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
-  const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>) =>
+  const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>, module = MODULE) =>
     Effect.gen(function* () {
-      const loaded = yield* Effect.orDie(loadDefinitions(MODULE, ++lifetimes));
+      const loaded = yield* Effect.orDie(loadDefinitions(module, ++lifetimes));
       return yield* Effect.scoped(
         Effect.provide(
           body,

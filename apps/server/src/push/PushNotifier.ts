@@ -1,5 +1,6 @@
 import {
   type AuthSessionId,
+  ProjectId,
   type PushRegisterInput,
   type PushRegisterResult,
   type ThreadId,
@@ -7,6 +8,7 @@ import {
   WorkflowPullRequestAddress,
   type WorkflowQuestion,
   WorkflowReferenceKind,
+  type WorkflowRunSubject,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -58,6 +60,22 @@ interface DeviceRow {
 
 const decodeIssue = Schema.decodeUnknownOption(WorkflowIssueAddress);
 const decodePullRequest = Schema.decodeUnknownOption(WorkflowPullRequestAddress);
+const decodeDispatcher = Schema.decodeUnknownOption(Schema.Struct({ projectId: ProjectId }));
+
+/** The project what a run is about names, if it names one. */
+export const projectOfSubject = (subject: WorkflowRunSubject): Option.Option<ProjectId> => {
+  const { kind, address } = subject;
+  const named =
+    kind === WorkflowReferenceKind.issue
+      ? decodeIssue(address)
+      : kind === WorkflowReferenceKind.pullRequest
+        ? decodePullRequest(address)
+        : // A dispatcher's card is about its thread, and names the project it was made for.
+          kind === WorkflowReferenceKind.thread
+          ? decodeDispatcher(address)
+          : Option.none();
+  return Option.map(named, ({ projectId }) => projectId);
+};
 
 /** The push tables, as the notifier uses them. Every read and write dies on a database fault. */
 const makeStore = Effect.fn("PushNotifier.makeStore")(function* () {
@@ -342,14 +360,8 @@ const make = Effect.fn("PushNotifier.make")(function* (apple: ApplePush) {
   const projectIdOf = Effect.fn("PushNotifier.projectIdOf")(function* (question: WorkflowQuestion) {
     const detail = yield* workflows.get(question.runId).pipe(Effect.option);
     const subject = Option.getOrUndefined(detail)?.run.subject;
-    if (subject?.kind === WorkflowReferenceKind.issue) {
-      const issue = decodeIssue(subject.address);
-      if (Option.isSome(issue)) return Option.some(issue.value.projectId);
-    }
-    if (subject?.kind === WorkflowReferenceKind.pullRequest) {
-      const pullRequest = decodePullRequest(subject.address);
-      if (Option.isSome(pullRequest)) return Option.some(pullRequest.value.projectId);
-    }
+    const named = subject === undefined ? Option.none() : projectOfSubject(subject);
+    if (Option.isSome(named)) return named;
     // A thread on a linked server isn't this one's to look up.
     if (question.thread === null || question.thread.environmentId !== null) return Option.none();
     const shell = yield* threads

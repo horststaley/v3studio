@@ -63,6 +63,15 @@ export const dispatcherNotes = (projectId: string) => `dispatcher/${projectId}/n
  */
 export const dispatcherProposals = (projectId: string) => `loop/dispatcher-proposals/${projectId}/`;
 
+/**
+ * The questions of its own a dispatcher asked in V3 Studio project `projectId`, which the server's
+ * `t3_dispatch` starts: the watcher tells the dispatcher how each ends.
+ */
+export const dispatcherQuestions = (projectId: string) => `loop/dispatcher-questions/${projectId}/`;
+
+/** The owner's answer to a dispatcher's question, whole, by the run that asked it. */
+export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${runId}/`;
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
 
