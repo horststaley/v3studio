@@ -59,6 +59,8 @@ const detailOf = (ticket: Ticket) =>
 
 const HERE = import.meta.dirname;
 const MODULE = NodePath.join(HERE, "dispatching.ts");
+/** The loop's own workflow file, for what only it registers, such as its sweep. */
+export const TICKET = NodePath.join(HERE, "..", "ticket.ts");
 
 interface Turn {
   readonly runId: string;
@@ -247,9 +249,9 @@ export const world = (
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
-  const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>) =>
+  const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>, module = MODULE) =>
     Effect.gen(function* () {
-      const loaded = yield* Effect.orDie(loadDefinitions(MODULE, ++lifetimes));
+      const loaded = yield* Effect.orDie(loadDefinitions(module, ++lifetimes));
       return yield* Effect.scoped(
         Effect.provide(
           body,

@@ -174,9 +174,6 @@ export const dispatcherWorkflow = (
               ? "Ended, as its thread took no message; the next run tries again"
               : "Handed its thread to the next run",
       payload: Schema.Struct({ project: Schema.String }),
-      // The watcher has no timer once no project has a dispatcher on, so a run turned off takes its
-      // open questions back as it ends. Ignored if it fails: it must not pause a run handing on.
-      onEnd: () => Effect.ignore(takeBackUnowned(loop)),
     },
     Effect.fn(function* ({ project: name }, run) {
       yield* title(`${name}'s dispatcher`);

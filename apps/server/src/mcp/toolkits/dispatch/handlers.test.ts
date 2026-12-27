@@ -588,6 +588,22 @@ it.effect("lists its own open questions, and takes back only one of those", () =
   }),
 );
 
+it.effect("lists an open question behind a page of other waiting runs", () =>
+  Effect.gen(function* () {
+    const others = Array.from({ length: 500 }, (_, index) =>
+      questionOf(`other-${index}`, "project:another"),
+    );
+    const workflows = {
+      list: (filter?: { readonly before?: string }) =>
+        Effect.succeed(filter?.before === "other-499" ? [questionOf("1", OWN)] : others),
+    };
+    const listed = yield* call({ action: "withdraw" }).pipe(
+      Effect.provide(handlersWith(workflows, "dispatcher")),
+    );
+    expect(listed).toMatchObject({ runs: [{ runId: "1" }] });
+  }),
+);
+
 it.effect("leaves propose, start, retry, advise, ask and withdraw to a dispatcher", () =>
   Effect.gen(function* () {
     const workflows = {

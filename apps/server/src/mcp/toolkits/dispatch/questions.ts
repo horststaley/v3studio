@@ -16,6 +16,8 @@ const QUESTIONS = "loop-dispatcher-ask";
 const QUESTION = "question";
 /** How long a question is waited for to reach its card. */
 const ASK_WAITS = "1 minute";
+/** How many runs a read lists at once. */
+const PAGE = 500;
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -148,10 +150,16 @@ export const openQuestions = Effect.fn("dispatch.openQuestions")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
 ) {
-  const waiting = yield* workflows
-    .list({ status: "waiting", limit: 500 })
-    .pipe(Effect.mapError(refused));
-  return waiting.filter((run) => askedFor(run, projectId));
+  const found: Array<WorkflowRun> = [];
+  let before: string | undefined;
+  for (;;) {
+    const waiting: ReadonlyArray<WorkflowRun> = yield* workflows
+      .list({ status: "waiting", limit: PAGE, ...(before === undefined ? {} : { before }) })
+      .pipe(Effect.mapError(refused));
+    found.push(...waiting.filter((run) => askedFor(run, projectId)));
+    before = waiting.at(-1)?.runId;
+    if (waiting.length < PAGE) return found;
+  }
 });
 
 /** Takes back an open question of the dispatcher's own. */

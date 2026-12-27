@@ -28,6 +28,7 @@ import {
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
 import { approvedNow, dispatcherActions } from "./lib/dispatcherActions.ts";
+import { takeBackUnowned } from "./lib/dispatcherQuestions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -1153,6 +1154,9 @@ workflow(
         },
       },
       Effect.gen(function* () {
+        // The dispatchers' watcher has no timer once none is on, so the questions they left open
+        // are taken back here. Ignored if it fails: the tickets still start.
+        yield* Effect.ignore(takeBackUnowned(loop));
         let started = 0;
         const began: Array<string> = [];
         const refused: Array<string> = [];

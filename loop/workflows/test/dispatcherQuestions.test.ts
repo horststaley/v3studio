@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as keys from "../lib/keys.ts";
-import { wakes, world } from "./dispatcher-harness.ts";
+import { TICKET, wakes, world } from "./dispatcher-harness.ts";
 
 type Service = Workflows.Workflows["Service"];
 const ASK = "loop-dispatcher-ask";
@@ -239,9 +239,9 @@ describe("a project's dispatcher asking the owner", () => {
 
   it.each([
     ["turned off, by the watcher", (w: ReturnType<typeof world>) => w.write(undefined), "watch"],
-    ["turned off, by its run as it ends", (w) => w.write(undefined), "run"],
+    ["turned off with no other on, by the loop's sweep", (w) => w.write(undefined), "sweep"],
     ["moved", (w) => w.write({ runs: 2, wakes: 6 }, "project-2"), "watch"],
-  ] satisfies ReadonlyArray<[string, (w: ReturnType<typeof world>) => void, "watch" | "run"]>)(
+  ] satisfies ReadonlyArray<[string, (w: ReturnType<typeof world>) => void, "watch" | "sweep"]>)(
     "takes an open question back once its dispatcher is %s",
     async (_, change, by) => {
       const w = world({ runs: 2, wakes: 6 });
@@ -265,17 +265,18 @@ describe("a project's dispatcher asking the owner", () => {
               const workflows = yield* Workflows.Workflows;
               if (by === "watch") yield* w.watch;
               else {
-                // No project's dispatcher is on, so no watcher looks: its run ends by itself.
-                yield* workflows.signal(
-                  { workflow: "loop-dispatcher", channel: "events/example" },
-                  null,
-                  { id: "nudge" },
+                // No project's dispatcher is on, so no watcher looks.
+                yield* workflows.start(
+                  "loop-sweep",
+                  { scheduledAt: "sweep-1" },
+                  { idempotencyKey: "sweep-1" },
                 );
               }
               expect((yield* ends(workflows, asked)).detail).toBe(
                 "The question was taken back before the owner answered",
               );
             }),
+            by === "sweep" ? TICKET : undefined,
           );
         }),
       );

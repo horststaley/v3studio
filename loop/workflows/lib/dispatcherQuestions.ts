@@ -20,6 +20,8 @@ export const QUESTIONS = "loop-dispatcher-ask";
 const QUESTION = "question";
 /** How many of a project's questions may be open at once. */
 const OPEN_MOST = 5;
+/** How many runs a read lists at once, the most the server gives. */
+const PAGE = 500;
 /** The choice an owner's own words come with. */
 const OWN_WORDS = "Answer";
 
@@ -48,16 +50,21 @@ export const questionBody = (asked: {
 
 /**
  * Takes back every open question whose project has no dispatcher on now: turned off, moved or
- * gone. Inside a step or `onEnd` only.
+ * gone. Inside a step only.
  */
 export const takeBackUnowned = Effect.fn("takeBackUnowned")(function* (loop: Loop) {
   const owned = Object.values(dispatchersOf(loop))
     .filter((entry) => entry.on)
     .map((entry) => keys.dispatcherQuestions(entry.project));
-  const open = yield* T3.runs({ workflow: QUESTIONS, status: "waiting" });
-  for (const one of open) {
-    if (owned.some((prefix) => one.key.startsWith(prefix))) continue;
-    yield* T3.withdraw({ run: one.id, name: QUESTION, reason: "Its dispatcher was turned off" });
+  let before: string | undefined;
+  for (;;) {
+    const open = yield* T3.runs({ workflow: QUESTIONS, status: "waiting", before, limit: PAGE });
+    for (const one of open) {
+      if (owned.some((prefix) => one.key.startsWith(prefix))) continue;
+      yield* T3.withdraw({ run: one.id, name: QUESTION, reason: "Its dispatcher was turned off" });
+    }
+    before = open.at(-1)?.id;
+    if (open.length < PAGE) return;
   }
 });
 

@@ -324,7 +324,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   started before it, so two asked together can't both take the last place. The dispatcher can take
   one back. One whose project has no dispatcher on any more (turned off, or its entry moved) is
   taken back by the watcher's next look, or, when no project has one on and so no watcher looks,
-  as the dispatcher's own run ends, within the hour.
+  by the next `loop-sweep`.
   The answer is kept whole under `loop/dispatcher-answers/<run id>/`, as a run's list entry cuts
   its outcome short, and the watcher tells it as it tells a proposal's end: once, with what was
   asked, the choice and the owner's exact words. An answer is only told. It starts, files, merges
