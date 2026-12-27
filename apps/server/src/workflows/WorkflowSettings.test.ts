@@ -1369,6 +1369,23 @@ it.effect("undo leaves a model slot that was taken out or put back since to that
   }),
 );
 
+it.effect("undo puts a model slot back in its place among those still there", () =>
+  Effect.gen(function* () {
+    const { read, save, undo } = yield* slotApp();
+    yield* save("a:gpt", "b:opus", "c:glm", "d:kimi"); // 2
+    yield* save("a:gpt", "c:glm", "d:kimi"); // 3 removes b
+    yield* save("c:glm", "d:kimi"); // 4 removes a, which came before it
+    yield* save("c:glm", "d:kimi", "e:sonnet"); // 5
+    yield* undo(3);
+    assert.deepStrictEqual(yield* read, ["b:opus", "c:glm", "d:kimi", "e:sonnet"]);
+    yield* undo(4);
+    assert.deepStrictEqual(yield* read, ["a:gpt", "b:opus", "c:glm", "d:kimi", "e:sonnet"]);
+    yield* save("a:gpt", "e:sonnet"); // 8 removes three in a row
+    yield* undo(8);
+    assert.deepStrictEqual(yield* read, ["a:gpt", "b:opus", "c:glm", "d:kimi", "e:sonnet"]);
+  }),
+);
+
 it.effect("undo of the first model slots keeps those added since", () =>
   Effect.gen(function* () {
     const { service } = yield* loaded(slotLoop());

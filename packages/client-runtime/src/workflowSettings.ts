@@ -323,8 +323,6 @@ export const changeLines = (
       const model = savedModel(slot.model);
       return model === null ? none : nameOf(model);
     };
-    // Where one was removed, the rest are called by the numbers they had, so none has that one's.
-    const removed = was.some((slot) => now.every((other) => other.name !== slot.name));
     const lines = [
       ...was.flatMap((slot, at) =>
         now.some((other) => other.name === slot.name)
@@ -344,19 +342,20 @@ export const changeLines = (
             ),
           ];
         }
-        const number = (removed ? was.indexOf(before) : at) + 1;
+        // One that moved up or down has both numbers, so it isn't taken for one removed or added.
+        const [number, moved] = [was.indexOf(before) + 1, at + 1];
+        const who =
+          number === moved
+            ? resolve(msg`Reviewer ${{ number }}`)
+            : resolve(msg`Reviewer ${{ number }} (now ${{ moved }})`);
         return [
-          ...modelLines(
-            resolve(msg`Reviewer ${{ number }}`),
-            savedModel(before.model),
-            savedModel(slot.model),
-          ),
+          ...modelLines(who, savedModel(before.model), savedModel(slot.model)),
           ...((before.images === true) === (slot.images === true)
             ? []
             : [
                 slot.images === true
-                  ? resolve(msg`${{ where }}Reviewer ${{ number }}: now looks at pictures`)
-                  : resolve(msg`${{ where }}Reviewer ${{ number }}: no longer looks at pictures`),
+                  ? resolve(msg`${{ where }}${{ who }}: now looks at pictures`)
+                  : resolve(msg`${{ where }}${{ who }}: no longer looks at pictures`),
               ]),
         ];
       }),

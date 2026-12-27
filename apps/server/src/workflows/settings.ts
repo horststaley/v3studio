@@ -561,7 +561,7 @@ export const changes = (
 
 /**
  * Model slots go back one by one, by name: one the change from `was` to `made` added goes, one it
- * removed returns to its place, and one it changed gets back what changed. The rest of `now`
+ * removed returns to its place among those still there, and one it changed gets back what changed. The rest of `now`
  * stays, so undoing an older version keeps what later ones did to the other slots. One that a
  * version in `later` took out or put back since is that version's to undo.
  */
@@ -591,12 +591,15 @@ const slotsBack = (
     }
     return [next];
   });
-  was.forEach((slot, at) => {
-    const name = isRecord(slot) ? slot["name"] : undefined;
-    if (named(made, name) === undefined && named(slots, name) === undefined && stayedOut(name)) {
-      slots.splice(at, 0, slot);
-    }
-  });
+  const nameOf = (slot: Schema.Json) => (isRecord(slot) ? slot["name"] : undefined);
+  // Right after the nearest one that came before it and is there; first when none is.
+  let next = 0;
+  for (const slot of was) {
+    const name = nameOf(slot);
+    const at = slots.findIndex((other) => nameOf(other) === name);
+    if (at !== -1) next = at + 1;
+    else if (named(made, name) === undefined && stayedOut(name)) slots.splice(next++, 0, slot);
+  }
   return slots;
 };
 

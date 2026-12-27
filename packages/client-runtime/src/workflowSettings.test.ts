@@ -220,15 +220,21 @@ describe("changeLines", () => {
     expect(lines("reviewers", [a, b], [a, b, c])).toEqual(["app: Added Reviewer 3: GLM 5.3"]);
     // Taken out of the middle: the one after it isn't said to have changed.
     expect(lines("reviewers", [a, b, c], [a, c])).toEqual(["app: Removed Reviewer 2: Opus 5.6"]);
-    // One taken out and the next one changed at once: each by the number it had.
+    // One that changed and moved at once has both its numbers, beside one removed, added, or both.
     expect(lines("reviewers", [a, b, c], [b, { ...c, images: true }])).toEqual([
       "app: Removed Reviewer 1: Kimi K3.1 Pro",
-      "app: Reviewer 3: now looks at pictures",
+      "app: Reviewer 3 (now 2): now looks at pictures",
     ]);
-    // One put back at the front: the rest by the numbers they have now.
     expect(lines("reviewers", [b], [a, { ...b, images: true }])).toEqual([
       "app: Added Reviewer 1: Kimi K3.1 Pro",
-      "app: Reviewer 2: now looks at pictures",
+      "app: Reviewer 1 (now 2): now looks at pictures",
+    ]);
+    expect(
+      lines("reviewers", [a, b], [slot("b", model("claude", "opus", "max")), slot("d", c.model)]),
+    ).toEqual([
+      "app: Removed Reviewer 1: Kimi K3.1 Pro",
+      "app: Reviewer 2 (now 1): reasoning default → Max",
+      "app: Added Reviewer 2: GLM 5.3",
     ]);
     expect(lines("reviewers", [a, c], [slot("a", model("claude", "opus", "max")), c])).toEqual([
       "app: Reviewer 1: Kimi K3.1 Pro → Opus 5.6",

@@ -746,7 +746,8 @@ function ModelRow({
       <ReasoningRow
         selection={selection}
         descriptors={descriptors}
-        known={option !== undefined && option.isRetired !== true}
+        // Without its provider, or before the server's list is here, the option is only a stand-in.
+        known={config !== null && !notFound && option !== undefined && option.isRetired !== true}
         disabled={disabled}
         onChange={(options) => {
           if (selection === null) return;
