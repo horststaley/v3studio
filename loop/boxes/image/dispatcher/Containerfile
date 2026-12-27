@@ -35,8 +35,10 @@ COPY --chown=root:root --chmod=0644 image/roles/dispatcher/CLAUDE.md /etc/claude
 
 LABEL org.opencontainers.image.description="The loop boxes' dispatcher image"
 
-# The root is read-only and the home lasts, so tools are installed in the home. pip needs telling
-# that the system's Python, which it can't write anyway, isn't what it would change.
+# The root is read-only and the home lasts, so tools are installed in the home. npm looks for its
+# global config under its prefix, so the image's, which names npm's route, is named too. pip needs
+# telling that the system's Python, which it can't write anyway, isn't what it would change.
 ENV PATH=/home/box/.local/bin:/home/box/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
     NPM_CONFIG_PREFIX=/home/box/.local \
+    NPM_CONFIG_GLOBALCONFIG=/usr/local/etc/npmrc \
     PIP_BREAK_SYSTEM_PACKAGES=1

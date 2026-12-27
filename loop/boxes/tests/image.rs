@@ -702,14 +702,17 @@ fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
         podman,
         &tag,
         &[],
-        "cat /etc/loop-box-role; \
+        "cat /etc/loop-box-role; npm config get registry; \
          stat -c '%u %a' /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md; \
          cat /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md; \
          ls /etc/claude-code/.claude/skills",
     );
     let said = text(&out);
     assert!(out.status.success(), "{said}");
-    assert!(said.starts_with("dispatcher\n0 644\n0 644\n"), "{said}");
+    assert!(
+        said.starts_with("dispatcher\nhttp://npm.loop.internal/\n0 644\n0 644\n"),
+        "{said}"
+    );
     assert!(!said.contains("box-builder"), "{said}");
     for file in ["managed-settings.json", "CLAUDE.md"] {
         let wanted = std::fs::read_to_string(image_dir().join("roles/dispatcher").join(file));

@@ -438,7 +438,7 @@ podman build --build-arg ROLE=reviewer \
   -f image/Containerfile -t loop-box:reviewer-fireworks .
 ```
 
-- **Roles:** `image/roles/<role>/` holds `managed-settings.json` (deny rules: a reviewer edits,
+- **Roles:** `image/roles/<role>/` for a builder and a reviewer holds `managed-settings.json` (deny rules: a reviewer edits,
   commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes, by
   `--force`, `--force-with-lease`, `-f` or a `+` refspec, wherever on the line),
   `CLAUDE.md` and `skills/`, which the image puts in `/etc/claude-code`, Claude Code's managed
@@ -654,7 +654,7 @@ boxed projects' checkouts outside the home takes the home out of that, but not t
 
 `config.json` beside the installed binary, `/usr/local/libexec/loop-box/config.json`: a regular
 file owned by root and writable by no one else, in a folder that is the same. Either half refuses
-to start otherwise. `config.example.json` shows every field.
+to start otherwise. `config.example.json` shows every field but `homes`.
 
 - `agent_user`, `warden_socket`, `proxy_socket`, `sudo`, `podman`: as installed.
 - `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
@@ -818,8 +818,8 @@ config in a test folder:
   and signals through, answers `502` when the box has no proxy socket, and carries a connection
   to the socket and back.
 - `image`: the credential helper answers GitHub's route alone, with a token that can't add
-  a line; the pins name a version and digest for each download and the dev container's Node; each
-  role's settings deny what its role may not do. With `LOOP_BOX_IMAGE` set, it builds each role's
+  a line; the pins name a version and digest for each download and the dev container's Node; a
+  builder's and a reviewer's settings deny what the role may not do. With `LOOP_BOX_IMAGE` set, it builds each role's
   image and checks the pinned versions, that the role's files, its tools and their configs are
   root's and the agent's user can't change them, git's URL for GitHub and its credentials, npm's
   registry, the relay as the entrypoint, and, with the launcher's own options, a box that commits

@@ -19,12 +19,13 @@ unit_of() { systemd-escape --path --suffix=mount "$1"; }
 id -u loop-agent >/dev/null 2>&1 ||
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-agent
 
-for bad in "" owner owner/.. ../x owner/a/b 'owner/a b' /etc; do
+for bad in "" owner owner/.. ../x ./x owner/a/b 'owner/a b' /etc; do
   "$make" "$bad" 2>/dev/null && fail "it took $bad for a repo"
 done
 for bad in 0GiB 20 20G '1GiB x' -1GiB; do
   "$make" owner/x "$bad" 2>/dev/null && fail "it took $bad for a size"
 done
+"$make" "owner/$(printf 'a-%.0s' {1..50})" 1GiB 2>/dev/null && fail "it took a name systemd can't"
 [[ ! -e $homes ]] || fail "a refusal made something"
 
 "$make" owner/some.repo-1 1GiB

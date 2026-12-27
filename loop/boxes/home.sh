@@ -25,7 +25,8 @@ fi
 repo=${1:-}
 size=${2:-20GiB}
 [[ $# -ge 1 && $# -le $((2 - remove)) ]] || usage
-[[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ && $repo != */. && $repo != */.. ]] || usage
+# As the launcher's config takes one.
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && ! $repo =~ (^|/)\.\.?(/|$) ]] || usage
 [[ $size =~ ^[1-9][0-9]{0,4}GiB$ ]] || usage
 if [[ $EUID -ne 0 ]]; then
   echo "home.sh: run it with sudo" >&2
@@ -36,6 +37,11 @@ place=$HOMES/$repo
 home=$place/home
 image=$place/disk.img
 unit=$(systemd-escape --path --suffix=mount "$home")
+# systemd writes each hyphen as four characters, and a file's name holds 255.
+if ((${#unit} > 255)); then
+  echo "home.sh: $repo has too many hyphens for the name of a systemd mount" >&2
+  exit 1
+fi
 
 if ((remove)); then
   if mountpoint -q "$home"; then umount "$home"; fi
