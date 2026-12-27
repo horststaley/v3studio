@@ -24,7 +24,8 @@ it("drops a heading's marks and keeps its words on their own line", () => {
 });
 
 it("keeps number signs that mark no heading", () => {
-  const written = "#7 waters #beds\n####### Seven\n    # indented code\nC# and # alone";
+  const written =
+    "#7 waters #beds\n####### Seven\n    # indented code\nC# and # alone\n#\u00a0joined";
   expect(plain(written)).toBe(written);
 });
 
@@ -36,4 +37,22 @@ it("keeps number signs in a code block", () => {
   expect(plain("~~~\n# a\n```\n~~~\n# Next")).toBe("# a\n```\nNext");
   expect(plain("```\n```\n# Next")).toBe("Next");
   expect(plain("Cut short:\n```sh\n# install")).toBe("Cut short:\n# install");
+});
+
+it("sees a code block and a heading in a list item", () => {
+  expect(plain("- ```sh\n  # install\n  ```\nDone")).toBe("-\n  # install\nDone");
+  expect(plain("10. Run:\n\n    ```sh\n    # install\n    ```\n# Next")).toBe(
+    "10. Run:\n\n    # install\nNext",
+  );
+  expect(plain("- # Water\n- #7")).toBe("- Water\n- #7");
+});
+
+it("takes a fence indented as code for code, not for a fence", () => {
+  expect(plain("```\n    ```\n# a **b**\n```\n# Next")).toBe("    ```\n# a **b**\nNext");
+  const indented = "    ~~~\n    # install\n    ~~~";
+  expect(plain(indented)).toBe(indented);
+});
+
+it("sees a tilde fence whose first line has backticks", () => {
+  expect(plain("~~~ `sh`\n# a **b**\n~~~\n# Next")).toBe("# a **b**\nNext");
 });
