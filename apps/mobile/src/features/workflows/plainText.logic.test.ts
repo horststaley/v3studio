@@ -56,3 +56,13 @@ it("takes a fence indented as code for code, not for a fence", () => {
 it("sees a tilde fence whose first line has backticks", () => {
   expect(plain("~~~ `sh`\n# a **b**\n~~~\n# Next")).toBe("# a **b**\nNext");
 });
+
+it("knows where a list item's words start, and where the item ends", () => {
+  const code = "* * *\n    # after a divider\n\n-     Run:\n      # after five spaces";
+  expect(plain(code)).toBe(code);
+  expect(plain("- Run\nit all:\n\n    ```sh\n    # a\n    ```\n\n    # Next")).toBe(
+    "- Run\nit all:\n\n    # a\n\nNext",
+  );
+  expect(plain("1. a\n  # Next\n    # code")).toBe("1. a\nNext\n    # code");
+  expect(plain("- # Water\nText\n\n    # code")).toBe("- Water\nText\n\n    # code");
+});
