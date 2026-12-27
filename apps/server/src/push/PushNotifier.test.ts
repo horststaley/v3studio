@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/tes
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { type ApplePushKey, makeApplePush } from "./ApplePush.ts";
-import { makeNotifier, projectOfSubject } from "./PushNotifier.ts";
+import { makeNotifier, projectOfSubject, sendNotices } from "./PushNotifier.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126 (the one outboundHttp.test.ts uses).
 const TLS_KEY = `-----BEGIN PRIVATE KEY-----
@@ -50,7 +50,7 @@ interface Received {
   readonly headers: NodeHttp2.IncomingHttpHeaders;
   readonly body: {
     readonly aps: Record<string, unknown>;
-    readonly body?: { readonly asking: string };
+    readonly body?: { readonly asking?: string; readonly threadId?: string };
   };
 }
 const received: Array<Received> = [];
@@ -277,6 +277,38 @@ describe("PushNotifier", () => {
       expect(received.map((each) => each.body.body?.asking)).toEqual(["a1", "a1"]);
       yield* deliver([question("a1")]);
       expect(received).toHaveLength(2);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("sends a workflow's notice once, opening its thread, even when Apple is down", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, notify, retry } = yield* notifier();
+      yield* service.register(SESSION, phone);
+      const threadId = "thread-dispatcher";
+      const notice = { title: "Daily digest", projectId: "project-1", threadId };
+      const kept = new Map<string, unknown>([
+        ["phone-notices/1", notice],
+        ["phone-notices/2", { title: 7 }],
+      ]);
+      const send = sendNotices({
+        stored: () =>
+          Effect.sync(() => [...kept].map(([key, value]) => ({ key, value: value as never }))),
+        storeDelete: (key) => Effect.sync(() => void kept.delete(key)),
+        tell: ({ title }) =>
+          notify({ title, body: "Made-up project", environmentId: "server-1", threadId }),
+      });
+      replies = [{ status: 503, reason: "ServiceUnavailable" }];
+      yield* send;
+      expect(kept.size).toBe(0);
+      yield* send;
+      yield* retry;
+      expect(received.map((each) => each.body)).toEqual([
+        {
+          aps: { alert: { title: "Daily digest", body: "Made-up project" }, sound: "default" },
+          body: { environmentId: "server-1", threadId },
+        },
+      ]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

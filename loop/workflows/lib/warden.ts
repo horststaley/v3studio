@@ -22,6 +22,13 @@ interface Reply {
 export interface WardenSettings {
   /** Millionths of a US dollar a day, by V3 Studio project id; null without spending set up. */
   readonly daily_floors: Readonly<Record<string, number>> | null;
+  /**
+   * What each of those projects spent on each of the last eight UTC days (days since 1970) it
+   * spent on, open reservations included. Absent from a warden from before it could say.
+   */
+  readonly spent?: Readonly<
+    Record<string, ReadonlyArray<{ readonly day: number; readonly usd_micros: number }>>
+  > | null;
   readonly builders_change_ci: ReadonlyArray<string> | null;
   readonly gate: {
     /**

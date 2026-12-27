@@ -3,7 +3,7 @@ import {
   ProjectId,
   type PushRegisterInput,
   type PushRegisterResult,
-  type ThreadId,
+  ThreadId,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   type WorkflowQuestion,
@@ -57,6 +57,17 @@ interface DeviceRow {
   readonly topic: string;
   readonly environment: ApplePushTarget["environment"];
 }
+
+/** Where a workflow leaves a notice for the phones, one a key (`T3.store`). */
+const NOTICES = "phone-notices/";
+/** A notice: its title, sent as it is, so never a word of a ticket's, and the thread it opens. */
+const PhoneNotice = Schema.Struct({
+  title: Schema.String.check(Schema.isMaxLength(40)),
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type PhoneNotice = typeof PhoneNotice.Type;
+const decodeNotice = Schema.decodeUnknownOption(PhoneNotice);
 
 const decodeIssue = Schema.decodeUnknownOption(WorkflowIssueAddress);
 const decodePullRequest = Schema.decodeUnknownOption(WorkflowPullRequestAddress);
@@ -311,6 +322,28 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
     }
   });
 
+  /** Tells each phone of a notice, once and never again: one Apple doesn't take is lost. */
+  const notify = Effect.fn("PushNotifier.notify")(function* (notice: {
+    readonly title: string;
+    readonly body: string;
+    readonly environmentId: string;
+    readonly threadId: string;
+  }) {
+    for (const device of yield* store.devices()) {
+      if (!(yield* store.holds(device.token))) continue;
+      const sendKey = yield* keyNow;
+      if (Option.isNone(sendKey)) return;
+      const result = yield* apple.send(sendKey.value, device, {
+        payload: {
+          aps: { alert: { title: notice.title, body: notice.body }, sound: "default" },
+          body: { environmentId: notice.environmentId, threadId: notice.threadId },
+        },
+        priority: 10,
+      });
+      if (result === "gone") yield* store.drop(device.token);
+    }
+  }, lock.withPermits(1));
+
   /** Tells each phone of the askings open in `next` it hasn't heard of. */
   const deliver = (next: ReadonlyArray<WorkflowQuestion>) => lock.withPermits(1)(pass(next));
   /**
@@ -346,7 +379,22 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
       yield* lock.withPermits(1)(store.unregister(sessionId, token));
     }),
   });
-  return { service, deliver, retry };
+  return { service, deliver, retry, notify };
+});
+
+/** Tells of the notices workflows left, each removed first, so a restart tells none twice. */
+export const sendNotices = Effect.fn("PushNotifier.sendNotices")(function* <E>(input: {
+  readonly stored: Workflows.Workflows["Service"]["stored"];
+  readonly storeDelete: Workflows.Workflows["Service"]["storeDelete"];
+  readonly tell: (notice: PhoneNotice) => Effect.Effect<void, E>;
+}) {
+  // Off, the workflows refuse the read, and left no notice.
+  const left = yield* input.stored(NOTICES).pipe(Effect.orElseSucceed(() => []));
+  for (const { key, value } of left) {
+    yield* input.storeDelete(key);
+    const notice = decodeNotice(value);
+    if (Option.isSome(notice)) yield* input.tell(notice.value);
+  }
 });
 
 const make = Effect.fn("PushNotifier.make")(function* (apple: ApplePush) {
@@ -380,7 +428,7 @@ const make = Effect.fn("PushNotifier.make")(function* (apple: ApplePush) {
     return (yield* environment.getDescriptor).label;
   });
 
-  const { service, deliver, retry } = yield* makeNotifier({
+  const { service, deliver, retry, notify } = yield* makeNotifier({
     apple,
     currentKey: readKey.pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets)),
     bodyOf: (question) => bodyOf(question).pipe(Effect.orDie),
@@ -403,6 +451,27 @@ const make = Effect.fn("PushNotifier.make")(function* (apple: ApplePush) {
   yield* retry.pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not retry workflow question pushes", { cause }),
+    ),
+    Effect.repeat(Schedule.spaced(RETRY_INTERVAL)),
+    Effect.forkScoped,
+  );
+
+  yield* sendNotices({
+    stored: workflows.stored,
+    storeDelete: workflows.storeDelete,
+    tell: Effect.fn("PushNotifier.tellNotice")(function* ({ title, projectId, threadId }) {
+      const project = yield* projects.getById(projectId);
+      const server = yield* environment.getDescriptor;
+      yield* notify({
+        title,
+        body: Option.isSome(project) ? project.value.title : server.label,
+        environmentId: server.environmentId,
+        threadId,
+      });
+    }),
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not send a workflow's notice", { cause }),
     ),
     Effect.repeat(Schedule.spaced(RETRY_INTERVAL)),
     Effect.forkScoped,

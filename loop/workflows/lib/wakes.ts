@@ -34,9 +34,42 @@ export const Answered = Schema.Struct({
 });
 export type Answered = typeof Answered.Type;
 
+/** A digest or weekly report to ask the dispatcher for, a message of its own. */
+export const Report = Schema.Struct({
+  kind: Schema.Literals(["digest", "weekly"]),
+  /** It tells what ended after `from`, up to `upTo`, in epoch milliseconds. */
+  from: Schema.Number,
+  upTo: Schema.Number,
+  /**
+   * After a reply that lacked some: the facts as first asked with, and the lines it lacked. None
+   * named sends the facts alone, asking nothing.
+   */
+  again: Schema.optional(
+    Schema.Struct({ facts: Schema.String, missing: Schema.Array(Schema.String) }),
+  ),
+});
+export type Report = typeof Report.Type;
+
+/** Where a digest or report stands: its times, the last one done, and where the next one starts. */
+export const Mark = Schema.Struct({
+  plan: Schema.String,
+  slot: Schema.Number,
+  from: Schema.Number,
+});
+export type Mark = typeof Mark.Type;
+
 export const WakeEvent = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["ended", "failed", "asks", "unsettled", "idle", "ready", "answered"]),
+  kind: Schema.Literals([
+    "ended",
+    "failed",
+    "asks",
+    "unsettled",
+    "idle",
+    "ready",
+    "answered",
+    "report",
+  ]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
   title: Schema.String,
@@ -46,6 +79,8 @@ export const WakeEvent = Schema.Struct({
   pauses: Schema.Number,
   /** For `answered`: the answer, whole. */
   answer: Schema.optional(Answered),
+  /** For `report`: which, and what it covers. */
+  report: Schema.optional(Report),
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
@@ -78,6 +113,10 @@ export const Watched = Schema.Struct({
    * the owner's number; emptied once none waits or the runs reach the number. Absent before.
    */
   ready: Schema.optional(Schema.Array(Schema.String)),
+  /** The digest and weekly report while each is on; absent before either was. */
+  reports: Schema.optional(
+    Schema.Struct({ digest: Schema.optional(Mark), weekly: Schema.optional(Mark) }),
+  ),
   /** When the watcher last read the tracker for ready tickets, in epoch milliseconds. */
   checked: Schema.Number,
   /** When the watcher's last look began, in epoch milliseconds. */
@@ -258,6 +297,55 @@ export const watch = (
   };
 };
 
+/** `state` with `report` queued, after whatever waits. */
+export const queueReport = (state: Watched, report: Report): Watched => ({
+  ...state,
+  next: state.next + 1,
+  queue: [
+    ...state.queue,
+    {
+      seq: state.next,
+      event: {
+        id: `report/${report.kind}/${report.upTo}/${state.next}`,
+        kind: "report",
+        runId: null,
+        title: "",
+        detail: null,
+        status: null,
+        pauses: 0,
+        report,
+      },
+    },
+  ],
+});
+
+/**
+ * `state` after a look at a digest or report: `now` is where it stands, and `upTo`, when it is
+ * due with something to tell, the moment it tells up to. One of its kind that no batch took yet
+ * gives way to it, so a thread that took no message for days gets one, not several.
+ */
+export const markReport = (
+  state: Watched,
+  kind: Report["kind"],
+  now: Mark | undefined,
+  upTo: number | undefined,
+): Watched => {
+  const { [kind]: _, ...others } = state.reports ?? {};
+  if (now === undefined) return { ...state, reports: others };
+  const marked = { ...state, reports: { ...others, [kind]: now } };
+  if (upTo === undefined) return marked;
+  const taken = Math.max(state.delivered, state.batch?.upTo ?? 0);
+  const late = state.queue.find(({ seq, event }) => seq > taken && event.report?.kind === kind);
+  return queueReport(
+    {
+      ...marked,
+      reports: { ...others, [kind]: { ...now, from: upTo } },
+      queue: state.queue.filter((entry) => entry !== late),
+    },
+    { kind, from: late?.event.report?.from ?? now.from, upTo },
+  );
+};
+
 /**
  * The most events one message tells. A line is at most about 1,400 characters (two quotes of 300,
  * each escaped at worst to double), so a batch stays well under the server's 120,000 a message:
@@ -269,7 +357,7 @@ const MESSAGE_MOST = 100_000;
 
 /**
  * The batch `n` of run `run` takes: the oldest `most` queued and not sent, fewer when long, or the
- * same ones again when it took them before a restart. They count as sent only once the wake has
+ * same ones again when it took them before a restart. A digest or report is a batch of its own. They count as sent only once the wake has
  * gone (`sentAt`), so a run that ends first leaves them to the next. Those already sent leave the
  * queue; `more` is whether any are left for the next.
  */
@@ -280,7 +368,8 @@ export const take = (state: Watched, run: string, n: number, most = BATCH_MOST) 
   let room = MESSAGE_MOST;
   const over = waiting.findIndex((entry, index) => {
     room -= line(entry.event).length;
-    return index > 0 && (index >= most || room < 0);
+    const alone = entry.event.kind === "report" || waiting[0]?.event.kind === "report";
+    return index > 0 && (index >= most || room < 0 || alone);
   });
   const upTo = prior?.upTo ?? waiting[over - 1]?.seq ?? state.next - 1;
   return {
@@ -400,6 +489,8 @@ const line = (event: WakeEvent) => {
       return event.answer === undefined
         ? `${run} ended.${link}`
         : `${answerLine(event.answer)}${link}`;
+    case "report":
+      return "";
     case "idle":
       return `Fewer runs are going (${event.detail ?? ""}) than the owner's number, and no ready ticket is left.`;
   }

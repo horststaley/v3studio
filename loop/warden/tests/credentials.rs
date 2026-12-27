@@ -1870,6 +1870,11 @@ fn spending_stops_at_the_projects_daily_floor_and_survives_a_restart() {
     assert_eq!(ask(&w, spend(401), Some(LAUNCHER)).decision, Verdict::Deny);
     let last = ask(&w, spend(400), Some(LAUNCHER));
     assert_eq!(last.decision, Verdict::Allow);
+    // The settings show it, read back from the log and added to since.
+    let shown = serde_json::to_value(ask(&w, json!({"op": "settings"}), None)).unwrap();
+    let days = &shown["settings"]["spent"]["p"];
+    assert_eq!(days.as_array().unwrap().len(), 1);
+    assert_eq!(days[0]["usd_micros"], 1_000);
     assert_eq!(last.spend.as_ref().unwrap().spent_today, 1_000);
     assert_eq!(ask(&w, spend(1), Some(LAUNCHER)).decision, Verdict::Deny);
 
@@ -2419,9 +2424,16 @@ fn settings_shows_the_floors_and_never_a_key_or_id() {
     let fields: Vec<&String> = shown["settings"].as_object().unwrap().keys().collect();
     assert_eq!(
         fields,
-        ["daily_floors", "builders_change_ci", "gate", "policies"]
+        [
+            "daily_floors",
+            "spent",
+            "builders_change_ci",
+            "gate",
+            "policies"
+        ]
     );
     assert_eq!(shown["settings"]["daily_floors"], json!({"p": 1000}));
+    assert_eq!(shown["settings"]["spent"], json!({"p": []}));
     assert_eq!(shown["settings"]["builders_change_ci"], json!(["p"]));
     assert_eq!(shown["settings"]["gate"], Value::Null);
 }

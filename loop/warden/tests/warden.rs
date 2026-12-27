@@ -525,6 +525,7 @@ fn settings_without_a_config_shows_only_the_policy_files() {
         shown,
         serde_json::json!({
             "daily_floors": null,
+            "spent": null,
             "builders_change_ci": null,
             "gate": null,
             "policies": ["base.cedar"],

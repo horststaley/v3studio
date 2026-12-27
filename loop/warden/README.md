@@ -45,13 +45,15 @@ One JSON object per line, answered by one JSON object per line:
   See "The gate" below.
 - `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
 - `settings` shows what the config holds that is safe to show, for V3 Studio's workflow settings
-  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`, the
-  `builders_change_ci` projects (both null without a config), the gate's `reviewers` (a number), its
+  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`,
+  what each of them `spent` on each of the last eight UTC days it spent on (`day` counts from
+  1970-01-01; open reservations count, as they do against the floor), the `builders_change_ci`
+  projects (all three null without a config), the gate's `reviewers` (a number), its
   `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
   (`gate` is null without one), and the policy files' names in `policies`. It never shows a key,
   a token, the App's or an installation's id, or a session id, and reads neither GitHub nor V3
-  Studio. What it shows changes only as the config does: edit the config as root, then restart
-  the warden.
+  Studio. What it shows of the config changes only as the config does: edit it as root, then
+  restart the warden. The spending is kept in memory, read from the log once, at start.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so

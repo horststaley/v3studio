@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 import {
   WorkflowAgentError,
   WorkflowAgents,
@@ -41,12 +42,12 @@ export interface Ticket {
 }
 
 /** A warden whose standing permit lets the loop pick up every ticket. */
-export const permittingWarden = () =>
+export const permittingWarden = (more: Record<string, unknown> = {}) =>
   new Promise<{ readonly port: number; readonly close: () => void }>((resolve) => {
     const server = NodeNet.createServer((socket) => {
       socket.once("data", () =>
         socket.end(
-          `${JSON.stringify({ decision: "allow", reasons: ["permit"], policy_version: "test", seq: 1 })}\n`,
+          `${JSON.stringify({ decision: "allow", reasons: ["permit"], policy_version: "test", seq: 1, ...more })}\n`,
         ),
       );
     });
@@ -123,6 +124,8 @@ export const world = (
     readonly watches?: "stand-in-picked";
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
+    /** What the dispatcher replies to a message; "Noted." by default. */
+    readonly replies?: (prompt: string) => string;
   } = {},
 ) => {
   const saves = options.saves ?? false;
@@ -219,7 +222,8 @@ export const world = (
       return yield* Effect.succeed({
         ending: ended as "completed" | "failed" | "stopped",
         detail: failure ?? "",
-        reply: "Noted.",
+        reply:
+          options.replies?.(turns.findLast((turn) => turn.step === step)?.prompt ?? "") ?? "Noted.",
         output: undefined as never,
       });
     }),
@@ -293,6 +297,24 @@ export const world = (
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
   /** The loop's settings saved in the app, kept across the test server's lives. */
   const settings = WorkflowSettings.memoryStore();
+  /** Changes the project's saved settings, for the test server's next life. */
+  const change = (fields: Record<string, Schema.Json>) =>
+    Effect.gen(function* () {
+      const last = (yield* settings.latest).get("loop");
+      const entry = last?.values.entries["example"];
+      if (last === undefined || entry === undefined) {
+        return yield* Effect.die(new Error("No settings are saved yet."));
+      }
+      const values = { ...entry.values, ...fields };
+      const entries = { ...last.values.entries, example: { ...entry, values } };
+      yield* settings.insert(
+        "loop",
+        last.version,
+        { ...last.values, entries },
+        { label: "A test" },
+        null,
+      );
+    });
   const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>, module = MODULE) =>
     Effect.gen(function* () {
       const registry = yield* WorkflowSettings.makeRegistry(settings);
@@ -399,6 +421,7 @@ export const world = (
     dispatcherRun,
     /** The versions of the loop's settings saved, newest first. */
     settings: settings.versions("loop", 50),
+    change,
     ticket,
     run,
     write,

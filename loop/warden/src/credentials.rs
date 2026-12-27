@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 
-use crate::audit::Reservation;
+use crate::audit::{DailySpent, Reservation};
 use crate::digest::sha256_hex;
 use crate::github::{GitHub, MAX_LIFETIME, Permissions, RepoName, permissions_for};
 use crate::secret::Secret;
@@ -567,25 +567,29 @@ impl Reservation {
     }
 }
 
-/// What each project spent today, open reservations included, rebuilt from the audit log at
-/// start.
+/// How many days' totals the ledger keeps, today's included: today's decide, and the seven before
+/// are for `settings` to show.
+pub const DAYS_KEPT: u64 = 8;
+
+/// The first of the days kept on `day`.
+pub fn first_kept(day: u64) -> u64 {
+    day.saturating_sub(DAYS_KEPT - 1)
+}
+
+/// What each project spent today and on the days before it, open reservations included, rebuilt
+/// from the audit log at start.
 #[derive(Default)]
 pub struct Ledger {
     day: u64,
-    spent: HashMap<String, u64>,
+    spent: DailySpent,
     /// Reservations no usage has settled yet, by the seq of the spend's record.
     reserved: BTreeMap<u64, Reservation>,
 }
 
 impl Ledger {
-    /// Starts the ledger from what the log says was spent on `day`, and the reservations it
-    /// left open.
-    pub fn restore(
-        &mut self,
-        day: u64,
-        spent: HashMap<String, u64>,
-        reserved: BTreeMap<u64, Reservation>,
-    ) {
+    /// Starts the ledger on `day` from what the log says was spent by then, and the reservations
+    /// it left open.
+    pub fn restore(&mut self, day: u64, spent: DailySpent, reserved: BTreeMap<u64, Reservation>) {
         self.day = day;
         self.spent = spent;
         self.reserved = reserved;
@@ -612,12 +616,12 @@ impl Ledger {
 
     /// Closes the reservation `seq`, charging `usd_micros` in its place on the day it was made:
     /// a request reserved before midnight is counted against that day, whenever it ends, so it
-    /// never adds to the next day's total on top of what that day reserves. A day the ledger has
-    /// left is no longer counted.
+    /// never adds to the next day's total on top of what that day reserves. A day the ledger no
+    /// longer keeps isn't counted.
     pub fn settle(&mut self, seq: u64, usd_micros: u64) -> Option<Reservation> {
         let reserved = self.reserved.remove(&seq)?;
-        if utc_day(reserved.time) == self.day {
-            let total = self.spent.entry(reserved.project.clone()).or_insert(0);
+        if let Some(day) = self.spent.get_mut(&utc_day(reserved.time)) {
+            let total = day.entry(reserved.project.clone()).or_insert(0);
             *total = total
                 .saturating_sub(reserved.usd_micros)
                 .saturating_add(usd_micros);
@@ -628,12 +632,28 @@ impl Ledger {
     /// What `project` spent on the UTC day of `now`.
     pub fn spent(&mut self, project: &str, now: u64) -> u64 {
         self.roll(now);
-        self.spent.get(project).copied().unwrap_or(0)
+        self.on(self.day, project)
+    }
+
+    /// What `project` spent on each day the ledger keeps at `now` that it spent on, oldest first.
+    pub fn recent(&mut self, project: &str, now: u64) -> Vec<(u64, u64)> {
+        self.roll(now);
+        self.spent
+            .keys()
+            .map(|day| (*day, self.on(*day, project)))
+            .filter(|(_, spent)| *spent > 0)
+            .collect()
+    }
+
+    fn on(&self, day: u64, project: &str) -> u64 {
+        let totals = self.spent.get(&day);
+        totals.and_then(|t| t.get(project)).copied().unwrap_or(0)
     }
 
     pub fn add(&mut self, project: &str, amount: u64, now: u64) {
         self.roll(now);
-        let total = self.spent.entry(project.to_owned()).or_insert(0);
+        let today = self.spent.entry(self.day).or_default();
+        let total = today.entry(project.to_owned()).or_insert(0);
         *total = total.saturating_add(amount);
     }
 
@@ -649,7 +669,7 @@ impl Ledger {
         let day = utc_day(now);
         if day > self.day {
             self.day = day;
-            self.spent.clear();
+            self.spent.retain(|kept, _| *kept >= first_kept(day));
         }
     }
 }
@@ -855,7 +875,8 @@ mod tests {
     #[test]
     fn the_ledger_starts_each_day_at_zero() {
         let mut ledger = Ledger::default();
-        ledger.restore(1, HashMap::from([("p".to_owned(), 5)]), BTreeMap::new());
+        let restored = HashMap::from([("p".to_owned(), 5)]);
+        ledger.restore(1, BTreeMap::from([(1, restored)]), BTreeMap::new());
         assert_eq!(ledger.spent("p", 86400 + 10), 5);
         ledger.add("p", 7, 86400 + 20);
         assert_eq!(ledger.spent("p", 86400 + 30), 12);
@@ -867,6 +888,34 @@ mod tests {
         assert!(!ledger.behind(2 * 86400 + 2));
         assert_eq!(ledger.spent("p", 2 * 86400 - 5), 600);
         assert_eq!(ledger.spent("p", 2 * 86400 + 5), 600);
+    }
+
+    #[test]
+    fn the_ledger_keeps_the_days_before_today_to_show() {
+        const DAY: u64 = 86400;
+        let mut ledger = Ledger::default();
+        ledger.add("p", 5, 10 * DAY);
+        ledger.reserve(
+            1,
+            Reservation {
+                project: "p".into(),
+                run: "r".into(),
+                step: "s".into(),
+                usd_micros: 5,
+                time: 10 * DAY,
+            },
+        );
+        ledger.add("q", 1, 10 * DAY);
+        ledger.add("p", 7, 12 * DAY);
+        assert_eq!(ledger.recent("p", 12 * DAY), [(10, 5), (12, 7)]);
+        // Settled two days later, its own day takes the charge, and today's total stays.
+        ledger.settle(1, 3);
+        assert_eq!(ledger.recent("p", 12 * DAY), [(10, 3), (12, 7)]);
+        assert_eq!(ledger.spent("p", 12 * DAY), 7);
+        // The eighth day still shows the first, and the ninth lets go of it.
+        assert_eq!(ledger.recent("p", 17 * DAY), [(10, 3), (12, 7)]);
+        assert_eq!(ledger.recent("p", 18 * DAY), [(12, 7)]);
+        assert_eq!(ledger.spent("p", 18 * DAY), 0);
     }
 
     #[test]
