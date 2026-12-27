@@ -58,7 +58,7 @@ const MERGE = "Merge DEMO-12";
 const NEEDS_YOU = "control:Needs you";
 /** Pull requests and issues share one tab, which starts as pull requests. */
 const ISSUES = {
-  first: ["control:Pulls", "control:Pull requests, switch list", "control:Issues"],
+  first: ["control:PRs", "control:Pull requests, switch list", "control:Issues"],
   press: ["control:Issues", "control:By project"],
 };
 

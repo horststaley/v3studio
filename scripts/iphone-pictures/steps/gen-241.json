@@ -1,0 +1,15 @@
+[
+  {
+    "name": "tickets-garden",
+    "press": [
+      "control:PRs",
+      "control:Pull requests, switch list",
+      "control:Issues",
+      "control:By project",
+      "control:Project:",
+      "control:Garden"
+    ],
+    "shows": "No tickets yet",
+    "on": ["duo-open", "pro-upright"]
+  }
+]
