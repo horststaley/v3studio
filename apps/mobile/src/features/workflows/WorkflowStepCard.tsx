@@ -47,6 +47,7 @@ import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentThreadDetails } from "../../state/threads";
 import { plain } from "./plainText.logic";
+import { WorkflowMarkdown, type WorkflowProject } from "./WorkflowMarkdown";
 import { WorkflowStepPictures } from "./WorkflowStepPictures";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
@@ -208,6 +209,8 @@ export function FailureText({ detail }: { readonly detail: string }) {
 export function BeatCard(props: {
   readonly beat: WorkflowBeat;
   readonly environmentId: EnvironmentId;
+  /** Where the links in what its agent said open; null when its run names no project. */
+  readonly project: WorkflowProject | null;
   /** What the run touched, for the step's links. */
   readonly references: ReadonlyArray<WorkflowRunReference>;
   /** This device's session on the run's environment: an answer it gave reads as yours. */
@@ -332,7 +335,7 @@ export function BeatCard(props: {
           {workflowRunTitle(child, undefined, locale)}
         </Text>
       )}
-      {said === null ? null : <Text className="text-sm text-foreground">{plain(said)}</Text>}
+      {said === null ? null : <WorkflowMarkdown markdown={said} project={props.project} replace />}
       {beat.status === "failed" && beat.detail !== null ? (
         <FailureText detail={beat.detail} />
       ) : null}

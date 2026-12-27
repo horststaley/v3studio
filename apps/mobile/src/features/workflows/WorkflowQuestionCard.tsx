@@ -16,7 +16,7 @@ import { Button } from "../../components/ui/Button";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { plain } from "./plainText.logic";
+import { WorkflowMarkdown, type WorkflowProject } from "./WorkflowMarkdown";
 import { Card, reportFailure } from "./WorkflowStepCard";
 import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
 
@@ -27,6 +27,8 @@ export type WorkflowQuestionReason = { readonly for: string; readonly text: stri
 export function WorkflowQuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
+  /** Where the links in its text open; null when its run names no project. */
+  readonly project: WorkflowProject | null;
   readonly canAnswer: boolean;
   /** Null where this device cannot open the question's thread. */
   readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
@@ -96,7 +98,7 @@ export function WorkflowQuestionCard(props: {
         <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
       )}
       {view.body === null ? null : (
-        <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
+        <WorkflowMarkdown markdown={view.body} project={props.project} tone="input" />
       )}
       {view.pictures === null ? null : (
         <WorkflowQuestionPictures

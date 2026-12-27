@@ -119,6 +119,11 @@ function QuestionCard({
         <WorkflowQuestionCard
           environmentId={environmentId}
           question={question}
+          project={
+            item.projectId === null
+              ? null
+              : { environmentId: item.projectEnvironmentId, projectId: item.projectId }
+          }
           canAnswer={canAnswer}
           onOpenThread={openThread === null ? null : () => openThread()}
           stepTitle={askedAt === undefined ? null : workflowStepTitle(askedAt)}

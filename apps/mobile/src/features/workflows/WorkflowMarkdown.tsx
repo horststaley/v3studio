@@ -1,0 +1,58 @@
+import type { EnvironmentId, ProjectId, WorkflowRunSubject } from "@t3tools/contracts";
+
+import { resolveScaledTextRole } from "../../lib/appearancePreferences";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+
+/** The project whose pull requests and issues a workflow's links open in the app. */
+export interface WorkflowProject {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+/** The project a run's subject names. Null for a run about nothing, or about no project. */
+export function workflowSubjectProject(
+  environmentId: EnvironmentId,
+  subject: WorkflowRunSubject | undefined,
+): WorkflowProject | null {
+  const address = subject?.address as { readonly projectId?: unknown } | null | undefined;
+  return typeof address?.projectId === "string"
+    ? { environmentId, projectId: address.projectId as ProjectId }
+    : null;
+}
+
+// From h1 to h6, against the text's own size: a card's headings stay under its title.
+const HEADING_SCALE = [1.2, 1.14, 1.07, 1, 1, 1];
+
+/** A workflow's or its agent's own words, formatted at a card's text size. */
+export function WorkflowMarkdown(props: {
+  readonly markdown: string;
+  readonly project: WorkflowProject | null;
+  /** On a question's card, whose lines need its border's color to show. */
+  readonly tone?: "input";
+  /** In a sheet: a pull request or issue opened from it takes its place. */
+  readonly replace?: boolean;
+}) {
+  const { nativeTextStyle } = useMarkdownPreviewStyles();
+  const { appearance } = useAppearancePreferences();
+  const theme = useUniwindTheme();
+  const navigateToPullRequest = useNavigateToPullRequest({ replace: props.replace });
+  const { fontSize, lineHeight } = resolveScaledTextRole("footnote", appearance.baseFontSize);
+  const line = theme["--color-warning-border"];
+  return (
+    <SelectableMarkdownText
+      markdown={props.markdown}
+      textStyle={{
+        ...nativeTextStyle,
+        fontSize,
+        lineHeight,
+        headingFontSizes: HEADING_SCALE.map((scale) => Math.round(fontSize * scale)),
+        ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
+      }}
+      onLinkPress={(href) => void navigateToPullRequest(href, props.project)}
+    />
+  );
+}
