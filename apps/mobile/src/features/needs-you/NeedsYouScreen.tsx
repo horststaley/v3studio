@@ -10,6 +10,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { useLayoutSettled } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
 import { needsYou, needsYouDraftAtom } from "../../state/needs-you";
@@ -138,7 +139,8 @@ export function NeedsYouScreen() {
   const besideStarted = items.some(
     (item) => item.key === beside && answerStarted(item, besideDraft),
   );
-  const goOnWith = !wide && listOnTop && besideStarted ? beside : null;
+  const layoutSettled = useLayoutSettled();
+  const goOnWith = !wide && layoutSettled && listOnTop && besideStarted ? beside : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folding phone closed on a started answer: the card beside the list goes on as a page of its own
   useEffect(() => {
     if (goOnWith !== null)
