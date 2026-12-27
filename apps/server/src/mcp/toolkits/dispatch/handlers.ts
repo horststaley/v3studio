@@ -220,14 +220,23 @@ const message = Effect.fn("dispatch.message")(function* (
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const orchestrator = yield* OrchestratorMcpService.OrchestratorMcpService;
         // Into the turn under way only: a turn of its own would run outside the run's steps, so
-        // one the message got, as when the turn had just ended, is taken back.
-        const { delivery, runId: turn } = yield* orchestrator.sendToThread(scope, {
-          threadId,
-          mode: "steer",
-          message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
-        });
-        if (delivery === "steered") return true;
-        yield* orchestrator.interruptThread(scope, { threadId, runId: turn });
+        // one the message got, as when the turn had just ended, is stopped.
+        const reply = yield* orchestrator
+          .sendToThread(scope, {
+            threadId,
+            mode: "steer",
+            message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
+          })
+          .pipe(
+            // No turn is under way: the step is only starting, waits, or is about to end.
+            Effect.catchIf(
+              (error) => error.code === "thread_not_sendable",
+              () => Effect.succeed(null),
+            ),
+          );
+        if (reply === null) return false;
+        if (reply.delivery === "steered") return true;
+        yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId });
         return false;
       }),
     );

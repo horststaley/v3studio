@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  ProviderInstanceId,
+  ThreadId,
+  type WorkflowRun,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -173,9 +179,9 @@ it.effect("sends a message only to a builder at work in its own project's run", 
     // What happens under the lock a step takes a thread with, and what outside it.
     let locked = false;
     const seen: Array<[what: string, locked: boolean]> = [];
-    // Where a message goes: into the turn under way, or into one of its own.
+    // Where a message goes: into the turn under way, into one of its own, or nowhere.
     let delivery = "steered";
-    const takenBack: Array<unknown> = [];
+    const stopped: Array<unknown> = [];
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -213,12 +219,19 @@ it.effect("sends a message only to a builder at work in its own project's run", 
             "dispatcher",
             null,
             (_scope, input) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 seen.push(["send", locked]);
                 sent.push(input);
-                return { delivery, runId: "turn-new" } as never;
+                return delivery === "none"
+                  ? Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "thread_not_sendable",
+                        message: 'Send with mode: "auto".',
+                      }),
+                    )
+                  : Effect.succeed({ delivery, runId: "turn-new" } as never);
               }),
-            (_scope, input) => Effect.sync(() => (takenBack.push(input), {} as never)),
+            (_scope, input) => Effect.sync(() => (stopped.push(input), {} as never)),
           ),
         ),
       );
@@ -249,14 +262,16 @@ it.effect("sends a message only to a builder at work in its own project's run", 
       expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
     }
     expect(sent).toHaveLength(1);
-    expect(takenBack).toEqual([]);
-    // The builder's turn had just ended, or its agent takes no message while it works.
-    for (delivery of ["started", "queued"]) {
+    expect(stopped).toEqual([]);
+    // The builder's turn had just ended, its agent takes no message while it works, or no turn runs.
+    for (delivery of ["started", "queued", "none"]) {
       expect(yield* run({ runId: "1", text: "Stop." }), delivery).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining("no builder at work that can take a message"),
       });
-      expect(takenBack.splice(0)).toEqual([{ threadId: "thread-builder", runId: "turn-new" }]);
+      expect(stopped.splice(0)).toEqual(
+        delivery === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
+      );
     }
   }),
 );

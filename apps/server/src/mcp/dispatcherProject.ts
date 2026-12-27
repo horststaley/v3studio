@@ -54,8 +54,8 @@ const withoutUnsignedWords = (step: WorkflowStep): WorkflowStep => {
   }
   const { reason: _, ...answer } = result as Schema.JsonObject;
   if (answer["answeredBySession"]) return step;
-  // The points under what it came to can repeat them, as the answer to Aristotle's question does.
-  const { points: _points, ...rest } = step;
+  // What it came to and the points under it can repeat them, as the answer to Aristotle's does.
+  const { outcome: _outcome, points: _points, ...rest } = step;
   return { ...rest, result: answer };
 };
 
