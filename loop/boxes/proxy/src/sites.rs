@@ -156,7 +156,7 @@ pub fn near(ip: IpAddr, own: &[IpAddr], networks: &[(IpAddr, IpAddr)]) -> bool {
 /// One open tunnel. Each way copies on a thread of its own, and either ends both.
 pub struct Tunnel<'a> {
     session: &'a Session,
-    /// Whether the site is still allowed: asked at the start, and again within every `REUSE`.
+    /// Whether the site is still allowed: asked as each way starts, and again within every `REUSE`.
     allowed: &'a (dyn Fn() -> bool + Sync),
     idle: Duration,
     /// When either side last sent anything.
@@ -179,7 +179,7 @@ impl<'a> Tunnel<'a> {
         }
     }
 
-    /// Tells the box the tunnel is open, then passes `early`, what the box sent already, and
+    /// Tells the box the tunnel is open, as its caller just found the site allowed, then passes `early`, what the box sent already, and
     /// everything after it each way, until the tunnel ends and both connections are closed: how
     /// many bytes went from the box, and to it.
     pub fn run(self, boxed: Box<dyn Conn>, early: &[u8], far: Box<dyn Conn>) -> (u64, u64) {
@@ -192,7 +192,8 @@ impl<'a> Tunnel<'a> {
         if let (Ok(mut box_out), Ok(mut far_out)) = (ready(boxed.as_ref()), ready(far.as_ref())) {
             let (mut box_in, mut far_in) = (boxed, far);
             std::thread::scope(|threads| {
-                if self.send(&mut box_out, OPEN, &mut None, |_| {}).is_none() {
+                let judged = &mut Some(Instant::now());
+                if self.send(&mut box_out, OPEN, judged, |_| {}).is_none() {
                     return;
                 }
                 let out = std::thread::Builder::new().spawn_scoped(threads, || {
@@ -332,7 +333,21 @@ mod tests {
     fn a_failure_is_shared_with_those_who_waited_and_no_one_later() {
         let held = Held::default();
         let fails = || Err("no lists".to_owned());
-        assert_eq!(held.standing("example.com", fails), Standing::Unreadable);
+        let waiting = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            let waiter = threads.spawn(|| {
+                waiting.wait();
+                held.standing("example.com", || panic!("asked, not waited"))
+            });
+            let asked = held.standing("example.com", || {
+                waiting.wait();
+                // Long enough for the other to come and wait.
+                std::thread::sleep(Duration::from_millis(500));
+                fails()
+            });
+            assert_eq!(asked, Standing::Unreadable);
+            assert_eq!(waiter.join().unwrap(), Standing::Unreadable);
+        });
         let all = Lists {
             all: true,
             ..Lists::default()

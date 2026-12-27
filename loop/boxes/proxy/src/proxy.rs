@@ -544,15 +544,21 @@ impl Proxy {
         }
         // An address can take seconds to fail: each is dialled only if the site is allowed still.
         let stop = || s.expired() || refusal().is_some();
-        let far = match net::connect(self.net.as_ref(), &addrs, 443, &stop) {
-            Ok(far) => far,
-            Err(_) if s.expired() => {
-                tell(&mut out, 403, ENDED);
+        let far = net::connect(self.net.as_ref(), &addrs, 443, &stop);
+        // The session may have ended, or the owner refused the site, as it was reached.
+        let late = if s.expired() {
+            Some((403, ENDED.to_owned()))
+        } else {
+            refusal()
+        };
+        let far = match (late, far) {
+            (None, Ok(far)) => far,
+            (Some((status, why)), _) => {
+                tell(&mut out, status, &why);
                 return;
             }
-            Err(e) => {
-                let (status, why) = refusal().unwrap_or((502, dial_reason(&e).to_owned()));
-                tell(&mut out, status, &why);
+            (None, Err(e)) => {
+                tell(&mut out, 502, dial_reason(&e));
                 return;
             }
         };

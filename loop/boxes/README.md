@@ -215,6 +215,9 @@ session's `CONNECT` is refused.
   machine's, in the network of one of its interfaces, or one of the config's `own_addresses`.
   Nothing is resolved before the lists allow the site, the address checked is the one dialled,
   and only if the lists allow the site still.
+- **What the lists don't cover:** the routes. The image's `git`, `gh`, npm and cargo, and the model,
+  go through those the project's allowlist names, as in every box, whatever the lists say: to close
+  one, take it out of the allowlist, for every box of the project.
 - **How long:** a tunnel ends with its session, or after ten minutes with nothing from either side.
   It counts as one of its box's connections.
 - **What the box is told:** one line, in the answer's status line and its body: that the owner

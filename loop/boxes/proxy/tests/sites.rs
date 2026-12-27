@@ -23,6 +23,8 @@ const CREDENTIAL: &str = "a-route-credential";
 const OVER_FIVE: Duration = Duration::from_millis(5_500);
 /// An address that takes that long to fail.
 const SLOW: &str = "140.82.112.9";
+/// And one that takes as long to answer.
+const LATE: &str = "140.82.112.8";
 
 struct FakeNet {
     far: Mutex<Option<SocketAddr>>,
@@ -48,6 +50,7 @@ impl Net for FakeNet {
                 &["140.82.112.3"]
             }
             "two.example.com" => &[SLOW, "140.82.112.3"],
+            "late.example.com" => &[LATE],
             "unknown.example.com" => return Err(io::ErrorKind::NotFound.into()),
             _ => &["140.82.112.3"],
         };
@@ -61,6 +64,9 @@ impl Net for FakeNet {
         if addr.ip().to_string() == SLOW {
             thread::sleep(OVER_FIVE);
             return Err(io::ErrorKind::TimedOut.into());
+        }
+        if addr.ip().to_string() == LATE {
+            thread::sleep(OVER_FIVE);
         }
         let far = *self.far.lock().unwrap();
         TcpStream::connect(far.ok_or(io::ErrorKind::ConnectionRefused)?)
@@ -453,6 +459,29 @@ fn a_site_refused_while_one_address_fails_is_not_dialled_at_the_next() {
         "{answer}"
     );
     assert_eq!(r.net.dialled.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_box_is_told_why_a_site_it_reached_too_late_is_closed() {
+    let refuse =
+        |r: &Rig| *r.sites.lists.lock().unwrap() = Some(lists(true, &[], &["*.example.com"]));
+    let end = |r: &Rig| r.session.finish();
+    let late = |why: &str, then: &dyn Fn(&Rig)| {
+        let r = dispatcher(lists(true, &[], &[]));
+        let box_end = r.connect("late.example.com:443");
+        wait_for(|| !r.net.dialled.lock().unwrap().is_empty());
+        then(&r);
+        let answer = rest(box_end);
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 403 {why}")),
+            "{answer}"
+        );
+        assert_eq!(rest(r.far.accept().unwrap().0), "");
+    };
+    thread::scope(|threads| {
+        threads.spawn(|| late("the owner said no to late.example.com", &refuse));
+        threads.spawn(|| late("the box's session has ended", &end));
+    });
 }
 
 #[test]
