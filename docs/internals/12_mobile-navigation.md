@@ -21,6 +21,10 @@ navigating between settings does not pop/push the column or unmount its header.
 Folding, unfolding or resizing must not change an open page's native `screenKey`. The native stack
 can't replace a screen below the top one: it closes the top page instead.
 
+Needs you shows its open card beside the list on a wide window, inside the list's own page. When the
+window narrows, a card with a started answer goes on as a pushed `NeedsYouItem` page. Its draft lives in
+[`needs-you-drafts.ts`](../../apps/mobile/src/state/needs-you-drafts.ts), not in the card.
+
 ## UIKit and `react-native-screens` fork constraints
 
 The [react-native-screens fork](../../apps/mobile/deps/README.md#react-native-screens) preserves native header

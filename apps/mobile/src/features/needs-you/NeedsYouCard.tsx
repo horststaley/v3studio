@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   NeedsYouItem,
@@ -30,6 +30,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+import { needsYouDraftAtom, type NeedsYouDraft } from "../../state/needs-you-drafts";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -39,10 +40,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
 import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
 import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
-import {
-  WorkflowQuestionCard,
-  type WorkflowQuestionReason,
-} from "../workflows/WorkflowQuestionCard";
+import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "../workflows/WorkflowSubject";
 
 export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
@@ -82,7 +80,7 @@ function QuestionCard({
     serverEnvironment.workflowRun({ environmentId, input: { runId: question.runId } }),
   );
   const canAnswer = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
-  const [reason, setReason] = useState<WorkflowQuestionReason | null>(null);
+  const [draft, setDraft] = useAtom(needsYouDraftAtom(item.key));
   const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
     navigation.dispatch(StackActions.push("Thread", thread)),
   );
@@ -129,9 +127,12 @@ function QuestionCard({
           onOpenThread={openThread === null ? null : () => openThread()}
           stepTitle={askedAt === undefined ? null : workflowStepTitle(askedAt)}
           pictured={workflowPicturedSteps(steps ?? undefined)}
-          reason={reason}
-          onReason={setReason}
-          onAnswered={onAnswered}
+          reason={draft?.kind === "reason" ? draft : null}
+          onReason={(reason) => setDraft({ kind: "reason", ...reason })}
+          onAnswered={() => {
+            setDraft(null);
+            onAnswered?.();
+          }}
         />
       </View>
     </>
@@ -147,17 +148,25 @@ function UserInputForm(props: {
   const gt = useGT();
   const canRespond = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
+  const [draft, setDraft] = useAtom(needsYouDraftAtom(item.key));
   // A question that comes with an answer filled in, such as an editor's text, starts from it.
-  const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
-    seedUserInputDraftAnswers(input.questions, {}),
-  );
+  const draftsOf = (current: NeedsYouDraft | null) =>
+    seedUserInputDraftAnswers<PendingUserInputDraftAnswer>(
+      input.questions,
+      current?.kind === "answers" && current.requestId === input.requestId ? current.answers : {},
+    );
+  const drafts = draftsOf(draft);
   const [sending, setSending] = useState(false);
   // Taken in the handler itself: a second tap can land before the sending state renders.
   const sendingNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const answers = buildPendingUserInputAnswers(input.questions, drafts);
   const update = (id: string, next: PendingUserInputDraftAnswer) =>
-    setDrafts((current) => ({ ...current, [id]: next }));
+    setDraft((current) => ({
+      kind: "answers",
+      requestId: input.requestId,
+      answers: { ...draftsOf(current), [id]: next },
+    }));
   const send = async () => {
     if (answers === null || sendingNow.current || !canRespond) return;
     sendingNow.current = true;
@@ -173,7 +182,10 @@ function UserInputForm(props: {
     }
     sendingNow.current = false;
     setSending(false);
-    if (result._tag === "Success") props.onAnswered?.();
+    if (result._tag === "Success") {
+      setDraft(null);
+      props.onAnswered?.();
+    }
   };
   return (
     <View className="gap-4">
