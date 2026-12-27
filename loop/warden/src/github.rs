@@ -58,9 +58,20 @@ pub const REVIEWER: Permissions = &[
 /// A dispatcher's: it reads the code to judge a ticket, and writes nothing.
 pub const DISPATCH: Permissions = &[("contents", "read")];
 
-/// A project dispatcher's: it reads the code, the PRs and their checks to advise on a merge, and
-/// writes nothing. Its tickets and runs go through V3 Studio, never this token.
-pub const DISPATCHER: Permissions = REVIEWER;
+/// A project dispatcher's, for ordinary `git` and `gh` on its own repo:
+/// - `contents: write` and `pull_requests: write` push branches, and open, update and comment on
+///   PRs, as a builder's do;
+/// - `actions: write` reads CI logs and reruns jobs, which GitHub grants no other way;
+/// - `checks: read` and `issues: read` read CI results and issues.
+///
+/// What keeps it from merging is GitHub's rule on the base branch, which this App can't update.
+pub const DISPATCHER: Permissions = &[
+    ("actions", "write"),
+    ("checks", "read"),
+    ("contents", "write"),
+    ("issues", "read"),
+    ("pull_requests", "write"),
+];
 
 /// Each role a workflow step may have, and its token's permissions. A role not named here, or
 /// no role, gets no token.
@@ -858,7 +869,13 @@ mod tests {
             asked("dispatcher", false),
             json!({
                 "repositories": ["r"],
-                "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
+                "permissions": {
+                    "actions": "write",
+                    "checks": "read",
+                    "contents": "write",
+                    "issues": "read",
+                    "pull_requests": "write",
+                },
             })
         );
         // A builder in a project whose builders may change CI asks for `workflows` too.
@@ -878,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_builder_writes_and_no_role_touches_what_the_owner_keeps() {
+    fn only_a_builder_and_a_dispatcher_write_and_no_role_touches_what_the_owner_keeps() {
         let lists = ROLES.iter().chain([
             &("builder", BUILDER_CHANGING_CI),
             &("gate", GATE_PERMISSIONS),
@@ -887,12 +904,14 @@ mod tests {
             for (name, level) in *permissions {
                 assert!(matches!(*level, "read" | "write"), "{role}: {name}");
                 assert!(
-                    *level == "read" || matches!(*role, "builder" | "gate"),
+                    *level == "read" || matches!(*role, "builder" | "dispatcher" | "gate"),
                     "{role} may write {name}"
                 );
-                // The repo's settings and rules, issues and labels, and secrets are no one's.
+                // The repo's settings and rules, and secrets, are no one's, and no one writes issues
+                // or their labels.
                 assert!(
-                    !matches!(*name, "administration" | "issues" | "secrets"),
+                    !matches!(*name, "administration" | "secrets")
+                        && (*name, *level) != ("issues", "write"),
                     "{role}: {name}"
                 );
                 // Commit statuses are the gate's alone, and CI files the chosen builders'.

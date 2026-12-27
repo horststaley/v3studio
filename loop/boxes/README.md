@@ -61,7 +61,8 @@ the launcher's own exits 125, as podman's does.
   `/run/loop-box/objects`; and its proxy socket. Nothing of the worktree, and nothing else of the
   host. A worktree whose `.git` isn't a file of the worktree's owner naming the project's
   repository starts no box. The image's root is read-only; `/home/box` (its `HOME`) and
-  podman's `/tmp`, `/run` and `/dev/shm` are tmpfs, counted in its memory.
+  podman's `/tmp`, `/run` and `/dev/shm` are tmpfs, counted in its memory. A project's dispatcher
+  has its project's lasting home at `/home/box` instead (see "The dispatcher's home").
 - **Network:** none. Every box runs with `--network=none`: a loopback interface and nothing
   else, so it reaches no other box and nothing on the host directly. Its one way out is the
   socket the egress proxy made for its ticket, mounted at `/run/loop-box/proxy.sock`, nothing
@@ -465,6 +466,19 @@ podman build --build-arg ROLE=reviewer \
   argument of that name, `http://anthropic.loop.internal` unless named, and must be a route's
   own URL, `http://<route>.loop.internal`, with no path: the route adds its own.
 
+### The dispatcher image
+
+A project's dispatcher works with ordinary tools, so its image is the project's own builder image,
+plain or with a browser, with Python added: it can build and test the project as a builder can.
+`image/dispatcher/Containerfile` puts the dispatcher's settings and instructions in the builder's
+place, and points npm, pip and cargo at its home for what they install. Its settings deny nothing:
+what it may not do is held by the box, the proxy and GitHub.
+
+```sh
+podman build --build-arg BUILDER=loop-box:builder -f image/dispatcher/Containerfile \
+  -t loop-box:dispatcher .
+```
+
 ### The browser image
 
 A project whose changes have screens names a browser image for its roles instead: the role's
@@ -580,6 +594,33 @@ the owner's changes what it sees.
 The branch may be any UTF-8 name `git check-ref-format --branch` takes, up to 255 bytes, except
 one with a component ending in `.`. It passes to git and sudo only as an argument of its own, and to the box by name.
 
+## The dispatcher's home
+
+With `homes` in the config, a project's dispatcher keeps one home folder between its boxes: its
+notes, scripts, clones, installed tools and its provider's own files. The launcher mounts
+`HOMES/OWNER/NAME/home` at `/home/box` in that project's `dispatcher` boxes and no others; a builder's
+or reviewer's box never sees it. Without `homes`, a dispatcher's home is empty in each box, as every
+other role's is.
+
+The home is a disk image of a fixed size, so what fills it fills nothing else. Make one for each
+project whose dispatcher is on, as root, from `loop/boxes`, naming the repo as the config does:
+
+```sh
+sudo ./home.sh OWNER/NAME          # 20 GiB, all of it taken from the disk now
+sudo ./home.sh OWNER/NAME 40GiB    # or another size
+sudo ./home.sh --remove OWNER/NAME # deletes the home and everything in it
+```
+
+Then add `"homes": "/var/lib/loop-homes"` to the config. From then on a dispatcher whose project has
+no home, or whose home isn't mounted, starts no box, and says so: the folder beneath the mount is
+root's, and the launcher takes only one the boxes' user owns.
+
+- It outlives boxes, images and restarts of the machine. Turning a dispatcher off keeps it; only
+  `--remove` deletes it. Turn the dispatcher off first: a box still running keeps the deleted home
+  until it ends.
+- Its size is set when it's made. For another, copy out what matters, remove it and make it again.
+- Only the boxes' user can read it. It isn't backed up.
+
 ## Objects access: ACLs
 
 The box's user, `loop-agent`, must read the project's objects. The launcher, running as the
@@ -619,6 +660,8 @@ to start otherwise. `config.example.json` shows every field.
 - `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
   everything; `setup.sh` writes it into the config it installs.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
+- `homes`: optional, the folder the dispatchers' homes are in, `/var/lib/loop-homes` as `home.sh`
+  makes them (see "The dispatcher's home").
 - `providers`: `claude`, `codex` or both, each with `host_program` (unboxed sessions) and
   `box_program` (its path in the image).
 - `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `checkout`
@@ -841,6 +884,9 @@ config in a test folder:
   leaves access only until the token's end; a restarted warden's refusal ends the session at the
   next renewal; and the warden is told each session's end, with its last token. No log line
   holds a token.
+- `../tests/home.sh`, on CI's machine alone, as root: a dispatcher's home keeps a file while it's
+  unmounted and mounted again, fills at its own size and takes none of the machine's disk; the folder
+  beneath it is closed to the boxes' user; and two projects' homes are two disks, each removed alone.
 - `tests/log-room.sh`, on CI's machine alone, as root: the proxy's unit doesn't start until its log
   has a filesystem of its own; then a program run as that unit fills the log, and the machine's own
   disk keeps its room; run again, the script changes nothing; and the unit mounts the log itself.

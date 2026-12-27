@@ -136,13 +136,17 @@ the token, when the ticket is claimed and at each renewal, only when every one h
      can write: a review can't change what it reviews. Its verdict goes to V3 Studio as the
      step's result, where the gate reads it, never to GitHub.
    - **dispatch:** `contents: read`, to read the code it judges a ticket against.
-   - **dispatcher:** a reviewer's, for a project's dispatcher to read the code, the PRs and their
-     CI results it advises on. Its tickets and runs go through V3 Studio, never this token.
+   - **dispatcher:** for a project's dispatcher to use `git` and `gh` on its own repo: `contents:
+     write` and `pull_requests: write`, to push branches and to open, update and comment on PRs;
+     `actions: write`, to read CI logs and rerun jobs; `checks: read` and `issues: read`. It
+     can't merge into the base, as no session can: GitHub's rule there keeps this App's tokens
+     from updating it (see "The rules the owner sets on GitHub"). Its tickets and runs go through
+     V3 Studio, never this token.
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
    session can't push a change to CI, unless it's a builder in a project `builders_change_ci`
    names, which gets `workflows: write` beside the builder's list; nor `statuses` (the gate's),
-   `administration` (branch rules), `issues` (labels) or `secrets`, which no session gets. Holds
+   `administration` (branch rules), `issues: write` (labels) or `secrets`, which no session gets. Holds
    live in the warden, out of any token's reach. Both builder lists and the table are constants
    in the code: config only picks a project's builders' list, and can't widen any other role's
    token or add any other permission. GitHub's answer
@@ -371,6 +375,13 @@ For a project `builders_change_ci` names, the App needs Workflows: read and writ
 on GitHub in the App's settings and accepted on each installation. Until it has it, GitHub
 refuses those builders' tokens (HTTP 422), and the warden refuses the grant with GitHub's words
 and a note that the App needs the Workflows permission; every other token is as before.
+
+For a project's dispatcher, the App needs Actions: read and write, and Issues: read, granted and
+accepted the same way. Until it has both, GitHub refuses the dispatcher's token (HTTP 422) and its
+box doesn't start; every other token is as before. Actions: write is GitHub's only permission for
+rerunning a job, and it also starts any workflow with a manual trigger (`workflow_dispatch`), with
+the secrets that workflow uses. So put a workflow that releases or deploys behind a GitHub
+environment that needs your approval, with its secrets in that environment.
 
 **V3 Studio's token** is the one credentials use, with only `orchestration:read`. The gate
 reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs
