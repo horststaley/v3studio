@@ -14,6 +14,9 @@ import {
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
+  NO_PROJECT_ID,
+  type IssueCapabilities,
+  type IssueState,
   type IssueTrackerAccountId,
   SourceControlProviderKind,
   type IssueCandidates,
@@ -49,7 +52,9 @@ import {
   IssueTrackerError,
   isStandaloneIssueTracker,
   type IssueInvolvementFilter,
+  type IssueProjectFilter,
   type IssueTrackerApi,
+  type ProjectIssuesApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssueLink,
@@ -61,6 +66,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -68,6 +74,32 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+
+/**
+ * Whether a call reaches V3 Studio's own tickets of every project. Set only for the owner's apps:
+ * without it, a call reaches the tickets of the project it names and no others.
+ */
+export const EveryProjectsTickets = Context.Reference<boolean>(
+  "t3/issue/IssueService/EveryProjectsTickets",
+  { defaultValue: () => false },
+);
+
+/** What stands in for a ticket's project when it has none, or its project was deleted. */
+const NO_PROJECT: OrchestrationProjectShell = {
+  id: NO_PROJECT_ID,
+  title: "No project",
+  // Never opened: only V3 Studio's own tracker serves these tickets, and it reads no checkout.
+  workspaceRoot: "/",
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "1970-01-01T00:00:00.000Z",
+  updatedAt: "1970-01-01T00:00:00.000Z",
+};
+
+/** Set for a tracker that keeps each issue under one project, which V3 Studio's own alone does. */
+const projectIssuesOf = (api: IssueTrackerApi): ProjectIssuesApi | undefined =>
+  isStandaloneIssueTracker(api) ? api.projectIssues : undefined;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -146,6 +178,16 @@ function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerAp
   return null;
 }
 
+/**
+ * A tracker that keeps issues by project is read once per project and scope, so projects sharing a
+ * prefix page apart.
+ */
+function listCursorKeyOf(project: SupportedProject): string {
+  return projectIssuesOf(project.api) === undefined
+    ? listCursorKey(project)
+    : `${project.host} ${project.project.id}/${project.scope.toLowerCase()}`;
+}
+
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
   const scope = project.scope.toLowerCase();
@@ -195,6 +237,13 @@ const readOnly = (operation: string) =>
 const unsupported = (operation: string, what: string) =>
   new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
 
+export interface OwnTicketsInput {
+  /** `NO_PROJECT_ID` for the tickets of no project, or of one since deleted. */
+  readonly projectId: ProjectId;
+  readonly query?: string | undefined;
+  readonly labels?: ReadonlyArray<string> | undefined;
+}
+
 export class IssueService extends Context.Service<
   IssueService,
   {
@@ -216,6 +265,37 @@ export class IssueService extends Context.Service<
     readonly update: (input: IssueUpdateInput) => Effect.Effect<void, IssueError>;
     readonly setState: (input: IssueSetStateInput) => Effect.Effect<void, IssueError>;
     readonly react: (input: IssueReactionInput) => Effect.Effect<void, IssueError>;
+    /** A project's trackers and what each covers, the one chosen for the project first. */
+    readonly projectTrackers: (projectId: ProjectId) => Effect.Effect<
+      {
+        readonly title: string;
+        readonly trackers: ReadonlyArray<{
+          readonly tracker: IssueTrackerKind;
+          readonly host: string;
+          readonly capabilities: IssueCapabilities;
+          readonly scopes: ReadonlyArray<string>;
+        }>;
+      },
+      IssueError
+    >;
+    /** V3 Studio's own tickets of one project, or of none: how many are in each state. */
+    readonly ownTicketCounts: (
+      input: OwnTicketsInput,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly state: IssueState; readonly count: number }>,
+      IssueError
+    >;
+    /** The tickets in one state, newest change first. */
+    readonly ownTicketsInState: (
+      input: OwnTicketsInput & {
+        readonly state: string;
+        readonly offset: number;
+        readonly limit: number;
+      },
+    ) => Effect.Effect<
+      ReadonlyArray<IssueListEntry & Pick<TrackerIssueDetail, "linkedPullRequests">>,
+      IssueError
+    >;
     /**
      * The tracker and container a project's own issues live in: the bound `scope` when named, else
      * the one `key`'s prefix names, else the project's default.
@@ -289,6 +369,72 @@ const make = Effect.gen(function* () {
         ...standalone,
         ...resolveGitHostBindings({ ...project, repositoryIdentity }),
       ]),
+    );
+
+  /** V3 Studio's own tracker, or null in a test that stands up none. */
+  const ownTracker = registry.get(BuiltInIssueTracker.KIND).pipe(
+    Effect.map((api) => {
+      const issues = api === null ? undefined : projectIssuesOf(api);
+      return api === null || issues === undefined ? null : { api, issues };
+    }),
+  );
+
+  /**
+   * A project's tickets show whatever prefix they carry, and still show once the project is bound
+   * to another tracker, so the prefixes they use count as the project's too. Without a project
+   * named, only the owner's apps read these tickets.
+   */
+  const withOwnTickets = Effect.fn("IssueService.withOwnTickets")(function* (
+    supported: ReadonlyArray<SupportedProject>,
+    projectId: ProjectId | undefined,
+  ) {
+    const own = yield* ownTracker;
+    if (own === null) return supported;
+    const everyProject = projectId === undefined || projectId === NO_PROJECT_ID;
+    if (everyProject && !(yield* EveryProjectsTickets)) {
+      return supported.filter((project) => project.tracker !== BuiltInIssueTracker.KIND);
+    }
+    const shell = everyProject ? NO_PROJECT : Option.getOrUndefined(yield* readShell(projectId));
+    if (shell === undefined) return supported;
+    const bound = new Set(
+      supported
+        .filter((project) => project.tracker === BuiltInIssueTracker.KIND)
+        .map((project) => project.scope.toLowerCase()),
+    );
+    const used = yield* own.issues
+      .scopesOf(everyProject ? { notIn: [] } : { in: projectId })
+      .pipe(Effect.mapError(toIssueError("listProjects")));
+    return [
+      ...supported,
+      ...used
+        .filter((scope) => !bound.has(scope.toLowerCase()))
+        .map((scope) => ownTicketsAt(own.api, shell, scope)),
+    ];
+  });
+
+  const ownTicketsAt = (
+    api: IssueTrackerApi,
+    project: OrchestrationProjectShell,
+    scope: string,
+  ): SupportedProject => ({
+    project,
+    api,
+    tracker: BuiltInIssueTracker.KIND,
+    host: BuiltInIssueTracker.HOST,
+    scope,
+    accountId: null,
+  });
+
+  const readShell = (projectId: ProjectId) =>
+    projects.getShell(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project list could not be read.",
+            cause,
+          }),
+      ),
     );
 
   const listProjects = (filter: {
@@ -368,7 +514,10 @@ const make = Effect.gen(function* () {
             }
             supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
           }
-          return { supported, unimplemented };
+          return {
+            supported: yield* withOwnTickets(supported, filter.projectId),
+            unimplemented,
+          };
         }),
       ),
     );
@@ -385,15 +534,7 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return projects.getShell(ref.projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
+    return readShell(ref.projectId).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
@@ -420,6 +561,48 @@ const make = Effect.gen(function* () {
    * one the reference names, and one with no binding for a standalone tracker still serves it.
    */
   const requireProject = (
+    ref: IssueScopeRef & { readonly key?: string },
+  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
+    ref.tracker === BuiltInIssueTracker.KIND && ref.key !== undefined
+      ? requireOwnTicket(ref.scope, ref.key, ref.projectId)
+      : requireScope(ref);
+
+  /**
+   * A ticket of V3 Studio's own, served by the project it belongs to. A caller that names another
+   * project is told there is no such ticket, unless it is one of the owner's apps, whose links
+   * outlive a move.
+   */
+  const requireOwnTicket = Effect.fn("IssueService.requireOwnTicket")(function* (
+    ref: string,
+    key: string,
+    named: ProjectId | undefined,
+  ) {
+    const own = yield* ownTracker;
+    if (own === null) return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+    const scope = ref.trim().toUpperCase();
+    const placed = yield* own.issues
+      .projectOf({ scope, key })
+      .pipe(Effect.mapError(toIssueError("detail")));
+    const shell = placed === null ? Option.none() : yield* readShell(placed);
+    const everyProject = yield* EveryProjectsTickets;
+    if (!everyProject && (Option.isNone(shell) || placed !== named)) {
+      return yield* new IssueOperationError({
+        operation: "detail",
+        reason: "not-found",
+        detail: `${key} is not one of this project's tickets.`,
+      });
+    }
+    return {
+      ...ownTicketsAt(
+        own.api,
+        Option.getOrElse(shell, () => NO_PROJECT),
+        scope,
+      ),
+      writable: true,
+    };
+  });
+
+  const requireScope = (
     ref: IssueScopeRef,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
     listProjects({ projectId: ref.projectId }).pipe(
@@ -447,13 +630,38 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const requireWritable = (ref: IssueScopeRef, operation: string) =>
+  const requireWritable = (ref: IssueScopeRef & { readonly key?: string }, operation: string) =>
     requireProject(ref).pipe(
       Effect.filterOrFail(
         (project) => project.writable,
         () => readOnly(operation),
       ),
     );
+
+  const projectTitles = Effect.suspend(() => projects.listShells()).pipe(
+    Effect.map((shells) => new Map(shells.map((shell) => [shell.id, shell.title]))),
+    Effect.mapError(
+      (cause) =>
+        new IssueOperationError({
+          operation: "listProjects",
+          detail: "The project list could not be read.",
+          cause,
+        }),
+    ),
+  );
+  /** A deleted project's tickets count as those of no project, so none is lost from every view. */
+  const ticketsOf = (projectId: ProjectId) =>
+    projectId === NO_PROJECT_ID
+      ? projectTitles.pipe(
+          Effect.map((titles): IssueProjectFilter => ({ notIn: [...titles.keys()] })),
+        )
+      : Effect.succeed<IssueProjectFilter>({ in: projectId });
+  const placeOf = (titles: ReadonlyMap<ProjectId, string>, projectId: ProjectId | null) => {
+    const projectTitle = projectId === null ? undefined : titles.get(projectId);
+    return projectId === null || projectTitle === undefined
+      ? { projectId: NO_PROJECT.id, projectTitle: NO_PROJECT.title }
+      : { projectId, projectTitle };
+  };
 
   const list: IssueService["Service"]["list"] = Effect.fn("IssueService.list")(function* (input) {
     // Trackers name every host so a client narrowed to one can switch to another; only the
@@ -467,11 +675,22 @@ const make = Effect.gen(function* () {
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
+    // V3 Studio's own tickets of every project are one read per prefix, each row naming its project.
+    const cursorKey = input.projectId === undefined ? listCursorKey : listCursorKeyOf;
     for (const project of supported) {
       if (host !== undefined && project.host !== host) continue;
-      const key = listCursorKey(project);
+      const key = cursorKey(project);
       if (!scopes.has(key)) scopes.set(key, project);
     }
+    const ownProjects: IssueProjectFilter =
+      input.projectId === undefined
+        ? { notIn: input.excludeProjectIds ?? [] }
+        : yield* ticketsOf(input.projectId);
+    const titles =
+      input.projectId === undefined &&
+      supported.some((project) => project.tracker === BuiltInIssueTracker.KIND)
+        ? yield* projectTitles
+        : undefined;
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
@@ -512,7 +731,9 @@ const make = Effect.gen(function* () {
               configured: true,
               detail: null,
             }
-          : { ...existing, projectCount: existing.projectCount + 1 },
+          : project.project === NO_PROJECT
+            ? existing
+            : { ...existing, projectCount: existing.projectCount + 1 },
       );
     }
     // Accounts of one tracker share its host: the host is unusable only when every account read
@@ -533,7 +754,7 @@ const make = Effect.gen(function* () {
       scopes.values(),
       (project) =>
         Effect.gen(function* () {
-          const key = listCursorKey(project);
+          const key = cursorKey(project);
           // A continuation names the scopes it wants; one not named has nothing to add.
           if (continuing !== undefined && continuing[key] === undefined) return;
           const cursor = continuing?.[key];
@@ -558,6 +779,7 @@ const make = Effect.gen(function* () {
                 sort,
                 cursor,
                 refresh: input.refresh,
+                ...(projectIssuesOf(project.api) === undefined ? {} : { projects: ownProjects }),
               }),
             ),
             Effect.result,
@@ -585,8 +807,9 @@ const make = Effect.gen(function* () {
               tracker: project.tracker,
               host: project.host,
               scope: project.scope,
-              projectId: project.project.id,
-              projectTitle: project.project.title,
+              ...(titles === undefined || item.projectId === undefined
+                ? { projectId: project.project.id, projectTitle: project.project.title }
+                : placeOf(titles, item.projectId)),
             });
           }
           if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
@@ -621,18 +844,30 @@ const make = Effect.gen(function* () {
       if (aTime !== bTime) return bTime > aTime ? 1 : -1;
       return b[sortField].localeCompare(a[sortField]);
     });
+    const read = new Set(scopes.values());
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
       entries,
       errors,
       nextCursors,
-      scopes: [...scopes.values()].map((project) => ({
-        projectId: project.project.id,
-        tracker: project.tracker,
-        host: project.host,
-        scope: project.scope,
-      })),
+      // Each project on a prefix is named, since a new ticket belongs to the one it is made in.
+      scopes: [
+        ...scopes.values(),
+        ...supported.filter(
+          (project) =>
+            projectIssuesOf(project.api) !== undefined &&
+            (host === undefined || project.host === host) &&
+            !read.has(project),
+        ),
+      ]
+        .filter((project) => project.project !== NO_PROJECT)
+        .map((project) => ({
+          projectId: project.project.id,
+          tracker: project.tracker,
+          host: project.host,
+          scope: project.scope,
+        })),
     };
   });
 
@@ -661,7 +896,13 @@ const make = Effect.gen(function* () {
       scope,
       keys: input.keys,
     }).pipe(Effect.mapError(toIssueError("summaries")));
-    return items.map((item) => ({ ...item, tracker, host, scope }));
+    const everyProject = yield* EveryProjectsTickets;
+    return items
+      .filter(
+        (item) =>
+          item.projectId === undefined || everyProject || item.projectId === input.projectId,
+      )
+      .map((item) => ({ ...item, tracker, host, scope }));
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
@@ -752,6 +993,14 @@ const make = Effect.gen(function* () {
 
   const create: IssueService["Service"]["create"] = (input) =>
     requireWritable(input, "create").pipe(
+      Effect.filterOrFail(
+        (project) => project.project !== NO_PROJECT,
+        () =>
+          new IssueOperationError({
+            operation: "create",
+            detail: "Choose a project for the new ticket.",
+          }),
+      ),
       Effect.flatMap((project) =>
         project.api.create === undefined || !project.api.capabilities.create
           ? Effect.fail(unsupported("create", "filing issues"))
@@ -764,6 +1013,7 @@ const make = Effect.gen(function* () {
                 body: input.body,
                 labels: input.labels,
                 assignees: input.assignees,
+                projectId: project.project.id,
               })
               .pipe(Effect.mapError(toIssueError("create"))),
       ),
@@ -803,7 +1053,10 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
         const wantsWords = input.title !== undefined || input.body !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+        const { moveTo } = input;
+        const wantsWrite =
+          wantsWords || input.labels !== undefined || input.assignees !== undefined;
+        if (!wantsWrite && moveTo === undefined) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
           );
@@ -815,6 +1068,8 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "labels"));
         if (input.assignees !== undefined && !capabilities.assignees)
           return Effect.fail(unsupported("update", "assignees"));
+        const move = moveTo === undefined ? Effect.void : moveOwnTicket(project, input.key, moveTo);
+        if (!wantsWrite) return move;
         return project.api
           .update({
             cwd: project.project.workspaceRoot,
@@ -828,10 +1083,115 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toIssueError("update")),
+            Effect.andThen(move),
             Effect.ensuring(invalidateDetail(project, input.key)),
           );
       }),
     );
+
+  /** Only the owner's apps move a ticket: it leaves the sight of whoever works in its project. */
+  const moveOwnTicket = Effect.fn("IssueService.moveOwnTicket")(function* (
+    project: SupportedProject,
+    key: string,
+    projectId: ProjectId,
+  ) {
+    const own = projectIssuesOf(project.api);
+    if (own === undefined || !(yield* EveryProjectsTickets)) {
+      return yield* unsupported("update", "moving an issue to another project");
+    }
+    const target = yield* readShell(projectId);
+    if (Option.isNone(target)) {
+      return yield* new IssueOperationError({
+        operation: "update",
+        reason: "not-found",
+        detail: "The project to move this ticket to was not found.",
+      });
+    }
+    yield* own
+      .move({ scope: project.scope, key, projectId, projectTitle: target.value.title })
+      .pipe(
+        Effect.mapError(toIssueError("update")),
+        Effect.ensuring(invalidateDetail(project, key)),
+      );
+  });
+
+  const projectTrackers: IssueService["Service"]["projectTrackers"] = Effect.fn(
+    "IssueService.projectTrackers",
+  )(function* (projectId) {
+    if (projectId === NO_PROJECT_ID) {
+      const own = yield* ownTracker;
+      return {
+        title: NO_PROJECT.title,
+        trackers:
+          own === null
+            ? []
+            : [
+                {
+                  tracker: BuiltInIssueTracker.KIND,
+                  host: BuiltInIssueTracker.HOST,
+                  capabilities: own.api.capabilities,
+                  scopes: [],
+                },
+              ],
+      };
+    }
+    const shell = yield* readShell(projectId);
+    if (Option.isNone(shell)) {
+      return yield* new IssueOperationError({
+        operation: "projectTickets",
+        reason: "not-found",
+        detail: "This project was not found.",
+      });
+    }
+    const { supported } = yield* listProjects({ projectId });
+    return {
+      title: shell.value.title,
+      trackers: [...Map.groupBy(supported, (candidate) => candidate.host).values()].map(
+        (candidates) => ({
+          tracker: candidates[0]!.tracker,
+          host: candidates[0]!.host,
+          capabilities: candidates[0]!.api.capabilities,
+          scopes: candidates.map((candidate) => candidate.scope),
+        }),
+      ),
+    };
+  });
+
+  /** The filter for one project's own tickets, refusing "No project" to all but the owner's apps. */
+  const ownTicketsOf = Effect.fn("IssueService.ownTicketsOf")(function* (projectId: ProjectId) {
+    const own = yield* ownTracker;
+    if (own === null || (projectId === NO_PROJECT_ID && !(yield* EveryProjectsTickets))) {
+      return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+    }
+    return { issues: own.issues, projects: yield* ticketsOf(projectId) };
+  });
+
+  const ownTicketCounts: IssueService["Service"]["ownTicketCounts"] = Effect.fn(
+    "IssueService.ownTicketCounts",
+  )(function* ({ projectId, query, labels }) {
+    const { issues, projects: owned } = yield* ownTicketsOf(projectId);
+    return yield* issues
+      .countByState({ projects: owned, query, labels })
+      .pipe(Effect.mapError(toIssueError("projectTickets")));
+  });
+
+  const ownTicketsInState: IssueService["Service"]["ownTicketsInState"] = Effect.fn(
+    "IssueService.ownTicketsInState",
+  )(function* ({ projectId, ...input }) {
+    const { issues, projects: owned } = yield* ownTicketsOf(projectId);
+    const shell = projectId === NO_PROJECT_ID ? Option.none() : yield* readShell(projectId);
+    const place = Option.getOrElse(shell, () => NO_PROJECT);
+    const rows = yield* issues
+      .listInState({ ...input, projects: owned })
+      .pipe(Effect.mapError(toIssueError("projectTickets")));
+    return rows.map((row) => ({
+      ...row,
+      tracker: BuiltInIssueTracker.KIND,
+      host: BuiltInIssueTracker.HOST,
+      projectId: place.id,
+      projectTitle: place.title,
+    }));
+  });
 
   const setState: IssueService["Service"]["setState"] = (input) =>
     requireWritable(input, "setState").pipe(
@@ -935,6 +1295,34 @@ const make = Effect.gen(function* () {
         });
       }
       const { tracker, link } = parsed;
+      if (tracker === BuiltInIssueTracker.KIND) {
+        // The link names no project, so the ticket's own serves it, whichever project asked.
+        const served = yield* requireOwnTicket(link.scope, link.key, undefined).pipe(
+          Effect.provideService(EveryProjectsTickets, true),
+        );
+        if (served.project === NO_PROJECT && !(yield* EveryProjectsTickets)) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: `${link.key} belongs to no project.`,
+          });
+        }
+        const issue = yield* detail({
+          projectId: served.project.id,
+          tracker,
+          scope: served.scope,
+          key: link.key,
+        }).pipe(Effect.provideService(EveryProjectsTickets, true));
+        return {
+          projectId: issue.projectId,
+          tracker,
+          host: issue.host,
+          scope: issue.scope,
+          key: link.key,
+          writable: issue.writable,
+          issue,
+        };
+      }
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
       const { supported } = yield* listProjects({ host: link.host, authority });
@@ -1073,6 +1461,9 @@ const make = Effect.gen(function* () {
     update: interactive(traced("update", update)),
     setState: interactive(traced("setState", setState)),
     react: interactive(traced("react", react)),
+    projectTrackers,
+    ownTicketCounts,
+    ownTicketsInState,
     projectScope,
     resolveUrl,
   });

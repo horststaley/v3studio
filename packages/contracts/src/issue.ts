@@ -244,6 +244,8 @@ export const IssueCapabilities = Schema.Struct({
   search: Schema.Boolean,
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
+  /** Each issue belongs to one project of this server and can be moved to another. */
+  projects: Schema.optional(Schema.Boolean),
 });
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
@@ -386,6 +388,85 @@ export const IssueListResult = Schema.Struct({
 });
 export type IssueListResult = typeof IssueListResult.Type;
 
+/**
+ * Stands for "No project" wherever a ticket names its project: one whose project nobody can tell,
+ * or whose project was deleted. No real project has this id.
+ */
+export const NO_PROJECT_ID = ProjectId.make("no-project");
+
+/** The newest workflow run about a ticket. */
+export const ProjectTicketRun = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  title: Schema.String,
+  status: Schema.String,
+});
+export type ProjectTicketRun = typeof ProjectTicketRun.Type;
+
+/** A pull request a ticket has: the one its run opened, or the one its text names. */
+export const ProjectTicketPullRequest = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  url: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ProjectTicketPullRequest = typeof ProjectTicketPullRequest.Type;
+
+export const ProjectTicket = Schema.Struct({
+  ...IssueListEntry.fields,
+  run: Schema.NullOr(ProjectTicketRun),
+  pullRequest: Schema.NullOr(ProjectTicketPullRequest),
+});
+export type ProjectTicket = typeof ProjectTicket.Type;
+
+/** One state's tickets, newest change first. */
+export const ProjectTicketGroup = Schema.Struct({
+  state: IssueState,
+  /** How many tickets are in the state, or null from a tracker that gives no totals. */
+  count: Schema.NullOr(NonNegativeInt),
+  /** Empty for a closed state of V3 Studio's own tracker until `cursor` is read. */
+  tickets: Schema.Array(ProjectTicket),
+  /** Where the state's tickets carry on; groups read together share one. Null once whole. */
+  cursor: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ProjectTicketGroup = typeof ProjectTicketGroup.Type;
+
+export const ProjectTicketsInput = Schema.Struct({
+  /** `NO_PROJECT_ID` asks for the tickets that belong to none. */
+  projectId: ProjectId,
+  /** Which of the project's trackers, by host. Absent means the one chosen for the project. */
+  host: Schema.optional(TrimmedNonEmptyString),
+  query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** Label names a ticket must carry, every one of them. */
+  labels: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(20),
+    ),
+  ),
+  /** Reads on from a group; the answer then holds only the groups that read adds to. */
+  cursor: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(16_384))),
+  refresh: Schema.optional(Schema.Boolean),
+});
+export type ProjectTicketsInput = typeof ProjectTicketsInput.Type;
+
+/** One project's tickets by state, in its tracker's workflow order. */
+export const ProjectTicketsResult = Schema.Struct({
+  projectId: ProjectId,
+  projectTitle: TrimmedNonEmptyString,
+  /** The project's trackers, the one chosen for it first. Empty when it has none. */
+  trackers: Schema.Array(Schema.Struct({ tracker: IssueTrackerKind, host: TrimmedNonEmptyString })),
+  /** The tracker these tickets are from. */
+  host: Schema.NullOr(TrimmedNonEmptyString),
+  capabilities: Schema.NullOr(IssueCapabilities),
+  /** Where a new ticket can go and whose labels a filter offers, the default first. */
+  scopes: Schema.Array(IssueScopeRef),
+  groups: Schema.Array(ProjectTicketGroup),
+  /** What could not be read; the groups hold the rest. */
+  errors: Schema.Array(TrimmedNonEmptyString),
+  /** How many of V3 Studio's own tickets belong to no project. */
+  withoutProject: NonNegativeInt,
+});
+export type ProjectTicketsResult = typeof ProjectTicketsResult.Type;
+
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
@@ -428,6 +509,8 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  /** Moves the issue to this project, where the tracker's `projects` capability allows it. */
+  moveTo: Schema.optional(ProjectId),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

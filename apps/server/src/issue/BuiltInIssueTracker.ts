@@ -1,6 +1,6 @@
 /**
- * V3 Studio's own issue tracker, kept in the server's database. A scope is a key prefix (`GEN`)
- * with its own states, labels and key counter, and an issue's key is the prefix and its number.
+ * V3 Studio's own issue tracker, kept in the server's database. A scope is a key prefix (`GEN`) with
+ * its own states, labels and counter; projects may share one, so each issue names its project.
  * Each write and its history row are one transaction. A counter only rises and no issue row is
  * ever deleted, so a key is never given out twice.
  */
@@ -18,10 +18,13 @@ import {
   type IssueLinkedPullRequest,
   type IssueState,
   type IssueViewerPermissions,
+  type ProjectId,
   type StandaloneIssueTrackerDescriptor,
 } from "@t3tools/contracts";
 import {
   IssueTrackerError,
+  type IssueProjectFilter,
+  type ProjectIssuesApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
@@ -30,7 +33,10 @@ import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTracker
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 export const KIND = IssueTrackerKind.make("v3studio");
-const HOST = "v3studio";
+export const HOST = "v3studio";
+
+/** A list for `json_each`, which takes any number of values as one parameter. */
+export const jsonList = (values: ReadonlyArray<unknown>): string => JSON.stringify(values);
 const URL_PREFIX = "v3studio://tickets/";
 /** The first prefix, numbered past the keys Linear still gives out under it. */
 const FIRST_SCOPE = { prefix: "GEN", firstNumber: 1000 } as const;
@@ -69,6 +75,7 @@ const CAPABILITIES: IssueCapabilities = {
   linkedPullRequests: true,
   events: true,
   search: true,
+  projects: true,
 };
 
 const EVERYTHING: IssueViewerPermissions = {
@@ -140,6 +147,7 @@ interface IssueRow extends WriterColumns {
   readonly closed_at: string | null;
   readonly comment_count: number;
   readonly labels_json: string;
+  readonly project_id: ProjectId | null;
 }
 
 const toState = (
@@ -171,6 +179,7 @@ function toSummary(row: IssueRow): TrackerIssueSummary {
     assignees: [],
     labels: labels.toSorted((a, b) => a.name.localeCompare(b.name)),
     commentCount: row.comment_count,
+    projectId: row.project_id,
   };
 }
 
@@ -261,6 +270,43 @@ const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\$
 
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 
+/**
+ * Gives issues of no project the one whose binding holds their prefix, when exactly one does.
+ * `keys` limits it to those issues, as an import does for a file that names no projects.
+ */
+export const placeByPrefix = Effect.fn("BuiltInIssueTracker.placeByPrefix")(function* (
+  keys?: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  // A database that never had a binding, as a backup's tests open, has no such table.
+  const tables = yield* sql`
+    SELECT 1 FROM sqlite_master WHERE type = 'table'
+      AND name IN ('issue_tracker_bindings', 'projection_projects')
+  `;
+  if (tables.length < 2) return;
+  yield* sql`
+    WITH bound AS (
+      SELECT b.project_id, UPPER(TRIM(b.scope)) AS prefix
+      FROM issue_tracker_bindings b WHERE b.tracker = ${KIND}
+      UNION
+      SELECT b.project_id, UPPER(TRIM(extra.value))
+      FROM issue_tracker_bindings b, json_each(b.additional_scopes) extra WHERE b.tracker = ${KIND}
+    ), told AS (
+      SELECT prefix, MIN(project_id) AS project_id FROM bound
+      WHERE project_id IN (SELECT project_id FROM projection_projects WHERE deleted_at IS NULL)
+      GROUP BY prefix HAVING COUNT(*) = 1
+    )
+    UPDATE builtin_issues
+    SET project_id = (SELECT project_id FROM told WHERE told.prefix = builtin_issues.prefix)
+    WHERE project_id IS NULL AND prefix IN (SELECT prefix FROM told)
+      ${
+        keys === undefined
+          ? sql``
+          : sql`AND prefix || '-' || number IN (SELECT value FROM json_each(${jsonList(keys)}))`
+      }
+  `;
+});
+
 /** The tracker's tables, and the first prefix, made if missing. */
 export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -296,8 +342,23 @@ export const setup = Effect.gen(function* () {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       closed_at TEXT,
+      project_id TEXT,
       PRIMARY KEY (prefix, number)
     )
+  `.pipe(Effect.orDie);
+  const issueTable = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(builtin_issues)
+  `.pipe(Effect.orDie);
+  if (!issueTable.some((column) => column.name === "project_id")) {
+    yield* sql
+      .withTransaction(
+        Effect.andThen(sql`ALTER TABLE builtin_issues ADD COLUMN project_id TEXT`, placeByPrefix()),
+      )
+      .pipe(Effect.orDie);
+  }
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS builtin_issues_project
+    ON builtin_issues (project_id, state, updated_at DESC)
   `.pipe(Effect.orDie);
   yield* sql`
     CREATE TABLE IF NOT EXISTS builtin_issue_labels (
@@ -398,7 +459,7 @@ export const make = Effect.gen(function* () {
 
   const issueColumns = sql`
     i.prefix, i.number, i.title, i.body, i.state, i.actor_kind, i.actor_name, i.actor_ref,
-    i.created_at, i.updated_at, i.closed_at, s.category, s.close_reason,
+    i.created_at, i.updated_at, i.closed_at, i.project_id, s.category, s.close_reason,
     (SELECT COUNT(*) FROM builtin_issue_comments c
       WHERE c.prefix = i.prefix AND c.number = i.number) AS comment_count,
     (SELECT json_group_array(json_object('name', l.label, 'color', b.color))
@@ -410,6 +471,42 @@ export const make = Effect.gen(function* () {
     builtin_issues i
     LEFT JOIN builtin_issue_states s ON s.prefix = i.prefix AND s.name = i.state
   `;
+
+  const inProjects = (projects: IssueProjectFilter) =>
+    "in" in projects
+      ? sql`i.project_id = ${projects.in}`
+      : sql`(i.project_id IS NULL OR i.project_id NOT IN (
+          SELECT value FROM json_each(${jsonList(projects.notIn)})
+        ))`;
+
+  /** The label and text conditions; a key names its own ticket only, not another prefix's number. */
+  const matching = (input: {
+    readonly query?: string | undefined;
+    readonly labels?: ReadonlyArray<string> | undefined;
+  }) => {
+    const query = input.query?.trim() ?? "";
+    const reference = /^(?:([A-Z][A-Z0-9]*)-|#)?([1-9][0-9]*)$/i.exec(query);
+    const named = reference?.[1]?.toUpperCase();
+    return [
+      ...(input.labels ?? []).map(
+        (label) => sql`EXISTS (
+          SELECT 1 FROM builtin_issue_label_links l
+          WHERE l.prefix = i.prefix AND l.number = i.number AND l.label = ${label}
+        )`,
+      ),
+      ...(query === ""
+        ? []
+        : [
+            sql`(i.title LIKE ${likePattern(query)} ESCAPE '\\' OR i.body LIKE ${likePattern(query)} ESCAPE '\\'${
+              reference === null
+                ? sql``
+                : sql` OR (i.number = ${Number(reference[2])}${
+                    named === undefined ? sql`` : sql` AND i.prefix = ${named}`
+                  })`
+            })`,
+          ]),
+    ];
+  };
 
   const readIssue = (operation: string, prefix: string, number: number) =>
     sql<IssueRow>`
@@ -494,10 +591,111 @@ export const make = Effect.gen(function* () {
       LIMIT ${COMMENTS_PAGE + 1}
     `.pipe(Effect.map((rows) => newestPage(rows.toReversed())));
 
+  const projectIssues: ProjectIssuesApi = {
+    projectOf: Effect.fn("BuiltInIssueTracker.projectOf")(function* (input) {
+      const number = yield* numberOf("projectOf", input.scope, input.key);
+      return (yield* readIssue("projectOf", input.scope, number)).project_id;
+    }),
+
+    scopesOf: Effect.fn("BuiltInIssueTracker.scopesOf")(
+      function* (projects) {
+        const rows = yield* sql<{ readonly prefix: string }>`
+          SELECT DISTINCT i.prefix FROM builtin_issues i
+          WHERE ${inProjects(projects)} ORDER BY i.prefix
+        `;
+        return rows.map((row) => row.prefix);
+      },
+      Effect.mapError(sqlFailed("scopesOf")),
+    ),
+
+    move: Effect.fn("BuiltInIssueTracker.move")(function* (input) {
+      const number = yield* numberOf("move", input.scope, input.key);
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const row = yield* readIssue("move", input.scope, number);
+            if (row.project_id === input.projectId) return;
+            yield* sql`
+              UPDATE builtin_issues SET project_id = ${input.projectId}
+              WHERE prefix = ${input.scope} AND number = ${number}
+            `;
+            yield* remember(input.scope, number, "moved", input.projectTitle);
+            yield* touch(input.scope, number);
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: (error) => Effect.fail(sqlFailed("move")(error)) }));
+    }),
+
+    countByState: Effect.fn("BuiltInIssueTracker.countByState")(
+      function* (input) {
+        const counts = new Map(
+          (yield* sql<{ readonly state: string; readonly count: number }>`
+            SELECT i.state, COUNT(*) AS count FROM builtin_issues i
+            WHERE ${sql.and([inProjects(input.projects), ...matching(input)])}
+            GROUP BY i.state
+          `).map((row) => [row.state, row.count]),
+        );
+        // Prefixes may name states of their own; one of the same name is one group.
+        const known = new Map<string, IssueState>();
+        for (const row of yield* sql<{
+          readonly name: string;
+          readonly category: string;
+          readonly close_reason: string | null;
+        }>`
+          SELECT name, category, close_reason FROM builtin_issue_states
+          ORDER BY category = 'closed', position, prefix, name
+        `) {
+          if (!known.has(row.name))
+            known.set(row.name, toState(row.name, row.category, row.close_reason));
+        }
+        for (const name of counts.keys()) {
+          if (!known.has(name)) known.set(name, toState(name, null, null));
+        }
+        return [...known.values()].map((state) => ({ state, count: counts.get(state.name) ?? 0 }));
+      },
+      Effect.mapError(sqlFailed("countByState")),
+    ),
+
+    listInState: Effect.fn("BuiltInIssueTracker.listInState")(
+      function* (input) {
+        const rows = yield* sql<IssueRow>`
+          SELECT ${issueColumns} FROM ${issueFrom}
+          WHERE ${sql.and([
+            inProjects(input.projects),
+            sql`i.state = ${input.state}`,
+            ...matching(input),
+          ])}
+          ORDER BY i.updated_at DESC, i.prefix, i.number DESC
+          LIMIT ${input.limit} OFFSET ${input.offset}
+        `;
+        const keys = rows.map((row) => `${row.prefix}-${row.number}`);
+        const comments = yield* sql<{ readonly key: string; readonly body: string }>`
+          SELECT c.prefix || '-' || c.number AS key, c.body
+          FROM json_each(${jsonList(rows.map((row) => [row.prefix, row.number]))}) wanted
+          JOIN builtin_issue_comments c
+            ON c.prefix = wanted.value ->> 0 AND c.number = wanted.value ->> 1
+          WHERE c.body LIKE '%://%'
+          ORDER BY c.id
+        `;
+        const said = Map.groupBy(comments, (comment) => comment.key);
+        return rows.map((row, index) => ({
+          ...toSummary(row),
+          scope: row.prefix,
+          linkedPullRequests: linkedPullRequests([
+            row.body,
+            ...(said.get(keys[index]!) ?? []).map((comment) => comment.body),
+          ]),
+        }));
+      },
+      Effect.mapError(sqlFailed("listInState")),
+    ),
+  };
+
   const api: StandaloneIssueTrackerApi = {
     kind: KIND,
     capabilities: CAPABILITIES,
     standalone: DESCRIPTOR,
+    projectIssues,
     parseIssueUrl: parseBuiltInIssueUrl,
 
     probeCredential: () =>
@@ -521,16 +719,12 @@ export const make = Effect.gen(function* () {
       }
       const offset =
         input.cursor !== undefined && /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
-      const query = input.query?.trim() ?? "";
-      // A key or number names a ticket only under this prefix, not another prefix's same number.
-      const reference = /^(?:([A-Z][A-Z0-9]*)-|#)?([1-9][0-9]*)$/i.exec(query);
-      const number =
-        reference === null ||
-        (reference[1] !== undefined && reference[1].toUpperCase() !== input.scope)
-          ? null
-          : Number(reference[2]);
+      if (input.projects === undefined) {
+        return yield* fail("listIssues", "failed", "This listing names no project.");
+      }
       const conditions = [
         sql`i.prefix = ${input.scope}`,
+        inProjects(input.projects),
         ...(input.state === "all"
           ? []
           : [
@@ -539,19 +733,7 @@ export const make = Effect.gen(function* () {
                 : sql`(s.category IS NULL OR s.category <> 'closed')`,
             ]),
         ...(input.involvement === "authored" ? [sql`i.actor_kind = 'owner'`] : []),
-        ...(input.labels ?? []).map(
-          (label) => sql`EXISTS (
-            SELECT 1 FROM builtin_issue_label_links l
-            WHERE l.prefix = i.prefix AND l.number = i.number AND l.label = ${label}
-          )`,
-        ),
-        ...(query === ""
-          ? []
-          : [
-              sql`(i.title LIKE ${likePattern(query)} ESCAPE '\\' OR i.body LIKE ${likePattern(query)} ESCAPE '\\'${
-                number === null ? sql`` : sql` OR i.number = ${number}`
-              })`,
-            ]),
+        ...matching(input),
       ];
       const order =
         input.sort === "created"
@@ -657,9 +839,10 @@ export const make = Effect.gen(function* () {
             }
             yield* sql`
               INSERT INTO builtin_issues (prefix, number, title, body, state, actor_kind,
-                actor_name, actor_ref, created_at, updated_at, closed_at)
+                actor_name, actor_ref, created_at, updated_at, closed_at, project_id)
               VALUES (${input.scope}, ${taken.number}, ${input.title}, ${input.body},
-                ${first.name}, ${by.kind}, ${by.name}, ${by.ref}, ${at}, ${at}, NULL)
+                ${first.name}, ${by.kind}, ${by.name}, ${by.ref}, ${at}, ${at}, NULL,
+                ${input.projectId ?? null})
             `;
             yield* remember(input.scope, taken.number, "created", null);
             yield* writeLabels(input.scope, taken.number, input.labels);

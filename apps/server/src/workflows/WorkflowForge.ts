@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as BuiltInIssueTracker from "../issue/BuiltInIssueTracker.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -426,14 +427,21 @@ export const layer = Layer.effect(
           key: issue.key,
         } satisfies IssueRef;
       }
+      const projectId = yield* projectIdOf(issue.project);
       const resolved = yield* issues
-        .resolveUrl(issue.url, yield* projectIdOf(issue.project))
+        .resolveUrl(issue.url, projectId)
         .pipe(
           Effect.mapError(
             (cause) =>
               new WorkflowForgeError({ reason: `Could not find the issue at ${issue.url}`, cause }),
           ),
         );
+      // V3 Studio's own link names no project, and a step reaches only the one it names.
+      if (resolved.tracker === BuiltInIssueTracker.KIND && resolved.projectId !== projectId) {
+        return yield* new WorkflowForgeError({
+          reason: `Could not find the issue at ${issue.url} among the project's tickets.`,
+        });
+      }
       return {
         projectId: resolved.projectId,
         tracker: resolved.tracker,

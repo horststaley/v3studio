@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { ProjectId } from "@t3tools/contracts";
 import {
   IssueWriterRef,
   type IssueWriter,
@@ -116,6 +117,56 @@ describe("BuiltInIssueBackup", () => {
       ),
   );
 
+  it.effect("keeps each ticket's project, and places those an older file names none for", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const before = yield* server;
+        const exported = yield* before((tracker) =>
+          Effect.gen(function* () {
+            yield* as(owner)(create(tracker, "Unplaced"));
+            yield* as(owner)(
+              tracker.create!({
+                ...at,
+                title: "Placed",
+                body: "",
+                labels: [],
+                assignees: [],
+                projectId: ProjectId.make("meadow"),
+              }),
+            );
+            return yield* BuiltInIssueBackup.exportTickets;
+          }),
+        );
+        const file = yield* BuiltInIssueBackup.formatTicketBackup(exported);
+        const { issues, ...rest } = yield* BuiltInIssueBackup.parseTicketBackup(file);
+        const [{ projectId: _, ...older }, placed] = [issues[0]!, issues[1]!];
+        const backup = { ...rest, issues: [older, placed] };
+        const after = yield* server;
+        const projects = yield* after(() =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`CREATE TABLE projection_projects (project_id TEXT, deleted_at TEXT)`;
+            yield* sql`INSERT INTO projection_projects VALUES ('orchard', NULL), ('meadow', NULL)`;
+            yield* sql`
+              CREATE TABLE issue_tracker_bindings
+                (project_id TEXT, tracker TEXT, scope TEXT, additional_scopes TEXT)
+            `;
+            yield* sql`INSERT INTO issue_tracker_bindings VALUES ('orchard', 'v3studio', 'gen', '[]')`;
+            yield* BuiltInIssueBackup.importTickets(backup);
+            return (yield* BuiltInIssueBackup.exportTickets).issues.map((issue) => [
+              issue.title,
+              issue.projectId,
+            ]);
+          }),
+        );
+        assert.deepStrictEqual(projects, [
+          ["Unplaced", ProjectId.make("orchard")],
+          ["Placed", ProjectId.make("meadow")],
+        ]);
+      }),
+    ),
+  );
+
   it.effect("leaves a ticket whose key is in use as it is, and never lowers a counter", () =>
     withFiles(
       Effect.gen(function* () {
@@ -174,6 +225,7 @@ describe("BuiltInIssueBackup", () => {
             );
             const listed = yield* tracker.listIssues({
               ...at,
+              projects: { notIn: [] },
               involvement: "all",
               state: "all",
               limit: 10,

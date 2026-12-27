@@ -24,6 +24,7 @@ import type {
   IssueTrackerKind,
   IssueTrackerScope,
   IssueViewerPermissions,
+  ProjectId,
   StandaloneIssueTrackerDescriptor,
 } from "@t3tools/contracts";
 import { IssueTrackerKind as IssueTrackerKindSchema } from "@t3tools/contracts";
@@ -73,7 +74,10 @@ export interface IssueTarget extends IssueScopeTarget {
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
-export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
+export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope"> & {
+  /** From a tracker with `projectIssues`: the project the issue belongs to, null for none. */
+  readonly projectId?: ProjectId | null;
+};
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
@@ -107,6 +111,11 @@ export type IssueInvolvementFilter =
   | { readonly involvement: "all" }
   | { readonly involvement: Exclude<IssueInvolvement, "all">; readonly viewer: string };
 
+/** Issues of one project, or every issue outside the named ones, those of no project included. */
+export type IssueProjectFilter =
+  | { readonly in: ProjectId }
+  | { readonly notIn: ReadonlyArray<ProjectId> };
+
 export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
   readonly capabilities: IssueCapabilities;
@@ -133,6 +142,8 @@ export interface IssueTrackerApi {
         readonly cursor?: string | undefined;
         /** Whether to re-read tracker metadata for a first page. */
         readonly refresh?: boolean | undefined;
+        /** Always given to a tracker with `projectIssues`, which refuses a listing without it. */
+        readonly projects?: IssueProjectFilter | undefined;
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
@@ -161,6 +172,8 @@ export interface IssueTrackerApi {
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
       readonly assignees: ReadonlyArray<string>;
+      /** The project the issue is made in, which only a tracker with `projectIssues` keeps. */
+      readonly projectId?: ProjectId | undefined;
     },
   ) => Effect.Effect<IssueCreateResult, IssueTrackerError>;
 
@@ -223,6 +236,56 @@ export interface IssueTrackerCredential {
 }
 
 /**
+ * What a tracker that keeps each issue under one project of this server adds. The issue's project
+ * decides who sees it, never its scope: two projects may share one, and an issue may move.
+ */
+export interface ProjectIssuesApi {
+  /** Null for an issue of no project; an issue that does not exist is `not-found`. */
+  readonly projectOf: (
+    input: Pick<IssueTarget, "scope" | "key">,
+  ) => Effect.Effect<ProjectId | null, IssueTrackerError>;
+  /** The scopes that hold any of these issues, whether or not a project is bound to them. */
+  readonly scopesOf: (
+    projects: IssueProjectFilter,
+  ) => Effect.Effect<ReadonlyArray<string>, IssueTrackerError>;
+  readonly move: (
+    input: Pick<IssueTarget, "scope" | "key"> & {
+      readonly projectId: ProjectId;
+      readonly projectTitle: string;
+    },
+  ) => Effect.Effect<void, IssueTrackerError>;
+  /** Every state in workflow order, with how many of the issues asked for are in it. */
+  readonly countByState: (
+    input: ProjectIssuesQuery,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly state: IssueState; readonly count: number }>,
+    IssueTrackerError
+  >;
+  /** One state's issues in any scope, newest change first, with the change requests each names. */
+  readonly listInState: (
+    input: ProjectIssuesQuery & {
+      readonly state: string;
+      readonly offset: number;
+      readonly limit: number;
+    },
+  ) => Effect.Effect<
+    ReadonlyArray<
+      TrackerIssueSummary & {
+        readonly scope: string;
+        readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
+      }
+    >,
+    IssueTrackerError
+  >;
+}
+
+export interface ProjectIssuesQuery {
+  readonly projects: IssueProjectFilter;
+  readonly query?: string | undefined;
+  readonly labels?: ReadonlyArray<string> | undefined;
+}
+
+/**
  * A tracker reached with its own credential rather than a checkout's: Linear, Jira. The server
  * stores one credential per kind and offers the connect flow from `standalone`; a project reads
  * the tracker by binding one of the scopes `probeCredential` lists. The `cwd` on every target is
@@ -230,6 +293,7 @@ export interface IssueTrackerCredential {
  */
 export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
   readonly standalone: StandaloneIssueTrackerDescriptor;
+  readonly projectIssues?: ProjectIssuesApi;
   /** Retains the workspace identity so canonical URLs can disambiguate repeated scope keys. */
   readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
   /**
