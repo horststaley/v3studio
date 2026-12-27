@@ -65,12 +65,21 @@ const levels = (standard: string | null, ...ids: ReadonlyArray<string>) => ({
 const catalogModel = (slug: string, name: string, capabilities: object = {}) => ({
   slug,
   name,
-  isCustom: slug.startsWith("demo/"),
+  isCustom: false,
   capabilities,
 });
 const CLAUDE = [
   catalogModel("claude-opus-5-6", "Claude Opus 5.6", levels("medium", "low", "medium", "high")),
   catalogModel("claude-sonnet-5-6", "Claude Sonnet 5.6", levels("medium", "low", "medium", "high")),
+];
+const CUSTOM = [
+  {
+    slug: "demo/kimi",
+    name: "Kimi K3.1 Pro",
+    capabilities: levels("high", "low", "high", "max"),
+  },
+  { slug: "demo/glm", name: "GLM 5.3", capabilities: levels(null, "low", "high") },
+  { slug: "demo/deepseek", name: "DeepSeek V4.1 Flash", capabilities: {} },
 ];
 /** An agent the server says isn't signed in there, as when only its workflows' boxes are. */
 const signedOutAgent = (
@@ -168,17 +177,20 @@ const refs = ["main", "spring"].map((name) => ({
   worktreePath: null,
 }));
 
+// The app keeps its subscription from one test to the next, so the revision only ever goes up.
+const live = new Set<Queue.Queue<WorkflowRunsUpdate>>();
+let revision = 0;
+
 /** The workflow settings page of the whole app, on a server that keeps what it saves. */
 async function open() {
   let group = GROUP;
   let refusal: WorkflowSettingsError | null = null;
   const saves: Array<unknown> = [];
-  const live = new Set<Queue.Queue<WorkflowRunsUpdate>>();
   const update = (): WorkflowRunsUpdate => ({
     workflows: [],
     runs: [],
     questions: [],
-    definition: { revision: group.version, problem: null },
+    definition: { revision, problem: null },
   });
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -188,14 +200,18 @@ async function open() {
         signedOutAgent("claudeAgent", "Claude", CLAUDE),
         signedOutAgent(boxed, "Claude (boxed)", [
           ...CLAUDE,
-          catalogModel("demo/kimi", "Kimi K3.1 Pro", levels("high", "low", "high", "max")),
-          catalogModel("demo/glm", "GLM 5.3", levels(null, "low", "high")),
-          catalogModel("demo/deepseek", "DeepSeek V4.1 Flash"),
+          ...CUSTOM.map((model) => ({ ...model, isCustom: true })),
         ]),
       ],
       settings: {
         workflowsEnabled: true,
-        providerInstances: { [boxed]: { driver: "claudeAgent", enabled: true } },
+        providerInstances: {
+          [boxed]: {
+            driver: "claudeAgent",
+            enabled: true,
+            config: { customModels: CUSTOM },
+          },
+        },
         defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
         // With a favorite, a chat's picker opens on the favorites alone.
         favorites: [{ provider: boxed, model: "claude-opus-5-6" }],
@@ -236,6 +252,7 @@ async function open() {
         if (refusal !== null) return yield* refusal;
         saves.push(values.entries.garden?.values);
         group = { ...group, version: group.version + 1, values };
+        revision++;
         for (const queue of live) yield* Queue.offer(queue, update());
         return { version: group.version };
       }),
@@ -256,6 +273,8 @@ async function open() {
       initialEntries: [`/workflows?env=${ENVIRONMENT_ID}&settings=true&entry=garden`],
     }),
   );
+  revision++;
+  for (const queue of live) await Effect.runPromise(Queue.offer(queue, update()));
   await router.load();
   // AppRoot brings its own router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
