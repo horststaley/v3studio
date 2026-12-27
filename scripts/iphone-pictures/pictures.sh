@@ -1,0 +1,249 @@
+#!/bin/bash
+# Pictures of a commit's iPhone app, or of the Mac app, on simulated devices on this Linux machine.
+# How to set it up, run it and remove it: docs/operations/09_iphone-pictures.md
+set -euo pipefail
+
+REPO=horststaley/v3studio
+NAME=iphone-pictures
+IMAGE=localhost/$NAME
+PHONES=$NAME-phones
+MAC=$NAME-mac
+
+here=$(dirname "$(realpath "$0")")
+root=$(git -C "$here" rev-parse --show-toplevel)
+home=${IPHONE_PICTURES_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/$NAME}
+
+usage() {
+  cat <<USAGE
+usage: pictures.sh setup phones|mac     download Apple's system and make the devices (once)
+       pictures.sh check COMMIT [--builds-of BRANCH]
+                                        pictures of that commit's iPhone app
+       pictures.sh mac COMMIT|vX.Y.Z    pictures of the Mac app of a release or a built commit
+       pictures.sh remove               delete the devices, Apple's systems and the app builds
+USAGE
+}
+
+say() { echo "== $*" >&2; }
+die() { echo "$*" >&2; exit "${code:-1}"; }
+
+# The lock stays this script's own: podman leaves a process behind that would hold it.
+podman() { command podman "$@" 9>&-; }
+
+stop() {
+  podman rm --force --time 5 --ignore "$NAME" > /dev/null 2>&1 || true
+  [ -z "${work:-}" ] || rm -rf "$work"
+}
+
+# One run at a time: a run needs most of what the container may use.
+begin() {
+  local tool
+  for tool in podman git gh jq flock tar unzip; do
+    command -v "$tool" > /dev/null || die "This needs $tool, which isn't installed."
+  done
+  mkdir -p "$home"
+  exec 9> "$home/lock"
+  flock --nonblock 9 || die "Another run is going on this machine. Wait for it to end."
+  trap stop EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  # Left by a run that was killed.
+  podman rm --force --time 5 --ignore "$NAME" > /dev/null
+  work=$(mktemp -d "$home/work.XXXXXX")
+}
+
+build_image() {
+  say "preparing the container"
+  podman build --quiet --tag "$IMAGE" \
+    --build-arg "NODE_VERSION=$(jq -r .engines.node "$root/package.json")" \
+    --build-arg "PNPM_VERSION=$(jq -r '.packageManager | ltrimstr("pnpm@")' "$root/package.json")" \
+    "$here" > /dev/null
+  # podman's own filter, and personality(ADDR_NO_RANDOMIZE): without it every simulated process
+  # keeps its own copy of the translated code, and memory runs out.
+  jq '.syscalls += [{names: ["personality"], action: "SCMP_ACT_ALLOW",
+    args: [{index: 0, value: 262144, op: "SCMP_CMP_EQ"}]}]' \
+    /usr/share/containers/seccomp.json > "$work/seccomp.json"
+}
+
+# Runs a job in the container. enter.sh closes the networks around this machine, then gives up the
+# five capabilities that took. In the background, so a signal stops it at once.
+contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
+  local volume=$1 minutes=$2 options=()
+  shift 2
+  while [ "$1" != -- ]; do options+=("$1"); shift; done
+  shift
+  podman run --rm --interactive --init --name "$NAME" --timeout $((minutes * 60)) \
+    --network slirp4netns:allow_host_loopback=false,enable_ipv6=false --dns 1.1.1.1 \
+    --cap-drop all --cap-add NET_ADMIN,SETUID,SETGID,SETPCAP,CHOWN \
+    --security-opt "seccomp=$work/seccomp.json" \
+    --cpus 10 --cpu-shares 128 --memory 20g --memory-swap 20g --pids-limit 6000 --shm-size 2g \
+    --volume "$volume:/sim" --volume "$here:/opt/pictures:ro" "${options[@]}" \
+    --entrypoint /opt/pictures/enter.sh "$IMAGE" "$@" <&0 &
+  wait $!
+}
+
+# Copies what a run made out of its volume, also after a failure.
+collect() { # VOLUME FOLDER
+  podman run --rm --network none --cap-drop all --read-only --user sim --volume "$1:/sim:ro" \
+    --entrypoint tar "$IMAGE" --create --directory /sim/out . |
+    tar --extract --directory "$2" --no-same-owner --no-same-permissions
+}
+
+commit_of() {
+  [[ $1 =~ ^[0-9a-f]{7,40}$ ]] || die "Name a commit by its id (7 to 40 of its letters and digits), not $1."
+  if ! git -C "$root" rev-parse --verify --quiet "$1^{commit}"; then
+    git -C "$root" fetch --quiet origin "$1" || die "There is no commit $1 here or on GitHub."
+    git -C "$root" rev-parse --verify "$1^{commit}"
+  fi
+}
+
+new_folder() {
+  local folder
+  folder=$home/pictures/$(date -u +%Y%m%d-%H%M%S)-$1
+  mkdir -p "$folder"
+  echo "$folder"
+}
+
+# Downloads the newest simulator build whose native parts have this fingerprint, from a run of this
+# repository's own branch: a fork's pull request can name an artifact anything.
+find_build() { # FINGERPRINT BRANCH
+  local found
+  found=$(BRANCH=$2 gh api "repos/$REPO/actions/artifacts?name=simulator-$1&per_page=100" --jq '
+    [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.BRANCH
+      and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+    | max_by(.id) // empty | "\(.id) \(.workflow_run.head_sha)"')
+  if [ -z "$found" ]; then
+    code=3 die "No simulator build of $2 has this commit's native parts, so its pictures would be wrong.
+Either the commit changes native parts, or $2's build isn't done or is over 90 days old.
+docs/operations/09_iphone-pictures.md says how to have one built."
+  fi
+  read -r build_id build_commit <<< "$found"
+  build=$home/builds/$build_id.zip
+  if [ ! -f "$build" ]; then
+    say "downloading the simulator build of ${build_commit:0:10}"
+    mkdir -p "$home/builds"
+    gh api "repos/$REPO/actions/artifacts/$build_id/zip" > "$work/build.zip"
+    mv "$work/build.zip" "$build"
+  fi
+}
+
+check() {
+  local commit branch=main folder status=0 started=$SECONDS
+  [ $# -eq 1 ] || { [ $# -eq 3 ] && [ "$2" = --builds-of ] && branch=$3; } || { usage >&2; exit 2; }
+  commit=$(commit_of "$1")
+  begin
+  podman volume exists "$PHONES" || die "There are no phones yet. Run: pictures.sh setup phones"
+  build_image
+  say "reading commit $commit"
+  git -C "$root" archive --output "$work/tree.tar" "$commit" -- . ':(exclude).repos'
+  contain "$PHONES" 10 -- prepare < "$work/tree.tar" > "$work/fingerprint"
+  find_build "$(tail -n 1 "$work/fingerprint")" "$branch"
+  folder=$(new_folder "${commit:0:10}")
+  contain "$PHONES" 25 --volume "$build:/in/app.zip:ro" -- check "$commit" "$build_commit" \
+    < /dev/null > "$folder/log.txt" 2>&1 || status=$?
+  collect "$PHONES" "$folder"
+  finish "$folder" "$status" $((SECONDS - started))
+}
+
+finish() { # FOLDER STATUS SECONDS
+  say "$(find "$1" -name '*.png' ! -name 'FAILED-*' | wc -l) pictures in $(($3 / 60)) min $(($3 % 60)) s: $1"
+  if [ "$2" != 0 ]; then
+    tail -n 20 "$1/log.txt" >&2
+    die "Not every picture was made. The whole log is $1/log.txt"
+  fi
+}
+
+# The Mac app of a release, or of a commit whose release files Fork CI built.
+find_mac_app() { # COMMIT-OR-TAG
+  local tag=$1 run
+  if [[ ! $tag =~ ^v[0-9] ]]; then
+    commit=$(commit_of "$tag")
+    tag=$(gh api "repos/$REPO/git/matching-refs/tags/v" --jq ".[] | select(.object.sha == \"$commit\") | .ref | ltrimstr(\"refs/tags/\")" | head -n 1)
+  fi
+  if [ -n "$tag" ]; then
+    gh release download "$tag" --repo "$REPO" --pattern 'V3-Studio-*-arm64.zip' --dir "$work/mac"
+  else
+    run=$(gh run list --repo "$REPO" --workflow fork-ci.yml --event workflow_dispatch --commit "$commit" \
+      --status success --json databaseId --jq '.[0].databaseId // empty')
+    [ -z "$run" ] || gh run download "$run" --repo "$REPO" --name release-assets --dir "$work/mac" || run=
+    [ -n "$run" ] || code=3 die "Nothing has built the Mac app of $commit.
+docs/operations/09_iphone-pictures.md says how to have it built."
+  fi
+  build=$(ls "$work"/mac/V3-Studio-*-arm64.zip)
+}
+
+# The graphics card's devices, and its driver's 64-bit libraries, which must match the kernel's.
+graphics_card() {
+  local node name path
+  card=(--security-opt unmask=ALL --volume "$work/nv:/opt/nv:ro" --env LD_LIBRARY_PATH=/opt/nv
+    --env VK_ICD_FILENAMES=/opt/nv/nvidia_icd.json --env __EGL_VENDOR_LIBRARY_FILENAMES=/opt/nv/10_nvidia.json)
+  for node in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-modeset; do
+    [ -e "$node" ] || die "This needs an NVIDIA graphics card, and $node isn't here."
+    card+=(--device "$node")
+  done
+  for node in /sys/class/drm/card? /sys/class/drm/renderD*; do
+    [ "$(basename "$(readlink -f "$node/device/driver")")" != nvidia ] || card+=(--device "/dev/dri/$(basename "$node")")
+  done
+  mkdir "$work/nv"
+  while read -r name path; do
+    cp --dereference "$path" "$work/nv/$name"
+  done < <(ldconfig -p | sed -nE 's/^\s*(\S*nvidia\S*) \(libc6,x86-64.*=> (.*)$/\1 \2/p' | sort -u -k 1,1)
+  cp --dereference /usr/share/vulkan/icd.d/nvidia_icd.json /usr/share/glvnd/egl_vendor.d/10_nvidia.json "$work/nv/"
+}
+
+mac() {
+  local folder commit='' status=0 started=$SECONDS
+  [ $# -eq 1 ] || { usage >&2; exit 2; }
+  begin
+  podman volume exists "$MAC" || die "There is no Mac yet. Run: pictures.sh setup mac"
+  [ "$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)" -ge 16 ] ||
+    die "The Mac needs 16 GB of free memory. Try again when less is running."
+  find_mac_app "$1"
+  build_image
+  graphics_card
+  folder=$(new_folder "mac-${1:0:10}")
+  contain "$MAC" 25 "${card[@]}" --volume "$build:/in/app.zip:ro" -- mac \
+    < /dev/null > "$folder/log.txt" 2>&1 || status=$?
+  collect "$MAC" "$folder"
+  finish "$folder" "$status" $((SECONDS - started))
+}
+
+setup() {
+  local volume what disk free answer
+  card=()
+  case ${1:-} in
+    phones) volume=$PHONES what="iOS 27.2" disk=90 ;;
+    mac) volume=$MAC what="macOS 27.3.1" disk=50 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  begin
+  if ! podman volume exists "$volume"; then
+    free=$(df --output=avail --block-size=1G "$(podman info --format '{{.Store.GraphRoot}}')" | tail -n 1)
+    [ "$free" -ge "$disk" ] || die "This needs $disk GB of free disk; podman's has $free GB."
+    # Only the owner may take Apple's terms on, so this asks a person and has no way around it.
+    echo "This downloads $what from Apple. Apple's terms allow its simulators and systems only on"
+    echo "Apple's own computers, so using them here is the owner's decision to make."
+    read -r -p "Are you the owner, and do you want to go on? Type yes: " answer 2> /dev/tty < /dev/tty ||
+      die "The owner has to run this at a terminal."
+    [ "$answer" = yes ] || die "Nothing was downloaded."
+    podman volume create "$volume" > /dev/null
+  fi
+  build_image
+  [ "$1" != mac ] || graphics_card
+  contain "$volume" 180 "${card[@]}" -- "setup-$1" < /dev/null
+  say "ready"
+}
+
+remove() {
+  begin
+  podman volume rm --force "$PHONES" "$MAC" > /dev/null
+  podman image rm --force --ignore "$IMAGE" > /dev/null
+  rm -rf "$home/builds"
+  say "removed. The pictures stay in $home/pictures until you delete them."
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case $command in
+  setup | check | mac | remove) "$command" "$@" ;;
+  *) usage >&2; exit 2 ;;
+esac

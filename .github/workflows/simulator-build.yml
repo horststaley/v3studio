@@ -1,0 +1,111 @@
+name: Simulator build
+
+# Builds the iPhone app for the simulator on GitHub's Mac, without its JavaScript, signing or any
+# secret, and keeps it as an artifact named by the fingerprint of the app's native parts.
+# scripts/iphone-pictures puts a commit's JavaScript into it. Fork CI calls this on every push to
+# main; the Mac is used only when main has no build with those native parts, or it has expired.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  fingerprint:
+    name: Look for a build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      name: ${{ steps.look.outputs.name }}
+      found: ${{ steps.look.outputs.found }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Fingerprint the native parts
+        id: fingerprint
+        run: |
+          hash="$(scripts/iphone-pictures/fingerprint.sh)"
+          echo "name=simulator-$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Look for main's build of them
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.fingerprint.outputs.name }}
+        run: |
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
+            any(.artifacts[]; (.expired | not) and .workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)')"
+          echo "$NAME: $found"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: fingerprint
+    if: needs.fingerprint.outputs.found == 'false'
+    # GitHub's image with Xcode 27, as in ios-testflight.yml.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: ./node_modules/.bin/expo prebuild --clean --platform ios
+
+      - name: Build for the simulator
+        working-directory: apps/mobile/ios
+        env:
+          SKIP_BUNDLING: "1"
+        run: |
+          set -euo pipefail
+          workspace="$(ls -d *.xcworkspace)"
+          xcodebuild -workspace "$workspace" -scheme "${workspace%.xcworkspace}" \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" -quiet ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
+          mkdir "$RUNNER_TEMP/out"
+          ditto -c -k --keepParent \
+            "$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app)" \
+            "$RUNNER_TEMP/out/app.zip"
+
+      - name: Keep the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.fingerprint.outputs.name }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 90
