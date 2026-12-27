@@ -10,8 +10,10 @@ import {
   projectStackPresentation,
   projectWorkspaceStack,
   partitionStackPresentations,
+  reconcileColumnScreens,
   reconcileStackScreens,
   type CollapsedSplitColumn,
+  type ColumnScreens,
 } from "./workspace-stack-projection";
 
 const requireNavigation = NodeModule.createRequire(
@@ -276,6 +278,28 @@ describe("v5 stack handoff", () => {
   it("updates params without retaining duplicate copies of the same screen", () => {
     const updated = { ...thread, params: { threadId: "another-thread" } };
     expect(reconcileStackScreens([home, thread], [home, updated])).toEqual([home, updated]);
+  });
+  it("keeps a Settings page's native screen when the list beside it folds away or comes back", () => {
+    const page = (name: string) => ({ key: name, name });
+    const [environments, voice, advanced] = ["Environments", "Voice", "VoiceAdvanced"].map(page);
+    let column: ColumnScreens<ReturnType<typeof page>> = {
+      observedRoutes: [],
+      routes: [],
+      completed: new Set(),
+      screenKeys: new Map(),
+    };
+    const show = (beside: boolean, ...detail: ReturnType<typeof page>[]) => {
+      column = reconcileColumnScreens(column, detail, () => beside);
+      return column.routes.map(({ key }) => column.screenKeys.get(key) ?? key);
+    };
+
+    expect(show(true, environments!)).toEqual(["Environments"]);
+    // Voice, picked in the list, swaps in on the screen that Environments had.
+    expect(show(true, voice!)).toEqual(["Environments"]);
+    const open = show(true, voice!, advanced!);
+    expect(open).toEqual(["Environments", "VoiceAdvanced"]);
+    expect(show(false, voice!, advanced!)).toEqual(open);
+    expect(show(true, voice!, advanced!)).toEqual(open);
   });
   it("keeps card pushes inside the modal they belong to", () => {
     const secondModal = { ...settings, key: "another-settings" };

@@ -18,6 +18,9 @@ be on top. Never infer navigation intent from transition events (UIKit emits the
 appearances too). Settings pages beside the list share one native screen whose content swaps so
 navigating between settings does not pop/push the column or unmount its header.
 
+Folding, unfolding or resizing must not change an open page's native `screenKey`. The native stack
+can't replace a screen below the top one: it closes the top page instead.
+
 ## UIKit and `react-native-screens` fork constraints
 
 The [react-native-screens fork](../../apps/mobile/deps/README.md#react-native-screens) preserves native header

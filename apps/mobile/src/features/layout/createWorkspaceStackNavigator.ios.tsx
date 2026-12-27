@@ -69,8 +69,9 @@ import {
   nativeWorkspacePopAction,
   projectWorkspaceStack,
   partitionStackPresentations,
-  reconcileStackScreens,
+  reconcileColumnScreens,
   isPresentedRoute,
+  type ColumnScreens,
 } from "../../native/workspace-stack-projection";
 import {
   NativePrimaryColumnContext,
@@ -91,9 +92,6 @@ const isPullRequestRoute = (route: Route) =>
   route.name === "PullRequestFiles";
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
-
-const firstSettingsPageIn = (detail: readonly Route[]) =>
-  detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
 
 function ColumnScreen(props: {
   readonly descriptor: Descriptor;
@@ -219,44 +217,34 @@ function WorkspaceColumns(
   const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
   // Split screens must remain mounted while UIKit animates a detached route away.
-  const [screens, setScreens] = useState({
-    routes: props.detail,
-    descriptors: props.descriptors,
+  const [screens, setScreens] = useState<
+    ColumnScreens<Route> & Record<"descriptors" | "observedDescriptors", ViewProps["descriptors"]>
+  >({
     observedRoutes: props.detail,
+    routes: props.detail,
+    completed: new Set(),
+    screenKeys: new Map(),
+    descriptors: props.descriptors,
     observedDescriptors: props.descriptors,
-    completed: new Set<string>(),
-    // The native screen of a Settings page that took over another's, by route key.
-    screenKeys: new Map<string, string>(),
   });
-  const screenKeyOf = (route: Route) => screens.screenKeys.get(route.key) ?? route.key;
   if (
     screens.observedRoutes !== props.detail ||
     screens.observedDescriptors !== props.descriptors
   ) {
-    const active = new Set(props.detail.map((route) => route.key));
-    const settingsSlot = layout.usesSplitView ? firstSettingsPageIn(props.detail) : undefined;
-    const routes = reconcileStackScreens(screens.routes, props.detail, screens.completed).filter(
-      // The slot's native screen stays; the pages it showed, and any above them, just go.
-      (route) => !settingsSlot || active.has(route.key) || !isSettingsRoute(route.name),
+    const next = reconcileColumnScreens(
+      screens,
+      props.detail,
+      (route) => layout.usesSplitView && isSettingsRoute(route.name),
     );
-    const retained = new Set(routes.map((route) => route.key));
-    const screenKeys = new Map([...screens.screenKeys].filter(([key]) => retained.has(key)));
-    // Beside the list, the first Settings page swaps its content in on the last one's screen. It
-    // keeps that screen when the list folds away: UIKit can't replace a screen below the top one.
-    const replaced = firstSettingsPageIn(screens.observedRoutes);
-    if (settingsSlot && replaced && replaced.key !== settingsSlot.key)
-      screenKeys.set(settingsSlot.key, screenKeyOf(replaced));
+    const retained = new Set(next.routes.map((route) => route.key));
     setScreens({
-      routes,
+      ...next,
       descriptors: Object.fromEntries(
         Object.entries({ ...screens.descriptors, ...props.descriptors }).filter(([key]) =>
           retained.has(key),
         ),
       ),
-      observedRoutes: props.detail,
       observedDescriptors: props.descriptors,
-      completed: new Set([...screens.completed].filter((key) => active.has(key))),
-      screenKeys,
     });
   }
 
@@ -426,7 +414,7 @@ function WorkspaceColumns(
           </Stack.Screen>
           {screens.routes.map((route) => {
             const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
-            const screenKey = screenKeyOf(route);
+            const screenKey = screens.screenKeys.get(route.key) ?? route.key;
             return descriptor ? (
               <ColumnScreen
                 key={screenKey}
