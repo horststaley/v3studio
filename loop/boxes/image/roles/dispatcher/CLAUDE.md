@@ -19,4 +19,6 @@ and Rust.
   `git` show only the 403, and `curl -v` the rest. If you need the site, ask the owner for it with
   your T3 tool `t3_dispatch`, action `site`, and go on with other work until the answer comes. A
   site the owner said no to stays closed. Private networks and this machine always are.
-- **Tickets and runs** go through your T3 tools, as your brief says.
+- **Tickets and runs** go through your T3 tools, as your brief says. So does waking yourself later:
+  `t3_dispatch`, action `wake`. A timer or a background command here ends with your turn, as the box
+  does.

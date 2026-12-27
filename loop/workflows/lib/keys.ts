@@ -54,7 +54,7 @@ export const dispatcherWatched = (project: string) => `loop/dispatcher/${project
 export const dispatcherThread = (project: string, projectId: string) =>
   `loop/dispatcher/${project}/thread/${projectId}/`;
 
-/** Where a project's dispatcher keeps its project file; the server's `t3_dispatch` writes it. */
+/** Where a project's dispatcher kept its project file before it had a home folder to keep it in. */
 export const dispatcherNotes = (projectId: string) => `dispatcher/${projectId}/notes`;
 
 /**
@@ -74,6 +74,9 @@ export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${ru
 
 /** The cards a dispatcher asked for internet sites on: the watcher tells it how each ends. */
 export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${projectId}/`;
+
+/** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
+export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
 
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;

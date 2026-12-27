@@ -287,6 +287,34 @@ describe("a project's dispatcher proposing and starting", () => {
     return { told, cards, versions, last: wakes(w.turns).at(-1)?.prompt ?? "" };
   };
 
+  it("wakes the dispatcher when the time it set comes, with what it set it for", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const { runId } = yield* workflows.start(
+              "loop-dispatcher-wake",
+              { ...mine, minutes: 0.01, text: "Look at the nightly run" },
+              { idempotencyKey: `${keys.dispatcherWakes(mine.projectId)}${++runs}/` },
+            );
+            yield* workflows
+              .waitFor(runId, (run) => ENDED.includes(run.status))
+              .pipe(Effect.timeout("30 seconds"));
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(wakes(w.turns).at(-1)?.prompt).toContain(
+      'The run "Wake-up for example\'s dispatcher" ended. It said: "Look at the nightly run".',
+    );
+  });
+
   it("opens a site on the owner's Yes, keeps a No, and tells the dispatcher", async () => {
     const { told, cards, versions, last } = await sitesAsked([
       { site: "docs.example.com", choice: "Allow this site" },

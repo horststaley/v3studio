@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
+import { aboutTicketOf } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { QUESTION_LIMIT, QUESTION_TITLE_LIMIT, questionsKey } from "./tools.ts";
 
@@ -65,7 +66,6 @@ export const ask = Effect.fn("dispatch.ask")(function* (
     readonly ticket?: string | undefined;
     readonly runId?: string | undefined;
   },
-  aboutProject: (run: WorkflowRun, projectId: string) => boolean,
 ) {
   const { title, body, choices, ticket, runId: about } = input;
   if (title === undefined || body === undefined || body.trim() === "" || choices === undefined) {
@@ -90,7 +90,7 @@ export const ask = Effect.fn("dispatch.ask")(function* (
   let run: string | undefined;
   if (about !== undefined) {
     const found = yield* workflows.get(about).pipe(Effect.mapError(refused));
-    if (!aboutProject(found.run, projectId)) {
+    if (!aboutTicketOf(found.run, projectId)) {
       return yield* invalid(`Run ${about} is not about a ticket of your project.`);
     }
     run = found.run.title;

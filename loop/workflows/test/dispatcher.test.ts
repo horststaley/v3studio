@@ -41,7 +41,7 @@ describe("a project's dispatcher", () => {
     const [thread, ...rest] = w.turns;
     expect(thread?.step).toBe("thread");
     expect(thread?.prompt).toContain("You are the dispatcher of the project example");
-    expect(thread?.prompt).toContain("Your project file is empty");
+    expect(thread?.prompt).toContain("Keep your project file");
     // Every turn runs as the dispatcher, whose tools the server holds to its own project.
     expect(w.turns.every((turn) => turn.role === "dispatcher")).toBe(true);
     expect(rest.map((turn) => turn.step)).toEqual(["wake/1/0", "wake/2/0", "wake/3/0"]);

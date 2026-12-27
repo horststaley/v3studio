@@ -1,102 +1,40 @@
-import {
-  OrchestratorMcpFailure,
-  WorkflowReferenceKind,
-  type WorkflowRun,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure, ThreadId, type ProjectId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Semaphore from "effect/Semaphore";
-import * as Schema from "effect/Schema";
+import * as Predicate from "effect/Predicate";
 
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
+import { aboutTicketOf, callingDispatcherProject } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { loadCaller } from "../../threadAccess.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import { aboutDispatcher, ask, oneLine, openQuestions, takeBack } from "./questions.ts";
 import {
-  DispatchNotes,
-  DispatchRetries,
-  DispatchToolkit,
-  NOTES_KEPT,
-  notesHistoryKey,
-  notesKey,
-  proposalsKey,
   ADVICE_LIMIT,
+  DispatchToolkit,
+  proposalsKey,
   REASON_LIMIT,
   sitesKey,
-  RETRIES,
-  retriesKey,
+  wakesKey,
 } from "./tools.ts";
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const refused = (error: Workflows.WorkflowError) => invalid(error.message);
 
-/** Whether `run` is about a ticket of `projectId`, as the ticket workflow's subject says. */
-const aboutProject = (run: WorkflowRun, projectId: string) => {
-  const subject = run.subject;
-  if (subject === undefined || subject.kind !== WorkflowReferenceKind.issue) return false;
-  const address = subject.address;
-  return (
-    address !== null &&
-    typeof address === "object" &&
-    !Array.isArray(address) &&
-    (address as { readonly projectId?: unknown }).projectId === projectId
-  );
-};
-
-const shown = (run: WorkflowRun) => ({
-  runId: run.runId,
-  title: run.title,
-  status: run.status,
-  detail: run.detail,
-  pauses: run.pauses,
-  ticket: run.subject === undefined ? null : { title: run.subject.title, url: run.subject.url },
-  startedAt: run.startedAt,
-  endedAt: run.endedAt,
-});
-
-const decodeNotes = Schema.decodeUnknownOption(DispatchNotes);
-const decodeHistory = Schema.decodeUnknownOption(Schema.Array(DispatchNotes));
-const decodeRetries = Schema.decodeUnknownOption(DispatchRetries);
-
 /** The project of the dispatcher calling, which every action is held to. */
-const dispatcherProject = Effect.gen(function* () {
-  const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.thread?.workflowRole !== "dispatcher") {
-    return yield* invalid("Only a project's dispatcher thread can use this tool.");
-  }
-  const { caller } = yield* loadCaller();
-  if (caller === undefined)
-    return yield* invalid("Only a project's dispatcher thread can use this tool.");
-  return caller.projectId;
-});
-
-const storedValue = (workflows: Workflows.Workflows["Service"], key: string) =>
-  workflows.stored(key).pipe(
-    Effect.mapError(refused),
-    Effect.map((entries) => entries.find((entry) => entry.key === key)?.value),
-  );
-
-/**
- * The warden's refusal of a spend that would pass the project's limit for the day, as
- * `loop/warden/src/warden.rs` words it. A step that failed so would fail the same way again.
- */
-export const SPENDING_REFUSED = /has spent \d+ of its \d+ today; \d+ more would pass it/;
+const dispatcherProject = callingDispatcherProject.pipe(
+  Effect.filterOrFail(Predicate.isNotUndefined, () =>
+    invalid("Only a project's dispatcher thread can use this tool."),
+  ),
+);
 
 const ENDED: ReadonlySet<string> = new Set(["completed", "stopped", "skipped", "cancelled"]);
 /** How long a start is waited for, before the dispatcher is told to look again. */
 const START_WAITS = "1 minute";
-
-/**
- * Retries go one at a time, so two at once never both pass a step's count: it is read, then
- * written, in the store.
- */
-const retrying = Semaphore.makeUnsafe(1);
 
 const newKey = (prefix: string) =>
   Effect.map(Effect.sync(SecureRandom.uuidV4Unsafe), (id) => `${prefix}${id}/`);
@@ -245,62 +183,79 @@ const start = Effect.fn("dispatch.start")(function* (
   return { runId, status: run.value.status, text: run.value.detail ?? "" };
 });
 
-/** Runs a paused run's failed step again, at most `RETRIES` times a step. */
-const retry = Effect.fn("dispatch.retry")(function* (
+/**
+ * Sends a line to the agent building in a run of the project, while its step runs. Only a builder:
+ * a reviewer reads without the dispatcher's word, and an agent with no role may do more than it.
+ */
+const message = Effect.fn("dispatch.message")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
-  input: ActInput,
+  input: ActInput & { readonly text?: string | undefined },
 ) {
-  if (input.runId === undefined) return yield* invalid("retry needs `runId`.");
+  if (input.runId === undefined || input.text === undefined || input.text.trim() === "") {
+    return yield* invalid("message needs `runId` and `text`.");
+  }
   const runId = input.runId;
   const found = yield* workflows.get(runId).pipe(Effect.mapError(refused));
-  if (!aboutProject(found.run, projectId)) {
+  if (!aboutTicketOf(found.run, projectId)) {
     return yield* invalid(`Run ${runId} is not about a ticket of your project.`);
   }
-  if (found.run.status !== "paused") {
-    return yield* invalid(`Run ${runId} is ${found.run.status}, not paused: nothing to retry.`);
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  for (const step of found.steps) {
+    if (step.status !== "running" || step.threadId === null || step.environmentId !== null) {
+      continue;
+    }
+    const threadId = ThreadId.make(step.threadId);
+    const at = (yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)))
+      ?.workflowRun;
+    if (at?.role !== "builder" || at.runId !== runId || at.step !== step.name) continue;
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    // Into the turn under way only: a turn of its own would run outside the run's steps.
+    yield* (yield* OrchestratorMcpService.OrchestratorMcpService).sendToThread(scope, {
+      threadId,
+      mode: "steer",
+      message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
+    });
+    return {
+      runId,
+      status: found.run.status,
+      text: `Sent to the agent of step "${step.name}", which reads it between its tool calls.`,
+    };
   }
-  if (found.questions.length > 0) {
-    return yield* invalid(`Run ${runId} waits on the owner's answer: the owner decides.`);
-  }
-  // Every failed step runs again on a resume, reviewers side by side included: each counts.
-  const failed = [
-    ...new Map(
-      found.steps.filter((one) => one.status === "failed").map((one) => [one.name, one]),
-    ).values(),
-  ];
-  if (failed.length === 0) return yield* invalid(`Run ${runId} has no failed step to retry.`);
-  const spent = failed.find((one) => SPENDING_REFUSED.test(one.detail ?? ""));
-  if (spent !== undefined || SPENDING_REFUSED.test(found.run.detail ?? "")) {
-    const name = (spent ?? failed[0]!).name;
-    return yield* invalid(
-      `Not retried: step "${name}" failed because the project has spent all the owner allows it today, so it would fail again. This didn't use one of its ${RETRIES} retries. Once the owner raises the limit, or after midnight UTC, the owner can resume it.`,
-    );
-  }
-  const key = retriesKey(projectId, runId);
-  const before = yield* storedValue(workflows, key);
-  const counts = before === undefined ? {} : Option.getOrElse(decodeRetries(before), () => ({}));
-  const spentOut = failed.find((one) => (counts[one.name] ?? 0) >= RETRIES);
-  if (spentOut !== undefined) {
-    return yield* invalid(
-      `Not retried: step "${spentOut.name}" of run ${runId} was retried ${RETRIES} times already, so the owner decides now.`,
-    );
-  }
-  const next = Object.fromEntries(failed.map((one) => [one.name, (counts[one.name] ?? 0) + 1]));
-  // Counted before they run again, so a retry that fails to start still counts.
-  yield* workflows.storeSet(key, { ...counts, ...next }).pipe(Effect.mapError(refused));
-  yield* workflows.resume(runId).pipe(Effect.mapError(refused));
-  const each = failed.map(
-    (one) =>
-      `"${one.name}"${failed.length === 1 ? "" : ` (retry ${next[one.name]} of ${RETRIES})`}`,
+  return yield* invalid(
+    `Run ${runId} has no builder at work now. Only a builder takes your messages, and only while its step runs.`,
   );
+});
+
+/** Sets a wake-up: a run that sleeps, then ends, which the loop's watcher tells the dispatcher. */
+const wake = Effect.fn("dispatch.wake")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput & { readonly minutes?: number | undefined; readonly text?: string | undefined },
+) {
+  if (input.minutes === undefined || input.text === undefined) {
+    return yield* invalid("wake needs `minutes` and, in `text`, what to wake you for.");
+  }
+  const text = input.text.trim();
+  if (text.length > REASON_LIMIT || !oneLine(text)) {
+    return yield* invalid(
+      `Say what for in one line of at most ${REASON_LIMIT} characters, none of them invisible.`,
+    );
+  }
+  const { runId } = yield* workflows
+    .start(
+      "loop-dispatcher-wake",
+      { projectId, minutes: input.minutes, text },
+      {
+        idempotencyKey: yield* newKey(wakesKey(projectId)),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
   return {
     runId,
     status: "running" as const,
-    text:
-      failed.length === 1
-        ? `Running step ${each[0]} again, retry ${next[failed[0]!.name]} of ${RETRIES}.`
-        : `Running steps ${each.join(" and ")} again.`,
+    text: `You get a message in about ${input.minutes} minutes. To take it back, cancel run ${runId} with \`t3_workflow\`.`,
   };
 });
 
@@ -320,7 +275,7 @@ const advise = Effect.fn("dispatch.advise")(function* (
     );
   }
   const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));
-  if (!aboutProject(found.run, projectId)) {
+  if (!aboutTicketOf(found.run, projectId)) {
     return yield* invalid(`Run ${input.runId} is not about a ticket of your project.`);
   }
   const open = found.questions.find((question) => question.name === input.question);
@@ -341,88 +296,27 @@ const advise = Effect.fn("dispatch.advise")(function* (
 });
 
 export const layer = McpToolAccess.toLayer(DispatchToolkit, {
-  t3_dispatch: McpToolAccess.either(
-    (input) => input.action === "runs" || input.action === "run" || input.action === "notes",
-    McpToolAccess.reads((input) =>
-      Effect.gen(function* () {
-        const projectId = yield* dispatcherProject;
-        const workflows = yield* Workflows.Workflows;
-        if (input.action === "notes") {
-          const value = yield* storedValue(workflows, notesKey(projectId));
-          return { notes: value === undefined ? null : Option.getOrNull(decodeNotes(value)) };
-        }
-        if (input.action === "runs") {
-          // Every run on the server is listed newest first; the project's are those about its tickets.
-          const runs = yield* workflows
-            .list({ ...(input.status === undefined ? {} : { status: input.status }), limit: 500 })
-            .pipe(Effect.mapError(refused));
-          return {
-            runs: runs
-              .filter((run) => aboutProject(run, projectId))
-              .slice(0, input.limit ?? 50)
-              .map(shown),
-          };
-        }
-        if (input.runId === undefined) return yield* invalid("This action needs `runId`.");
-        const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));
-        if (!aboutProject(found.run, projectId)) {
-          return yield* invalid(`Run ${input.runId} is not about a ticket of your project.`);
-        }
-        return {
-          run: shown(found.run),
-          steps: found.steps.map((step) => ({
-            name: step.name,
-            status: step.status,
-            attempts: step.attempts,
-            detail: step.detail,
-          })),
-          questions: found.questions.map((question) => {
-            const request = question.request;
-            const title =
-              request !== null && typeof request === "object" && !Array.isArray(request)
-                ? (request as { readonly title?: unknown }).title
-                : undefined;
-            return { name: question.name, title: typeof title === "string" ? title : null };
-          }),
-        };
-      }),
-    ),
-    McpToolAccess.writes((input) =>
-      Effect.gen(function* () {
-        const projectId = yield* dispatcherProject;
-        const workflows = yield* Workflows.Workflows;
-        if (input.action === "propose")
-          return { done: yield* propose(workflows, projectId, input) };
-        if (input.action === "start") return { done: yield* start(workflows, projectId, input) };
-        if (input.action === "retry") {
-          return { done: yield* retrying.withPermits(1)(retry(workflows, projectId, input)) };
-        }
-        if (input.action === "site")
-          return { done: yield* askForSite(workflows, projectId, input) };
-        if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
-        if (input.action === "ask") {
-          return { done: yield* ask(workflows, projectId, input, aboutProject) };
-        }
-        if (input.action === "withdraw") {
-          return input.runId === undefined
-            ? { runs: (yield* openQuestions(workflows, projectId)).map(shown) }
-            : { done: yield* takeBack(workflows, projectId, input.runId) };
-        }
-        if (input.text === undefined) return yield* invalid("notes_set needs `text`.");
-        const before = yield* storedValue(workflows, notesKey(projectId));
-        const earlier = yield* storedValue(workflows, notesHistoryKey(projectId));
-        const history =
-          earlier === undefined ? [] : Option.getOrElse(decodeHistory(earlier), () => []);
-        const previous = before === undefined ? Option.none() : decodeNotes(before);
-        if (Option.isSome(previous)) {
-          yield* workflows
-            .storeSet(notesHistoryKey(projectId), [previous.value, ...history].slice(0, NOTES_KEPT))
-            .pipe(Effect.mapError(refused));
-        }
-        const notes = { text: input.text, savedAt: DateTime.formatIso(yield* DateTime.now) };
-        yield* workflows.storeSet(notesKey(projectId), notes).pipe(Effect.mapError(refused));
-        return { notes };
-      }),
-    ),
+  t3_dispatch: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const projectId = yield* dispatcherProject;
+      const workflows = yield* Workflows.Workflows;
+      if (input.action === "propose") return { done: yield* propose(workflows, projectId, input) };
+      if (input.action === "start") return { done: yield* start(workflows, projectId, input) };
+      if (input.action === "message") return { done: yield* message(workflows, projectId, input) };
+      if (input.action === "wake") return { done: yield* wake(workflows, projectId, input) };
+      if (input.action === "site") return { done: yield* askForSite(workflows, projectId, input) };
+      if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
+      if (input.action === "ask") {
+        return { done: yield* ask(workflows, projectId, input) };
+      }
+      return input.runId === undefined
+        ? {
+            open: (yield* openQuestions(workflows, projectId)).map(({ runId, title }) => ({
+              runId,
+              title,
+            })),
+          }
+        : { done: yield* takeBack(workflows, projectId, input.runId) };
+    }),
   ),
 });

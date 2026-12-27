@@ -43,16 +43,17 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a project's dispatcher may call besides: reads of its own project's tickets and runs, its
- * project file, its questions to the owner, and its proposals, starts and retries, which the loop
- * holds to the owner's Yes and number (the handlers hold it to its thread's project). Nothing that
- * merges, answers or messages.
+ * What a project's dispatcher may call besides: its own project's tickets and runs, which it reads,
+ * resumes and cancels, and `t3_dispatch`: its questions to the owner, its proposals and starts,
+ * which the loop holds to the owner's Yes and number, and its messages to its runs' builders. The
+ * handlers hold it to its thread's project. Nothing that merges or answers.
  */
 export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   ...ROLE_TOOLS,
   "list_issues",
   "read_issue",
   "t3_dispatch",
+  "t3_workflow",
 ]);
 
 const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {
