@@ -237,6 +237,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     ["no tab first", `[{ "name": "a", "press": ["Usage"], "shows": "b" }]`],
     ["an option of x86sim", `[{ "name": "a", "press": ["control:Usage"], "shows": "--gone" }]`],
     ["a point", `[{ "name": "a", "press": ["control:Usage", "10,20"], "shows": "b" }]`],
+    ["a point put oddly", `[{ "name": "a", "press": ["control:Usage"], "shows": ",1e2 +inf," }]`],
     ["a standing page's name", `[{ "name": "chats", "press": ["control:Usage"], "shows": "b" }]`],
     [
       "a misspelled key",

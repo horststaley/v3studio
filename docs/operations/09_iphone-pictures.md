@@ -98,15 +98,17 @@ changes, after the standing pages, on every phone in light and dark:
 ]
 ```
 
-- `name`: up to 20 small letters, digits and hyphens, and no other page's name.
+- `name`: up to 20 small letters, digits and hyphens, a letter first, and no other page's name.
 - `press`: what to press, in order. The first is a tab: `control:` and `Chats`, `Needs you`, `PRs`,
   `Issues`, `Workflows`, `Usage` or `Settings`.
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
 
-Text is what a screen reader reads, as in a picture's `.txt`. The demo server's data is all there is
-to press, as the checkout has it. After the merge nothing reads the file, and any later pull request
-may delete it. A page worth walking every time belongs in `PAGES` in `check.ts`.
+Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a
+longer one will do. It can't start with `-` or `@`, or be two numbers, which the simulator takes for
+a place. The demo server's data is all there is to press, as the checkout has it. After the merge
+nothing reads the file, and any later pull request may delete it. A page worth walking every time
+belongs in `PAGES` in `check.ts`.
 
 ### Requiring it
 

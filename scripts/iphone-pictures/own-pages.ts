@@ -3,10 +3,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-// x86Sim takes `-…` for an option, `@…` and `e12` for its own number of an element, and `12,34` for a point.
+// x86Sim takes `-…` for an option, `@…` and `e12` for its own number of an element, and two numbers for a point.
+const NUMBER = String.raw`[-+]?(?:[\d.]+(?:e[-+]?\d+)?|inf|infinity|nan)`;
 const Target = Schema.String.check(
   Schema.isMaxLength(120),
-  Schema.isPattern(/^(?![-@]|e\d+$|[\d.]+[\s,]+[\d.]+$)\S(.*\S)?$/),
+  Schema.isPattern(/^\S(.*\S)?$/),
+  Schema.isPattern(
+    new RegExp(String.raw`^(?![-@]|e\d+$|[\s,]*${NUMBER}[\s,]+${NUMBER}[\s,]*$)`, "i"),
+  ),
 );
 
 const TABS = ["Chats", "Needs you", "PRs", "Issues", "Workflows", "Usage", "Settings"] as const;
