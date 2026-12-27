@@ -5528,6 +5528,48 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      const dispatcherId = ThreadId.make("workspace-move-dispatcher");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "system",
+        creationSource: "server",
+        commandId: CommandId.make("workspace-move-dispatcher"),
+        threadId: dispatcherId,
+        projectId: SCRATCH_PROJECT_ID,
+        title: "Example's dispatcher",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: folder,
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:move"),
+          runId: "run-dispatcher",
+          workflow: "loop-dispatcher",
+          step: "thread",
+          role: "dispatcher",
+        },
+      });
+      const stays = /^A dispatcher belongs to its project, so its thread stays there\.$/;
+      for (const to of [target, { type: "scratch" } as const]) {
+        const kept = yield* workspace
+          .moveWorkspace({ threadId: dispatcherId, target: to })
+          .pipe(Effect.flip);
+        assert.match(kept.message, stays);
+      }
+      const keptDirect = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("workspace-move-dispatcher-direct"),
+          threadId: dispatcherId,
+          projectId: newProjectId,
+          worktreePath: null,
+          expectedProjectId: SCRATCH_PROJECT_ID,
+          expectedWorktreePath: folder,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(keptDirect, Orchestrator.OrchestratorDispatchError);
+      assert.match(String(keptDirect.cause), stays);
       const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });

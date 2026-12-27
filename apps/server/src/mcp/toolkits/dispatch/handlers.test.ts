@@ -281,12 +281,14 @@ it.effect("sends a message only to a builder at work in its own project's run", 
 it.effect("sets itself a wake-up, a run about its own thread", () =>
   Effect.gen(function* () {
     const started: Array<Record<string, unknown>> = [];
+    let now = { status: "waiting", detail: "sleep until" as string | null };
     const workflows = {
       start: (workflow: string, input: unknown, options: object) =>
         Effect.sync(() => {
           started.push({ workflow, input, ...options });
           return { runId: "wake-1", created: true };
         }),
+      waitFor: () => Effect.sync(() => ({ ...runOf("wake-1", OWN), ...now }) as never),
     };
     const run = (input: Record<string, unknown>) =>
       call({ action: "wake", ...input }).pipe(
@@ -312,6 +314,11 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
       expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
     }
     expect(started).toHaveLength(1);
+    // The dispatcher was turned off meanwhile.
+    now = { status: "stopped", detail: "Only while it is on" };
+    expect(yield* run({ minutes: 5, text: "Look" })).toMatchObject({
+      done: { status: "stopped", text: "Only while it is on" },
+    });
   }),
 );
 

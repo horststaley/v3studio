@@ -5626,6 +5626,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
         return yield* reject("Side chats cannot change projects.");
       }
+      // Its tools act for the project its thread is in, while its own project goes on waking it.
+      if (thread.workflowRun?.role === "dispatcher" && command.projectId !== thread.projectId) {
+        return yield* reject("A dispatcher belongs to its project, so its thread stays there.");
+      }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
