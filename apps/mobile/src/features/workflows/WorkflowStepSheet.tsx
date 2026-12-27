@@ -23,6 +23,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { BeatCard, Card, Details, workflowRunFeedOf } from "./WorkflowStepCard";
+import { workflowSubjectProject } from "./WorkflowMarkdown";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 export type WorkflowStepParams = {
@@ -127,6 +128,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             <BeatCard
               beat={beat}
               environmentId={environmentId}
+              project={workflowSubjectProject(environmentId, node?.run.subject)}
               references={detail.data?.references ?? []}
               sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}

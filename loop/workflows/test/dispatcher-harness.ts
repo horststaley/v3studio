@@ -1,6 +1,7 @@
 // A test V3 Studio for a project's dispatcher: the server's own loader and engine on a throwaway
 // database, a stub agent for its thread, and stand-in ticket runs that end, fail or ask.
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -22,7 +23,8 @@ import {
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
-import { issue as sample, MIGRATIONS } from "./harness.ts";
+import type { GitHubConfig } from "../lib/github.ts";
+import { issue as sample, MIGRATIONS, REPO } from "./harness.ts";
 
 /** A ticket in the test's tracker. */
 export interface Ticket {
@@ -36,6 +38,24 @@ export interface Ticket {
   /** In a team the project's account reaches but no binding of the project names. */
   readonly unbound?: boolean;
 }
+
+/** A warden whose standing permit lets the loop pick up every ticket. */
+export const permittingWarden = () =>
+  new Promise<{ readonly port: number; readonly close: () => void }>((resolve) => {
+    const server = NodeNet.createServer((socket) => {
+      socket.once("data", () =>
+        socket.end(
+          `${JSON.stringify({ decision: "allow", reasons: ["permit"], policy_version: "test", seq: 1 })}\n`,
+        ),
+      );
+    });
+    server.listen(0, "127.0.0.1", () =>
+      resolve({
+        port: (server.address() as NodeNet.AddressInfo).port,
+        close: () => void server.close(),
+      }),
+    );
+  });
 
 export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 
@@ -94,6 +114,12 @@ export const world = (
     readonly questionsWait?: string;
     /** Steps the server refuses outright, as it does a thread that was archived. */
     readonly refused?: ReadonlySet<string>;
+    /** The GitHub the project's repo, `REPO`, is on; none answers by default. */
+    readonly github?: GitHubConfig;
+    /** The warden's port; none answers by default. */
+    readonly warden?: number;
+    /** The workflow whose runs the watcher takes for the tickets'. */
+    readonly watches?: "stand-in-picked";
   } = {},
 ) => {
   const busy = options.busy ?? new Set<string>();
@@ -111,8 +137,8 @@ export const world = (
     NodeFS.writeFileSync(
       NodePath.join(folder, "projects.json"),
       JSON.stringify({
-        warden: { port: 1 },
-        github: {
+        warden: { port: options.warden ?? 1 },
+        github: options.github ?? {
           api: "http://127.0.0.1:1",
           app: { client_id: "Iv-test", private_key: "none.pem", installation: 1 },
           gate_app: "loop-gate[bot]",
@@ -121,7 +147,7 @@ export const world = (
           example: {
             ...example.projects.example,
             project,
-            repo: "example/shop",
+            repo: options.github === undefined ? "example/shop" : REPO,
             briefs: NodePath.join(folder, "briefs"),
             checkout: undefined,
             worktrees: undefined,
@@ -140,6 +166,7 @@ export const world = (
     );
   write(dispatcher);
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
+  process.env["LOOP_TEST_WATCHES"] = options.watches ?? "stand-in-ticket";
   process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
   process.env["LOOP_TEST_BATCH"] = String(options.batch ?? 50);
   process.env["LOOP_TEST_TRACKER"] = String(options.trackerEvery ?? 5 * 60_000);
@@ -198,6 +225,10 @@ export const world = (
   });
   /** Whether the tracker's listing fails for one of the project's scopes. */
   let unreadable = false;
+  /** Whether the tracker refuses changes. */
+  let unwritable = false;
+  /** Set while the tracker answers no read, as when a server is about to go down: told of each. */
+  let held: (() => void) | undefined;
   /** The test's tracker, by each ticket's web address. */
   const tracker = new Map<string, Ticket>();
   /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
@@ -231,7 +262,12 @@ export const world = (
           complete: !unreadable,
           incomplete: unreadable,
         }),
-      read: (address) => Effect.map(found(address), detailOf),
+      read: (address) =>
+        Effect.suspend(() => {
+          if (held === undefined) return Effect.map(found(address), detailOf);
+          held();
+          return Effect.never;
+        }),
       bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
       create: (input) =>
         Effect.sync(() => {
@@ -241,10 +277,12 @@ export const world = (
           return { key, displayKey: key, url: urlOf(key) } as never;
         }),
       update: (address, change) =>
-        Effect.map(found(address), (ticket) => {
+        Effect.flatMap(found(address), (ticket) => {
+          if (unwritable) return Effect.fail(new WorkflowForgeError({ reason: "Read only." }));
           if (change.title !== undefined) ticket.title = change.title;
           if (change.body !== undefined) ticket.body = (options.keeps ?? String)(change.body);
           if (change.labels !== undefined) ticket.labels = change.labels;
+          return Effect.void;
         }),
     },
   });
@@ -320,6 +358,19 @@ export const world = (
     /** Makes the listing leave out a scope it couldn't read, or read every one again. */
     unreadableListing: (now: boolean) => {
       unreadable = now;
+    },
+    /** Makes the tracker refuse changes, or take them again. */
+    readOnly: (now: boolean) => {
+      unwritable = now;
+    },
+    /** Makes the tracker answer no read from now on; resolves once one waits. */
+    hang: () =>
+      new Promise<void>((resolve) => {
+        held = resolve;
+      }),
+    /** Makes it answer again. */
+    answers: () => {
+      held = undefined;
     },
     file,
     turns,

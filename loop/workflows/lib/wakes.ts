@@ -373,7 +373,8 @@ const ordinal = (n: number) => {
   return `${n}${teen ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 };
 
-const ENDINGS: Record<string, string> = {
+/** How a run ended, after its name. */
+export const ENDINGS: Record<string, string> = {
   completed: "ended",
   stopped: "stopped",
   skipped: "was skipped",

@@ -172,7 +172,7 @@ interface PullJson {
     readonly ref: string;
     readonly repo: { readonly full_name: string } | null;
   };
-  readonly base: { readonly ref: string };
+  readonly base: { readonly ref: string; readonly repo?: { readonly full_name: string } };
 }
 
 const pullOf = (json: PullJson): Pull => ({
@@ -198,6 +198,29 @@ const readPullWith = async (
 /** The PR as GitHub has it now. */
 export const readPull = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
+
+/** Every PR, open or not, from one of the repo's own `branches`. */
+export const pullsFrom = (config: GitHubConfig, repo: string, branches: ReadonlyArray<string>) =>
+  withRepo(config, repo, async (call) => {
+    const found: Array<Pull> = [];
+    for (const branch of branches) {
+      const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
+      for (let page = 1; ; page++) {
+        const listed = (await ok(
+          call,
+          `/pulls?state=all&head=${head}&per_page=100&page=${page}`,
+        )) as ReadonlyArray<PullJson>;
+        // `head` names an owner, not a repo, and one GitHub can't read lists every PR. Compared
+        // with the PR's own base, as the settings may spell the repo's name in another case.
+        const own = listed.filter(
+          ({ head, base }) => head.ref === branch && head.repo?.full_name === base.repo?.full_name,
+        );
+        found.push(...own.map(pullOf));
+        if (listed.length < 100) break;
+      }
+    }
+    return found;
+  });
 
 /**
  * Where CI stands on the PR's head now: its check runs and the latest status of each context.
