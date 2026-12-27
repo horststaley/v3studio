@@ -48,6 +48,7 @@ begin() {
   trap 'exit 143' TERM HUP
   # Left by a run that was killed.
   podman rm --force --time 5 --ignore "$NAME" > /dev/null
+  rm -rf "$home"/work.*
   work=$(mktemp -d "$home/work.XXXXXX")
 }
 

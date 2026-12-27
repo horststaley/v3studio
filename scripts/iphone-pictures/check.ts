@@ -113,6 +113,13 @@ export const photograph = Effect.fn("photograph")(function* (
   const press = (target: string) =>
     shown(target).pipe(Effect.andThen(sim("ax-action", "activate", target)));
   const back = sim("ax-action", "activate", "id:BackButton").pipe(Effect.ignore);
+  // x86Sim folds a phone only from a flow file.
+  const fold = Effect.fnUntraced(function* (pose: "closed" | "open") {
+    const flow = path.join(out, `${device}.json`);
+    yield* fs.writeFileString(flow, `{"steps":[{"sim_fold":{"pose":"${pose}"}}]}`);
+    yield* sim("flow", "run", flow);
+    yield* fs.remove(flow);
+  });
   const failures: string[] = [];
 
   const discard = run("x86sim", ["device", "delete", device, "--stop"]).pipe(Effect.ignore);
@@ -124,6 +131,11 @@ export const photograph = Effect.fn("photograph")(function* (
   yield* run("x86sim", ["start", device, "--wait", "600"]);
   yield* sim("wait", "home", "300");
   yield* sim("status_bar", "override", "--time", "9:41", "--batteryLevel", "100");
+  if (phone.poses.some((pose) => pose.fold !== undefined)) {
+    // Until it has been opened once, a Duo tells apps that it has no hinge.
+    yield* fold("open");
+    yield* fold("closed");
+  }
   yield* sim("install", app);
 
   // A fresh install doesn't always come to the front the first time.
@@ -139,7 +151,8 @@ export const photograph = Effect.fn("photograph")(function* (
   yield* shown("Make remote coding feel local", 60);
 
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {
-    yield* sim("wait", "still", "5").pipe(Effect.ignore);
+    // A phone that has just started is busy, and its pictures come out black or half drawn.
+    yield* sim("wait", "still", "10").pipe(Effect.ignore);
     yield* sim("screenshot", path.join(folder, `${name}.png`));
     const { stdout } = yield* sim("snapshot");
     yield* fs.writeFileString(path.join(folder, `${name}.txt`), stdout);
@@ -148,13 +161,7 @@ export const photograph = Effect.fn("photograph")(function* (
   for (const pose of phone.poses) {
     const folder = path.join(out, `${phone.saved}-${pose.name}`);
     yield* fs.makeDirectory(folder, { recursive: true });
-    if (pose.fold !== undefined) {
-      // x86Sim folds a phone only from a flow file.
-      const flow = path.join(out, `${device}.json`);
-      yield* fs.writeFileString(flow, `{"steps":[{"sim_fold":{"pose":"${pose.fold}"}}]}`);
-      yield* sim("flow", "run", flow);
-      yield* fs.remove(flow);
-    }
+    if (pose.fold !== undefined) yield* fold(pose.fold);
     yield* sim("orientation", pose.turned === true ? "landscapeLeft" : "portrait");
 
     for (const [index, page] of PAGES.entries()) {

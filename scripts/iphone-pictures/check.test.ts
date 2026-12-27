@@ -60,8 +60,15 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
           const at = calls.indexOf(picture);
           const since = calls.slice(calls.lastIndexOf(`ui appearance ${appearance}`, at), at);
           assert.include(since, `expect ${page.shows} --timeout 15`, picture);
+          assert.equal(since.at(-1), "wait still 10", picture);
         }
       }
+      // A Duo has a hinge only once it has been opened, so that comes before the app.
+      const folds = calls.slice(0, calls.indexOf("install /app"));
+      assert.lengthOf(
+        folds.filter((call) => call.startsWith("flow run")),
+        2,
+      );
       assert.equal(calls.at(-1), "device delete run-duo --stop");
     }).pipe(Effect.scoped),
   );
