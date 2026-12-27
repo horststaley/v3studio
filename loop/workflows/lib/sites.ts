@@ -17,7 +17,7 @@ export const notSites = (list: string | undefined) =>
   wordsOf(list).filter((word) => !SITE.test(word));
 
 /** What an owner's answer does to the project's settings: `site` opened, closed, or all opened. */
-export const answered = (
+const answered = (
   fields: { readonly dispatcher_sites?: string; readonly dispatcher_sites_refused?: string },
   site: string,
   answer: "site" | "all" | "no",
@@ -37,4 +37,29 @@ export const answered = (
         dispatcher_sites_refused: [...without(fields.dispatcher_sites_refused), site].join(" "),
       };
   }
+};
+
+/**
+ * The values of project entry `entry` after the owner's answer about `site`, and the refused entry
+ * that keeps the site closed after a Yes, or null: a wider No, such as `*.example.com`, is the
+ * owner's too, and closes other sites. Undefined when the entry isn't `projectId`'s any more.
+ */
+export const afterAnswer = <Values extends Readonly<Record<string, unknown>>>(
+  entry: { readonly values: Values } | undefined,
+  projectId: string,
+  site: string,
+  answer: "site" | "all" | "no",
+) => {
+  if (entry?.values["project"] !== projectId) return undefined;
+  const values = { ...entry.values, ...answered(entry.values, site, answer) };
+  const { dispatcher_sites_refused: refused } = values as { dispatcher_sites_refused?: string };
+  const shut =
+    answer === "no"
+      ? undefined
+      : wordsOf(refused).find(
+          (word) =>
+            word === site ||
+            (word.startsWith("*.") && (word.slice(2) === site || site.endsWith(word.slice(1)))),
+        );
+  return { values, shut: shut ?? null };
 };

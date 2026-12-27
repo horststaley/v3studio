@@ -8,7 +8,7 @@ import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
-import { answered } from "./sites.ts";
+import { afterAnswer } from "./sites.ts";
 import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
@@ -521,7 +521,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         "save",
         {
           returns: Schema.Union([
-            Schema.Struct({ version: Schema.Number }),
+            Schema.Struct({ shut: Schema.NullOr(Schema.String) }),
             Schema.Struct({ refused: Schema.String }),
           ]),
           label: { title: "Saving the answer in the project's settings" },
@@ -530,29 +530,33 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           // The card may have waited days: saved for the entry whose dispatcher is on now.
           const now = yield* actingNow(projectId);
           if (now === null) return { refused: OFF };
-          return yield* loop.save(
+          // Another save may have moved the entry since: it is looked at again as this one is made.
+          const made: { after?: ReturnType<typeof afterAnswer> } = {};
+          yield* loop.save(
             (settings) => {
               const entry = settings.entries[now.name];
-              if (entry === undefined) return settings;
-              const values = { ...entry.values, ...answered(entry.values, site, change) };
+              const after = afterAnswer(entry, projectId, site, change);
+              made.after = after;
+              if (entry === undefined || after === undefined) return settings;
               return {
                 shared: settings.shared,
-                entries: { ...settings.entries, [now.name]: { ...entry, values } },
+                entries: { ...settings.entries, [now.name]: { ...entry, values: after.values } },
               };
             },
             by,
             `Answered a card about ${site}`,
           );
+          return made.after === undefined ? { refused: OFF } : { shut: made.after.shut };
         }),
       );
       if ("refused" in saved) return { text: `${site} stays closed: ${saved.refused}` };
+      if (change === "no") return { text: `The owner said no to ${site}` };
+      const allowed = `The owner allowed ${change === "all" ? "all sites from now on" : site}`;
       return {
         text:
-          change === "no"
-            ? `The owner said no to ${site}`
-            : change === "all"
-              ? "The owner allowed all sites from now on"
-              : `The owner allowed ${site}`,
+          saved.shut === null
+            ? allowed
+            : `${allowed}, but ${site} stays closed: the settings still refuse ${saved.shut}`,
       };
     }),
   );
