@@ -151,6 +151,15 @@ describe("a project's tickets by state", () => {
       ["In Review", 1, null],
       ["Done", 1, null],
     ]);
+
+    answered("", [
+      group(TODO, null, ["ENG-1"], "open-2"),
+      group(REVIEW, null, ["ENG-5"], "open-2"),
+    ]);
+    answered("open-2", [group(TODO, null, ["ENG-4"], "open-3")]);
+    expect([named("Todo").more, named("In Review").more]).toEqual([null, "open"]);
+    atoms.setOpen(registry, target, REVIEW, false);
+    expect([named("Todo").more, named("In Review").more]).toEqual(["open", null]);
   });
 
   it("keeps the rows it has when a refresh fails", () => {

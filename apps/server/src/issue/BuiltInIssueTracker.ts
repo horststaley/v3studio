@@ -635,7 +635,7 @@ export const make = Effect.gen(function* () {
             GROUP BY i.state
           `).map((row) => [row.state, row.count]),
         );
-        // Prefixes may name states of their own; one of the same name is one group.
+        // The states of the prefixes these tickets have; one of the same name is one group.
         const known = new Map<string, IssueState>();
         for (const row of yield* sql<{
           readonly name: string;
@@ -643,10 +643,17 @@ export const make = Effect.gen(function* () {
           readonly close_reason: string | null;
         }>`
           SELECT name, category, close_reason FROM builtin_issue_states
+          WHERE prefix IN (
+            SELECT i.prefix FROM builtin_issues i WHERE ${inProjects(input.projects)}
+          )
           ORDER BY category = 'closed', position, prefix, name
         `) {
           if (!known.has(row.name))
             known.set(row.name, toState(row.name, row.category, row.close_reason));
+        }
+        if (known.size === 0) {
+          for (const { name, category, closeReason } of DEFAULT_STATES)
+            known.set(name, toState(name, category, closeReason ?? null));
         }
         for (const name of counts.keys()) {
           if (!known.has(name)) known.set(name, toState(name, null, null));

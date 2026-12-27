@@ -327,6 +327,12 @@ describe("a project's tickets", () => {
     "counts every state, folds the closed ones, and pages a long one without a gap",
     Effect.gen(function* () {
       const { file, board, sql, bind } = yield* server({ orchard: [V3, "GEN"] });
+      // Another project's prefix has a state of its own, which stays out of this one's.
+      yield* sql`
+        INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+        VALUES ('XYZ', 'Triage', 'open', NULL, 0)
+      `;
+      expect((yield* board(ORCHARD)).groups).toHaveLength(6);
       yield* file(ORCHARD, "The first");
       yield* bind("meadow", V3, "GEN");
       yield* sql`

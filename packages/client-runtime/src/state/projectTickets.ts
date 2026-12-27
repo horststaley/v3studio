@@ -228,7 +228,14 @@ export function createProjectTicketsAtoms<E>({
         }
         tails.set(page, { ...tail, more: cursor === null ? null : page });
       }
-      const lastOf = new Map(groups.map((group, index) => [pageKey(group), index]));
+      // Folding the last of the groups read together must not take "Show more" from the others.
+      const lastOf = new Map(
+        [false, true].flatMap((open) =>
+          groups.flatMap((group, index) =>
+            isOpen(group.state) === open ? [[pageKey(group), index] as const] : [],
+          ),
+        ),
+      );
       const view: ProjectTicketsView = {
         answer,
         failure,
