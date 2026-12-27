@@ -189,6 +189,13 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
     blanks,
   );
   wrong(shared({ kind: "text", blanks }), "only a long-text field takes `blanks`");
+  // The models a role can run reach the app's lists as declared.
+  assert.deepStrictEqual(
+    declare("loop", shared({ kind: "model", models: ["claude-*"] })).declaration.shared[0]?.models,
+    ["claude-*"],
+  );
+  wrong(shared({ kind: "text", models: ["claude-*"] }), "only a model field takes `models`");
+  wrong(shared({ kind: "model", models: "claude-*" }), `field "a"'s models`);
   wrong(shared({ kind: "long-text", blanks: "ticket" }), `field "a"'s blanks are a list`);
   wrong(shared({ kind: "long-text", blanks: [{ name: "a b", becomes: "x" }] }), "blanks are each");
   wrong(shared({ kind: "long-text", blanks: [{ name: "a" }] }), "blanks are each");
@@ -1173,7 +1180,7 @@ it("once values are saved, the workflow's rules still hold for the confirm field
   };
   assert.throws(() => declare("loop", twice, source), "each reviewer needs a model of its own");
   assert.doesNotThrow(() =>
-    declare("loop", { ...twice, check: (values) => twice.check!(values).slice(1) }, source),
+    declare("loop", { ...twice, check: (...given) => twice.check!(...given).slice(1) }, source),
   );
 });
 
@@ -1375,6 +1382,51 @@ const slotApp = Effect.fn("slotApp")(function* () {
   return { group, read, save, undo };
 });
 
+it.effect("a saved model that can't run any more stops no other save", () =>
+  Effect.gen(function* () {
+    const runs = ["gpt", "opus", "glm"];
+    const input = slotLoop();
+    const { service, load } = yield* loaded({
+      ...input,
+      fields: {
+        ...input.fields,
+        reviewers: { ...input.fields.reviewers, models: runs },
+        builder: { kind: "model", title: "Builder", optional: true, models: runs },
+        proud: { kind: "switch", title: "Proud", default: false },
+      },
+    });
+    const save = Effect.fn(function* (change: Readonly<Record<string, unknown>>) {
+      const now = (yield* service.list).groups[0]!;
+      return yield* service.save(
+        { name: "loop", baseVersion: now.version, values: withEntry(now.values, "app", change) },
+        app,
+      );
+    });
+    const reviewers = (...models: ReadonlyArray<string>) => ({
+      reviewers: models.map((slug, at) => ({ name: `r${at}`, model: model(slug) })),
+    });
+    yield* save({ ...reviewers("gpt", "opus"), builder: model("opus") });
+    runs.splice(runs.indexOf("opus"), 1);
+    yield* load();
+
+    yield* save({ proud: true });
+    yield* save({ brief: "Water the beds first." });
+    // The other reviewer, one more, and the untouched one's level or place.
+    yield* save(reviewers("glm", "opus"));
+    yield* save(reviewers("gpt", "opus", "glm"));
+    yield* save(reviewers("opus", "gpt"));
+
+    const changed = yield* Effect.flip(save(reviewers("opus", "kimi")));
+    assert.include(changed.message, "Reviewer 2 is on kimi, which can't run as a reviewer");
+    assert.notInclude(changed.message, "Reviewer 1");
+    yield* save({ ...reviewers("gpt", "glm"), builder: model("gpt") });
+    const again = yield* Effect.flip(save(reviewers("gpt", "opus")));
+    assert.include(again.message, "Reviewer 2 is on opus");
+    const builder = yield* Effect.flip(save({ builder: model("opus") }));
+    assert.include(builder.message, "Builder is on opus");
+  }),
+);
+
 it.effect("model slots are added, removed and changed in the app, each in the history", () =>
   Effect.gen(function* () {
     const { group, read, save } = yield* slotApp();
@@ -1393,6 +1445,48 @@ it.effect("model slots are added, removed and changed in the app, each in the hi
       );
     }
   }),
+);
+
+it.effect(
+  "a model its field can't run is refused in the app's words, in one field and in a slot",
+  () =>
+    Effect.gen(function* () {
+      const input = slotLoop();
+      const { service } = yield* loaded({
+        ...input,
+        fields: {
+          ...input.fields,
+          reviewers: { ...input.fields.reviewers, models: ["gpt", "opus", "glm-*"] },
+          builder: { kind: "model", title: "Builder", optional: true, models: ["gpt"] },
+        },
+        check: (values, nameOf) => {
+          const { base, builder } = values.entries["app"]!.values;
+          return base === "forbidden" ? [`Not with ${nameOf(builder as never)}.`] : [];
+        },
+      });
+      const now = (yield* service.list).groups[0]!;
+      const save = (values: WorkflowSettingsValues) =>
+        service.save({ name: "loop", baseVersion: now.version, values }, app, ({ model }) =>
+          model.toUpperCase(),
+        );
+      const slot = yield* Effect.flip(save(withSlots(now.values, ["a:gpt", "b:glm"])));
+      assert.strictEqual(
+        slot.message,
+        "Reviewer 2 is on GLM, which can't run as a reviewer on this server. Pick another model for it.",
+      );
+      const one = yield* Effect.flip(
+        save(withEntry(now.values, "app", { builder: model("gpt-mini") })),
+      );
+      assert.strictEqual(
+        one.message,
+        "Builder is on GPT-MINI, which can't run in this role on this server. Pick another model for it.",
+      );
+      const rule = yield* Effect.flip(
+        save(withEntry(now.values, "app", { base: "forbidden", builder: model("gpt") })),
+      );
+      assert.strictEqual(rule.message, "Not with GPT.");
+      yield* save(withSlots(now.values, ["a:gpt", "b:glm-5"]));
+    }),
 );
 
 it.effect("undo sets back only the model slots that version added, removed or changed", () =>

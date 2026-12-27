@@ -15,6 +15,11 @@ import { copySorted } from "./Array.ts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
 
+/** Whether `model` is one of `names`, each a name or a start and `*`. Without names, any is. */
+export const isModelAmong = (names: ReadonlyArray<string> | undefined, model: string): boolean =>
+  names === undefined ||
+  names.some((name) => (name.endsWith("*") ? model.startsWith(name.slice(0, -1)) : model === name));
+
 export function modelSelectionCommandType(
   currentInstanceId: ProviderInstanceId,
   selection: ModelSelection,

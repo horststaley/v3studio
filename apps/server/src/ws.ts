@@ -170,6 +170,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as PushNotifier from "./push/PushNotifier.ts";
+import type { ModelName } from "./workflows/settings.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -3485,6 +3486,14 @@ const layerWsRpc = (
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const signedInAs = sessionSignedInAs(serverAuth, currentSessionId);
+        const modelNames = Effect.map(
+          providerRegistry.getProviders,
+          (providers): ModelName =>
+            (chosen) =>
+              providers
+                .find((provider) => provider.instanceId === chosen.instanceId)
+                ?.models.find((model) => model.slug === chosen.model)?.name ?? chosen.model,
+        );
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
@@ -3970,9 +3979,13 @@ const layerWsRpc = (
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
           [WS_METHODS.workflowSettingsGet]: (_input) => workflowSettings.list,
           [WS_METHODS.workflowSettingsSave]: (input) =>
-            Effect.flatMap(signedInAs, (by) => workflowSettings.save(input, by)),
+            Effect.flatMap(Effect.all([signedInAs, modelNames]), ([by, nameOf]) =>
+              workflowSettings.save(input, by, nameOf),
+            ),
           [WS_METHODS.workflowSettingsUndo]: (input) =>
-            Effect.flatMap(signedInAs, (by) => workflowSettings.undo(input, by)),
+            Effect.flatMap(Effect.all([signedInAs, modelNames]), ([by, nameOf]) =>
+              workflowSettings.undo(input, by, nameOf),
+            ),
           [WS_METHODS.workflowSettingsChoices]: (input) =>
             input.from === "repos"
               ? WorkflowSettings.projectRepos(

@@ -7,6 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 
 export interface Demo {
   readonly address: string;
@@ -36,7 +37,7 @@ export const startDemo = Effect.fn("startDemo")(
     );
     yield* fs.writeFileString(
       path.join(baseDir, "userdata", "settings.json"),
-      '{"workflowsEnabled":true}',
+      yield* encodeJson(yield* serverSettings),
     );
 
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
@@ -72,7 +73,7 @@ export const startDemo = Effect.fn("startDemo")(
       ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
     // The server makes its database on its first start and reads the threads put there on its next.
-    yield* serve.pipe(
+    const { dbPath } = yield* serve.pipe(
       Effect.andThen(
         Effect.tryPromise({
           try: () => seedShowcaseEnvironment({ baseDir }),
@@ -81,6 +82,18 @@ export const startDemo = Effect.fn("startDemo")(
         }),
       ),
       Effect.scoped,
+    );
+    yield* placeLoop(baseDir, dbPath, (workspace) =>
+      run(
+        "node",
+        cli("project", "add", "--base-dir", baseDir, "--title", "Garden", workspace),
+      ).pipe(
+        Effect.map(({ stdout }) => /[0-9a-f]{8}-[0-9a-f-]{27}/.exec(stdout)?.[0]),
+        Effect.filterOrFail(
+          (id) => id !== undefined,
+          () => new ScenarioError({ message: "The garden project was not added." }),
+        ),
+      ),
     );
     yield* serve;
     for (const kind of ["merge", "design", "naming"]) yield* ask(kind, kind);

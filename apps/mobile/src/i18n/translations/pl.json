@@ -13414,6 +13414,11 @@
   "d4c37d2d4ca7393d": "Niedostępny",
   "228a4d50a9bcd113": ["Usuń z ulubionych: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Dodaj do ulubionych: ", ["provider"], ", ", ["model"]],
+  "374ae6cee21d460c": [
+    "Według serwera ",
+    ["provider"],
+    " nie jest zalogowany. Agenci przepływu pracy mogą logować się w inny sposób."
+  ],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",
@@ -15183,6 +15188,21 @@
     ". Dodaj nowego, aby usunąć innego."
   ],
   "52907942889a7b58": "Nie ustawiono modelu.",
+  "bb5ccefddbd77421": [
+    "Ten serwer nie ma modelu, który może działać w tej roli (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f541296f9ee24430": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie może działać w tej roli na tym serwerze. Wybierz inny model."
+  ],
   "5c07d8f2e865bc06": "Niedostępny",
   "5fd07b52c386807b": [
     {

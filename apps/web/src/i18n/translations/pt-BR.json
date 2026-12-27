@@ -10200,6 +10200,14 @@
   "08434be2072a0dad": "Nenhum favorito ainda",
   "a6979d1580d6e58e": "Pesquisando modelos do projeto...",
   "1c0ea80db888744e": "Nenhum modelo encontrado",
+  "bf50224c387c97bf": [
+    "Segundo o servidor, ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está conectado. Os agentes do workflow podem se conectar de outra forma."
+  ],
   "1b4fa45dbaca4b1d": "Configurações do provedor",
   "573648d51e8407c4": [["label"], ": desativado nas configurações."],
   "4133fd562fbb0859": [["label"], ": indisponível. ", ["message"]],
@@ -23964,6 +23972,21 @@
     ". Adicione um para remover outro."
   ],
   "52907942889a7b58": "Nenhum modelo definido.",
+  "bb5ccefddbd77421": [
+    "Este servidor não tem nenhum modelo que possa ser executado nesta função (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não pode ser executado nesta função neste servidor. Escolha outro modelo."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

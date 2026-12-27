@@ -135,6 +135,19 @@ const Archimedes = Schema.Struct({
 });
 export type Archimedes = typeof Archimedes.Type;
 
+/**
+ * The models each role's boxes can run on this server, where the warden's proxy and the boxes'
+ * network leave some out: names, or a start and `*`. The app lists no others for the role, and a
+ * save with another is refused. A role left out takes any.
+ */
+const ModelNames = Schema.optional(Schema.Array(Schema.String).check(Schema.isMinLength(1)));
+const Models = Schema.Struct({
+  planner: ModelNames,
+  builder: ModelNames,
+  reviewers: ModelNames,
+  dispatcher: ModelNames,
+});
+
 const Machine = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
   github: Schema.Struct({
@@ -153,6 +166,7 @@ const Machine = Schema.Struct({
   /** Stays here, out of the app, as the warden and GitHub do. */
   aristotle: Schema.optional(Aristotle),
   archimedes: Schema.optional(Archimedes),
+  models: Schema.optional(Models),
   projects: Schema.Record(Schema.String, FileEntry),
 });
 export type Machine = typeof Machine.Type;
@@ -352,7 +366,10 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
 };
 
 /** Today's rules, across a project's fields and across projects. */
-const problems = (values: WorkflowSettingsValues) => {
+const problems = (
+  values: WorkflowSettingsValues,
+  nameOf = (model: typeof Model.Type) => model.model,
+) => {
   const entries = Object.entries(values.entries).map(
     ([name, entry]) => [name, entry.values as unknown as Fields, entry.on] as const,
   );
@@ -386,12 +403,17 @@ const problems = (values: WorkflowSettingsValues) => {
     ...entries.flatMap(([entry, fields, on]) => {
       // One that is off may have none yet.
       const reviewers = fields.reviewers ?? [];
-      const models = reviewers.map(
-        (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
-      );
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
-      if (new Set(models).size !== models.length) {
-        found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      const numbered = reviewers.map(({ model }, at) => ({ number: at + 1, model }));
+      for (const [first, ...others] of Object.values(
+        Object.groupBy(numbered, ({ model }) => `${model.instanceId} ${model.model}`),
+      ).map((group) => group ?? [])) {
+        if (first === undefined || others.length === 0) continue;
+        const numbers = [first, ...others].map(({ number }) => number);
+        found.push({
+          field: "reviewers",
+          message: `Reviewers ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} are ${others.length === 1 ? "both" : "all"} on ${nameOf(first.model)}. Each reviewer needs a model of its own.`,
+        });
       }
       if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
         found.push({
@@ -529,6 +551,9 @@ export const LOOP = {
     },
     reviewers: {
       kind: "model-slots",
+      get models() {
+        return loadMachine()?.models?.reviewers;
+      },
       title: "Reviewers",
       help: "Every one must approve a change before it merges. At least two, each on a model of its own",
       min: 2,
@@ -536,12 +561,18 @@ export const LOOP = {
     },
     builder: {
       kind: "model",
+      get models() {
+        return loadMachine()?.models?.builder;
+      },
       title: "Builder",
       help: "Builds the change and fixes what CI and the reviewers find",
       group: AGENTS,
     },
     dispatch: {
       kind: "model",
+      get models() {
+        return loadMachine()?.models?.planner;
+      },
       project: "project",
       title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
@@ -652,6 +683,9 @@ export const LOOP = {
     },
     dispatcher_model: {
       kind: "model",
+      get models() {
+        return loadMachine()?.models?.dispatcher;
+      },
       title: "Its model",
       help: "Opus 5.6 with the builder's provider, unless you pick another.",
       optional: true,

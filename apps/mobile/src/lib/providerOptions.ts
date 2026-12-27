@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
@@ -23,6 +24,22 @@ export function resolveProviderOptionDescriptors(input: {
     caps: input.capabilities,
     selections: withImplicitFastModeDefault(input.capabilities, input.selections),
   });
+}
+
+/** Without the options at the value the model has anyway, as with Fast off. */
+export function changedProviderOptions(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  capabilities: ModelCapabilities | null | undefined,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const standard = resolveProviderOptionDescriptors({ capabilities, selections: undefined });
+  const valueOf = (descriptor: ProviderOptionDescriptor | undefined) =>
+    descriptor?.type === "boolean"
+      ? descriptor.currentValue === true
+      : getProviderOptionCurrentValue(descriptor);
+  return descriptors.filter(
+    (descriptor) =>
+      valueOf(descriptor) !== valueOf(standard.find((candidate) => candidate.id === descriptor.id)),
+  );
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */

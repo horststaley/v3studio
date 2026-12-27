@@ -12377,6 +12377,11 @@
   "d4c37d2d4ca7393d": "Indisponível",
   "228a4d50a9bcd113": ["Remover dos favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Adicionar aos favoritos: ", ["provider"], ", ", ["model"]],
+  "374ae6cee21d460c": [
+    "Segundo o servidor, ",
+    ["provider"],
+    " não está conectado. Os agentes do workflow podem se conectar de outra forma."
+  ],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",
@@ -14061,6 +14066,21 @@
     ". Adicione um para remover outro."
   ],
   "52907942889a7b58": "Nenhum modelo definido.",
+  "bb5ccefddbd77421": [
+    "Este servidor não tem nenhum modelo que possa ser executado nesta função (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f541296f9ee24430": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não pode ser executado nesta função neste servidor. Escolha outro modelo."
+  ],
   "5c07d8f2e865bc06": "Indisponível",
   "5fd07b52c386807b": [
     {

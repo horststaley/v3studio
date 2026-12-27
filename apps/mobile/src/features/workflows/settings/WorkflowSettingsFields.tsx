@@ -26,7 +26,7 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, isModelAmong } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -34,9 +34,10 @@ import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
-import { buildModelOptions } from "../../../lib/modelOptions";
+import { buildModelOptions, buildSettingModelOptions } from "../../../lib/modelOptions";
 import {
   applyProviderOptionSelection,
+  changedProviderOptions,
   resolveProviderOptionDescriptors,
 } from "../../../lib/providerOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
@@ -90,6 +91,7 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 }
 
 export function FieldControl(props: ControlProps) {
+  const gt = useGT();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -127,6 +129,7 @@ export function FieldControl(props: ControlProps) {
         <FormField
           label={field.title}
           value={typeof value === "string" ? value : ""}
+          {...(field.optional ? { placeholder: gt`None` } : {})}
           disabled={disabled}
           onChange={(text) => onChange(text === "" && field.optional ? undefined : text)}
         />
@@ -663,7 +666,7 @@ function ModelRow({
   const config = useEnvironmentServerConfig(target.environmentId);
   const selection = selectionOf(value);
   const optionFor = (wanted: ModelSelection | null) =>
-    buildModelOptions(config, wanted, undefined, project).find(
+    buildModelOptions(config, wanted, undefined, project, true, true).find(
       (candidate) =>
         candidate.selection.instanceId === wanted?.instanceId &&
         candidate.selection.model === wanted?.model,
@@ -680,12 +683,21 @@ function ModelRow({
   const standardOption = optionFor(standard);
   // Its short name, as the row has little room.
   const standardName = standardOption?.shortName ?? standardOption?.label ?? standard?.model;
+  // What the step would run on, where the field doesn't say of its own what none means.
+  const runsOn = selection ?? (field.empty === undefined ? standard : null);
+  const cantRun = runsOn !== null && !isModelAmong(field.models, runsOn.model);
+  const nothingToPick =
+    config !== null &&
+    field.models !== undefined &&
+    buildSettingModelOptions(config, null, project, field.models).length === 0;
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: option?.capabilities,
     selections: selection?.options,
   });
   // The reasoning has a row of its own, below.
-  const others = descriptors.filter((descriptor) => !isReasoningSelect(descriptor));
+  const others = changedProviderOptions(descriptors, option?.capabilities).filter(
+    (descriptor) => !isReasoningSelect(descriptor),
+  );
   const traits =
     descriptors.length === 0
       ? (selection?.options ?? []).map((choice) =>
@@ -729,6 +741,21 @@ function ModelRow({
       {selection === null && !field.optional ? (
         <Note warning>
           <T>No model is set.</T>
+        </Note>
+      ) : null}
+      {nothingToPick ? (
+        <Note warning>
+          <T>
+            This server has no model that can run in this role (
+            <Var>{field.models?.join(", ")}</Var>).
+          </T>
+        </Note>
+      ) : cantRun ? (
+        <Note warning>
+          <T>
+            <Var>{(selection === null ? standardName : option?.label) ?? runsOn.model}</Var> can't
+            run in this role on this server. Pick another model.
+          </T>
         </Note>
       ) : null}
       {modelGone ? (

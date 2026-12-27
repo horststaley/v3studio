@@ -10230,6 +10230,14 @@
   "08434be2072a0dad": "Pas encore de favori",
   "a6979d1580d6e58e": "Recherche des modèles du projet...",
   "1c0ea80db888744e": "Aucun modèle trouvé",
+  "bf50224c387c97bf": [
+    "D'après le serveur, ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est pas connecté. Les agents du workflow se connectent peut-être autrement."
+  ],
   "1b4fa45dbaca4b1d": "Paramètres des fournisseurs",
   "573648d51e8407c4": [["label"], " : désactivé dans les paramètres."],
   "4133fd562fbb0859": [["label"], " : indisponible. ", ["message"]],
@@ -24063,6 +24071,21 @@
     ". Ajoutez-en un pour en retirer un autre."
   ],
   "52907942889a7b58": "Aucun modèle n'est défini.",
+  "bb5ccefddbd77421": [
+    "Ce serveur n'a aucun modèle pouvant tourner dans ce rôle (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ne peut pas tourner dans ce rôle sur ce serveur. Choisissez un autre modèle."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

@@ -5,6 +5,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  offeredAsSetting,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
@@ -51,6 +52,34 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
 });
 
 describe("isProviderInstancePickerReady", () => {
+  it("offers an agent that isn't known to be signed in only where a model is a setting", () => {
+    const signedOut = (change: Partial<ServerProvider> = {}) => {
+      const [entry] = deriveProviderInstanceEntries([
+        {
+          ...provider({
+            provider: ProviderDriverKind.make("claudeAgent"),
+            instanceId: "claude_boxed",
+            status: "error",
+            models: [model("claude-opus-5-6")],
+          }),
+          auth: { status: "unauthenticated" },
+          ...change,
+        },
+      ]);
+      return entry!;
+    };
+
+    expect(isProviderInstancePickerReady(signedOut())).toBe(false);
+    expect(isProviderInstancePickerReady(offeredAsSetting(signedOut()))).toBe(true);
+    // As when the check of its sign-in failed or timed out.
+    const unknown = signedOut({ auth: { status: "unknown" }, status: "warning" });
+    expect(isProviderInstancePickerReady(unknown)).toBe(false);
+    expect(isProviderInstancePickerReady(offeredAsSetting(unknown))).toBe(true);
+    for (const change of [{ installed: false }, { enabled: false }, { models: [] }]) {
+      expect(isProviderInstancePickerReady(offeredAsSetting(signedOut(change)))).toBe(false);
+    }
+  });
+
   it("rejects a disabled instance even while its last probe status is ready", () => {
     const [entry] = deriveProviderInstanceEntries([
       provider({

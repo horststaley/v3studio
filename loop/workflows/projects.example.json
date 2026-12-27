@@ -16,6 +16,12 @@
     "data": "/home/OWNER/.local/share/loop/archimedes"
   },
   "sweep": "15 minutes",
+  "models": {
+    "planner": ["claude-*"],
+    "builder": ["claude-*"],
+    "reviewers": ["claude-*", "gpt-*"],
+    "dispatcher": ["claude-*"]
+  },
   "projects": {
     "example": {
       "project": "00000000-0000-4000-8000-000000000000",

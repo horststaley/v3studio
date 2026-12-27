@@ -15,6 +15,7 @@ import {
   type WorkflowSettingsSource,
   type WorkflowSettingsValues,
 } from "@t3tools/contracts";
+import { isModelAmong } from "@t3tools/shared/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -38,6 +39,11 @@ export interface FieldInput {
   readonly from?: WorkflowSettingsSource;
   readonly project?: string;
   readonly spans?: ReadonlyArray<string>;
+  /**
+   * For a model or model slots: the models the field takes, each a name or a start and `*`, as in
+   * `claude-*`. The app lists no others and a save with another is refused. Unset, it takes any.
+   */
+  readonly models?: ReadonlyArray<string> | undefined;
   /** For long text: the blanks the workflow fills in, `{{name}}` in the text, and what each becomes. */
   readonly blanks?: ReadonlyArray<WorkflowSettingsBlank>;
 }
@@ -65,8 +71,14 @@ export interface SettingsInput {
   readonly entries?: string;
   readonly shared?: Readonly<Record<string, FieldInput>>;
   readonly fields?: Readonly<Record<string, FieldInput>>;
-  /** Rules across fields and entries, as problems; nothing is saved while one is found. */
-  readonly check?: (values: WorkflowSettingsValues) => ReadonlyArray<ProblemInput>;
+  /**
+   * Rules across fields and entries, as problems; nothing is saved while one is found. `nameOf`
+   * gives what the app calls a model, for the problem's words.
+   */
+  readonly check?: (
+    values: WorkflowSettingsValues,
+    nameOf: ModelName,
+  ) => ReadonlyArray<ProblemInput>;
   /**
    * What the workflow's own files say. Imported once while nothing is saved, and the source of
    * every `confirm` field each time the file loads, until the app can confirm such a change.
@@ -182,6 +194,7 @@ const FIELD_OPTIONS = [
   "from",
   "project",
   "spans",
+  "models",
   "blanks",
 ];
 const SOURCES: Readonly<Record<string, ReadonlyArray<WorkflowSettingsSource>>> = {
@@ -246,8 +259,49 @@ const isModel = (value: unknown): boolean =>
           (typeof option["value"] === "string" || typeof option["value"] === "boolean"),
       )));
 
+interface ChosenModel {
+  readonly instanceId: string;
+  readonly model: string;
+}
+/** What the app calls a model. */
+export type ModelName = (chosen: ChosenModel) => string;
+const slugOf: ModelName = (chosen) => chosen.model;
+interface ModelContext {
+  readonly nameOf?: ModelName | undefined;
+  /** The field's models as saved now: one that can't run is refused only when it is new there. */
+  readonly saved?: ReadonlyArray<string> | undefined;
+}
+const modelsIn = (field: WorkflowSettingsField, value: unknown): ReadonlyArray<string> => {
+  if (field.kind === "model") return isModel(value) ? [(value as ChosenModel).model] : [];
+  if (field.kind !== "model-slots" || !Array.isArray(value)) return [];
+  return value.flatMap((slot) =>
+    isRecord(slot) && isModel(slot["model"]) ? [(slot["model"] as ChosenModel).model] : [],
+  );
+};
+
+/** The slots are named as in the app, by their number. */
+const cantRun = (
+  field: WorkflowSettingsField,
+  chosen: ReadonlyArray<ChosenModel>,
+  { nameOf = slugOf, saved }: ModelContext,
+) => {
+  const slots = field.kind === "model-slots";
+  const wrong = chosen.flatMap((model, at) =>
+    isModelAmong(field.models, model.model) || saved?.includes(model.model)
+      ? []
+      : [
+          `${slots ? `Reviewer ${at + 1}` : field.title} is on ${nameOf(model)}, which can't run ${slots ? "as a reviewer" : "in this role"} on this server. Pick another model for it.`,
+        ],
+  );
+  return wrong.length === 0 ? undefined : wrong.join(" ");
+};
+
 /** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
-const valueProblem = (field: WorkflowSettingsField, value: unknown): string | undefined => {
+const valueProblem = (
+  field: WorkflowSettingsField,
+  value: unknown,
+  models: ModelContext = {},
+): string | undefined => {
   if (value === undefined || value === null) {
     return field.optional ? undefined : `${field.title} needs a value.`;
   }
@@ -293,7 +347,9 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
       return unknown.length === 0 ? undefined : `${field.title} has no ${unknown.join(", ")}.`;
     }
     case "model":
-      return isModel(value) ? undefined : `${field.title} is a model and its options.`;
+      return isModel(value)
+        ? cantRun(field, [value as ChosenModel], models)
+        : `${field.title} is a model and its options.`;
     case "model-slots": {
       if (
         !Array.isArray(value) ||
@@ -311,7 +367,11 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
       if (new Set(names).size !== names.length) return `${field.title} names one twice.`;
       return field.min !== undefined && value.length < field.min
         ? `${field.title} needs at least ${field.min}.`
-        : undefined;
+        : cantRun(
+            field,
+            value.map((slot: { readonly model: ChosenModel }) => slot.model),
+            models,
+          );
     }
     case "text":
       if (typeof value !== "string" || (value.trim() === "" && !field.optional)) {
@@ -352,6 +412,18 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   }
   if (input.spans !== undefined && input.kind !== "span") {
     throw new Error(`${at}: only a span field takes \`spans\`.`);
+  }
+  if (input.models !== undefined) {
+    if (input.kind !== "model" && input.kind !== "model-slots") {
+      throw new Error(`${at}: only a model field takes \`models\`.`);
+    }
+    if (
+      !Array.isArray(input.models) ||
+      input.models.length === 0 ||
+      !input.models.every((name) => typeof name === "string" && name.trim() !== "")
+    ) {
+      throw new Error(`${at}'s models are a list of names, as in ["claude-*"].`);
+    }
   }
   if (sources.length > 0 && input.options === undefined && input.from === undefined) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
@@ -419,6 +491,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(options === undefined ? {} : { options }),
     ...(input.from === undefined ? {} : { from: input.from }),
     ...(input.project === undefined ? {} : { project: input.project }),
+    ...(input.models === undefined ? {} : { models: [...input.models] }),
     ...(input.kind === "span" ? { spans: input.spans ?? DEFAULT_SPANS } : {}),
     ...(blanks === undefined ? {} : { blanks }),
   };
@@ -499,11 +572,16 @@ export const problems = (
   values: WorkflowSettingsValues,
   /** Entries the files don't list yet, whose `confirm` fields the files give once they do. */
   waiting: ReadonlySet<string> = new Set(),
+  /** For a save: what the app calls models, and the values it changes. */
+  save: { readonly nameOf?: ModelName | undefined; readonly from?: WorkflowSettingsValues } = {},
 ): ReadonlyArray<WorkflowSettingsProblem> => {
   const { declaration } = declared;
   const own = [
     ...declaration.shared.flatMap((field) => {
-      const wrong = valueProblem(field, values.shared[field.key]);
+      const wrong = valueProblem(field, values.shared[field.key], {
+        nameOf: save.nameOf,
+        saved: modelsIn(field, save.from?.shared[field.key]),
+      });
       return wrong === undefined ? [] : [{ entry: null, field: field.key, message: wrong }];
     }),
     ...Object.entries(values.entries).flatMap(([name, entry]) => [
@@ -515,7 +593,10 @@ export const problems = (
         const value = entry.values[field.key];
         // One that is off may be saved before its slots are filled in; turning it on needs them.
         if (field.kind === "model-slots" && !entry.on && value === undefined) return [];
-        const wrong = valueProblem(field, value);
+        const wrong = valueProblem(field, value, {
+          nameOf: save.nameOf,
+          saved: modelsIn(field, save.from && entryOf(save.from, name)?.values[field.key]),
+        });
         return wrong === undefined ? [] : [{ entry: name, field: field.key, message: wrong }];
       }),
     ]),
@@ -523,7 +604,7 @@ export const problems = (
   // The workflow's own rules read whole values, so they wait until each field is right.
   if (own.length > 0 || declared.check === undefined) return own;
   try {
-    return declared.check(values).map(problemOf);
+    return declared.check(values, save.nameOf ?? slugOf).map(problemOf);
   } catch (error) {
     return [
       {

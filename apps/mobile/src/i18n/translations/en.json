@@ -12189,6 +12189,11 @@
   "d4c37d2d4ca7393d": "Unavailable",
   "228a4d50a9bcd113": ["Remove from favorites: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Add to favorites: ", ["provider"], ", ", ["model"]],
+  "374ae6cee21d460c": [
+    "The server says ",
+    ["provider"],
+    " isn't signed in. The workflow's agents may sign in another way."
+  ],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",
@@ -13859,6 +13864,21 @@
     " stay. Add one to remove another."
   ],
   "52907942889a7b58": "No model is set.",
+  "bb5ccefddbd77421": [
+    "This server has no model that can run in this role (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "f541296f9ee24430": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " can't run in this role on this server. Pick another model."
+  ],
   "5c07d8f2e865bc06": "Unavailable",
   "5fd07b52c386807b": [
     {

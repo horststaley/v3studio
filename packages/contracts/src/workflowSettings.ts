@@ -72,6 +72,11 @@ export const WorkflowSettingsField = Schema.Struct({
   from: Schema.optional(WorkflowSettingsSource),
   /** The key of the field naming the V3 Studio project that branches, tracker values and a model's default are of. */
   project: Schema.optional(Schema.String),
+  /**
+   * For a model or model slots: the models the field takes, each a name or a start and `*`. Absent
+   * when it takes any.
+   */
+  models: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Spans offered before "Custom", as in "30 minutes". */
   spans: Schema.optional(Schema.Array(Schema.String)),
   /** For a long text: every blank the workflow fills in. Absent when it names none. */

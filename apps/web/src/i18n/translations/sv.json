@@ -10120,6 +10120,14 @@
   "08434be2072a0dad": "Inga favoriter än",
   "a6979d1580d6e58e": "Söker projektmodeller...",
   "1c0ea80db888744e": "Inga modeller hittades",
+  "bf50224c387c97bf": [
+    "Enligt servern är ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " inte inloggad. Arbetsflödets agenter kan logga in på ett annat sätt."
+  ],
   "1b4fa45dbaca4b1d": "Leverantörsinställningar",
   "573648d51e8407c4": [["label"], ": Inaktiverad i inställningarna."],
   "4133fd562fbb0859": [["label"], ": Inte tillgänglig. ", ["message"]],
@@ -23791,6 +23799,21 @@
     " är kvar. Lägg till en för att ta bort en annan."
   ],
   "52907942889a7b58": "Ingen modell är vald.",
+  "bb5ccefddbd77421": [
+    "Den här servern har ingen modell som kan köras i den här rollen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte köras i den här rollen på den här servern. Välj en annan modell."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

@@ -12,6 +12,7 @@ import {
 
 import {
   buildModelOptions,
+  buildSettingModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
   isModelSelectionUnavailable,
@@ -46,6 +47,80 @@ describe("mobile model options", () => {
     expect(buildModelOptions(pushed, null, undefined, null).map((option) => option.label)).toEqual([
       "GPT-7",
     ]);
+  });
+
+  it("offers a signed-out agent's models only where a model is a setting", () => {
+    const provider = {
+      instanceId: "claude_boxed",
+      driver: "claudeAgent",
+      displayName: "Claude (boxed)",
+      enabled: true,
+      installed: true,
+      auth: { status: "unauthenticated" },
+      models: ["opus", "sonnet"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+    };
+    const config = {
+      providers: [provider, { ...provider, instanceId: "gone", installed: false }],
+    } as unknown as ServerConfig;
+    const selection = { instanceId: ProviderInstanceId.make("claude_boxed"), model: "sonnet" };
+    const offered = (includeSignedOut: boolean) =>
+      buildModelOptions(config, selection, undefined, null, false, includeSignedOut);
+
+    // The chat keeps only what it has saved; asked both ways, neither gets the other's list.
+    expect(offered(false).map((option) => option.selection.model)).toEqual(["sonnet"]);
+    expect(offered(true).map((option) => option.selection.model)).toEqual(["opus", "sonnet"]);
+    expect(offered(false)).toHaveLength(1);
+    expect(groupByProvider(offered(true))).toMatchObject([
+      { providerLabel: "Claude (boxed)", isSignedOut: true },
+    ]);
+  });
+
+  it("offers a workflow setting only what its role can run, and keeps a saved model it can't", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "claude_boxed",
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          auth: { status: "unauthenticated" },
+          models: ["claude-opus", "claude-haiku", "fire/kimi"].map((slug) => ({
+            slug,
+            name: slug,
+            isCustom: false,
+            capabilities: null,
+          })),
+        },
+      ],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { claude_boxed: { driver: "claudeAgent", enabled: true } },
+        providerModelPreferences: {
+          claude_boxed: { hiddenModels: ["claude-haiku"], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+    const offered = (saved: string | null, models?: ReadonlyArray<string>) =>
+      buildSettingModelOptions(
+        config,
+        saved === null
+          ? null
+          : { instanceId: ProviderInstanceId.make("claude_boxed"), model: saved },
+        null,
+        models,
+      ).map((option) => `${option.selection.model}${option.isUnavailable ? " unavailable" : ""}`);
+
+    expect(offered(null)).toEqual(["claude-opus", "fire/kimi"]);
+    expect(offered("claude-opus", ["claude-*"])).toEqual(["claude-opus"]);
+    expect(offered("claude-haiku", ["claude-*"])).toEqual(["claude-opus", "claude-haiku"]);
+    expect(offered("fire/kimi", ["claude-*"])).toEqual(["claude-opus", "fire/kimi unavailable"]);
+    expect(offered(null, ["claude-opus"])).toEqual(["claude-opus"]);
+    expect(offered(null, ["claude"])).toEqual([]);
   });
 
   it("distinguishes same-name OpenCode models without changing their routing", () => {

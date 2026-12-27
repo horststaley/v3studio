@@ -26,7 +26,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { SelectionRow } from "../../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../../components/ui/useBarInset";
-import { buildModelOptions, groupByProvider } from "../../../lib/modelOptions";
+import { buildSettingModelOptions, groupByProvider } from "../../../lib/modelOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useDebouncedValue, usePaginatedBranches } from "../../../state/queries";
@@ -152,11 +152,8 @@ function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
   const navigation = useNavigation();
   const config = useEnvironmentServerConfig(handle.target.environmentId);
   const selection = selectionOf(handle.value);
-  // A saved model its instance no longer offers stays in the list, shown as unavailable.
   const providerGroups = groupByProvider(
-    buildModelOptions(config, selection, undefined, handle.project).map((option) =>
-      option.isRetired === true ? { ...option, isUnavailable: true } : option,
-    ),
+    buildSettingModelOptions(config, selection, handle.project, handle.field.models),
   );
   return (
     <ThreadSettingsPickerScreen
@@ -186,7 +183,7 @@ function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
       }}
       runtimeMode={DEFAULT_RUNTIME_MODE}
       onUpdateRuntimeMode={() => undefined}
-      hidesRuntime
+      isSetting
       onClose={() => navigation.goBack()}
     />
   );

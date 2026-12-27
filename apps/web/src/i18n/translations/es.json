@@ -10159,6 +10159,14 @@
   "08434be2072a0dad": "Aún no hay favoritos",
   "a6979d1580d6e58e": "Buscando modelos del proyecto...",
   "1c0ea80db888744e": "No se encontraron modelos",
+  "bf50224c387c97bf": [
+    "Según el servidor, ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no tiene la sesión iniciada. Los agentes del flujo de trabajo pueden iniciar sesión de otra forma."
+  ],
   "1b4fa45dbaca4b1d": "Ajustes del proveedor",
   "573648d51e8407c4": [["label"], ": desactivado en los ajustes."],
   "4133fd562fbb0859": [["label"], ": no disponible. ", ["message"]],
@@ -23958,6 +23966,21 @@
     ". Añade uno para quitar otro."
   ],
   "52907942889a7b58": "No hay ningún modelo definido.",
+  "bb5ccefddbd77421": [
+    "Este servidor no tiene ningún modelo que pueda ejecutarse en este rol (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")."
+  ],
+  "d7cd3c0218d1de20": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no puede ejecutarse en este rol en este servidor. Elige otro modelo."
+  ],
   "5fd07b52c386807b": [
     {
       "i": 1,

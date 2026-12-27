@@ -126,7 +126,20 @@ describe("the loop's settings", () => {
     settingsWith({
       reviewers: reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[0]?.model })),
     });
-    expect(declared).toThrow("example: each reviewer needs a model of its own");
+    expect(declared).toThrow(
+      /example: Reviewers 1 and 2 are both on .*\. Each reviewer needs a model of its own\./,
+    );
+  });
+  it("refuses a model its role can't run on this server, and only where the file says so", () => {
+    const models = { builder: ["claude-opus-5-6"], reviewers: ["claude-*"] };
+    settingsWith({}, {}, { models: undefined });
+    expect(declared).not.toThrow();
+    settingsWith({}, {}, { models });
+    expect(declared).toThrow("is on gpt-5, which can't run as a reviewer on this server.");
+    settingsWith({}, {}, { models: { ...models, reviewers: ["claude-*", "gpt-*"] } });
+    expect(declared).not.toThrow();
+    settingsWith({}, {}, { models: { planner: ["claude-opus-*"], builder: ["claude-opus"] } });
+    expect(declared).toThrow(/Builder is on claude-opus-5-6, .*Planner is on claude-sonnet-5-6, /);
   });
   it("refuses two reviewers with one name, as the reviewers field does", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{
@@ -533,7 +546,7 @@ describe("reviewers in the app", () => {
         Effect.map(Effect.flip(app.save(slots)), (error) => error.message);
       expect(yield* refused([first!])).toContain("Reviewers");
       expect(yield* refused([first!, { ...second!, model: first!.model }])).toContain(
-        "each reviewer needs a model of its own",
+        "Reviewers 1 and 2 are both on",
       );
       const { images: _, ...silent } = second!;
       expect(yield* refused([first!, silent])).toContain("whether it looks at pictures");
