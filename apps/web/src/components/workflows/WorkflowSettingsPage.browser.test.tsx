@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The route loads its page lazily; importing it here keeps that out of the test's timeout.
 import "~/components/workflows/WorkflowsPage";
@@ -107,6 +108,7 @@ const saved = {
   started: "In Progress",
   labels: ["loop"],
   planner: chosen("claude-sonnet-5-6", "high"),
+  builder: chosen("demo/deepseek"),
   reviewers: [
     { name: "first", model: chosen("demo/kimi", "low") },
     { name: "second", model: chosen("demo/deepseek") },
@@ -130,9 +132,11 @@ const GROUP: WorkflowSettingsGroup = {
       field("base", "choice", "Base branch", { from: "branches", project: "project" }),
       field("started", "choice", "Started state", { from: "tracker-states", project: "project" }),
       field("labels", "choices", "Labels", { from: "tracker-labels", project: "project" }),
-      field("planner", "model", "Planner", { project: "project" }),
+      field("planner", "model", "Planner", { project: "project", models: ["claude-*"] }),
+      field("builder", "model", "Builder", { models: ["claude-*"] }),
+      field("odd", "model", "Odd one", { optional: true, empty: "Nobody", models: ["gone-*"] }),
       field("helper", "model", "Helper", { optional: true }),
-      field("reviewers", "model-slots", "Reviewers", { min: 2 }),
+      field("reviewers", "model-slots", "Reviewers", { min: 2, models: ["demo/*"] }),
       field("rounds", "number", "Rounds", { min: 1, max: 9 }),
       field("merge", "choice", "Merge method", {
         options: [
@@ -291,14 +295,33 @@ it("offers every model of an installed agent the server says isn't signed in", a
 
   // The planner's saved Sonnet: the whole list of its own agent, not the favorites or Sonnet alone.
   await screen.getByRole("button", { name: /Sonnet 5\.6/ }).click();
-  await expect.element(page.getByText(signedOut)).toBeVisible();
-  for (const name of [/Opus 5\.6/, /Sonnet 5\.6/, /Kimi/, /GLM/, /DeepSeek/]) {
+  await expect.element(page.getByRole("listbox", { name: "Models" })).toBeInTheDocument();
+  console.log("PICKER", document.querySelector("[data-model-picker-content]")?.innerHTML);
+  for (const name of [/Opus 5\.6/, /Sonnet 5\.6/]) {
     await expect.element(option(name)).toBeVisible();
   }
+  await expect.element(page.getByText(signedOut)).toBeVisible();
+  // Its role runs Claude's models alone.
+  await expect.element(option(/Kimi/)).not.toBeInTheDocument();
   await expect.element(option(/Sonnet 5\.6/)).toHaveAttribute("aria-selected", "true");
   await option(/Opus 5\.6/).click();
   await expect.element(page.getByText(signedOut)).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: /^(Claude )?Opus 5\.6/ })).toBeVisible();
+
+  // A saved model the role can't run stays, marked, until another is picked.
+  await expect
+    .element(screen.getByText(/DeepSeek V4\.1 Flash can't run in this role/))
+    .toBeVisible();
+  await screen
+    .getByRole("button", { name: /DeepSeek/ })
+    .first()
+    .click();
+  await expect.element(option(/DeepSeek/)).toHaveTextContent("Unavailable");
+  await option(/Sonnet 5\.6/).click();
+  await expect.element(screen.getByText(/can't run in this role/)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText(/no model that can run in this role \(gone-\*\)/))
+    .toBeVisible();
 
   // With none set, the field names the server's default and its list is not empty.
   await screen.getByRole("button", { name: /Server's default \(.*Opus 5\.6\)/ }).click();
@@ -306,7 +329,10 @@ it("offers every model of an installed agent the server says isn't signed in", a
   await userEvent.keyboard("{Escape}");
 
   await form.save();
-  expect(form.saves[0]).toMatchObject({ planner: chosen("claude-opus-5-6") });
+  expect(form.saves[0]).toMatchObject({
+    planner: chosen("claude-opus-5-6"),
+    builder: chosen("claude-sonnet-5-6"),
+  });
   expect(form.saves[0]).not.toHaveProperty("helper");
 });
 
