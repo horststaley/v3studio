@@ -324,6 +324,7 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
       result: {
         choice: "Go on",
         reason: `Typed in ${name}`,
+        note: `Typed in ${name}`,
         ...(session === undefined ? {} : { answeredBySession: session }),
       },
       outcome: `Answered: Typed in ${name}`,

@@ -51,11 +51,13 @@ const runOfProject = (run: WorkflowRun, projectId: string) =>
 const withoutUnsignedWords = (step: WorkflowStep): WorkflowStep => {
   const { kind, result } = step;
   if (kind !== "ask" || result === null) return step;
-  const { reason: _, ...answer } = (typeof result === "object" ? result : {}) as Schema.JsonObject;
+  const answer = (typeof result === "object" ? result : {}) as Schema.JsonObject;
   if (answer["answeredBySession"]) return step;
   // What it came to and the points under it can repeat them, as the answer to Aristotle's does.
   const { outcome: _outcome, points: _points, ...rest } = step;
-  return { ...rest, result: typeof result === "object" ? answer : null };
+  // Only what it chose: an answer's other fields hold whatever its sender put there.
+  const { choice } = answer;
+  return { ...rest, result: choice === undefined ? null : { choice } };
 };
 
 /** Run `runId`, if it is one of `projectId`'s. */
