@@ -457,6 +457,167 @@ describe("proving a PR with Aristotle", () => {
     );
   });
 
+  describe("a second proof in a project whose first left every property decided", () => {
+    const ASKS = [{ id: "q-1", content: "May head start at 8?" }];
+    /** Two proofs, the second as given; `move` makes the project a conversation at its continue. */
+    const second = (
+      task: FakeTask,
+      over: Omit<Parameters<typeof proving>[0], "aristotle" | "script"> & {
+        readonly conversation?: "new" | "move";
+      } = {},
+    ) => {
+      const { conversation = "new", agent, answer, ...rest } = over;
+      let gates = 0;
+      return runTicket(
+        proving({
+          aristotle: { conversation, script: [refuted, task] },
+          prove: { watch: "1 second" },
+          agent: (turn, world) =>
+            agent?.(turn, world) ??
+            (turn.step === "proof/2/answer/1"
+              ? { decision: "answer", answer: "No.", why: "The ticket says so." }
+              : fixing(turn, world)),
+          answer: (name, world) =>
+            answer?.(name, world) ??
+            (/^proof\/\d+\/ask$/.test(name)
+              ? "Prove it"
+              : name === `merge/${H2}`
+                ? "Merge"
+                : undefined),
+          warden: {
+            gate: () =>
+              ++gates === 1
+                ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+                : { allow: true, reasons: ["the owner answered merge"] },
+          },
+          ...rest,
+        }),
+      );
+    };
+    const secondTask = (world: World) => world.aristotle()!.projects[0]!.tasks[1]!;
+
+    it.each(["new", "move"] as const)(
+      "brings its question to the builder when it stops to ask (%s)",
+      async (conversation) => {
+        const ended = await second(
+          { ...proved("ring_pop_in_bounds"), questions: ASKS, stopsToWait: true },
+          { conversation },
+        );
+        expect(ended.run.status).toBe("completed");
+        expect(secondTask(ended.world).answers).toEqual({ "q-1": "No." });
+        expect(asked(ended.world, `merge/${H2}`).title).toContain(
+          "Aristotle: 1 refuted earlier, 1 proved.",
+        );
+      },
+    );
+
+    it("brings its question to the owner when the ticket leaves it open", async () => {
+      const ended = await second(
+        { ...proved("ring_pop_in_bounds"), questions: ASKS, stopsToWait: true },
+        {
+          agent: (turn) =>
+            turn.step === "proof/2/answer/1"
+              ? { decision: "owner", answer: "No.", why: "The ticket doesn't say." }
+              : undefined,
+          answer: (name) => (name === "proof/2/owner/1" ? "Recommended" : undefined),
+        },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(secondTask(ended.world).answers).toEqual({ "q-1": "No." });
+    });
+
+    it("counts one that finished with a question open as finished, and answers nothing", async () => {
+      const ended = await second({
+        ...proved("ring_pop_in_bounds"),
+        questions: ASKS,
+        endsAsking: 0,
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(steps(ended)).not.toContain("proof/2/answer/1");
+      expect(secondTask(ended.world).answers).toEqual({});
+      expect(asked(ended.world, `merge/${H2}`).title).toContain(
+        "Aristotle: 1 refuted earlier, 1 proved. It asked 1 question nobody answered.",
+      );
+    });
+
+    it("brings up the question of one that stops with a refutation the PR moved past unchanged", async () => {
+      const ended = await second(
+        { ...proved("ring_pop_in_bounds"), questions: ASKS, stopsToWait: true },
+        {
+          agent: (turn) =>
+            turn.step.startsWith("fix/")
+              ? {
+                  pr: 7,
+                  head: H2,
+                  answers: [{ finding: 1, answer: "rejected", reason: "Not at this head." }],
+                }
+              : undefined,
+          answer: (name, world) => {
+            if (name === "proof/1/ask") world.github.push(7, H2);
+            return undefined;
+          },
+        },
+      );
+      expect(ended.run.status).toBe("completed");
+      // It counts as the second proof's result, and never as its work.
+      expect(secondTask(ended.world).answers).toEqual({ "q-1": "No." });
+      expect(asked(ended.world, `merge/${H2}`).title).toContain("Aristotle: 1 refuted, 1 proved.");
+    });
+
+    /** The workflow as it was when it judged a second proof by every property of the project. */
+    const judgingAll = () =>
+      olderVersion([
+        [
+          "aristotle.ts",
+          "const own = before === undefined ? listed : changedSince(",
+          "const own = Date.now() > 0 ? listed : changedSince(",
+        ],
+      ]);
+
+    it("leaves a second proof an older version read as finished as it was", async () => {
+      const before = judgingAll();
+      try {
+        const ended = await second(
+          { ...proved("ring_pop_in_bounds"), questions: ASKS, stopsToWait: true },
+          { upgrade: { from: NodePath.join(before, "ticket.ts"), at: `merge/${H2}` } },
+        );
+        expect(ended.run.status).toBe("completed");
+        expect(steps(ended)).not.toContain("proof/2/answer/1");
+        expect(secondTask(ended.world).answers).toEqual({});
+        expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+      } finally {
+        NodeFS.rmSync(before, { recursive: true, force: true });
+      }
+    });
+
+    it("goes on with a second proof an older version was asking the owner about", async () => {
+      const before = judgingAll();
+      const at = "proof/2/owner/1";
+      try {
+        const ended = await second(
+          { ...proved("ring_pop_in_bounds"), questions: ASKS },
+          {
+            upgrade: { from: NodePath.join(before, "ticket.ts"), at },
+            agent: (turn) =>
+              turn.step === "proof/2/answer/1"
+                ? { decision: "owner", answer: "No.", why: "The ticket doesn't say." }
+                : undefined,
+            answer: (name) => (name === at ? "Recommended" : undefined),
+          },
+        );
+        expect(ended.run.status).toBe("completed");
+        expect(secondTask(ended.world).answers).toEqual({ "q-1": "No." });
+        // No step that was done ran again.
+        expect(ended.world.agentStarts.filter((step) => step.startsWith("proof/2/"))).toEqual([
+          "proof/2/offer",
+          "proof/2/answer/1",
+        ]);
+      } finally {
+        NodeFS.rmSync(before, { recursive: true, force: true });
+      }
+    });
+  });
+
   const MARKS = '{ ...read, looks: "once" as const }';
 
   /** The workflow in a folder of its own, with each text of a file in `lib` as it was before. */
