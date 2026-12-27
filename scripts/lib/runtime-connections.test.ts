@@ -459,7 +459,7 @@ describe("compareWithInventory", () => {
       names: new Map(),
       lookups: [
         { name: "github.com", process: "electron" },
-        { name: "release-assets.githubusercontent.com", process: "electron" },
+        { name: "pkg-containers.githubusercontent.com", process: "electron" },
       ],
       connections: [],
     });
@@ -467,7 +467,7 @@ describe("compareWithInventory", () => {
       observed.map(({ host, problem }) => [host, problem]),
       [
         ["github.com", undefined],
-        ["release-assets.githubusercontent.com", "not listed in docs/privacy/outbound-hosts.json"],
+        ["pkg-containers.githubusercontent.com", "not listed in docs/privacy/outbound-hosts.json"],
       ],
     );
   });

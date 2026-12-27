@@ -384,7 +384,7 @@
       "notContacted": "a schema id in the native module's codegen config"
     },
     "nodejs.org": {
-      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+      "audit": ["I1"]
     },
     "ns.adobe.com": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
@@ -462,7 +462,7 @@
       "audit": ["U3", "C10", "C14", "I1"]
     },
     "release-assets.githubusercontent.com": {
-      "notContacted": "a usual site for a project's dispatcher: its loop box connects to it through the box's own proxy, the app only names it"
+      "audit": ["U1", "U3", "U4", "U7", "C8", "C14", "I1"]
     },
     "release.files.ghostty.org": {
       "notContacted": "where the vendored iOS terminal library comes from: a link in its bundled license notice, and a maintainer's vendoring script that downloads it; the app never fetches it"
