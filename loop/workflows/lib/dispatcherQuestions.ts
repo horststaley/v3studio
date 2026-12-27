@@ -138,20 +138,20 @@ export const dispatcherQuestions = (
             };
           }
           const p = yield* readProject(loop, who.name);
-          const opened = {
-            at: yield* Effect.sync(Date.now),
-            waits: p.timeouts.question,
-            about: asked.run ?? null,
-            link: null,
-          };
-          if (asked.ticket === undefined) return opened;
+          const waits = p.timeouts.question;
+          // Read last, as the card goes up then: a slow ticket read isn't part of its wait.
+          const at = Effect.sync(Date.now);
+          if (asked.ticket === undefined) {
+            return { at: yield* at, waits, about: asked.run ?? null, link: null };
+          }
           const ticket = { project: who.project, url: asked.ticket };
           const detail = yield* issues.read(ticket);
           if (!(yield* ownTicket(who, ticket, detail))) {
             return { refused: `${detail.displayKey} isn't one of your project's tickets` };
           }
           return {
-            ...opened,
+            at: yield* at,
+            waits,
             about: `${detail.displayKey} ${detail.title}`,
             link: /^https?:\/\//.test(detail.url)
               ? { label: detail.displayKey, url: detail.url }

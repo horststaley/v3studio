@@ -531,6 +531,11 @@ it.effect("asks the owner a question of its own, about its own project's run or 
       done: { status: "cancelled", text: "Not asked: the tracker is down" },
     });
     expect(cancelled).toEqual(["question-2"]);
+    // Answered at once: the answer is left to the message, which tells it once.
+    status = "completed";
+    expect(yield* run({})).toMatchObject({
+      done: { status: "completed", text: "It was asked, and has ended: a message says how." },
+    });
     const [first, second] = QUESTION.choices;
     for (const input of [
       { runId: "9" },
@@ -545,7 +550,7 @@ it.effect("asks the owner a question of its own, about its own project's run or 
     ]) {
       expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
     }
-    expect(started).toHaveLength(2);
+    expect(started).toHaveLength(3);
   }),
 );
 
@@ -584,6 +589,10 @@ it.effect("lists its own open questions, and takes back only one of those", () =
     for (const runId of ["2", "3", "4"]) {
       expect(yield* run({ runId })).toMatchObject({ code: "invalid_request" });
     }
+    // Not open may also be not on its card yet: the reply claims no answer.
+    expect(yield* run({ runId: "4" })).toMatchObject({
+      message: expect.stringContaining("its card isn't up yet, so try again in a minute"),
+    });
     expect(withdrawn).toEqual([["1", "question"]]);
   }),
 );

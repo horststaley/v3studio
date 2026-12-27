@@ -142,6 +142,10 @@ export const ask = Effect.fn("dispatch.ask")(function* (
       text: `Not asked: ${detail ?? "a step failed"}`,
     };
   }
+  if (status === "completed") {
+    // Answered or closed before this looked: only the message tells the answer, once.
+    return { runId, status, text: "It was asked, and has ended: a message says how." };
+  }
   return { runId, status, text: `Not asked: ${detail ?? "it ended first"}` };
 });
 
@@ -178,7 +182,7 @@ export const takeBack = Effect.fn("dispatch.takeBack")(function* (
     .pipe(Effect.mapError(refused));
   if (outcome === "not_open") {
     return yield* invalid(
-      "That question isn't open: the owner answered it or it ran out, and a message says which.",
+      "That question isn't open: its card isn't up yet, so try again in a minute, or it has ended, and a message says how.",
     );
   }
   return { runId, status: "running" as const, text: "Taken back: its card is gone." };
