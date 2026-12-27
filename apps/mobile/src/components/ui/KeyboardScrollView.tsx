@@ -1,39 +1,34 @@
-import {
-  createContext,
-  use,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
-import { Keyboard, View, type ScrollViewInstance, type ViewInstance } from "react-native";
+import { createContext, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { View, type ScrollViewInstance, type ViewInstance } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { ScreenScrollView } from "./ScreenScrollView";
 
-const ROOM_ABOVE_KEYBOARD = 8;
+const ROOM_BELOW_TARGET = 8;
 
-/** Keeps the target that has the cursor above the keyboard. */
+/** Keeps the target that has the cursor inside the part of the scroll view that shows. */
 function createKeyboardReveal() {
   let scrollView: ScrollViewInstance | null = null;
   let target: ViewInstance | null = null;
-  let keyboardTop: number | null = null;
   const reveal = () => {
     const frame = scrollView?.getNativeScrollRef();
     const content = scrollView?.getInnerViewRef();
-    if (!frame || !content || target === null || keyboardTop === null) return;
-    const top = keyboardTop - ROOM_ABOVE_KEYBOARD;
+    if (!frame || !content || target === null) return;
     const shown = target;
-    shown.measureInWindow((_x, y, _width, height) => {
-      if (y + height <= top) return;
-      frame.measureInWindow((_frameX, frameY) =>
+    frame.measureInWindow((_frameX, frameY, _frameWidth, frameHeight) =>
+      shown.measureInWindow((_x, y, _width, height) => {
+        if (y + height + ROOM_BELOW_TARGET <= frameY + frameHeight) return;
         shown.measureLayout(content, (_left, contentY) =>
-          scrollView?.scrollTo({ y: contentY + height - (top - frameY), animated: true }),
-        ),
-      );
-    });
+          scrollView?.scrollTo({
+            y: contentY + height + ROOM_BELOW_TARGET - frameHeight,
+            animated: true,
+          }),
+        );
+      }),
+    );
   };
   return {
+    reveal,
     attach: (next: ScrollViewInstance | null) => {
       scrollView = next;
     },
@@ -44,45 +39,39 @@ function createKeyboardReveal() {
     blur: (from: ViewInstance | null) => {
       if (target === from) target = null;
     },
-    layout: (from: ViewInstance | null) => {
+    resize: (from: ViewInstance | null) => {
       if (target === from) reveal();
-    },
-    listen: () => {
-      const show = Keyboard.addListener("keyboardWillShow", (event) => {
-        keyboardTop = event.endCoordinates.screenY;
-        reveal();
-      });
-      const hide = Keyboard.addListener("keyboardWillHide", () => {
-        keyboardTop = null;
-      });
-      return () => {
-        show.remove();
-        hide.remove();
-      };
     },
   };
 }
 
 const KeyboardRevealContext = createContext<ReturnType<typeof createKeyboardReveal> | null>(null);
 
-/** A screen's scroll view that makes room for the keyboard while a field in it is typed in. */
-export function KeyboardScrollView(props: Omit<ComponentProps<typeof ScreenScrollView>, "ref">) {
+/**
+ * A screen's scroll view that ends above the keyboard. It shrinks instead of taking a keyboard
+ * inset (`automaticallyAdjustKeyboardInsets`), with which React Native leaves a short page
+ * scrolled under its glass bar once the keyboard closes.
+ */
+export function KeyboardScrollView(
+  props: Omit<ComponentProps<typeof ScreenScrollView>, "ref" | "onLayout">,
+) {
   const [keyboardReveal] = useState(createKeyboardReveal);
-  // Before paint: a field that takes the cursor as it mounts brings the keyboard at once.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native keyboard's frame comes only as events
-  useLayoutEffect(() => keyboardReveal.listen(), [keyboardReveal]);
   return (
     <KeyboardRevealContext value={keyboardReveal}>
-      <ScreenScrollView
-        {...props}
-        ref={(scrollView) => keyboardReveal.attach(scrollView)}
-        automaticallyAdjustKeyboardInsets
-      />
+      <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+        <ScreenScrollView
+          {...props}
+          ref={(scrollView) => keyboardReveal.attach(scrollView)}
+          onLayout={() => keyboardReveal.reveal()}
+          // A page at rest under a glass bar has a negative offset, which scrollTo else rounds up to 0.
+          scrollToOverflowEnabled
+        />
+      </KeyboardAvoidingView>
     </KeyboardRevealContext>
   );
 }
 
-/** iOS scrolls to the cursor alone: a field and the words under it, in here, are scrolled to whole. */
+/** A field and the words under it, scrolled into view together while the field has the cursor. */
 export function KeyboardScrollTarget(props: {
   readonly className?: string;
   readonly children: ReactNode;
@@ -95,7 +84,7 @@ export function KeyboardScrollTarget(props: {
       className={props.className}
       onFocus={() => keyboardReveal?.focus(view.current)}
       onBlur={() => keyboardReveal?.blur(view.current)}
-      onLayout={() => keyboardReveal?.layout(view.current)}
+      onLayout={() => keyboardReveal?.resize(view.current)}
     >
       {props.children}
     </View>
