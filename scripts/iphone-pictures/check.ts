@@ -101,6 +101,16 @@ export const PAGES: ReadonlyArray<Page> = [
   },
 ];
 
+/**
+ * Steps where the keyboard covers the field that is typed in: known, so they still pass, and the report
+ * names them. Whoever fixes one takes it off this list.
+ */
+const KNOWN_FAULTS: ReadonlyArray<string> = [
+  "duo-folded answering",
+  "duo-open answering",
+  "pro-upright answering",
+];
+
 const holds = (phone: Phone, pose: Pose) => `${phone.saved}-${pose.name}`;
 const stepName = (phone: Phone, pose: Pose, page: Page) => `${holds(phone, pose)} ${page.name}`;
 
@@ -112,11 +122,17 @@ export const stepsOf = (phone: Phone, pages: ReadonlyArray<Page>) =>
       .map((page) => stepName(phone, pose, page)),
   );
 
-const Walked = Schema.Struct({
-  missed: Schema.Array(Schema.Struct({ step: Schema.String, why: Schema.String })),
+const Noted = Schema.Struct({
   /** How often a tab was pressed again, since it wasn't selected after a press. */
   lostPresses: Schema.Number,
+  /** The steps of `KNOWN_FAULTS` that still have their fault. */
+  knownFaults: Schema.Array(Schema.String),
 });
+const Walked = Schema.Struct({
+  ...Noted.fields,
+  missed: Schema.Array(Schema.Struct({ step: Schema.String, why: Schema.String })),
+});
+type Noted = typeof Noted.Type;
 type Walked = typeof Walked.Type;
 const WalkedJson = Schema.fromJsonString(Walked);
 const encodeWalked = Schema.encodeEffect(WalkedJson);
@@ -128,8 +144,8 @@ interface Options {
   readonly pages: ReadonlyArray<Page>;
   /** The names of the steps to walk; the others are left out. */
   readonly steps: ReadonlySet<string>;
-  /** Counts the lost tab presses, also of a phone that stops before its end. */
-  readonly lostPresses: Ref.Ref<number>;
+  /** What to say of the walk beside the missed steps, also of a phone that stops before its end. */
+  readonly noted: Ref.Ref<Noted>;
 }
 
 const succeeds = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -141,6 +157,13 @@ const succeeds = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const says = (error: { readonly message: string }) => error.message.replaceAll(/\s+/g, " ");
 
 const TAB_PRESSES = 5;
+const TURN_TRIES = 20;
+
+/** What x86Sim says when it won't start a phone: the machine's load or memory is past its own limit. */
+const TOO_BUSY = "host limit reached";
+
+/** A line of x86Sim's snapshot: the field that is typed in, under the keyboard or another window. */
+const COVERED_FIELD = /\[focused\].*\[covered\]/;
 
 /** Whether `word` is what is left of `code` after some of its letters were lost. Up to four could be any word. */
 const isLeftOf = (word: string, code: string) => {
@@ -156,7 +179,7 @@ const isLeftOf = (word: string, code: string) => {
 export const photograph = Effect.fn("photograph")(function* (
   phone: Phone,
   demo: Demo,
-  { app, out, pages, steps, lostPresses }: Options,
+  { app, out, pages, steps, noted }: Options,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -206,7 +229,7 @@ export const photograph = Effect.fn("photograph")(function* (
           message: `The ${label} tab was pressed ${TAB_PRESSES} times and never selected.`,
         });
       }
-      yield* Ref.update(lostPresses, (count) => count + 1);
+      yield* Ref.update(noted, (all) => ({ ...all, lostPresses: all.lostPresses + 1 }));
     }
   });
   const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
@@ -220,20 +243,26 @@ export const photograph = Effect.fn("photograph")(function* (
   const missed: Array<Walked["missed"][number]> = [];
 
   const discard = run("x86sim", ["device", "delete", device, "--stop"]).pipe(Effect.ignore);
-  yield* Effect.acquireRelease(
-    discard.pipe(Effect.andThen(run("x86sim", ["saved", "restore", phone.saved, device]))),
-    () => discard,
+  yield* Effect.addFinalizer(() => discard);
+  yield* Effect.gen(function* () {
+    yield* discard;
+    yield* run("x86sim", ["saved", "restore", phone.saved, device]);
+    // x86Sim itself waits here until the machine's load and memory are within its limits.
+    yield* run("x86sim", ["start", device, "--wait", "2400"]);
+    yield* sim("wait", "home", "300");
+    yield* sim("status_bar", "override", "--time", "9:41", "--batteryLevel", "100");
+    yield* sim("ui", "appearance", "light");
+    if (phone.poses.some((pose) => pose.fold !== undefined)) {
+      // Until it has been opened once, a Duo tells apps that it has no hinge.
+      yield* fold("open");
+      yield* fold("closed");
+    }
+    yield* sim("install", app);
+  }).pipe(
+    Effect.tapError((error) => Console.error(`== ${phone.saved} did not start: ${says(error)}`)),
+    // On a machine that has become busy, a phone is refused or stops answering. Two hours of waiting in all.
+    Effect.retry({ times: 2 }),
   );
-  // x86Sim itself waits here while the machine is too busy.
-  yield* run("x86sim", ["start", device, "--wait", "600"]);
-  yield* sim("wait", "home", "300");
-  yield* sim("status_bar", "override", "--time", "9:41", "--batteryLevel", "100");
-  if (phone.poses.some((pose) => pose.fold !== undefined)) {
-    // Until it has been opened once, a Duo tells apps that it has no hinge.
-    yield* fold("open");
-    yield* fold("closed");
-  }
-  yield* sim("install", app);
 
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {
     // A phone that has just started is busy, and its pictures come out black or half drawn.
@@ -244,6 +273,34 @@ export const photograph = Effect.fn("photograph")(function* (
     }
     yield* sim("screenshot", path.join(folder, `${name}.png`));
     yield* fs.writeFileString(path.join(folder, `${name}.txt`), stdout);
+    return stdout;
+  });
+
+  const shots = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-" });
+  const differs = (before: string, now: string, percent: number) =>
+    run("x86sim", ["compare", before, "--image", now, "--threshold", `${percent}%`], {
+      allowExit: [0, 1],
+    }).pipe(Effect.map(({ exitCode }) => exitCode === 1));
+  // A busy phone turns dark or light late and slowly, and what the page shows is there all the while. So:
+  // until most of the screen isn't as in the picture before, and two looks a second apart are the same.
+  const turn = Effect.fnUntraced(function* (appearance: "dark" | "light", before: string) {
+    yield* sim("ui", "appearance", appearance);
+    const look = (tries: number) => path.join(shots, `${tries % 2}.png`);
+    for (let tries = 0; tries < TURN_TRIES; tries++) {
+      yield* sim("wait", "still", "10").pipe(Effect.ignore);
+      yield* sim("screenshot", look(tries));
+      if (
+        tries > 0 &&
+        (yield* differs(before, look(tries), 50)) &&
+        !(yield* differs(look(tries - 1), look(tries), 1))
+      ) {
+        return;
+      }
+      yield* Effect.sleep("1 second");
+    }
+    return yield* new ScenarioError({
+      message: `The page did not turn ${appearance} and stay so.`,
+    });
   });
 
   yield* Effect.gen(function* () {
@@ -298,10 +355,17 @@ export const photograph = Effect.fn("photograph")(function* (
       );
       yield* Effect.gen(function* () {
         yield* open.pipe(Effect.catch(() => relaunch.pipe(Effect.andThen(open))));
-        for (const appearance of ["light", "dark"]) {
-          yield* sim("ui", "appearance", appearance);
-          yield* ready;
-          yield* picture(folder, `${name}-${appearance}`);
+        const light = yield* picture(folder, `${name}-light`);
+        yield* turn("dark", path.join(folder, `${name}-light.png`));
+        yield* ready;
+        const dark = yield* picture(folder, `${name}-dark`);
+        yield* turn("light", path.join(folder, `${name}-dark.png`));
+        if ([light, dark].some((screen) => COVERED_FIELD.test(screen))) {
+          const step = stepName(phone, pose, page);
+          if (!KNOWN_FAULTS.includes(step)) {
+            return yield* new ScenarioError({ message: "The field that is typed in is covered." });
+          }
+          yield* Ref.update(noted, (all) => ({ ...all, knownFaults: [...all.knownFaults, step] }));
         }
         // A tab opens on the page it was left on, and the keyboard covers the tabs.
         yield* activate("control:Dismiss keyboard").pipe(Effect.ignore);
@@ -312,11 +376,11 @@ export const photograph = Effect.fn("photograph")(function* (
             missed.push({ step: stepName(phone, pose, page), why: says(error) });
             yield* picture(folder, `FAILED-${name}`).pipe(Effect.ignore);
             // So that the next page doesn't fail for this one.
+            yield* sim("ui", "appearance", "light").pipe(Effect.ignore);
             yield* relaunch;
           }),
         ),
       );
-      yield* sim("ui", "appearance", "light").pipe(Effect.ignore);
       if (page.name === "answered") yield* demo.askMerge(`merge-${pose.name}`);
       yield* Effect.log(`${phone.saved} ${pose.name} ${page.name}`);
     }
@@ -327,7 +391,7 @@ export const photograph = Effect.fn("photograph")(function* (
 /** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
 export const statusLine = (
   total: number,
-  { missed, lostPresses }: Walked,
+  { missed, lostPresses, knownFaults }: Walked,
   /** How many steps were walked a second time; undefined on the first walk. */
   again?: number,
 ) => {
@@ -339,7 +403,8 @@ export const statusLine = (
   }
   const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
   const lost = lostPresses === 0 ? "" : `. Lost tab presses, pressed again: ${lostPresses}`;
-  return `All ${total} steps passed${alone}${lost}`;
+  const known = knownFaults.length === 0 ? "" : `. Known faults: ${knownFaults.length}`;
+  return `All ${total} steps passed${alone}${lost}${known}`;
 };
 
 const check = Effect.fn("check")(function* (options: {
@@ -371,14 +436,15 @@ const check = Effect.fn("check")(function* (options: {
     : undefined;
   const steps = new Set(before?.missed.map(({ step }) => step) ?? all);
 
-  const lostPresses = yield* Ref.make(before?.lostPresses ?? 0);
+  const noted = yield* Ref.make<Noted>({
+    lostPresses: before?.lostPresses ?? 0,
+    knownFaults: before?.knownFaults ?? [],
+  });
   const missed = yield* Effect.forEach(
     PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
     (phone) =>
       startDemo(phone.port).pipe(
-        Effect.flatMap((demo) =>
-          photograph(phone, demo, { ...options, pages, steps, lostPresses }),
-        ),
+        Effect.flatMap((demo) => photograph(phone, demo, { ...options, pages, steps, noted })),
         Effect.scoped,
         // The other phone's pictures are still worth having. No step of this one counts.
         Effect.catch((error) =>
@@ -392,8 +458,16 @@ const check = Effect.fn("check")(function* (options: {
     // A step is tried again alone: a busy machine is one reason to miss it.
     { concurrency: options.again ? 1 : "unbounded" },
   );
-  const walked: Walked = { missed: missed.flat(), lostPresses: yield* Ref.get(lostPresses) };
-  const line = statusLine(all.length, walked, before?.missed.length);
+  const walked: Walked = { ...(yield* Ref.get(noted)), missed: missed.flat() };
+  // Nothing is known of the steps then, and trying them again alone would only wait once more.
+  const tooBusy = walked.missed.some(({ why }) => why.includes(TOO_BUSY));
+  const line = tooBusy
+    ? "The machine was too busy to start a phone. Start it again later"
+    : statusLine(all.length, walked, before?.missed.length);
+  const fixed = KNOWN_FAULTS.filter(
+    (step) =>
+      !walked.knownFaults.includes(step) && !walked.missed.some((miss) => miss.step === step),
+  );
   const reasons = (misses: Walked["missed"]) =>
     [...new Set(misses.map(({ why }) => why))].map(
       (why) =>
@@ -407,9 +481,17 @@ const check = Effect.fn("check")(function* (options: {
     `Its native parts are those of the simulator build of ${options.build}.`,
     line,
     ...reasons(walked.missed),
+    ...(walked.knownFaults.length === 0
+      ? []
+      : [
+          `Known fault, not counted as missed: the field that is typed in is covered in ${walked.knownFaults.join(", ")}`,
+        ]),
+    ...(fixed.length === 0
+      ? []
+      : [`No longer covered, so take them off KNOWN_FAULTS in check.ts: ${fixed.join(", ")}`]),
     ...(before === undefined ? [] : ["Missed the first time:", ...reasons(before.missed)]),
   ].join("\n");
-  yield* save("walked.json", yield* encodeWalked(walked));
+  if (!tooBusy) yield* save("walked.json", yield* encodeWalked(walked));
   yield* save("report.txt", report);
   yield* save("status.txt", line);
   yield* Console.error(report);

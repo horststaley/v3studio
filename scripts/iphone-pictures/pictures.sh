@@ -171,7 +171,8 @@ prepare() { # COMMIT BRANCH...
 walk() { # check|again COMMIT FOLDER [PODMAN-OPTION...]
   local job=$1 commit=$2 folder=$3
   shift 3
-  contain "$PHONES" 45 --volume "$build:/in/app.zip:ro" "$@" -- "$job" "$commit" "$build_commit" \
+  # Up to two of the three hours may go to waiting for a quieter machine.
+  contain "$PHONES" 180 --volume "$build:/in/app.zip:ro" "$@" -- "$job" "$commit" "$build_commit" \
     < /dev/null >> "$folder/log.txt" 2>&1
 }
 
@@ -180,17 +181,14 @@ post() { # STATE LINE
   gh api "repos/$REPO/statuses/$head" --silent -f state="$1" -f context="iPhone check" -f description="${2:0:140}"
 }
 
-# Waits, two hours at most, until fewer processes want a processor than there are processors, and the
-# memory that the container may use is free.
+# Waits, two hours at most, until the memory that the container may use is free. For the machine's load
+# x86Sim waits, by its own limit, each time a phone starts.
 quiet() {
-  local load memory tries=0
-  while :; do
-    read -r load _ < "$proc/loadavg"
-    memory=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' "$proc/meminfo")
-    [ "${load%.*}" -ge "$(nproc)" ] || [ "$memory" -lt 20 ] || return 0
-    [ "$tries" -gt 0 ] || say "waiting for the machine to be quieter"
+  local tries=0
+  while [ "$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' "$proc/meminfo")" -lt 20 ]; do
+    [ "$tries" -gt 0 ] || say "waiting for 20 GB of free memory"
     if [ "$tries" -ge 240 ]; then
-      reason="The machine was too busy for two hours"
+      reason="The machine had too little free memory for two hours"
       die "$reason. Start it again later."
     fi
     tries=$((tries + 1))

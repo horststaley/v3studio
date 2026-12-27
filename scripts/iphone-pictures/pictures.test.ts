@@ -44,7 +44,7 @@ case "$*" in
 esac
 `;
 
-const QUIET = "2.10 9.00 20.00 3/999 1";
+const ENOUGH = "MemAvailable: 62914560 kB";
 
 const artifact = (id: number, branch: string, more: object = {}) => ({
   id,
@@ -70,7 +70,7 @@ const pictures = Effect.fnUntraced(function* (
     pull = {},
     changes = { "apps/mobile/a.ts": "changed" },
     status = "All 44 steps passed",
-    load = QUIET,
+    memory = ENOUGH,
   }: {
     artifacts?: ReadonlyArray<object>;
     checkExit?: number;
@@ -81,7 +81,7 @@ const pictures = Effect.fnUntraced(function* (
     /** What the pull request changes; null deletes a file. */
     changes?: Readonly<Record<string, string | null>>;
     status?: string;
-    load?: string;
+    memory?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -103,8 +103,7 @@ const pictures = Effect.fnUntraced(function* (
   );
   yield* fs.writeFileString(at("out", "chats.png"), "picture");
   if (status !== "") yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
-  yield* fs.writeFileString(at("proc", "loadavg"), `${load}\n`);
-  yield* fs.writeFileString(at("proc", "meminfo"), "MemAvailable: 62914560 kB\n");
+  yield* fs.writeFileString(at("proc", "meminfo"), `${memory}\n`);
   yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
   yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
   for (const link of ["log.txt", "link.png"]) {
@@ -113,11 +112,10 @@ const pictures = Effect.fnUntraced(function* (
   yield* fs.writeFileString(at("artifacts.json"), encodeJson({ artifacts }));
   yield* fs.writeFileString(at("bin", "podman"), PODMAN, { mode: 0o755 });
   yield* fs.writeFileString(at("bin", "gh"), GH, { mode: 0o755 });
-  yield* fs.writeFileString(at("bin", "nproc"), "#!/bin/sh\necho 24\n", { mode: 0o755 });
-  // The machine is quiet after one wait.
+  // There is memory enough after one wait.
   yield* fs.writeFileString(
     at("bin", "sleep"),
-    `#!/bin/sh\necho "sleep $*" >> "$FAKES/podman.log"\necho "${QUIET}" > "$FAKES/proc/loadavg"\n`,
+    `#!/bin/sh\necho "sleep $*" >> "$FAKES/podman.log"\necho "${ENOUGH}" > "$FAKES/proc/meminfo"\n`,
     { mode: 0o755 },
   );
 
@@ -414,9 +412,9 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  linux("gate waits for a busy machine before it starts anything", () =>
+  linux("gate waits for free memory before it starts anything", () =>
     Effect.gen(function* () {
-      const ran = yield* gate({ load: "24.00 9.00 9.00 3/999 1" });
+      const ran = yield* gate({ memory: "MemAvailable: 20971519 kB" });
       assert.equal(ran.exitCode, 0, ran.stderr);
       const waited = ran.podman.indexOf("sleep 30");
       assert.isAbove(waited, 0);

@@ -72,9 +72,16 @@ looked at the pictures.
 - **A build of its native parts.** Fork CI makes one once the pull request is ready for review, unless
   main has the same parts. Wait for its "Simulator build" job; without a build the status is a failure.
   A draft with native changes needs one started by hand, as above.
-- **A quiet machine.** It waits up to two hours until the load average is below the number of
-  processors and 20 GB of memory are free, and for another run to end. Steps that were missed are tried again once, one phone at a time, and the
-  status says how many passed only then. It also says how many tab presses were lost and pressed again.
+- **A quiet machine.** It waits for another run to end, then up to two hours for 20 GB of free memory.
+  Each phone starts only when the machine's load is under x86Sim's own limit (20 in this container). A
+  phone that is refused after 40 minutes, or doesn't start or take the app, is started again, three
+  times in all. If the machine stays too busy, the status is a failure that says so.
+- **A second try.** Steps that were missed are tried again once, one phone at a time, and the status
+  says how many passed only then. It also says how many tab presses were lost and pressed again.
+- **Known faults.** A step is missed if the field that is typed in is covered, such as by the keyboard.
+  Steps where the app is known to do that are in `KNOWN_FAULTS` in `check.ts`: they still pass, the
+  status counts them and `report.txt` names them. The pull request that fixes one takes it off the
+  list; its own report says that the field is no longer covered.
 - **No run when nothing can change.** A pull request that only touches files listed in
   `scripts/iphone-pictures/cannot-change-the-apps.txt` gets a success at once.
 
@@ -102,6 +109,7 @@ changes, after the standing pages, on every phone in light and dark:
 - `press`: what to press, in order. The first is a tab: `control:` and `Chats`, `Needs you`, `PRs`,
   `Issues`, `Workflows`, `Usage` or `Settings`.
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
+  Most of the screen must also turn dark with the phone.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
 
 Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a
@@ -176,6 +184,7 @@ stay until you delete `~/.local/share/iphone-pictures`.
 - The pictures show main's native parts with the commit's JavaScript. A commit's own native change
   shows only with a build of its branch, as above.
 - `gate` runs the pull request's head as it is, not merged with a main that has moved on since.
+- Once a fault is off `KNOWN_FAULTS`, a branch without its fix misses that step until it has main's.
 - Anyone who may push to this repository can also post a status by that name.
 - Parts are pressed the way VoiceOver presses them, so a picture doesn't show that a finger would hit
   them.

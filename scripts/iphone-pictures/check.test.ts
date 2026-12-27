@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
@@ -13,7 +14,10 @@ import { readOwnPages } from "./own-pages.ts";
 const PHONE: Phone = { saved: "duo", port: 1, poses: [{ name: "open", fold: "open" }] };
 const CODE = "SECRETCODE12";
 
-/** Stands in for x86sim: every command works but those `fails` picks, which print their arguments. */
+/**
+ * Stands in for x86sim: every command works but those `fails` picks, which print their arguments. A
+ * page looks another way once it is dark, or light again, and then stays so; `fails` turns that around.
+ */
 const walk = Effect.fnUntraced(function* (
   fails: (call: string) => boolean,
   { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages) } = {},
@@ -24,7 +28,9 @@ const walk = Effect.fnUntraced(function* (
   const spawner = ChildProcessSpawner.make((command) => {
     const call = ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "";
     calls.push(call.replace("--phone run-duo ", "").replace(`${out}/`, ""));
-    const code = ChildProcessSpawner.ExitCode(fails(call) ? 1 : 0);
+    const code = ChildProcessSpawner.ExitCode(
+      fails(call) !== /^compare .*-(light|dark)\.png/.test(call) ? 1 : 0,
+    );
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -47,18 +53,19 @@ const walk = Effect.fnUntraced(function* (
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
   };
-  const lostPresses = yield* Ref.make(0);
+  const noted = yield* Ref.make({ lostPresses: 0, knownFaults: [] as ReadonlyArray<string> });
   const missed = yield* photograph(PHONE, demo, {
     app: "/app",
     out,
     pages,
     steps: new Set(steps),
-    lostPresses,
+    noted,
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(Clock.Clock, { ...(yield* Clock.Clock), sleep: () => Effect.void }),
     Effect.catch((error) => Effect.succeed([{ step: "", why: error.message }])),
   );
-  return { calls, missed, lostPresses: yield* Ref.get(lostPresses) };
+  return { calls, missed, ...(yield* Ref.get(noted)) };
 });
 
 it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
@@ -66,11 +73,15 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     Effect.gen(function* () {
       const { calls, missed } = yield* walk(() => false);
       assert.deepEqual(missed, []);
+      let last = 0;
       for (const [index, page] of PAGES.entries()) {
         for (const appearance of ["light", "dark"]) {
           const picture = `screenshot duo-open/${index + 1}-${page.name}-${appearance}.png`;
           const at = calls.indexOf(picture);
-          const since = calls.slice(calls.lastIndexOf(`ui appearance ${appearance}`, at), at);
+          const turned = calls.slice(0, at).findLast((call) => call.startsWith("ui appearance"));
+          assert.equal(turned, `ui appearance ${appearance}`, picture);
+          const since = calls.slice(last, at);
+          last = at;
           assert.include(since.join("\n"), `expect ${page.shows ?? page.gone} `, picture);
           assert.deepEqual(since.slice(-2), ["wait still 10", "snapshot"], picture);
         }
@@ -185,23 +196,97 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const { calls, missed } = yield* walk(() => false, { steps: ["duo-open workflows"] });
       assert.deepEqual(missed, []);
       assert.deepEqual(
-        calls.filter((call) => call.startsWith("screenshot")),
+        calls.filter((call) => call.startsWith("screenshot duo-open/")),
         ["screenshot duo-open/7-workflows-light.png", "screenshot duo-open/7-workflows-dark.png"],
       );
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes the dark picture once the screen has turned dark and stopped changing", () =>
+    Effect.gen(function* () {
+      // As light as before on the first two looks, then twice still changing.
+      let light = 0;
+      let changing = 0;
+      const { calls, missed } = yield* walk(
+        (call) => {
+          if (!call.startsWith("compare")) return false;
+          return call.includes("-light.png") ? ++light <= 2 : ++changing <= 2;
+        },
+        { steps: ["duo-open chats"] },
+      );
+      assert.deepEqual(missed, []);
+      const dark = calls.slice(calls.indexOf("ui appearance dark"));
+      const looks = dark.slice(0, dark.indexOf("screenshot duo-open/1-chats-dark.png"));
+      assert.lengthOf(
+        looks.filter((call) => call.startsWith("screenshot")),
+        6,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["stays light", /^compare .*-light\.png/],
+    ["never stops changing", /^compare (?!.*-light\.png)/],
+  ] as const)("misses a page that %s when it should be dark", ([, turned]) =>
+    Effect.gen(function* () {
+      const steps = ["duo-open chats"];
+      const { calls, missed } = yield* walk((call) => turned.test(call), { steps });
+      assert.match(missed[0]?.why ?? "", /did not turn dark/);
+      assert.notInclude(calls, "screenshot duo-open/1-chats-dark.png");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("misses a page whose field is covered, unless that is a known fault", () =>
+    Effect.gen(function* () {
+      const screen = `\n@e1 textfield "Reason" value="Why" [focused] [covered] (6,5)`;
+      const covered = yield* walk(() => false, { screen });
+      assert.deepEqual(covered.knownFaults, ["duo-open answering"]);
+      assert.deepEqual(
+        covered.missed.map(({ step }) => step),
+        stepsOf(PHONE, PAGES).filter((step) => step !== "duo-open answering"),
+      );
+      const others = `\n@e1 textfield "Reason" [focused] (6,5)\n@e2 button "Merge it" [covered] (6,9)`;
+      const { missed, knownFaults } = yield* walk(() => false, { screen: others });
+      assert.deepEqual([missed, knownFaults], [[], []]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["start run-duo", "install /app"])(
+    "starts the phone again when the machine was too busy for: %s",
+    (busy) =>
+      Effect.gen(function* () {
+        let tries = 0;
+        const { calls, missed } = yield* walk((call) => call.includes(busy) && ++tries < 3);
+        assert.deepEqual(missed, []);
+        assert.lengthOf(
+          calls.filter((call) => call === "saved restore duo run-duo"),
+          3,
+        );
+        // Three waits of 40 minutes: two hours at most.
+        const never = yield* walk((call) => call.includes(busy));
+        assert.lengthOf(
+          never.calls.filter((call) => call === "start run-duo --wait 2400"),
+          3,
+        );
+        assert.equal(never.calls.at(-1), "device delete run-duo --stop");
+      }).pipe(Effect.scoped),
+  );
+
   it("says in GitHub's 140 characters what was missed and what a second try changed", () => {
     const miss = (page: string) => ({ step: `duo-open-turned ${page}`, why: "a phone's words" });
-    const none = { missed: [], lostPresses: 0 };
+    const none = { missed: [], lostPresses: 0, knownFaults: [] };
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
       "All 44 steps passed, 2 only when tried again alone. Lost tab presses, pressed again: 3",
     );
+    const most = { missed: [], lostPresses: 100, knownFaults: ["a", "b", "c"] };
+    const passed = statusLine(444, most, 400);
+    assert.isAtMost(passed.length, 140);
+    assert.match(passed, /: 100\. Known faults: 3$/);
     const long = statusLine(
       444,
-      { missed: Array.from({ length: 100 }, () => miss("a".repeat(20))), lostPresses: 1 },
+      { ...most, missed: Array.from({ length: 100 }, () => miss("a".repeat(20))) },
       100,
     );
     assert.isAtMost(long.length, 140);
