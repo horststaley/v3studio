@@ -121,7 +121,8 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { NewIssueDialog } from "./NewIssueDialog";
 import { IssuesModeSwitch, ProjectTickets } from "./ProjectTickets";
-import { ticketsProjectToOpen } from "./projectTicketsLink";
+import { ticketsProjectToOpen } from "@t3tools/client-runtime/state/project-tickets";
+import { readTicketsProject } from "./projectTicketsLink";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
@@ -639,7 +640,7 @@ export function IssuesPage() {
       <IssuesModeSwitch
         byProject={ticketsOf !== null}
         onChange={(byProject) =>
-          showTickets(byProject ? ticketsProjectToOpen(ticketProjects) : null)
+          showTickets(byProject ? ticketsProjectToOpen(ticketProjects, readTicketsProject()) : null)
         }
       />
     );

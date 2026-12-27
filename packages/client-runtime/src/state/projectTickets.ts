@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   IssueState,
+  ProjectId,
   ProjectTicket,
   ProjectTicketGroup,
   ProjectTicketRun,
@@ -51,6 +52,29 @@ export const ticketRunNode = (
   questions: run.needsYou ? [run] : [],
   children: [],
 });
+
+/**
+ * The project "By project" opens on: the one looked at last while it is still here, or else the
+ * first, a pinned one before the others.
+ */
+export function ticketsProjectToOpen(
+  projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly pinnedAt?: unknown;
+  }>,
+  last: { readonly environmentId: string; readonly projectId: string } | null | undefined,
+) {
+  const project =
+    projects.find(
+      ({ environmentId, id }) => environmentId === last?.environmentId && id === last.projectId,
+    ) ??
+    projects.find(({ pinnedAt }) => pinnedAt != null) ??
+    projects[0];
+  return project === undefined
+    ? null
+    : { environmentId: project.environmentId, projectId: project.id };
+}
 
 /** Where a new ticket of the project shown can go: each of its tracker's scopes, the default first. */
 export function newTicketTargets(
@@ -125,6 +149,12 @@ export function createProjectTicketsAtoms<E>({
   const depths = Atom.family((_listing: string) =>
     Atom.make<Readonly<Record<string, number>>>({}).pipe(Atom.setIdleTTL("10 minutes")),
   );
+  /** What each project's view last showed, so a search or a label keeps the rows until it answers. */
+  const shown = Atom.family((_project: string) =>
+    Atom.make((): { view: ProjectTicketsView | null } => ({ view: null })).pipe(
+      Atom.setIdleTTL("1 minute"),
+    ),
+  );
   const projectKey = ({ environmentId, input }: ProjectTicketsTarget) =>
     JSON.stringify([environmentId, input.projectId, input.host ?? null]);
   /** A ticket must carry every label asked for, so their order makes no other listing. */
@@ -155,7 +185,11 @@ export function createProjectTicketsAtoms<E>({
       const first = get(query(target));
       const answer = Option.getOrNull(AsyncResult.value(first));
       const failure = first._tag === "Failure" ? first.cause : null;
-      if (answer === null) return { answer, groups: [], failure, isPending: first.waiting };
+      const last = get(shown(projectKey(target)));
+      if (answer === null)
+        return failure === null && last.view !== null
+          ? { ...last.view, failure, isPending: true }
+          : { answer, groups: [], failure, isPending: first.waiting };
 
       const previous = Option.getOrNull(get.self<ProjectTicketsView>());
       const folded = get(folds(projectKey(target)));
@@ -195,14 +229,14 @@ export function createProjectTicketsAtoms<E>({
         tails.set(page, { ...tail, more: cursor === null ? null : page });
       }
       const lastOf = new Map(groups.map((group, index) => [pageKey(group), index]));
-      return {
+      const view: ProjectTicketsView = {
         answer,
         failure,
         isPending,
         groups: groups.map((group, index): TicketGroupView => {
           const page = pageKey(group);
           const tail = tails.get(page);
-          const last = lastOf.get(page) === index;
+          const isLast = lastOf.get(page) === index;
           // A page read again under a cursor that moved keeps the rows it had until it answers.
           const held =
             tail?.unread === true && tail.loading
@@ -216,12 +250,14 @@ export function createProjectTicketsAtoms<E>({
             counted: group.count !== null || (tail?.more ?? null) === null,
             open: isOpen(group.state),
             tickets,
-            more: last ? (tail?.more ?? null) : null,
-            loading: last && tail?.loading === true,
-            failure: last ? (tail?.failure ?? null) : null,
+            more: isLast ? (tail?.more ?? null) : null,
+            loading: isLast && tail?.loading === true,
+            failure: isLast ? (tail?.failure ?? null) : null,
           };
         }),
       };
+      last.view = view;
+      return view;
     }).pipe(Atom.withLabel(`issues:project-tickets:${key}`)),
   );
 

@@ -6770,6 +6770,7 @@
   "534ca1f3a56c84db": "Einstellungen öffnen",
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
+  "12923b301d9e1b94": "Projekttickets",
   "48ac658eee08010e": "Projekteinstellungen",
   "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
   "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
@@ -7907,6 +7908,7 @@
   "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
+  "9d2f6279b9c6a099": "Tickets",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
   "19180f7cff28da58": "Thread konnte nicht erledigt werden",
@@ -21712,6 +21714,14 @@
     ]
   ],
   "5d951bbad16901a1": "Angeheftet",
+  "7494d12cdcdf4897": ["Tickets in ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Tickets in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24098,6 +24108,32 @@
   "88a7ffa18e532970": "Durch Kommas getrennt",
   "3ac8ed47fe50bd34": "Titel",
   "bcaa70bc48e8bf93": "Issue anlegen",
+  "c1c5ea489e7db61f": "Issues anzeigen",
+  "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
+  "4ac5118fae457a92": ["Status von ", ["ticket"], " ändern, jetzt ", ["state"]],
+  "1ba0e13df4d86959": ["Workflow-Ausführung: ", ["run"]],
+  "2459b01013426058": ["Pull Request ", ["number"], " in ", ["repository"]],
+  "e13121c85b52f04a": "Unbekanntes Projekt",
+  "71fc8b1a873c6cb3": "Tickets werden geladen",
+  "957cb6ef12a73c81": "Die Tickets konnten nicht geladen werden",
+  "9e05ee92475b547f": "Tickets durchsuchen",
+  "b0073270610de088": "Tracker",
+  "9f74e4475905fad7": "Tickets aktualisieren",
+  "49dac73ab55a007d": "Alle Projekte",
+  "d63d3b4492d14433": "Nach Projekt",
+  "58a56cb3f0905132": "Mehr anzeigen",
+  "95010e0cd8638770": "Neues Ticket",
+  "d98c59235314043b": "Dieses Projekt hat keinen Issue-Tracker",
+  "558b96d002916b69": "Wähle in den Projekteinstellungen V3 Studio oder einen anderen Tracker.",
+  "b374797616b493ea": "Noch keine Tickets",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Die geladenen Tickets werden angezeigt."
+  ],
+  "76c0f5e1dd4267a7": "Das Ticket konnte nicht verschoben werden",
   "d94d200a5ffd6ed9": [
     [
       "count",

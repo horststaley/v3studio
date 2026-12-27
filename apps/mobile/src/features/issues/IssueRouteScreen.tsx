@@ -64,6 +64,7 @@ import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHe
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { IssueCommentComposer } from "./IssueCommentComposer";
+import { TicketProjectMenu } from "./TicketProjectMenu";
 import { issueIdentity, issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
 import {
   IssueLabelPill,
@@ -549,7 +550,8 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const postComment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
-  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
+  const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
+  const [busy, setBusy] = useState<"comment" | "state" | "project" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
@@ -728,6 +730,18 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
                 />
+                {detail?.capabilities.projects === true ? (
+                  <TicketProjectMenu
+                    environmentId={target.environmentId}
+                    detail={detail}
+                    allowed={access?.edit === true && busy === null}
+                    onMove={(moveTo) =>
+                      void run("project", () =>
+                        update({ ...target, input: { ...target.input, moveTo } }),
+                      )
+                    }
+                  />
+                ) : null}
                 {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
                   <Text selectable className="text-sm text-danger-foreground">
                     {mutationError ?? olderCommentsError ?? detailQuery.error}

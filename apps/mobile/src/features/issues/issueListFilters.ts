@@ -14,3 +14,13 @@ export const issueProjectFilterAtom = Atom.make<IssueProjectFilter | null>(null)
   Atom.keepAlive,
   Atom.withLabel("mobile:issues:project-filter"),
 );
+
+/** The labels each project's Tickets page is narrowed to, by `ticketFiltersKey`. */
+export const ticketFiltersFamily = Atom.family((_project: string) =>
+  Atom.make<IssueListFilters>({ labels: [], assignee: null }).pipe(Atom.setIdleTTL("10 minutes")),
+);
+
+export const ticketFiltersKey = (project: {
+  readonly environmentId: string;
+  readonly projectId: string;
+}) => `${project.environmentId} ${project.projectId}`;

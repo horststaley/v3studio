@@ -13,7 +13,11 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 
-import { createProjectTicketsAtoms, type ProjectTicketsTarget } from "./projectTickets.ts";
+import {
+  createProjectTicketsAtoms,
+  ticketsProjectToOpen,
+  type ProjectTicketsTarget,
+} from "./projectTickets.ts";
 
 const TODO: IssueState = { category: "open", name: "Todo" };
 const REVIEW: IssueState = { category: "open", name: "In Review" };
@@ -68,13 +72,13 @@ const answer = (groups: ReadonlyArray<ProjectTicketGroup>): ProjectTicketsResult
 type Read = AsyncResult.AsyncResult<ProjectTicketsResult, string>;
 const waiting: Read = AsyncResult.initial(true);
 
-/** The atoms over reads each test answers by hand, by cursor ("" is the first). */
+/** The atoms over reads each test answers by hand, by search and cursor ("" is the first). */
 function board() {
   const registry = AtomRegistry.make();
   const reads = Atom.family((_: string) => Atom.make<Read>(waiting).pipe(Atom.keepAlive));
   const atoms = createProjectTicketsAtoms({
     projectTickets: ({ input }: { readonly input: ProjectTicketsInput }) =>
-      reads(input.cursor ?? ""),
+      reads(`${input.query ?? ""}${input.cursor ?? ""}`),
     oweRefresh: () => undefined,
   });
   const environmentId = EnvironmentId.make("server");
@@ -161,4 +165,32 @@ describe("a project's tickets by state", () => {
     expect(view().failure).not.toBeNull();
     expect(keysOf("Todo")).toEqual(["GEN-1"]);
   });
+
+  it("keeps the rows while a search is read", () => {
+    const { registry, atoms, target, answered } = board();
+    answered("", [group(TODO, 2, ["GEN-2", "GEN-1"])]);
+    const search = atoms.view({ ...target, input: { ...target.input, query: "bed" } });
+    registry.mount(search);
+    const keys = () =>
+      registry.get(search).groups.flatMap(({ tickets }) => tickets.map(({ key }) => key));
+    expect(registry.get(search).isPending).toBe(true);
+    expect(keys()).toEqual(["GEN-2", "GEN-1"]);
+    answered("bed", [group(TODO, 1, ["GEN-1"])]);
+    expect(keys()).toEqual(["GEN-1"]);
+  });
+});
+
+it("opens the project looked at last, or a pinned one once that is gone", () => {
+  const environmentId = EnvironmentId.make("server");
+  const project = (id: string, pinnedAt: string | null = null) => ({
+    environmentId,
+    id: ProjectId.make(id),
+    pinnedAt,
+  });
+  const projects = [project("orchard"), project("garden", "2026-10-01T00:00:00.000Z")];
+  const opened = (projectId: string) =>
+    ticketsProjectToOpen(projects, { environmentId, projectId })?.projectId;
+  expect(opened("orchard")).toBe("orchard");
+  expect(opened("deleted")).toBe("garden");
+  expect(ticketsProjectToOpen([], null)).toBeNull();
 });

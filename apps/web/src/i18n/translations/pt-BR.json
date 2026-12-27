@@ -6703,6 +6703,7 @@
   "534ca1f3a56c84db": "Abrir configurações",
   "61baf378ec5ec79b": "Desafixar projeto",
   "518bcedca1107e81": "Fixar projeto",
+  "12923b301d9e1b94": "Tickets do projeto",
   "48ac658eee08010e": "Configurações do projeto",
   "7bb1f03cc97c271a": "Falha ao adicionar o projeto",
   "49bebc42afdc9546": "O nome desta pasta termina com um caractere em branco que os caminhos de projeto não podem manter. Renomeie a pasta e selecione-a novamente.",
@@ -7845,6 +7846,7 @@
   "b80b9f86f2172c46": "Todos os projetos",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
+  "9d2f6279b9c6a099": "Tickets",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
   "44d341907571bd4f": "Falha ao renomear a thread",
   "19180f7cff28da58": "Falha ao concluir a thread",
@@ -21653,6 +21655,14 @@
     ]
   ],
   "5d951bbad16901a1": "Fixadas",
+  "7494d12cdcdf4897": ["Tickets em ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Tickets em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24033,6 +24043,32 @@
   "88a7ffa18e532970": "Separados por vírgulas",
   "3ac8ed47fe50bd34": "Título",
   "bcaa70bc48e8bf93": "Criar issue",
+  "c1c5ea489e7db61f": "Mostrar issues",
+  "55c1f1fbda09abfe": ["Projeto: ", ["project"]],
+  "4ac5118fae457a92": ["Mudar o estado de ", ["ticket"], ", agora ", ["state"]],
+  "1ba0e13df4d86959": ["Execução de workflow: ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " em ", ["repository"]],
+  "e13121c85b52f04a": "Projeto desconhecido",
+  "71fc8b1a873c6cb3": "Carregando tickets",
+  "957cb6ef12a73c81": "Não foi possível carregar os tickets",
+  "9e05ee92475b547f": "Pesquisar tickets",
+  "b0073270610de088": "Rastreador",
+  "9f74e4475905fad7": "Atualizar tickets",
+  "49dac73ab55a007d": "Todos os projetos",
+  "d63d3b4492d14433": "Por projeto",
+  "58a56cb3f0905132": "Mostrar mais",
+  "95010e0cd8638770": "Novo ticket",
+  "d98c59235314043b": "Este projeto não tem rastreador de issues",
+  "558b96d002916b69": "Escolha o V3 Studio ou outro rastreador nas configurações do projeto.",
+  "b374797616b493ea": "Ainda não há tickets",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Mostrando os tickets que foram carregados."
+  ],
+  "76c0f5e1dd4267a7": "Não foi possível mover o ticket",
   "d94d200a5ffd6ed9": [
     [
       "count",

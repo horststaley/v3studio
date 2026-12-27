@@ -19,7 +19,7 @@ interface ProjectMember {
 }
 
 /** The project whose tickets were looked at last. */
-function readTicketsProject(): TicketsProject | null {
+export function readTicketsProject(): TicketsProject | null {
   try {
     const kept = decodeProject(window.localStorage.getItem(STORAGE_KEY));
     return kept._tag === "Some" ? kept.value : null;
@@ -34,20 +34,6 @@ export function rememberTicketsProject({ environmentId, projectId }: TicketsProj
   } catch {
     // Storage can be full or forbidden; the view then opens on the first project.
   }
-}
-
-/** The project "By project" opens on: the one looked at last while it is still here, or the first. */
-export function ticketsProjectToOpen(
-  projects: ReadonlyArray<ProjectMember>,
-): TicketsProject | null {
-  const last = readTicketsProject();
-  const project =
-    projects.find(
-      ({ environmentId, id }) => environmentId === last?.environmentId && id === last.projectId,
-    ) ?? projects[0];
-  return project === undefined
-    ? null
-    : { environmentId: project.environmentId, projectId: project.id };
 }
 
 /**

@@ -40,6 +40,7 @@ import {
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOpenProjectTickets, useProjectWithTickets } from "../issues/projectTicketsNavigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -216,6 +217,8 @@ function ProjectOverviewContent(props: {
     }
     setIsOrganizing(false);
   };
+  const ticketsProject = useProjectWithTickets()(props.members);
+  const openTickets = useOpenProjectTickets();
   const nextName = (draftName ?? displayName).trim();
   const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
 
@@ -385,6 +388,17 @@ function ProjectOverviewContent(props: {
           </View>
         </View>
       </SettingsSection>
+
+      {ticketsProject ? (
+        <SettingsSection title={gt`Tickets`}>
+          <SettingsActionRow
+            icon="git.issue"
+            label={gt`Open tickets`}
+            description={gt`This project's tickets by state.`}
+            onPress={() => openTickets(ticketsProject)}
+          />
+        </SettingsSection>
+      ) : null}
 
       {canOrganize ? (
         <SettingsSection title={gt`Organize`}>

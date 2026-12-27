@@ -549,11 +549,13 @@ export function ProjectTickets(props: {
   const states = canWrite ? view.groups.map((group) => group.state) : [];
   const scopes = (answer?.scopes ?? []).map((input) => ({ environmentId, input }));
 
-  const newTicket =
+  const newTicket = (labelClassName?: string) =>
     targets.length === 0 ? null : (
       <Button variant="outline" onClick={() => setComposing(true)}>
         <PlusIcon aria-hidden className="size-4" />
-        <T>New ticket</T>
+        <span className={labelClassName}>
+          <T>New ticket</T>
+        </span>
       </Button>
     );
 
@@ -592,7 +594,7 @@ export function ProjectTickets(props: {
         <EmptyHeader>
           <EmptyTitle>{filtered ? <T>Nothing matches that.</T> : <T>No tickets yet</T>}</EmptyTitle>
         </EmptyHeader>
-        {filtered || newTicket === null ? null : <EmptyContent>{newTicket}</EmptyContent>}
+        {filtered || targets.length === 0 ? null : <EmptyContent>{newTicket()}</EmptyContent>}
       </Empty>
     ) : (
       <div className="flex flex-col gap-2">
@@ -696,7 +698,7 @@ export function ProjectTickets(props: {
             </MenuPopup>
           </Menu>
         ) : null}
-        {newTicket}
+        {newTicket("@max-2xl/issue-list:sr-only")}
         <Button
           size="icon"
           variant="outline"
