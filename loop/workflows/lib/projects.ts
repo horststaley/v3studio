@@ -135,6 +135,19 @@ const Archimedes = Schema.Struct({
 });
 export type Archimedes = typeof Archimedes.Type;
 
+/**
+ * The models each role's boxes can run on this server, where the warden's proxy and the boxes'
+ * network leave some out: names, or a start and `*`. The app refuses to save another model for the
+ * role. A role left out takes any.
+ */
+const ModelNames = Schema.optional(Schema.Array(Schema.String).check(Schema.isMinLength(1)));
+const Models = Schema.Struct({
+  planner: ModelNames,
+  builder: ModelNames,
+  reviewers: ModelNames,
+  dispatcher: ModelNames,
+});
+
 const Machine = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
   github: Schema.Struct({
@@ -153,6 +166,7 @@ const Machine = Schema.Struct({
   /** Stays here, out of the app, as the warden and GitHub do. */
   aristotle: Schema.optional(Aristotle),
   archimedes: Schema.optional(Archimedes),
+  models: Schema.optional(Models),
   projects: Schema.Record(Schema.String, FileEntry),
 });
 export type Machine = typeof Machine.Type;
@@ -351,6 +365,10 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 };
 
+/** Whether `model` is the one `name` says, or starts as a `name` that ends in `*` does. */
+const named = (name: string, model: string) =>
+  name.endsWith("*") ? model.startsWith(name.slice(0, -1)) : model === name;
+
 /** Today's rules, across a project's fields and across projects. */
 const problems = (values: WorkflowSettingsValues) => {
   const entries = Object.entries(values.entries).map(
@@ -392,6 +410,25 @@ const problems = (values: WorkflowSettingsValues) => {
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
       if (new Set(models).size !== models.length) {
         found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      }
+      for (const [field, role, picked] of [
+        ["dispatch", "planner", [fields.dispatch]],
+        ["builder", "builder", [fields.builder]],
+        ["reviewers", "reviewers", reviewers.map((reviewer) => reviewer.model)],
+        ["dispatcher_model", "dispatcher", [fields.dispatcher_model]],
+      ] as const) {
+        const runs = machine?.models?.[role];
+        const not = picked.flatMap((one) =>
+          one === undefined || runs === undefined || runs.some((name) => named(name, one.model))
+            ? []
+            : [one.model],
+        );
+        if (not.length > 0) {
+          found.push({
+            field,
+            message: `this server runs only ${runs?.join(", ")} as ${role}, not ${not.join(" or ")} (models in ${NodePath.basename(settingsPath())})`,
+          });
+        }
       }
       if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
         found.push({
