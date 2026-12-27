@@ -142,15 +142,18 @@ export const photograph = Effect.fn("photograph")(function* (
   yield* sim("install", app);
 
   // A fresh install doesn't always come to the front the first time.
-  const pair = "Connect locally instead";
-  yield* sim("app", APP).pipe(Effect.andThen(expected(pair, 60)), Effect.retry({ times: 2 }));
-  yield* press(pair);
+  const add = "control:Add environment";
+  yield* sim("app", APP).pipe(Effect.andThen(expected(add, 60)), Effect.retry({ times: 2 }));
+  yield* press(add);
   yield* shown("Address");
   const code = yield* demo.pairingCode;
   yield* sim("fill", `Address=${demo.address}`, `Code=${code}`, "--submit").pipe(
     // oxlint-disable-next-line t3code/require-error-cause -- the command's own error names the code
     Effect.mapError(() => new ScenarioError({ message: "Could not type the pairing code." })),
   );
+  // Once connected, the app closes that page itself, onto Settings.
+  yield* expected("Appearance", 60);
+  yield* press("control:Chats");
   yield* expected("Make remote coding feel local", 60);
 
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {

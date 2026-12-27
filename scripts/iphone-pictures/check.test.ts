@@ -75,14 +75,14 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it.effect("reports a page that never shows and goes on to the others", () =>
     Effect.gen(function* () {
-      const { calls, result } = yield* walk((call) => call.includes("expect Appearance"));
+      const { calls, result } = yield* walk((call) => call.includes("expect DEMO-15"));
       assert.lengthOf(result, 1);
-      assert.match(result[0] ?? "", /^duo, open, settings: /);
+      assert.match(result[0] ?? "", /^duo, open, workflows: /);
       assert.lengthOf(
         calls.filter((call) => call.startsWith("screenshot duo-open/") && !call.includes("FAILED")),
         (PAGES.length - 1) * 2,
       );
-      assert.include(calls, "screenshot duo-open/FAILED-8-settings.png");
+      assert.include(calls, "screenshot duo-open/FAILED-7-workflows.png");
       assert.equal(calls.at(-1), "device delete run-duo --stop");
     }).pipe(Effect.scoped),
   );

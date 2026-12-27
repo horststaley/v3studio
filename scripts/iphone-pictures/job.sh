@@ -12,18 +12,31 @@ say() { echo "== $*" >&2; }
 
 # A device started once to its home screen, then kept as the saved state each run copies.
 save() { # SAVED-STATE WAIT-COMMAND CREATE-OPTIONS...
-  local saved=$1 wait=$2
+  local saved=$1 wait=$2 new=new-$1 prepared
   shift 2
-  [ ! -f "$X86SIM_DATA/var/saved/$saved/saved.json" ] || return 0
-  say "making the $saved device"
-  x86sim device delete "new-$saved" --stop > /dev/null 2>&1 || true
-  x86sim device create "$@" "new-$saved"
-  [ "$saved" != mac ] || x86sim gpu "new-$saved" set nvidia
-  x86sim start "new-$saved" --wait 600
-  "$wait" "new-$saved"
-  x86sim stop "new-$saved"
-  x86sim saved save "new-$saved" "$saved"
-  x86sim device delete "new-$saved"
+  x86sim device delete "$new" --stop > /dev/null 2>&1 || true
+  if [ -f "$X86SIM_DATA/var/saved/$saved/saved.json" ]; then
+    x86sim saved restore "$saved" "$new"
+    prepared=true
+  else
+    say "making the $saved device"
+    x86sim device create "$@" "$new"
+    prepared=false
+  fi
+  if [ "$saved" = mac ]; then
+    x86sim gpu "$new" set nvidia
+  else
+    # Named, since each phone runs on an iOS build of its own. Only what is missing is translated.
+    say "translating the $saved phone's iOS ahead of time"
+    x86sim aot --device "$new" update
+  fi
+  if [ "$prepared" = false ]; then
+    x86sim start "$new" --wait 600
+    "$wait" "$new"
+    x86sim stop "$new"
+    x86sim saved save "$new" "$saved"
+  fi
+  x86sim device delete "$new"
 }
 
 phone_home() { x86sim --phone "$1" wait home 900; }
@@ -44,8 +57,6 @@ setup_phones() {
     say "downloading iOS build $runtime from Apple"
     x86sim runtime fetch "$runtime"
   done
-  say "translating iOS ahead of time"
-  x86sim aot update
   save pro phone_home --model "iPhone 17 Pro"
   save duo phone_home --model "iPhone Duo"
 }
