@@ -205,16 +205,19 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
     const found: Array<Pull> = [];
     for (const branch of branches) {
       const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
-      const listed = (await ok(
-        call,
-        `/pulls?state=all&head=${head}&per_page=100`,
-      )) as ReadonlyArray<PullJson>;
-      // `head` names an owner, not a repo, and one GitHub can't read lists every PR. Compared with
-      // the PR's own base, as the settings may still have a renamed repo's old name.
-      const own = listed.filter(
-        ({ head, base }) => head.ref === branch && head.repo?.full_name === base.repo?.full_name,
-      );
-      found.push(...own.map(pullOf));
+      for (let page = 1; ; page++) {
+        const listed = (await ok(
+          call,
+          `/pulls?state=all&head=${head}&per_page=100&page=${page}`,
+        )) as ReadonlyArray<PullJson>;
+        // `head` names an owner, not a repo, and one GitHub can't read lists every PR. Compared
+        // with the PR's own base, as the settings may still have a renamed repo's old name.
+        const own = listed.filter(
+          ({ head, base }) => head.ref === branch && head.repo?.full_name === base.repo?.full_name,
+        );
+        found.push(...own.map(pullOf));
+        if (listed.length < 100) break;
+      }
     }
     return found;
   });

@@ -612,8 +612,9 @@ export const dispatcherWorkflow = (
 
   /**
    * The open tickets of the project's labels a run could take, as `<scope>/<key>`: with no run, or
-   * whose last run ended and which the owner has said yes to since. Read a page at a time up to `READY_PAGES` pages (`full` when more were left). Undefined when
-   * a scope couldn't be read: neither ready nor idle can be told from part of the listing.
+   * whose last run ended and which the owner has said yes to since. Read a page at a time up to
+   * `READY_PAGES` pages (`full` when more were left). Undefined when a scope couldn't be read:
+   * neither ready nor idle can be told from part of the listing.
    */
   const readyTickets = Effect.fn("readyTickets")(function* (
     name: string,

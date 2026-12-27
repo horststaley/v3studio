@@ -68,6 +68,19 @@ describe("pullsFrom", () => {
         ]);
       }),
   );
+
+  it.live("reads past GitHub's first page of 100", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const mine = github.state.pulls.get(7)!;
+      for (let number = 8; number < 108; number++)
+        github.state.pulls.set(number, { ...mine, number, state: "closed" });
+      mine.merged = true;
+      const found = yield* pullsFrom(github.config, REPO, [BRANCH]);
+      expect(found).toHaveLength(101);
+      expect(found.find((pull) => pull.state === "merged")?.number).toBe(7);
+    }),
+  );
 });
 
 describe("ciOn", () => {

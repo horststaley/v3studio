@@ -488,9 +488,12 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     const path = url.pathname.slice(prefix.length);
     if (path === "/pulls" && request.method === "GET") {
-      const listed = [...state.pulls.values()].filter(
-        (pull) => url.searchParams.get("head") === `${REPO.split("/")[0]}:${pull.headRef}`,
-      );
+      const page = Number(url.searchParams.get("page") ?? "1");
+      // Newest first and 100 a page, as the client asks.
+      const listed = [...state.pulls.values()]
+        .filter((pull) => url.searchParams.get("head") === `${REPO.split("/")[0]}:${pull.headRef}`)
+        .toSorted((a, b) => b.number - a.number)
+        .slice((page - 1) * 100, page * 100);
       // A listed PR has no `merged`, only when it was.
       return send(
         200,
