@@ -113,7 +113,8 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 model's and registries' credentials are: a service of its own user, `loop-proxy`, outside every
 box. It takes a box's connections on a Unix socket made for that box alone (see "How a box
 reaches it"). The proxy makes every connection itself: the box sends it plain http, and for each
-request it does one of two things, or refuses it:
+request it does one of two things, or refuses it. A project dispatcher's box can open tunnels
+besides (see "A dispatcher's sites").
 
 - **A route** (`http://<route>.loop.internal/…`, or one of the route's local names): the proxy
   sends the request on over https to the route's host, which it names itself in the TLS hello
@@ -134,7 +135,8 @@ request it does one of two things, or refuses it:
   machine, a builder's tasks run on its own provider instance, and it reads only its run's threads.
   The box gets none of the owner's own MCP servers, and V3 Studio's relay to them refuses it.
 
-Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names; a
+Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names,
+from any box but a dispatcher's; a
 route off the list, or on any port but 80; plain http to any other host or address.
 
 What it holds to:
@@ -194,6 +196,29 @@ What it holds to:
   renewals move it, none starts after it, save a connection taken as it ends, whose head is waited
   for a second or so to be refused; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
+
+### A dispatcher's sites
+
+A project dispatcher's box may also open tunnels: a `CONNECT` to port 443 of a site its owner
+allows, which the box speaks https to itself, so the proxy sees the site's name and never what is
+said. The warden's answer to a ticket says whether its session is a dispatcher's; every other
+session's `CONNECT` is refused.
+
+- **Which sites:** the proxy asks the warden for the step's lists, which the warden reads from V3
+  Studio (`loop/workflows/README.md`, "The sites a dispatcher's box may reach"). A refused name
+  wins over an allowed one, and over all sites. With no lists, or one it can't read, nothing is
+  allowed. The answer serves the session for five seconds, and an open tunnel is judged again
+  within that time, so a site the owner refuses, or a dispatcher that is turned off, closes it.
+- **Never, whatever the lists say:** an IP address, a `.localhost` or `.loop.internal` name, a port
+  but 443, or a site any of whose addresses is off the public internet (as for a route), this
+  machine's, in the network of one of its interfaces, or one of the config's `own_addresses`.
+  Nothing is resolved before the lists allow the site, and the address checked is the one dialled.
+- **How long:** a tunnel ends with its session, or after ten minutes with nothing from either side.
+  It counts as one of its box's connections.
+- **What the box is told:** one line, in the answer's status line and its body: that the owner
+  hasn't allowed the site and how to ask, that the owner said no, or what else is wrong.
+- **What's logged:** a `connect` line for each `CONNECT`, before anything is dialled, and a
+  `tunnel` line at the end with how many bytes went each way.
 
 ### Model routes and spending
 
@@ -275,6 +300,8 @@ box's run and step, so a box can't have another ticket's project charged.
   charge leaves the reservation settled.
 - **No other way:** a box's only way out is the proxy, where `CONNECT`, a host that's no route
   and every header naming another are refused (above), and each connection carries one request.
+  A dispatcher's tunnels cost the project nothing and carry no credential of the proxy's, to a
+  model API's host as to any other.
   The proxy won't start with a route that adds its own credential to a host of Anthropic's,
   OpenAI's or Fireworks' (`anthropic.com`, `openai.com`, `fireworks.ai` or a name under one)
   unless the route has `usage`, and a route with `usage` adds its own credential and rewrites
@@ -389,6 +416,9 @@ private project or registry, stay on the machine.
 
 - `callers`: the agents' uid, `loop-agent`'s, which alone may open a box's socket or use one.
 - `warden_socket`, `run_dir`, `log`: as installed.
+- `own_addresses`: public addresses that lead to this machine or its network and are on no
+  interface of its own, such as the router's where the machine is behind NAT. No dispatcher's
+  tunnel goes to one; list them before a dispatcher is turned on.
 - `projects`: each project's allowlist, by the repo the warden's tickets name.
 - `routes`: each route's `upstream` (`https://host[/path]`) and either its `credential` (the
   `header` to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
@@ -834,6 +864,12 @@ config in a test folder:
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 
+- `sites`: a dispatcher's tunnels, with a fake resolver: another session's `CONNECT` refused as
+  ever, with nothing asked of the warden; a tunnel's bytes the same on both sides, with no
+  credential, and its two log lines; the lists' decisions and what each refusal says; addresses,
+  local names and other ports refused whatever the lists say; a site that resolves to a private
+  address, this machine's, its interface's network's or the config's never dialled; a tunnel
+  closed once its site is refused, the lists can't be had, or its session ends.
 - `proxy`: a box's requests over loopback TCP, with a fake resolver and fake hosts. Every
   `CONNECT`, whatever it names and whatever follows it, refused and logged, and nothing dialled;
   a host that is no route, a route off the list or on another port, an IP address, or plain http

@@ -15,8 +15,8 @@ and Rust.
   credential is added outside the box: there is no key in here to find or to print.
 - **The network:** every connection goes through the loop's egress proxy, over https on its usual
   port. GitHub, the usual package registries and the sites the owner allowed are open; the tools
-  are set up for it. When another site is refused, the refusal names it: if you need it, ask the
-  owner for it with your T3 tool `t3_dispatch`, action `site`, and go on with other work until the
-  answer comes. A site the owner said no to stays closed. Private networks and this machine always
-  are.
+  are set up for it. When another site is refused with a 403, npm and Python show why; `curl` and
+  `git` show only the 403, and `curl -v` the rest. If you need the site, ask the owner for it with
+  your T3 tool `t3_dispatch`, action `site`, and go on with other work until the answer comes. A
+  site the owner said no to stays closed. Private networks and this machine always are.
 - **Tickets and runs** go through your T3 tools, as your brief says.
