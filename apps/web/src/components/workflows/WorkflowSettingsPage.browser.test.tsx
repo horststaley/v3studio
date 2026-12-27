@@ -173,7 +173,7 @@ async function open() {
   let group = GROUP;
   let refusal: WorkflowSettingsError | null = null;
   const saves: Array<unknown> = [];
-  let live: Queue.Queue<WorkflowRunsUpdate> | null = null;
+  const live = new Set<Queue.Queue<WorkflowRunsUpdate>>();
   const update = (): WorkflowRunsUpdate => ({
     workflows: [],
     runs: [],
@@ -195,6 +195,7 @@ async function open() {
       ],
       settings: {
         workflowsEnabled: true,
+        providerInstances: { [boxed]: { driver: "claudeAgent", enabled: true } },
         defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
         // With a favorite, a chat's picker opens on the favorites alone.
         favorites: [{ provider: boxed, model: "claude-opus-5-6" }],
@@ -212,7 +213,7 @@ async function open() {
         Effect.gen(function* () {
           const queue = yield* Queue.unbounded<WorkflowRunsUpdate>();
           yield* Queue.offer(queue, update());
-          live = queue;
+          live.add(queue);
           return Stream.fromQueue(queue);
         }),
       ),
@@ -235,7 +236,7 @@ async function open() {
         if (refusal !== null) return yield* refusal;
         saves.push(values.entries.garden?.values);
         group = { ...group, version: group.version + 1, values };
-        if (live !== null) yield* Queue.offer(live, update());
+        for (const queue of live) yield* Queue.offer(queue, update());
         return { version: group.version };
       }),
   };
@@ -296,7 +297,6 @@ it("offers every model of an installed agent the server says isn't signed in", a
   // The planner's saved Sonnet: the whole list of its own agent, not the favorites or Sonnet alone.
   await screen.getByRole("button", { name: /Sonnet 5\.6/ }).click();
   await expect.element(page.getByRole("listbox", { name: "Models" })).toBeInTheDocument();
-  console.log("PICKER", document.querySelector("[data-model-picker-content]")?.innerHTML);
   for (const name of [/Opus 5\.6/, /Sonnet 5\.6/]) {
     await expect.element(option(name)).toBeVisible();
   }
