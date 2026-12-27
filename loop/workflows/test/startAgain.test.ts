@@ -478,6 +478,59 @@ describe("starting a ticket again", () => {
       );
     }));
 
+  it("never takes a dispatcher's question for a run of the ticket it is about", () =>
+    withGitHub(async (github) => {
+      const w = world(
+        { runs: 1, wakes: 60 },
+        { github: github.config, watches: "stand-in-picked", trackerEvery: 0 },
+      );
+      const second = keys.ticketRun("example", issue, 2);
+      await served(
+        w,
+        Effect.fn(function* (workflows) {
+          /** Asks about GEN-7 under `key`, until the question is `status`. */
+          const asks = (key: string, status: string) =>
+            Effect.gen(function* () {
+              const { runId } = yield* workflows.start(
+                "loop-dispatcher-ask",
+                {
+                  ...mine,
+                  title: "Which cart?",
+                  question: "The ticket doesn't say.",
+                  choices: [
+                    { label: "The full one", does: "It is fixed there." },
+                    { label: "Both", does: "It is fixed in each." },
+                  ],
+                  ticket: URL_7,
+                },
+                { idempotencyKey: key },
+              );
+              yield* workflows
+                .waitFor(runId, (run) => run.status === status)
+                .pipe(Effect.timeout("30 seconds"));
+            });
+          yield* approve(workflows);
+          yield* startTicket(workflows);
+          yield* w.watch;
+          yield* w.restsAt("events/3");
+          yield* goesOn(workflows, "stop: declined: which cart?");
+          // One open as the server asks it, and one that ended under the ticket's next key itself.
+          yield* asks(`${keys.dispatcherQuestions(mine.projectId)}1/`, "waiting");
+          yield* asks(second, "stopped");
+          yield* approve(workflows);
+          yield* w.watch;
+          yield* w.restsAt("events/4");
+          const told = wakes(w.turns).at(-1)?.prompt ?? "";
+          expect(told).toContain("(0 of 1 going, 1 waiting)");
+          expect(told).not.toContain("Question: ");
+          // The open question takes no place, and the ticket's next run is its second.
+          expect(yield* startTicket(workflows)).toBe("Started GEN-7 again");
+          expect((yield* workflows.stored(APPROVAL))[0]?.value).toMatchObject({ used: second });
+          expect(yield* runsOf(workflows)).toHaveLength(2);
+        }),
+      );
+    }));
+
   it("doesn't count a merged ticket as waiting, whatever the owner said since", async () => {
     const w = world({ runs: 2, wakes: 60 }, { watches: "stand-in-picked", trackerEvery: 0 });
     await served(

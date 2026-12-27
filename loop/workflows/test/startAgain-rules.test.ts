@@ -54,4 +54,14 @@ describe("a ticket's run keys", () => {
     const other = keys.ticketRun("example", { scope: "owner/try", key: "2" });
     expect(keys.ticketTry(other)).toEqual({ ticket: other, attempt: 1 });
   });
+
+  it("are never under a dispatcher's questions or proposals, nor those under a ticket's", () => {
+    for (const own of [keys.dispatcherQuestions, keys.dispatcherProposals]) {
+      for (const name of ["example", "dispatcher-questions", "dispatcher-proposals"]) {
+        const tickets = keys.ticketRuns(name);
+        expect(own(name).startsWith(tickets)).toBe(false);
+        expect(tickets.startsWith(own(name))).toBe(false);
+      }
+    }
+  });
 });
