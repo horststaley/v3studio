@@ -43,7 +43,7 @@ head the warden gated.
    what it held that the new start lacks stays on `<branch>-kept`.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder, and so does a
    conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
-   head, each in its own agent step `review/<round>/<name>` on a different model. A verdict on any
+   head, each in its own agent step `review/<round>/reviewer-<n>` on a different model. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
    finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
    later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
@@ -67,8 +67,8 @@ head the warden gated.
 
    A project that names its screens (`pictures`) checks the head first, in the step
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
-   has no pictures or no reviewer of the round whose model reads images (`pictures.seeing`)
-   was shown them, the owner gets the merge question before the gate, with that line in its
+   has no pictures or no reviewer of the round that looks at pictures (a switch each reviewer
+   has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
    title. The step says of each reviewer whether it looked. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
 
@@ -499,13 +499,21 @@ belongs to the machine (the warden, the GitHub App, the box command, each projec
 file loads with nothing saved, the server imports the per-project fields from it, and each
 brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
 
-Two things still come from the files each time `ticket.ts` loads: which reviewers a project
-has, and its reviewer brief (`reviewer.md`). In the app, each reviewer's model and its options
-change like any other setting, with history and undo, and a run keeps the models it started
-with. The reviewers' names and how many there are come from `projects.json` (and must be the
-ones the warden's gate config lists), and the reviewer brief is read only in the app: change
-those in `projects.json` and the briefs folder, then touch `ticket.ts`. A reviewer `projects.json`
-names that the app has no model for yet runs on the model the file gives it.
+A project's reviewers are the app's too. There they are Reviewer 1, Reviewer 2 and so on, in
+order, each with a model of its own, its reasoning, and whether it looks at pictures. Adding,
+removing and changing one is in the history and can be undone, and at least two stay. A run keeps
+the reviewers it started with. Every one of them must approve, and the warden refuses a merge from a
+run with fewer than its `gate.reviewers` (`loop/warden/README.md`), a number only the owner changes,
+on the server.
+
+Settings saved while `projects.json` still said which reviewers there are take them over from it
+once, when the file first loads: each on the model the app had given it, and looking at pictures
+where `pictures.seeing` named it. The history shows it as "Took over reviewers from projects.json".
+From then on nothing reads `reviewers` or `seeing` there for that project, and both can go.
+
+One thing still comes from the files each time `ticket.ts` loads: a project's reviewer brief
+(`reviewer.md`), which is read only in the app. Change it in the briefs folder, then touch
+`ticket.ts`.
 
 Proving with Aristotle is turned on per project in the app too (its "Proving" fields), off
 unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
@@ -521,12 +529,11 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
 - Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
   `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
-  `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
-  `rounds`, `merge_method`, `timeouts` and CI polling.
+  `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
+  only when the project comes into the app), `rounds`, `merge_method`, `timeouts` and CI polling.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
-  show, and `phone` for a phone app's, which no box can run. `seeing` names the reviewers whose
-  models read images; one it doesn't name can't look. Change it with the `reviewers` it names.
-  Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  show, and `phone` for a phone app's, which no box can run. `seeing` names the `reviewers` that
+  look at pictures, and is read only with them. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
   screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
@@ -543,7 +550,7 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   both pick that entry. Each repo has one entry, as the warden's gate config has one
   for each repo.
 
-On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
+On the warden's side, the gate's `reviewers` is the fewest a run may merge with, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.
 
 Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`

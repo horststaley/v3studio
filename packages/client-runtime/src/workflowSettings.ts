@@ -1,5 +1,9 @@
+import { msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type {
+  ServerProvider,
   WorkflowSettingsBlank,
+  WorkflowSettingsChange,
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
   WorkflowSettingsField,
@@ -8,6 +12,10 @@ import type {
   WorkflowSettingsValues,
   WorkflowRun,
 } from "@t3tools/contracts";
+
+import { isReasoningSelect } from "./modelTraits.ts";
+import { resolveModelShortName } from "./providerClients.ts";
+import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
 
@@ -131,7 +139,10 @@ export const changedCount = (
   return count;
 };
 
-/** What a model value names, as a list shows it: its model, then its options' values. */
+/**
+ * What a model value names, as a list shows it: its model, without the path some providers put
+ * before its name, then its options' values.
+ */
 const modelLabel = (value: unknown): string | null => {
   if (typeof value !== "object" || value === null) return null;
   const model = (value as { readonly model?: unknown }).model;
@@ -141,30 +152,63 @@ const modelLabel = (value: unknown): string | null => {
   const shown = (options ?? []).flatMap((option) =>
     typeof option.value === "string" ? [option.value] : [],
   );
-  return [model, ...shown].join(" · ");
+  return [model.split("/").at(-1), ...shown].join(" · ");
+};
+
+/**
+ * One of a field's model slots, a reviewer. Its name only tells it from the others and is never
+ * shown: people read its number, which is its place in the list.
+ */
+export interface ModelSlot {
+  readonly name: string;
+  /** Not there until one is picked for a slot just added. */
+  readonly model?: WorkflowSettingsJson;
+  /** Whether it looks at pictures; a server from before slots were added here gives none. */
+  readonly images?: boolean;
+}
+
+export const modelSlots = (value: unknown): ReadonlyArray<ModelSlot> =>
+  Array.isArray(value)
+    ? value.filter(
+        (slot: unknown): slot is ModelSlot =>
+          typeof slot === "object" && slot !== null && "name" in slot,
+      )
+    : [];
+
+/** `slots` as the field's value, with the one named `name` changed, or taken out by null. */
+export const withSlot = (
+  slots: ReadonlyArray<ModelSlot>,
+  name: string,
+  change: Partial<Omit<ModelSlot, "name">> | null,
+) =>
+  slots.flatMap((slot) =>
+    slot.name !== name ? [slot] : change === null ? [] : [{ ...slot, ...change }],
+  ) as unknown as WorkflowSettingsJson;
+
+/** `slots` as the field's value, and one more with no model yet. */
+export const withNewSlot = (slots: ReadonlyArray<ModelSlot>) => {
+  // Random, so it's not the name of one removed before, which an undo may bring back.
+  let name: string;
+  do {
+    // oxlint-disable-next-line effecttsgo/global-random -- a form's edit, made outside Effect.
+    name = `r-${Math.random().toString(36).slice(2, 10)}`;
+  } while (slots.some((slot) => slot.name === name));
+  return [...slots, { name, images: false }] as unknown as WorkflowSettingsJson;
 };
 
 /**
  * A value in short, as a default or the history shows it, or null where the caller says it in
- * its own words: nothing set, a switch, or a long text.
+ * its own words: nothing set, a switch, a long text, or model slots.
  */
 export const valueText = (field: WorkflowSettingsField, value: unknown): string | null => {
   if (value === undefined || value === null) return null;
   switch (field.kind) {
     case "switch":
     case "long-text":
+    case "model-slots":
       return null;
     case "model":
       return modelLabel(value);
-    case "model-slots":
-      return Array.isArray(value)
-        ? value
-            .map(
-              (slot: { readonly name?: unknown; readonly model?: unknown }) =>
-                `${String(slot.name)}: ${modelLabel(slot.model) ?? ""}`,
-            )
-            .join(", ")
-        : null;
     case "choices":
       return Array.isArray(value) ? value.join(", ") : null;
     case "choice": {
@@ -174,6 +218,159 @@ export const valueText = (field: WorkflowSettingsField, value: unknown): string 
     default:
       return String(value);
   }
+};
+
+interface SavedModel {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+}
+const savedModel = (value: unknown): SavedModel | null =>
+  typeof value === "object" && value !== null && "instanceId" in value && "model" in value
+    ? (value as SavedModel)
+    : null;
+
+/**
+ * What one change in the history did, a line for each thing it changed, in the names the settings
+ * page uses. A model that no provider lists any more is named by its id.
+ */
+export const changeLines = (
+  declaration: Pick<WorkflowSettingsDeclaration, "shared" | "fields">,
+  change: WorkflowSettingsChange,
+  providers: ReadonlyArray<ServerProvider>,
+  resolve: M,
+): ReadonlyArray<string> => {
+  const where = change.entry === null ? "" : `${change.entry}: `;
+  if (change.field === null) {
+    return [
+      change.before === undefined
+        ? resolve(msg`${{ where }}added`)
+        : change.after === undefined
+          ? resolve(msg`${{ where }}removed`)
+          : change.after === false
+            ? resolve(msg`${{ where }}turned off`)
+            : resolve(msg`${{ where }}turned on`),
+    ];
+  }
+  const field = (change.entry === null ? declaration.shared : declaration.fields).find(
+    (candidate) => candidate.key === change.field,
+  );
+  const title = field?.title ?? change.field;
+  const edited = [resolve(msg`${{ where }}${{ title }} edited`)];
+  const none = resolve(msg`none`);
+
+  const providerOf = (model: SavedModel) =>
+    providers.find((provider) => provider.instanceId === model.instanceId);
+  const listed = (model: SavedModel) =>
+    providerOf(model)?.models.find((candidate) => candidate.slug === model.model);
+  const nameOf = (model: SavedModel) => {
+    const found = listed(model);
+    return found === undefined
+      ? model.model
+      : (resolveModelShortName(found, providerOf(model)?.driver) ?? found.name);
+  };
+  /** One of a model's options as the page says it, or null where the model has it unset. */
+  const optionOf = (model: SavedModel, id: string) => {
+    const value = model.options?.find((option) => option.id === id)?.value;
+    if (value === undefined) return null;
+    if (typeof value === "boolean") return value ? resolve(msg`on`) : resolve(msg`off`);
+    const descriptor = listed(model)?.capabilities?.optionDescriptors?.find((one) => one.id === id);
+    const choice =
+      descriptor?.type === "select"
+        ? descriptor.options.find((option) => option.id === value)
+        : undefined;
+    return choice?.label ?? String(value);
+  };
+  /** What changed from one model to another, of the builder, a reviewer or another in `who`. */
+  const modelLines = (who: string, was: SavedModel | null, now: SavedModel | null) => {
+    const same = was !== null && now !== null && was.model === now.model;
+    if (!same || was.instanceId !== now.instanceId) {
+      const names = [was, now].map((model) => (model === null ? none : nameOf(model)));
+      // The same model from another provider: only the provider's name tells them apart.
+      const [before = none, after = none] =
+        was !== null && now !== null && names[0] === names[1]
+          ? [was, now].map(
+              (model) => `${nameOf(model)} (${providerOf(model)?.displayName ?? model.instanceId})`,
+            )
+          : names;
+      return [resolve(msg`${{ where }}${{ who }}: ${{ before }} → ${{ after }}`)];
+    }
+    const ids = new Set([...(was.options ?? []), ...(now.options ?? [])].map(({ id }) => id));
+    return [...ids].flatMap((id) => {
+      const before = optionOf(was, id) ?? resolve(msg`default`);
+      const after = optionOf(now, id) ?? resolve(msg`default`);
+      if (before === after) return [];
+      const descriptor = listed(now)?.capabilities?.optionDescriptors?.find((one) => one.id === id);
+      if (
+        REASONING_EFFORT_OPTION_IDS.includes(id) ||
+        (descriptor !== undefined && isReasoningSelect(descriptor))
+      ) {
+        return [resolve(msg`${{ where }}${{ who }}: reasoning ${{ before }} → ${{ after }}`)];
+      }
+      const option = descriptor?.label ?? id;
+      return [resolve(msg`${{ where }}${{ who }}: ${{ option }} ${{ before }} → ${{ after }}`)];
+    });
+  };
+
+  if (field === undefined || field.kind === "long-text") return edited;
+  if (field.kind === "model") {
+    const lines = modelLines(title, savedModel(change.before), savedModel(change.after));
+    return lines.length === 0 ? edited : lines;
+  }
+  if (field.kind === "model-slots") {
+    const [was, now] = [modelSlots(change.before), modelSlots(change.after)];
+    const modelName = (slot: ModelSlot) => {
+      const model = savedModel(slot.model);
+      return model === null ? none : nameOf(model);
+    };
+    const lines = [
+      ...was.flatMap((slot, at) =>
+        now.some((other) => other.name === slot.name)
+          ? []
+          : [
+              resolve(
+                msg`${{ where }}Removed Reviewer ${{ number: at + 1 }}: ${{ model: modelName(slot) }}`,
+              ),
+            ],
+      ),
+      ...now.flatMap((slot, at) => {
+        const before = was.find((other) => other.name === slot.name);
+        if (before === undefined) {
+          return [
+            resolve(
+              msg`${{ where }}Added Reviewer ${{ number: at + 1 }}: ${{ model: modelName(slot) }}`,
+            ),
+          ];
+        }
+        // One that moved up or down has both numbers, so it isn't taken for one removed or added.
+        const [number, moved] = [was.indexOf(before) + 1, at + 1];
+        const who =
+          number === moved
+            ? resolve(msg`Reviewer ${{ number }}`)
+            : resolve(msg`Reviewer ${{ number }} (now ${{ moved }})`);
+        return [
+          ...modelLines(who, savedModel(before.model), savedModel(slot.model)),
+          ...((before.images === true) === (slot.images === true)
+            ? []
+            : [
+                slot.images === true
+                  ? resolve(msg`${{ where }}${{ who }}: now looks at pictures`)
+                  : resolve(msg`${{ where }}${{ who }}: no longer looks at pictures`),
+              ]),
+        ];
+      }),
+    ];
+    return lines.length === 0 ? edited : lines;
+  }
+  // valueText leaves a switch to its caller.
+  const text = (value: unknown) =>
+    field.kind === "switch" && typeof value === "boolean"
+      ? value
+        ? resolve(msg`on`)
+        : resolve(msg`off`)
+      : (valueText(field, value) ?? none);
+  const [before, after] = [text(change.before), text(change.after)];
+  return [resolve(msg`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`)];
 };
 
 /** The problems a save found at one field, or at the entry itself when `field` is null. */
@@ -201,8 +398,8 @@ export const newEntryProblem = (
 
 /**
  * A new entry, off, with each field's default, or a copy of `from`'s values. It never takes what
- * the workflow's files give (read-only fields, fixed-name slots), and a copy leaves out which
- * project it is.
+ * the workflow's files give (read-only fields, and an older server's fixed-name slots), and a
+ * copy leaves out which project it is.
  */
 export const newEntry = (
   declaration: WorkflowSettingsDeclaration,

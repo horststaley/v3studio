@@ -1,23 +1,33 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   branchNames,
+  modelSlots,
   SPAN_UNITS,
   type SpanUnit,
   spanParts,
   spanText,
+  withNewSlot,
+  withSlot,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
 import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
   WorkflowSettingsField,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import {
   buildTraitsTriggerDisplay,
+  getDescriptorStringValue,
   getPromptControlledTraits,
+  isReasoningSelect,
+  selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -25,7 +35,10 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { buildModelOptions } from "../../../lib/modelOptions";
-import { resolveProviderOptionDescriptors } from "../../../lib/providerOptions";
+import {
+  applyProviderOptionSelection,
+  resolveProviderOptionDescriptors,
+} from "../../../lib/providerOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
@@ -41,8 +54,8 @@ export type FieldTarget = {
   /** The entry, or null for the shared fields. */
   readonly entry: string | null;
   readonly field: string;
-  /** For a reviewer slot: which one. */
-  readonly slot?: number;
+  /** For a reviewer: its slot's name, which stays its own as others are added and removed. */
+  readonly slot?: string;
 };
 
 // The native menus pass ids back as text: a value's id is VALUE plus the value, which the
@@ -108,32 +121,7 @@ export function FieldControl(props: ControlProps) {
     case "model":
       return <ModelRow {...props} label={field.title} />;
     case "model-slots":
-      return (
-        <>
-          {(Array.isArray(value) ? value : []).map((slot, at) => {
-            const named = slot as { readonly name: string; readonly model: Json };
-            return (
-              <View
-                key={named.name}
-                className={at === 0 ? undefined : "border-t border-border-subtle"}
-              >
-                <ModelRow
-                  {...props}
-                  target={{ ...props.target, slot: at }}
-                  label={named.name}
-                  value={named.model}
-                  onChange={(model) => {
-                    if (model === undefined || !Array.isArray(value)) return;
-                    onChange(
-                      value.map((other, index) => (index === at ? { ...named, model } : other)),
-                    );
-                  }}
-                />
-              </View>
-            );
-          })}
-        </>
-      );
+      return <ModelSlots {...props} />;
     case "text":
       return (
         <FormField
@@ -529,6 +517,137 @@ export const selectionOf = (value: Json | undefined): ModelSelection | null =>
     ? (value as unknown as ModelSelection)
     : null;
 
+/** The reviewers: each its number, its model, its reasoning and whether it looks at pictures. */
+function ModelSlots(props: ControlProps) {
+  const { field, value, disabled, onChange } = props;
+  const gt = useGT();
+  const slots = modelSlots(value);
+  // A server from before reviewers were set here holds which there are in its files.
+  const fixed = field.fixedNames === true;
+  const fewest = field.min ?? 0;
+  return (
+    <>
+      {slots.map((slot, at) => {
+        const number = at + 1;
+        return (
+          <View
+            key={slot.name}
+            className={at === 0 ? undefined : "border-t border-border-subtle pt-1"}
+          >
+            <ModelRow
+              {...props}
+              target={{ ...props.target, slot: slot.name }}
+              label={gt`Reviewer ${{ number }}`}
+              value={slot.model}
+              onChange={(model) => {
+                if (model !== undefined) onChange(withSlot(slots, slot.name, { model }));
+              }}
+            />
+            {fixed ? null : (
+              <>
+                <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+                  <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                    <T>Looks at pictures</T>
+                  </Text>
+                  <ThemedSwitch
+                    accessibilityLabel={gt`Reviewer ${{ number }} looks at pictures`}
+                    value={slot.images === true}
+                    disabled={disabled}
+                    onValueChange={(images) => onChange(withSlot(slots, slot.name, { images }))}
+                  />
+                </View>
+                {disabled || slots.length <= fewest ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-11 justify-center self-start px-4 active:opacity-70"
+                    onPress={() => onChange(withSlot(slots, slot.name, null))}
+                  >
+                    <Text className="text-sm text-danger-foreground">
+                      {gt`Remove reviewer ${{ number }}`}
+                    </Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </View>
+        );
+      })}
+      {fixed || disabled ? null : (
+        <Pressable
+          accessibilityRole="button"
+          className="min-h-14 justify-center border-t border-border-subtle px-4 active:opacity-70"
+          onPress={() => onChange(withNewSlot(slots))}
+        >
+          <Text textRole="body" className="text-primary">
+            <T>Add a reviewer</T>
+          </Text>
+        </Pressable>
+      )}
+      {!fixed && fewest > 0 && slots.length <= fewest ? (
+        <Note>
+          <T>
+            At least <Var>{fewest}</Var> stay. Add one to remove another.
+          </T>
+        </Note>
+      ) : null}
+    </>
+  );
+}
+
+const LEVEL = "level:";
+
+/**
+ * A model's reasoning as a row of its own, always there: a model with no levels says so. The
+ * model's screen has its other options, such as its speed.
+ */
+function ReasoningRow(props: {
+  readonly selection: ModelSelection | null;
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  /** Whether the server lists the model, and so says which levels it has. */
+  readonly known: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (options: ReadonlyArray<ProviderOptionSelection>) => void;
+}) {
+  const gt = useGT();
+  const { selection, descriptors } = props;
+  const reasoning = descriptors.find(isReasoningSelect);
+  const level = getDescriptorStringValue(reasoning ?? null, selection);
+  const levels = reasoning === undefined ? [] : selectableProviderOptionChoices(reasoning);
+  return (
+    <SelectRow
+      label={gt({ context: "how hard a model thinks" })`Reasoning`}
+      value={
+        selection === null
+          ? gt`Pick a model first`
+          : reasoning === undefined || levels.length === 0
+            ? props.known
+              ? gt`This model has no levels`
+              : gt`Not known for this model`
+            : (reasoning.options.find((option) => option.id === level)?.label ??
+              level ??
+              gt`Pick a level`)
+      }
+      actions={
+        props.disabled
+          ? []
+          : levels.map((option) => ({
+              id: LEVEL + option.id,
+              title: option.label,
+              state: option.id === level ? ("on" as const) : undefined,
+            }))
+      }
+      onSelect={(id) => {
+        if (reasoning === undefined) return;
+        const next = applyProviderOptionSelection(descriptors, {
+          id: reasoning.id,
+          value: id.slice(LEVEL.length),
+        });
+        if (next !== null) props.onChange(next);
+      }}
+    />
+  );
+}
+
 function ModelRow({
   target,
   field,
@@ -543,15 +662,30 @@ function ModelRow({
   const navigation = useNavigation();
   const config = useEnvironmentServerConfig(target.environmentId);
   const selection = selectionOf(value);
-  const option = buildModelOptions(config, selection, undefined, project).find(
-    (candidate) =>
-      candidate.selection.instanceId === selection?.instanceId &&
-      candidate.selection.model === selection?.model,
+  const optionFor = (wanted: ModelSelection | null) =>
+    buildModelOptions(config, wanted, undefined, project).find(
+      (candidate) =>
+        candidate.selection.instanceId === wanted?.instanceId &&
+        candidate.selection.model === wanted?.model,
+    );
+  const option = optionFor(selection);
+  // What a step with no model runs on: the project's default model, or the server's.
+  const setProject = useProjects().find(
+    (candidate) => candidate.environmentId === target.environmentId && candidate.id === project,
   );
+  const standard =
+    selection === null && field.optional && config !== null
+      ? resolveProjectSettings(config.settings, project, setProject).settings.defaultModelSelection
+      : null;
+  const standardOption = optionFor(standard);
+  // Its short name, as the row has little room.
+  const standardName = standardOption?.shortName ?? standardOption?.label ?? standard?.model;
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: option?.capabilities,
     selections: selection?.options,
   });
+  // The reasoning has a row of its own, below.
+  const others = descriptors.filter((descriptor) => !isReasoningSelect(descriptor));
   const traits =
     descriptors.length === 0
       ? (selection?.options ?? []).map((choice) =>
@@ -560,19 +694,19 @@ function ModelRow({
       : [
           buildTraitsTriggerDisplay(
             {
-              descriptors,
+              descriptors: others,
               primarySelectDescriptorId:
-                getPromptControlledTraits(descriptors, "").primarySelectDescriptor?.id ?? null,
+                getPromptControlledTraits(others, "").primarySelectDescriptor?.id ?? null,
               ultrathinkPromptControlled: false,
               modelSelection: selection,
             },
             m,
           ).label,
         ].filter((label) => label !== "");
-  const notFound =
-    selection !== null &&
-    config !== null &&
-    !config.providers.some((provider) => provider.instanceId === selection.instanceId);
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection?.instanceId,
+  );
+  const notFound = selection !== null && config !== null && provider === undefined;
   // The instance is here but no longer offers the saved model.
   const modelGone = !notFound && option?.isRetired === true;
   return (
@@ -582,7 +716,10 @@ function ModelRow({
         value={
           selection === null
             ? field.optional
-              ? (field.empty ?? gt`Server's default`)
+              ? (field.empty ??
+                (standardName === undefined
+                  ? gt`Server's default`
+                  : gt`Server's default (${{ model: standardName }})`))
               : gt`Pick a model`
             : [option?.label ?? selection.model, ...traits].join(" · ")
         }
@@ -606,6 +743,18 @@ function ModelRow({
           </T>
         </Note>
       ) : null}
+      <ReasoningRow
+        selection={selection}
+        descriptors={descriptors}
+        known={provider?.models.some((model) => model.slug === selection?.model) === true}
+        disabled={disabled}
+        onChange={(options) => {
+          if (selection === null) return;
+          onChange(
+            createModelSelection(selection.instanceId, selection.model, options) as unknown as Json,
+          );
+        }}
+      />
       {field.optional && selection !== null && !disabled ? (
         <Pressable
           accessibilityRole="button"

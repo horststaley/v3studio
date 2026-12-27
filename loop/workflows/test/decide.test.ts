@@ -328,25 +328,22 @@ describe("picturesHold", () => {
       ...over,
     });
 
-  it("lets a screen change pass once a reviewer whose model reads images was shown its pictures", () => {
+  it("lets a screen change pass once a reviewer set to look at pictures was shown them", () => {
     expect(held()).toEqual({
       hold: null,
-      points: [
-        "KIMI looked at the pictures",
-        "GLM's model can't read images: it didn't look at the screens",
-      ],
+      points: ["KIMI looked at the pictures", "GLM isn't set to look at pictures"],
     });
   });
 
   it("holds a screen change with no pictures, or none a reviewer who can see was shown", () => {
     expect(held({ pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
     expect(held({ viewed: [] }).hold).toBe(NOT_LOOKED_LINE);
-    // Shown in an earlier round, or to a reviewer that can't read images, doesn't count.
+    // Shown in an earlier round, or to a reviewer not set to look at pictures, doesn't count.
     expect(held({ viewed: ["review/0/kimi", "review/1/glm", "build"] }).hold).toBe(NOT_LOOKED_LINE);
     expect(held({ seeing: [] }).hold).toBe(NOT_LOOKED_LINE);
     expect(held({ viewed: [] }).points).toEqual([
       "KIMI didn't look at the pictures",
-      "GLM's model can't read images: it didn't look at the screens",
+      "GLM isn't set to look at pictures",
     ]);
   });
 

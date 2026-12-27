@@ -51,6 +51,7 @@ import { Card, Details, reportFailure, workflowRunFeedOf } from "./WorkflowStepC
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { workflowSubjectProject } from "./WorkflowMarkdown";
 import { WorkflowQuestionCard, type WorkflowQuestionReason } from "./WorkflowQuestionCard";
 import { WorkflowTimeline } from "./WorkflowTimeline";
 
@@ -178,6 +179,7 @@ function RunBody(props: {
         key={`question:${asked.name}`}
         environmentId={environmentId}
         question={asked}
+        project={workflowSubjectProject(environmentId, run.subject)}
         stepTitle={stepTitleOf(asked.name)}
         pictured={workflowPicturedSteps(detail.data?.steps)}
         canAnswer={canOperate}

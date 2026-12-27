@@ -42,8 +42,8 @@ export const earlierOutcome = (
       : `Left ${left.value.map((number) => `pull request #${number}`).join(" and ")} open, and said there that this run builds the ticket again`;
 
 /**
- * What each reviewer is called, by name: its model's family when no other reviewer shares it,
- * else its own name from the settings.
+ * What each reviewer is called, by name: its number, with its model beside it, by its family when
+ * no other reviewer shares it, else by the last part of its id.
  */
 export const reviewerWords = (
   reviewers: ReadonlyArray<{ readonly name: string; readonly model: Model }>,
@@ -53,7 +53,8 @@ export const reviewerWords = (
     reviewers.map((reviewer, index) => {
       const own = families[index];
       const shared = own === undefined || families.filter((other) => other === own).length > 1;
-      return [reviewer.name, shared ? capitalized(reviewer.name) : own];
+      const model = shared ? (reviewer.model.model.split("/").at(-1) ?? "") : own;
+      return [reviewer.name, `Reviewer ${index + 1} (${model})`];
     }),
   );
 };
@@ -301,7 +302,7 @@ export const picturesOutcome = (checked: PicturesCheck) =>
       ? { text: checked.hold, points: checked.points }
       : checked.points.length === 0
         ? "It changes no screen"
-        : { text: "A reviewer who can read images looked at the screens", points: checked.points };
+        : { text: "A reviewer looked at the pictures of its screens", points: checked.points };
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {

@@ -1,0 +1,26 @@
+ARG NODE_VERSION
+FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS node
+
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  build-essential ca-certificates curl ffmpeg file fuse-overlayfs git iproute2 jq libatomic1 \
+  libegl1 libgl1 libvulkan1 libx11-6 libxext6 libxrandr2 mesa-vulkan-drivers openssl procps \
+  python3 unzip util-linux xz-utils zstd && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+ARG PNPM_VERSION
+RUN node /usr/local/lib/node_modules/npm/bin/npm-cli.js install --global --prefix /usr/local "pnpm@${PNPM_VERSION}"
+
+# x86Sim, pinned: a new version is a new checksum here.
+ARG X86SIM=0.21.0
+ARG X86SIM_SHA256=757b94dabe375e18ae84904a6ad57d823b301fa6ef468b5889e872e410d3a8be
+RUN cd /opt \
+  && curl -fsSL --retry 3 -o x86sim.AppImage "https://github.com/x86sim/x86sim/releases/download/v${X86SIM}/x86sim-${X86SIM}-x86_64.AppImage" \
+  && echo "${X86SIM_SHA256}  x86sim.AppImage" | sha256sum --check --strict \
+  && chmod +x x86sim.AppImage && ./x86sim.AppImage --appimage-extract > /dev/null \
+  && rm x86sim.AppImage && mv squashfs-root x86sim && chmod -R a+rX x86sim \
+  && printf '#!/bin/sh\nexec /opt/x86sim/AppRun x86sim "$@"\n' > /usr/local/bin/x86sim \
+  && chmod +x /usr/local/bin/x86sim
+
+RUN useradd --uid 1500 --no-create-home --home-dir /sim/home sim && install -d -o sim -g sim /sim
+ENV X86SIM_DATA=/sim/data X86SIM_CACHE=/sim/cache X86SIM_NO_AUTO_AOT=1
