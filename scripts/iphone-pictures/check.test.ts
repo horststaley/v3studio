@@ -12,7 +12,7 @@ const PHONE: Phone = { saved: "duo", port: 1, poses: [{ name: "open", fold: "ope
 const CODE = "SECRETCODE12";
 
 /** Stands in for x86sim: every command works but those `fails` picks, which print their arguments. */
-const walk = Effect.fnUntraced(function* (fails: (call: string) => boolean) {
+const walk = Effect.fnUntraced(function* (fails: (call: string) => boolean, screen = "") {
   const fs = yield* FileSystem.FileSystem;
   const out = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
   const calls: string[] = [];
@@ -29,7 +29,7 @@ const walk = Effect.fnUntraced(function* (fails: (call: string) => boolean) {
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(call)),
+        stdout: Stream.make(new TextEncoder().encode(call + screen)),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -59,8 +59,8 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
           const picture = `screenshot duo-open/${index + 1}-${page.name}-${appearance}.png`;
           const at = calls.indexOf(picture);
           const since = calls.slice(calls.lastIndexOf(`ui appearance ${appearance}`, at), at);
-          assert.include(since, `expect ${page.shows} --timeout 8`, picture);
-          assert.equal(since.at(-1), "wait still 10", picture);
+          assert.include(since.join("\n"), `expect ${page.shows ?? page.gone} `, picture);
+          assert.deepEqual(since.slice(-2), ["wait still 10", "snapshot"], picture);
         }
       }
       // A Duo has a hinge only once it has been opened, so that comes before the app.
@@ -87,12 +87,32 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("deletes the phone and keeps the pairing code to itself when pairing fails", () =>
+  it.effect("starts the app again after a failed page, so the next one opens", () =>
     Effect.gen(function* () {
+      const { calls } = yield* walk((call) => call.includes("expect key:space"));
+      const failed = calls.indexOf("screenshot duo-open/FAILED-5-answering.png");
+      const next = calls.indexOf("screenshot duo-open/6-answered-light.png");
+      assert.isAbove(failed, 0);
+      assert.include(calls.slice(failed, next), "app io.github.horststaley.v3studio");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("deletes the phone and never shows the pairing code when connecting fails", () =>
+    Effect.gen(function* () {
+      // The stand-in prints each call, as x86sim prints the screen: with the code in it.
       const { calls, result } = yield* walk((call) => call.includes(CODE));
-      assert.deepEqual(result, ["Could not type the pairing code."]);
-      assert.isFalse(calls.some((call) => call.startsWith("screenshot")));
+      assert.lengthOf(result, 1);
+      assert.include(result[0], "(the pairing code)");
+      assert.notInclude(result[0], CODE);
       assert.equal(calls.at(-1), "device delete run-duo --stop");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes no picture while the pairing code is on the screen", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* walk((call) => call.includes("--gone"), ` value="${CODE}"`);
+      assert.include(calls, "snapshot");
+      assert.isFalse(calls.some((call) => call.startsWith("screenshot")));
     }).pipe(Effect.scoped),
   );
 });

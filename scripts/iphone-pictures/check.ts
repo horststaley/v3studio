@@ -42,14 +42,15 @@ const PHONES: ReadonlyArray<Phone> = [
 
 interface Page {
   readonly name: string;
-  /** What to press, one after the other, from any page. */
+  /** What to press, one after the other: a tab first. */
   readonly press: ReadonlyArray<string>;
-  /** What must be there before the picture is taken. */
-  readonly shows: string;
+  /** What must be there before the picture is taken, not under the keyboard or another window. */
+  readonly shows?: string;
   /** What must be gone by then. */
   readonly gone?: string;
 }
 
+const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
@@ -58,7 +59,7 @@ export const PAGES: ReadonlyArray<Page> = [
   { name: "chats", press: ["control:Chats"], shows: "Put the command center in your pocket" },
   {
     name: "thread",
-    press: ["control:Chats", "Make remote coding feel local"],
+    press: ["control:Chats", THREAD],
     shows: "Terminal state follows you",
   },
   {
@@ -67,17 +68,13 @@ export const PAGES: ReadonlyArray<Page> = [
     shows: "Can two beds have the same name?",
   },
   { name: "card", press: ["control:Needs you", MERGE], shows: "control:Merge it" },
+  // This answer asks for a reason, so the keyboard comes up over it.
   {
     name: "answering",
     press: ["control:Needs you", MERGE, "control:Not yet"],
-    shows: "Not yet needs a reason.",
+    shows: "key:space",
   },
-  {
-    name: "answered",
-    press: ["control:Needs you", MERGE, "control:Merge it"],
-    shows: "control:Needs you",
-    gone: MERGE,
-  },
+  { name: "answered", press: ["control:Needs you", MERGE, "control:Merge it"], gone: MERGE },
   {
     name: "workflows",
     press: ["control:Workflows"],
@@ -113,9 +110,15 @@ export const photograph = Effect.fn("photograph")(function* (
       ),
     );
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
-  const press = (target: string) =>
-    shown(target).pipe(Effect.andThen(sim("ax-action", "activate", target)));
-  const back = sim("ax-action", "activate", "id:BackButton").pipe(Effect.ignore);
+  const activate = (target: string) => sim("ax-action", "activate", target);
+  const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
+  const pressTab = (tab: string) =>
+    expected(tab, 1).pipe(
+      // On an open Duo that is turned, the tabs are in the sidebar.
+      Effect.catch(() => activate("control:Show sidebar").pipe(Effect.ignore)),
+      Effect.andThen(press(tab)),
+    );
+  const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
   // x86Sim folds a phone only from a flow file.
   const fold = Effect.fnUntraced(function* (pose: "closed" | "open") {
     const flow = path.join(out, `${device}.json`);
@@ -141,28 +144,45 @@ export const photograph = Effect.fn("photograph")(function* (
   }
   yield* sim("install", app);
 
-  // A fresh install doesn't always come to the front the first time.
-  const add = "control:Add environment";
-  yield* sim("app", APP).pipe(Effect.andThen(expected(add, 60)), Effect.retry({ times: 2 }));
-  yield* press(add);
-  yield* shown("Address");
-  const code = yield* demo.pairingCode;
-  yield* sim("fill", `Address=${demo.address}`, `Code=${code}`, "--submit").pipe(
-    // oxlint-disable-next-line t3code/require-error-cause -- the command's own error names the code
-    Effect.mapError(() => new ScenarioError({ message: "Could not type the pairing code." })),
-  );
-  // Once connected, the app closes that page itself, onto Settings.
-  yield* expected("Appearance", 60);
-  yield* press("control:Chats");
-  yield* expected("Make remote coding feel local", 60);
-
+  let code = "";
+  const hideCode = (error: { readonly message: string }) =>
+    new ScenarioError({
+      message: code === "" ? error.message : error.message.replaceAll(code, "(the pairing code)"),
+    });
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {
     // A phone that has just started is busy, and its pictures come out black or half drawn.
     yield* sim("wait", "still", "10").pipe(Effect.ignore);
-    yield* sim("screenshot", path.join(folder, `${name}.png`));
     const { stdout } = yield* sim("snapshot");
+    if (code !== "" && stdout.includes(code)) {
+      return yield* new ScenarioError({ message: "The pairing code is on the screen." });
+    }
+    yield* sim("screenshot", path.join(folder, `${name}.png`));
     yield* fs.writeFileString(path.join(folder, `${name}.txt`), stdout);
   });
+
+  yield* Effect.gen(function* () {
+    yield* relaunch;
+    yield* expected("control:Add environment", 60);
+    yield* press("control:Add environment");
+    yield* shown("Address");
+    code = yield* demo.pairingCode;
+    yield* sim("fill", `Address=${demo.address}`, `Code=${code}`, "--submit");
+    // The app closes this page once it is connected.
+    yield* sim("expect", "Address", "--gone", "--timeout", "60");
+    yield* pressTab("control:Chats");
+    yield* expected(THREAD, 60);
+  }).pipe(
+    Effect.mapError(hideCode),
+    Effect.tapError(
+      Effect.fnUntraced(function* (error) {
+        yield* Console.error(`== ${phone.saved} did not connect: ${says(error)}`);
+        yield* sim("fill", "Code=").pipe(Effect.ignore);
+        yield* picture(out, `FAILED-${phone.saved}-connecting`).pipe(Effect.ignore);
+      }),
+    ),
+    // A fresh install doesn't always come to the front the first time.
+    Effect.retry({ times: 1 }),
+  );
 
   for (const pose of phone.poses) {
     const folder = path.join(out, `${phone.saved}-${pose.name}`);
@@ -173,34 +193,38 @@ export const photograph = Effect.fn("photograph")(function* (
     for (const [index, page] of PAGES.entries()) {
       const name = `${index + 1}-${page.name}`;
       const ready = Effect.gen(function* () {
-        yield* shown(page.shows);
+        if (page.shows !== undefined) yield* shown(page.shows);
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
       });
+      const [tab = "", ...rest] = page.press;
+      const open = pressTab(tab).pipe(
+        Effect.andThen(Effect.forEach(rest, press, { discard: true })),
+        Effect.andThen(ready),
+      );
       yield* Effect.gen(function* () {
-        yield* Effect.forEach(page.press, press, { discard: true }).pipe(
-          Effect.andThen(ready),
-          Effect.tapError(() => back),
-          Effect.retry({ times: 2 }),
-        );
+        yield* open.pipe(Effect.catch(() => relaunch.pipe(Effect.andThen(open))));
         for (const appearance of ["light", "dark"]) {
           yield* sim("ui", "appearance", appearance);
           yield* ready;
           yield* picture(folder, `${name}-${appearance}`);
         }
+        // A tab opens on the page it was left on, and the keyboard covers the tabs.
+        yield* activate("control:Dismiss keyboard").pipe(Effect.ignore);
+        yield* activate("id:BackButton").pipe(Effect.ignore);
       }).pipe(
         Effect.catch(
           Effect.fnUntraced(function* (error) {
-            failures.push(`${phone.saved}, ${pose.name}, ${page.name}: ${says(error)}`);
+            failures.push(`${phone.saved}, ${pose.name}, ${page.name}: ${says(hideCode(error))}`);
             yield* picture(folder, `FAILED-${name}`).pipe(Effect.ignore);
+            // So that the next page doesn't fail for this one.
+            yield* relaunch;
           }),
         ),
       );
       yield* sim("ui", "appearance", "light").pipe(Effect.ignore);
-      // A tab opens on the page it was left on.
-      yield* back;
       if (page.name === "answered") yield* demo.askMerge(`merge-${pose.name}`);
+      yield* Effect.log(`${phone.saved} ${pose.name} ${page.name}`);
     }
-    yield* Console.error(`== ${phone.saved} ${pose.name}: done`);
   }
   return failures;
 }, Effect.scoped);
