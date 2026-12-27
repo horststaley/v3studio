@@ -52,6 +52,7 @@ interface Page {
 
 const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
+const NEEDS_YOU = "control:Needs you";
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
@@ -64,17 +65,17 @@ export const PAGES: ReadonlyArray<Page> = [
   },
   {
     name: "needs-you",
-    press: ["control:Needs you"],
+    press: [NEEDS_YOU],
     shows: "Can two beds have the same name?",
   },
-  { name: "card", press: ["control:Needs you", MERGE], shows: "control:Merge it" },
+  { name: "card", press: [NEEDS_YOU, MERGE], shows: "control:Merge it" },
   // This answer asks for a reason, so the keyboard comes up over it.
   {
     name: "answering",
-    press: ["control:Needs you", MERGE, "control:Not yet"],
+    press: [NEEDS_YOU, MERGE, "control:Not yet"],
     shows: "key:space",
   },
-  { name: "answered", press: ["control:Needs you", MERGE, "control:Merge it"], gone: MERGE },
+  { name: "answered", press: [NEEDS_YOU, MERGE, "control:Merge it"], gone: MERGE },
   {
     name: "workflows",
     press: ["control:Workflows"],
@@ -197,7 +198,9 @@ export const photograph = Effect.fn("photograph")(function* (
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
       });
       const [tab = "", ...rest] = page.press;
-      const open = pressTab(tab).pipe(
+      // The Workflows page has a "Needs you" of its own, which x86Sim finds before the tab. Chats has none.
+      const open = (tab === NEEDS_YOU ? pressTab("control:Chats") : Effect.void).pipe(
+        Effect.andThen(pressTab(tab)),
         Effect.andThen(Effect.forEach(rest, press, { discard: true })),
         Effect.andThen(ready),
       );
