@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
@@ -67,7 +68,8 @@ export const startDemo = Effect.fn("startDemo")(
           "--base-dir",
           baseDir,
         ]),
-      );
+        // The server's port opens a little before its commands find it; a key asks only once.
+      ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
     // The server makes its database on its first start and reads the threads put there on its next.
     yield* serve.pipe(

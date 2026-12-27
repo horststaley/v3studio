@@ -93,8 +93,9 @@ commit_of() {
   local id
   [[ $1 =~ ^[0-9a-f]{7,40}$ ]] || die "Name a commit by its id (7 to 40 of its letters and digits), not $1."
   if ! id=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}"); then
-    git -C "$root" fetch --quiet origin "$1" || die "There is no commit $1 here or on GitHub."
-    id=$(git -C "$root" rev-parse --verify "$1^{commit}")
+    # Fetching takes only a whole id.
+    id=$(gh api "repos/$REPO/commits/$1" --jq .sha) || die "There is no commit $1 here or on GitHub."
+    git -C "$root" fetch --quiet origin "$id"
   fi
   # Git takes a branch of that name before a commit.
   [[ $id == "$1"* ]] || die "$1 is also the name of a branch or tag. Name the commit by its whole id."

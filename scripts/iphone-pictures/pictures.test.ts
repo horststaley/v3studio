@@ -29,6 +29,7 @@ const GH = `#!/bin/bash
 echo "$*" >> "$FAKES/gh.log"
 case "$*" in
   *"/zip") echo zip ;;
+  *"/commits/"*) echo "No commit found" >&2; exit 1 ;;
   *) jq --raw-output "\${@: -1}" "$FAKES/artifacts.json" ;;
 esac
 `;
@@ -190,6 +191,15 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 1);
       assert.include(ran.stderr, "Name a commit by its id");
       assert.deepEqual(inside(ran.podman), []);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("asks GitHub for a commit that isn't here", () =>
+    Effect.gen(function* () {
+      const ran = yield* pictures(() => ["check", "deadbeef00"]);
+      assert.equal(ran.exitCode, 1);
+      assert.include(ran.stderr, "There is no commit deadbeef00 here or on GitHub.");
+      assert.include(ran.gh[0], "/commits/deadbeef00");
     }).pipe(Effect.scoped),
   );
 
