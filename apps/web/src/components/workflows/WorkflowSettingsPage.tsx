@@ -96,6 +96,7 @@ import {
   branchNames,
   type CarriedEdits,
   changedCount,
+  changeLines,
   fieldGroups,
   firstLine,
   formKey,
@@ -742,6 +743,7 @@ function GroupEditor({
           )}
 
           <History
+            environmentId={environmentId}
             group={group}
             onUndo={(version) => void undoNow(version)}
             busy={busy || !canSave}
@@ -1039,9 +1041,7 @@ function FieldRow({
   readonly children: ReactNode;
 }) {
   const changed = !sameValue(value, saved);
-  const slotText = useSlotText();
-  const shownDefault =
-    field.default === undefined ? null : valueText(field, field.default, slotText);
+  const shownDefault = field.default === undefined ? null : valueText(field, field.default);
   return (
     <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 md:flex-row md:items-start md:justify-between md:gap-6">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1886,7 +1886,10 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             modelOptionsByInstance={optionsByInstance}
             isComposerOwned={false}
             // As wide as the selects around it, and with their arrow.
-            triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "w-full sm:max-w-none")}
+            triggerClassName={cn(
+              SETTINGS_PICKER_TRIGGER_CLASSNAME,
+              "w-full text-left sm:max-w-none",
+            )}
             triggerSuffix={
               <ChevronDownIcon
                 aria-hidden
@@ -1983,7 +1986,7 @@ function ModelTraits({
           <span className="text-right text-xs text-muted-foreground">
             <T>Pick a model to choose its reasoning</T>
           </span>
-        ) : reasoning === undefined ? (
+        ) : reasoning === undefined || levels.length === 0 ? (
           <span className="text-right text-xs text-muted-foreground">
             {known ? <T>This model has no reasoning levels</T> : <T>Not known for this model</T>}
           </span>
@@ -2041,64 +2044,21 @@ function ModelTraits({
   );
 }
 
-/** One reviewer in short, as the history lists it. */
-function useSlotText() {
-  const gt = useGT();
-  return ({
-    number,
-    model,
-    images,
-  }: {
-    readonly number: number;
-    readonly model: string;
-    readonly images: boolean;
-  }) =>
-    images
-      ? gt`Reviewer ${{ number }}: ${{ model }}, looks at pictures`
-      : gt`Reviewer ${{ number }}: ${{ model }}`;
-}
-
 function History({
+  environmentId,
   group,
   busy,
   onUndo,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
   readonly busy: boolean;
   readonly onUndo: (version: number) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const slotText = useSlotText();
-  const fields = new Map(
-    [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
-  );
-  const describe = (change: WorkflowSettingsGroup["history"][number]["changes"][number]) => {
-    const where = change.entry === null ? "" : `${change.entry}: `;
-    if (change.field === null) {
-      return change.before === undefined
-        ? gt`${{ where }}added`
-        : change.after === undefined
-          ? gt`${{ where }}removed`
-          : change.after === false
-            ? gt`${{ where }}turned off`
-            : gt`${{ where }}turned on`;
-    }
-    const field = fields.get(change.field);
-    const title = field?.title ?? change.field;
-    if (field === undefined || field.kind === "long-text")
-      return gt`${{ where }}${{ title }} edited`;
-    // valueText leaves a switch to its caller.
-    const text = (value: Json | undefined) =>
-      field.kind === "switch" && typeof value === "boolean"
-        ? value
-          ? gt`on`
-          : gt`off`
-        : (valueText(field, value, slotText) ?? gt`none`);
-    const before = text(change.before);
-    const after = text(change.after);
-    return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;
-  };
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   return (
     <SettingsSection
       title={gt`History`}
@@ -2123,11 +2083,13 @@ function History({
                 {version.note ? ` · ${version.note}` : null}
               </p>
               <ul className="text-sm">
-                {version.changes.map((change) => (
-                  <li key={`${change.entry ?? ""}/${change.field ?? ""}`} className="break-words">
-                    {describe(change)}
-                  </li>
-                ))}
+                {version.changes
+                  .flatMap((change) => changeLines(group.declaration, change, providers, m))
+                  .map((line) => (
+                    <li key={line} className="break-words">
+                      {line}
+                    </li>
+                  ))}
               </ul>
             </div>
             {version.version > 1 && version.changes.length > 0 ? (

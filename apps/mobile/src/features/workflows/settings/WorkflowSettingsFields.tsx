@@ -594,23 +594,6 @@ function ModelSlots(props: ControlProps) {
   );
 }
 
-/** One reviewer in short, as the history lists it. */
-export function useSlotText() {
-  const gt = useGT();
-  return ({
-    number,
-    model,
-    images,
-  }: {
-    readonly number: number;
-    readonly model: string;
-    readonly images: boolean;
-  }) =>
-    images
-      ? gt`Reviewer ${{ number }}: ${{ model }}, looks at pictures`
-      : gt`Reviewer ${{ number }}: ${{ model }}`;
-}
-
 const LEVEL = "level:";
 
 /**
@@ -629,13 +612,14 @@ function ReasoningRow(props: {
   const { selection, descriptors } = props;
   const reasoning = descriptors.find(isReasoningSelect);
   const level = getDescriptorStringValue(reasoning ?? null, selection);
+  const levels = reasoning === undefined ? [] : selectableProviderOptionChoices(reasoning);
   return (
     <SelectRow
       label={gt({ context: "how hard a model thinks" })`Reasoning`}
       value={
         selection === null
           ? gt`Pick a model first`
-          : reasoning === undefined
+          : reasoning === undefined || levels.length === 0
             ? props.known
               ? gt`This model has no levels`
               : gt`Not known for this model`
@@ -644,9 +628,9 @@ function ReasoningRow(props: {
               gt`Pick a level`)
       }
       actions={
-        props.disabled || reasoning === undefined
+        props.disabled
           ? []
-          : selectableProviderOptionChoices(reasoning).map((option) => ({
+          : levels.map((option) => ({
               id: LEVEL + option.id,
               title: option.label,
               state: option.id === level ? ("on" as const) : undefined,
@@ -693,7 +677,9 @@ function ModelRow({
     selection === null && field.optional && config !== null
       ? resolveProjectSettings(config.settings, project, setProject).settings.defaultModelSelection
       : null;
-  const standardName = optionFor(standard)?.label ?? standard?.model;
+  const standardOption = optionFor(standard);
+  // Its short name, as the row has little room.
+  const standardName = standardOption?.shortName ?? standardOption?.label ?? standard?.model;
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: option?.capabilities,
     selections: selection?.options,

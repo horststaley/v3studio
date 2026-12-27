@@ -1288,6 +1288,28 @@ const beforeNumbers = () => {
   const before = source.replace("name: runName(at),", "name: reviewers[at]!.name,");
   if (before === source) throw new Error("lib/projects.ts no longer names reviewers by number.");
   NodeFS.writeFileSync(path, before);
+  // Nor did they note the reviewers' names in a step of their own.
+  const ticket = NodePath.join(folder, "ticket.ts");
+  const whole = NodeFS.readFileSync(ticket, "utf8");
+  const without = whole.replace(/    yield\* step\(\n      "reviewers",[\s\S]*?\n    \);\n/, "");
+  if (without === whole) throw new Error("ticket.ts no longer has its reviewers step.");
+  NodeFS.writeFileSync(ticket, without);
+  return folder;
+};
+
+/** Briefs as long as real ones, in a folder of their own. */
+const longBriefs = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-briefs-"));
+  for (const file of ["dispatch.md", "builder.md", "reviewer.md"]) {
+    const brief = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "..", "briefs.example", file),
+      "utf8",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(folder, file),
+      `${brief}\n${"Keep to the ticket.\n".repeat(500)}`,
+    );
+  }
   return folder;
 };
 
@@ -1296,13 +1318,11 @@ describe("the reviewers of a run", () => {
   const three = [slot("first", "gpt-5"), slot("second", "gpt-5.5"), slot("third", "gpt-5.6")];
   const reviewed = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
     steps(ended).filter((name) => name.startsWith("review/"));
-  /** The names the run's first step gives, which the warden's gate holds its reviews against. */
-  const named = (ended: { steps: ReadonlyArray<{ name: string; result?: unknown }> }) => {
-    const project = ended.steps.find((step) => step.name === "project")!.result as {
-      reviewers: ReadonlyArray<{ name: string }>;
-    };
-    return project.reviewers.map((reviewer) => reviewer.name);
-  };
+  type Ended = { steps: ReadonlyArray<{ name: string; result?: unknown }> };
+  const result = (ended: Ended, name: string) =>
+    ended.steps.find((step) => step.name === name)?.result;
+  /** What the run says its reviewers are, which the warden's gate holds its reviews against. */
+  const named = (ended: Ended) => result(ended, "reviewers");
   /** The settings change to `reviewers` while the builder works. */
   const changedMeanwhile =
     (reviewers: ReadonlyArray<unknown>): Scenario["agent"] =>
@@ -1376,13 +1396,27 @@ describe("the reviewers of a run", () => {
     }
   });
 
+  it("are named to the warden whole, however long the project's briefs are", async () => {
+    const briefs = longBriefs();
+    try {
+      const ended = await runTicket(scenario({ project: { briefs, reviewers: three } }));
+      expect(ended.run.status).toBe("completed");
+      // V3 Studio shows a result this long cut short, as text, which names nobody.
+      expect(result(ended, "project")).toBeTypeOf("string");
+      expect(named(ended)).toEqual(["reviewer-1", "reviewer-2", "reviewer-3"]);
+    } finally {
+      NodeFS.rmSync(briefs, { recursive: true, force: true });
+    }
+  });
+
   it("keep their names in a run from before they were numbered, which goes on and merges", async () => {
     const before = beforeNumbers();
+    const briefs = longBriefs();
     agent = agents();
     try {
       const ended = await runTicket(
         scenario({
-          project: { rounds: 1, reviewers: three.slice(0, 2) },
+          project: { briefs, rounds: 1, reviewers: three.slice(0, 2) },
           agent: changedMeanwhile(three),
           upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/2" },
           answer: (name) => (name === "stuck/2" ? "More rounds" : undefined),
@@ -1396,10 +1430,15 @@ describe("the reviewers of a run", () => {
         "review/2/first",
         "review/2/second",
       ]);
+      // Noted once it went on, not at its start.
+      expect(steps(ended).indexOf("reviewers")).toBeGreaterThan(
+        steps(ended).indexOf("review/1/second"),
+      );
       expect(named(ended)).toEqual(["first", "second"]);
       expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });
+      NodeFS.rmSync(briefs, { recursive: true, force: true });
     }
   });
 });

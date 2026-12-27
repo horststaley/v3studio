@@ -548,7 +548,15 @@ describe("reviewers in the app", () => {
         expect(group.version).toBe(3);
         expect(group.history[0]).toMatchObject({ note: "Took over reviewers from projects.json" });
 
-        // From here the file no longer says anything about them, and may leave them out.
+        // From here the file no longer says anything about them, whatever names it has.
+        settingsWith({ reviewers: listed.map((_, at) => slot(`other-${at}`, `gpt-${at}`, true)) });
+        yield* app.load;
+        expect(words(yield* app.slots)).toEqual(taken);
+        expect((yield* app.group).history[1]?.changes).toMatchObject([
+          { field: "reviewers", after: [{ name: "first" }, { name: "second" }] },
+        ]);
+
+        // It may leave them out too.
         settingsWith({ reviewers: undefined, pictures: undefined });
         yield* app.load;
         expect(words(yield* app.slots)).toEqual(taken);

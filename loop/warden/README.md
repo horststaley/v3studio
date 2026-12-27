@@ -436,12 +436,12 @@ warden itself, never taken from the request:
    has none of the owner's holds in force on the PR (see "Holds"), whatever the PR's labels say.
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
    has the run. Review steps are agent steps named `review/<round>/<reviewer>`, rounds counting
-   from 1, one for each of the run's reviewers. Which those are the run's `project` step says, its
-   first: a run keeps the reviewers it started with, so changing them in the app changes only later
-   runs. There must be at least `gate.reviewers` of them, each under a name of its own. The warden
+   from 1, one for each of the run's reviewers. Which those are the run's `reviewers` step says, a
+   list of their names it journals once from the settings it started with, so changing them in the
+   app changes only later runs. There must be at least `gate.reviewers` of them, each under a name of its own. The warden
    lists the run's steps (`GET /api/workflows/runs/<run>/steps`) and reads every review step there,
    in any round, so the latest round is the run's own: neither a request nor a gap in the numbering
-   can point it at an older one. If the list or the `project` step can't be read, a review step has
+   can point it at an older one. If the list or the `reviewers` step can't be read, a review step has
    no reviewer's name or a round that isn't a number from 1 up (such as `01`), a listed review can't
    then be read, or reading the run takes V3 Studio longer than 60 seconds (a read under way then
    runs on to its own 15-second timeout, so the gate waits at most about 75 seconds), the gate

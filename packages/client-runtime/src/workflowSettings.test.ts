@@ -1,12 +1,16 @@
 import type {
+  ServerProvider,
+  WorkflowSettingsChange,
   WorkflowSettingsDeclaration,
   WorkflowSettingsField,
   WorkflowSettingsGroup,
 } from "@t3tools/contracts";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   changedCount,
+  changeLines,
   dispatcherStopped,
   fieldGroups,
   firstLine,
@@ -126,27 +130,134 @@ describe("changedCount", () => {
 describe("valueText", () => {
   it("says a value in short, and leaves switches and long text to the caller", () => {
     const model = { instanceId: "codex", model: "gpt", options: [{ id: "effort", value: "high" }] };
-    const text = (one: WorkflowSettingsField, value: unknown) =>
-      valueText(one, value, (slot) => `${slot.number} ${slot.model}${slot.images ? " sees" : ""}`);
-    expect(text(field("on", "switch"), true)).toBeNull();
-    expect(text(field("brief", "long-text"), "text")).toBeNull();
-    expect(text(field("builder", "model"), model)).toBe("gpt · high");
-    expect(text(field("builder", "model"), { ...model, model: "accounts/lab/models/k3" })).toBe(
-      "k3 · high",
-    );
-    // A slot reads by its place, never by its name.
+    expect(valueText(field("on", "switch"), true)).toBeNull();
+    expect(valueText(field("brief", "long-text"), "text")).toBeNull();
+    expect(valueText(field("builder", "model"), model)).toBe("gpt · high");
     expect(
-      text(field("reviewers", "model-slots"), [
-        { name: "kimi", model, images: true },
-        { name: "r-1", model },
-      ]),
-    ).toBe("1 gpt · high sees; 2 gpt · high");
-    expect(text(field("labels", "choices"), ["loop", "ui"])).toBe("loop, ui");
+      valueText(field("builder", "model"), { ...model, model: "accounts/lab/models/k3" }),
+    ).toBe("k3 · high");
+    expect(valueText(field("reviewers", "model-slots"), [{ name: "a", model }])).toBeNull();
+    expect(valueText(field("labels", "choices"), ["loop", "ui"])).toBe("loop, ui");
     expect(
-      text(field("merge", "choice", { options: [{ value: "squash", label: "Squash" }] }), "squash"),
+      valueText(
+        field("merge", "choice", { options: [{ value: "squash", label: "Squash" }] }),
+        "squash",
+      ),
     ).toBe("Squash");
-    expect(text(field("merge", "choice"), "rebase")).toBe("rebase");
-    expect(text(field("rounds", "number"), undefined)).toBeNull();
+    expect(valueText(field("merge", "choice"), "rebase")).toBe("rebase");
+    expect(valueText(field("rounds", "number"), undefined)).toBeNull();
+  });
+});
+
+describe("changeLines", () => {
+  const levels = ["low", "high", "max"].map((id) => ({
+    id,
+    label: `${id[0]!.toUpperCase()}${id.slice(1)}`,
+  }));
+  const provider = (instanceId: string, displayName: string, models: Record<string, string>) =>
+    ({
+      instanceId,
+      driver: "claudeAgent",
+      displayName,
+      models: Object.entries(models).map(([slug, name]) => ({
+        slug,
+        name,
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            { id: "effort", label: "Reasoning", type: "select", options: levels },
+            { id: "fastMode", label: "Fast mode", type: "boolean" },
+          ],
+        },
+      })),
+    }) as unknown as ServerProvider;
+  const providers = [
+    provider("claude", "Claude", { opus: "Claude Opus 5.6" }),
+    provider("fireworks", "Fireworks", {
+      "accounts/lab/models/kimi": "Kimi K3.1 Pro",
+      glm: "GLM 5.3",
+      opus: "Claude Opus 5.6",
+    }),
+  ];
+  const model = (instanceId: string, slug: string, effort?: string) => ({
+    instanceId,
+    model: slug,
+    ...(effort === undefined ? {} : { options: [{ id: "effort", value: effort }] }),
+  });
+  const kimi = (effort?: string) => model("fireworks", "accounts/lab/models/kimi", effort);
+  const declaration = {
+    shared: [field("sweep", "span")],
+    fields: [
+      field("reviewers", "model-slots", { title: "Reviewers" }),
+      field("builder", "model", { title: "Builder" }),
+      field("prove", "switch", { title: "Prove" }),
+      field("brief", "long-text", { title: "Brief" }),
+    ],
+  };
+  const lines = (
+    key: string | null,
+    before: unknown,
+    after: unknown,
+    entry: string | null = "app",
+  ) =>
+    changeLines(
+      declaration,
+      { entry, field: key, before, after } as WorkflowSettingsChange,
+      providers,
+      mSource,
+    );
+  const slot = (name: string, of: unknown, images = false) => ({ name, model: of, images });
+
+  it("says only what changed of the reviewers, in the page's names", () => {
+    const [a, b, c] = [
+      slot("a", kimi("high"), true),
+      slot("b", model("claude", "opus")),
+      slot("c", model("fireworks", "glm")),
+    ];
+    expect(lines("reviewers", [a, b], [slot("a", kimi("max"), true), b])).toEqual([
+      "app: Reviewer 1: reasoning High → Max",
+    ]);
+    expect(lines("reviewers", [a, b], [a, b, c])).toEqual(["app: Added Reviewer 3: GLM 5.3"]);
+    // Taken out of the middle: the one after it isn't said to have changed.
+    expect(lines("reviewers", [a, b, c], [a, c])).toEqual(["app: Removed Reviewer 2: Opus 5.6"]);
+    expect(lines("reviewers", [a, c], [slot("a", model("claude", "opus", "max")), c])).toEqual([
+      "app: Reviewer 1: Kimi K3.1 Pro → Opus 5.6",
+      "app: Reviewer 1: no longer looks at pictures",
+    ]);
+    expect(lines("reviewers", [a, b], [a, { ...b, images: true }])).toEqual([
+      "app: Reviewer 2: now looks at pictures",
+    ]);
+    // Nothing it can name: it still says that something was.
+    expect(lines("reviewers", [a, b], [b, a])).toEqual(["app: Reviewers edited"]);
+  });
+
+  it("says a model's change so too, with the id of one that is no longer listed", () => {
+    expect(lines("builder", model("claude", "opus"), model("claude", "opus", "high"))).toEqual([
+      "app: Builder: reasoning default → High",
+    ]);
+    expect(lines("builder", model("claude", "opus-4"), undefined)).toEqual([
+      "app: Builder: opus-4 → none",
+    ]);
+    expect(lines("builder", model("claude", "opus-4", "low"), model("claude", "opus-4"))).toEqual([
+      "app: Builder: reasoning low → default",
+    ]);
+    // One model from two providers.
+    expect(lines("builder", model("claude", "opus"), model("fireworks", "opus"))).toEqual([
+      "app: Builder: Opus 5.6 (Claude) → Opus 5.6 (Fireworks)",
+    ]);
+    const fast = { ...model("claude", "opus"), options: [{ id: "fastMode", value: true }] };
+    expect(lines("builder", model("claude", "opus"), fast)).toEqual([
+      "app: Builder: Fast mode default → on",
+    ]);
+  });
+
+  it("says the other fields, and an entry's own changes", () => {
+    expect(lines("prove", false, true)).toEqual(["app: Prove: off → on"]);
+    expect(lines("brief", undefined, undefined)).toEqual(["app: Brief edited"]);
+    expect(lines("sweep", "5 minutes", undefined, null)).toEqual(["sweep: 5 minutes → none"]);
+    expect(lines(null, undefined, true)).toEqual(["app: added"]);
+    expect(lines(null, true, undefined)).toEqual(["app: removed"]);
+    expect(lines(null, true, false)).toEqual(["app: turned off"]);
   });
 });
 

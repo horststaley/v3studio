@@ -48,10 +48,10 @@ pub trait Runs: Send + Sync {
 /// then counts for nothing, so a run's read ends within about 75 seconds.
 pub const READ_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The step a run journals its project's settings in as it starts, its reviewers among them.
-pub const PROJECT: &str = "project";
+/// The step a run journals the names of its reviewers in, a list of strings.
+pub const REVIEWERS: &str = "reviewers";
 
-/// The steps the gate decides on: the run's `project` step, which names its reviewers; every
+/// The steps the gate decides on: the run's `reviewers` step, which names them; every
 /// review step the run lists, `review/<round>/<reviewer>` in any round, so the latest round is the
 /// run's own; and the merge question for `head`, named `merge/<head>`. A run whose list can't be
 /// read, a review step that names no reviewer or whose round isn't a number from 1 up, a listed
@@ -110,7 +110,7 @@ fn read_run_by(
         reviews.push((round, reviewer, name));
     }
     reviews.sort();
-    if let Some(step) = read(PROJECT)? {
+    if let Some(step) = read(REVIEWERS)? {
         keep(&mut run, step)?;
     }
     for (_, _, name) in reviews {
@@ -242,11 +242,11 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_project_and_every_listed_review_in_any_round() {
+    fn reads_the_reviewers_and_every_listed_review_in_any_round() {
         // A gap, then a round far past any limit: every one is read, in round order.
         let run = read_run(
             &listed(&[
-                "project",
+                "reviewers",
                 "build",
                 "review/1000/b",
                 "review/2/other",
@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(
             names(&run),
             [
-                "project",
+                "reviewers",
                 "review/1/a",
                 "review/2/a/extra",
                 "review/2/other",

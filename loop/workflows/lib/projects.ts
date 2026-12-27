@@ -529,6 +529,7 @@ export const LOOP = {
     },
     dispatch: {
       kind: "model",
+      project: "project",
       title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
       optional: true,

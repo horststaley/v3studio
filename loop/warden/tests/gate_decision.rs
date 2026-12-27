@@ -165,7 +165,7 @@ struct Case {
     required: Vec<usize>,
     checks: Vec<(usize, bool)>,
     steps: Vec<Kind>,
-    /// The reviewers the run's project step names; none for a run without that step.
+    /// The reviewers the run's `reviewers` step names; none for a run without that step.
     had: Option<Vec<usize>>,
     /// How many reviewers the config asks for at least.
     fewest: usize,
@@ -288,15 +288,15 @@ fn random_case() -> impl Strategy<Value = Case> {
         )
 }
 
-/// The run's project step, naming the reviewers it had.
-fn project(case: &Case) -> Option<Step> {
+/// The run's `reviewers` step, naming those it had.
+fn run_reviewers(case: &Case) -> Option<Step> {
     let had = case.had.as_ref()?;
-    let reviewers: Vec<Value> = had.iter().map(|&i| json!({"name": REVIEWERS[i]})).collect();
+    let names: Vec<&str> = had.iter().map(|&i| REVIEWERS[i]).collect();
     Some(Step {
-        name: "project".into(),
+        name: "reviewers".into(),
         kind: "step".into(),
         status: "completed".into(),
-        result: json!({"reviewers": reviewers}),
+        result: json!(names),
         request: Value::Null,
         asking: None,
     })
@@ -340,7 +340,7 @@ fn facts(case: &Case) -> Facts {
         run: Run {
             run_id: "run-1".into(),
             workflow: "ticket".into(),
-            steps: project(case)
+            steps: run_reviewers(case)
                 .into_iter()
                 .chain(case.steps.iter().map(step))
                 .collect(),

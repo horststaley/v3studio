@@ -174,17 +174,13 @@ fn review(round: u64, who: &str, verdict: &str, head: &str) -> Step {
     }
 }
 
-/// The step a run journals its settings in as it starts, naming the reviewers it has.
-fn project(reviewers: &[&str]) -> Step {
-    let reviewers: Vec<Value> = reviewers
-        .iter()
-        .map(|name| json!({"name": name, "model": {"instanceId": "claude", "model": "m"}}))
-        .collect();
+/// The step a run journals the names of the reviewers it has in.
+fn run_reviewers(names: &[&str]) -> Step {
     Step {
-        name: "project".into(),
+        name: "reviewers".into(),
         kind: "step".into(),
         status: "completed".into(),
-        result: json!({"repo": "o/r", "reviewers": reviewers, "rounds": 3}),
+        result: json!(names),
         request: Value::Null,
         asking: None,
     }
@@ -235,7 +231,7 @@ fn good_run() -> Run {
         steps: vec![
             review(1, "glm", "approve", HEAD),
             review(1, "kimi", "approve", HEAD),
-            project(&["glm", "kimi"]),
+            run_reviewers(&["glm", "kimi"]),
             merge_answer(Some(PHONE), "Merge"),
         ],
     }
@@ -601,9 +597,12 @@ fn a_run_whose_steps_cant_be_listed_holds_the_gate() {
     assert!(s.hub().posted.is_empty());
 }
 
-/// Sets the reviewers the run's `project` step names.
+/// Sets the reviewers the run's `reviewers` step names.
 fn had(run: &mut Run, reviewers: &[&str]) {
-    *run.steps.iter_mut().find(|s| s.name == "project").unwrap() = project(reviewers);
+    *run.steps
+        .iter_mut()
+        .find(|s| s.name == "reviewers")
+        .unwrap() = run_reviewers(reviewers);
 }
 
 #[test]
@@ -689,16 +688,19 @@ fn a_run_with_fewer_reviewers_than_the_config_asks_for_is_refused() {
 
 #[test]
 fn a_run_that_doesnt_say_its_reviewers_is_refused() {
-    let cases: [Case<Run>; 4] = [
-        ("no-project", |run| {
-            run.steps.retain(|s| s.name != "project")
-        }),
+    let cases: [Case<Run>; 5] = [
+        // Reviews that all approve aren't enough without the run's own word on who they are.
+        ("no-step", |run| run.steps.retain(|s| s.name != "reviewers")),
         ("unfinished", |run| run.steps[2].status = "running".into()),
         ("no-list", |run| {
-            run.steps[2].result = json!({"repo": "o/r"})
+            run.steps[2].result = json!({"glm": "kimi"})
+        }),
+        // As V3 Studio shows a result too long for it: its JSON cut short, as text.
+        ("cut-short", |run| {
+            run.steps[2].result = json!(r#"["glm","kimi…"#)
         }),
         ("no-name", |run| {
-            run.steps[2].result["reviewers"][1] = json!({"model": "m"})
+            run.steps[2].result[1] = json!({"name": "kimi"})
         }),
     ];
     for (name, edit) in cases {
@@ -712,11 +714,11 @@ fn a_run_that_doesnt_say_its_reviewers_is_refused() {
 #[test]
 fn reviewers_changed_in_the_app_change_only_later_runs() {
     // Two runs of one project, before and after a reviewer was swapped and one added: each is held
-    // to the reviewers its own project step names, by whatever names it has them.
+    // to the reviewers its own `reviewers` step names, by whatever names it has them.
     let s = setup("reviewers-changed", BASE);
     let mut later = good_run();
     later.steps = vec![
-        project(&["reviewer-1", "reviewer-2", "reviewer-3"]),
+        run_reviewers(&["reviewer-1", "reviewer-2", "reviewer-3"]),
         review(1, "reviewer-1", "approve", HEAD),
         review(1, "reviewer-2", "approve", HEAD),
         merge_answer(Some(PHONE), "Merge"),

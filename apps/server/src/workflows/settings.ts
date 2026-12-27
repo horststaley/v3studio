@@ -122,6 +122,8 @@ export interface Declared {
   readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
   /** Saved values as `adopt` reads them; as they are without one, or without the files. */
   readonly adopted: (values: WorkflowSettingsValues) => WorkflowSettingsValues;
+  /** An older version as `adopt` reads it by itself: the files may say otherwise by now. */
+  readonly past: (values: WorkflowSettingsValues) => WorkflowSettingsValues;
   readonly handle: SettingsHandle;
 }
 
@@ -560,19 +562,23 @@ export const changes = (
 /**
  * Model slots go back one by one, by name: one the change from `was` to `made` added goes, one it
  * removed returns to its place, and one it changed gets back what changed. The rest of `now`
- * stays, so undoing an older version keeps what later ones did to the other slots.
+ * stays, so undoing an older version keeps what later ones did to the other slots. One that a
+ * version in `later` took out or put back since is that version's to undo.
  */
 const slotsBack = (
   was: ReadonlyArray<Schema.Json>,
   made: ReadonlyArray<Schema.Json>,
   now: ReadonlyArray<Schema.Json>,
+  later: ReadonlyArray<ReadonlyArray<Schema.Json>>,
 ): ReadonlyArray<Schema.Json> => {
   const named = (slots: ReadonlyArray<Schema.Json>, name: unknown) =>
     slots.find((slot) => isRecord(slot) && slot["name"] === name) as
       | Record<string, Schema.Json>
       | undefined;
+  const stayed = (name: unknown) => later.every((slots) => named(slots, name) !== undefined);
+  const stayedOut = (name: unknown) => later.every((slots) => named(slots, name) === undefined);
   const slots = now.flatMap((slot): ReadonlyArray<Schema.Json> => {
-    if (!isRecord(slot)) return [slot];
+    if (!isRecord(slot) || !stayed(slot["name"])) return [slot];
     const [from, to] = [named(was, slot["name"]), named(made, slot["name"])];
     if (from === undefined) return to === undefined ? [slot] : [];
     if (to === undefined) return [slot];
@@ -587,7 +593,7 @@ const slotsBack = (
   });
   was.forEach((slot, at) => {
     const name = isRecord(slot) ? slot["name"] : undefined;
-    if (named(made, name) === undefined && named(slots, name) === undefined) {
+    if (named(made, name) === undefined && named(slots, name) === undefined && stayedOut(name)) {
       slots.splice(at, 0, slot);
     }
   });
@@ -627,15 +633,20 @@ export const undone = (
     was: Schema.Json | undefined,
     made: Schema.Json | undefined,
     now: Schema.Json | undefined,
-  ) =>
-    slotted.has(key) && Array.isArray(was) && Array.isArray(made) && Array.isArray(now)
-      ? slotsBack(was, made, now)
-      : was;
+    since: ReadonlyArray<Schema.Json | undefined>,
+  ) => {
+    if (!slotted.has(key)) return was;
+    // No list counts as one with no slots.
+    const list = (value: Schema.Json | undefined) => (Array.isArray(value) ? value : []);
+    const slots = slotsBack(list(was), list(made), list(now), since.map(list));
+    return slots.length === 0 && !Array.isArray(was) ? was : slots;
+  };
   for (const change of changes(declaration, before, after)) {
     if (change.entry === null) {
       const key = change.field;
       if (key !== null) {
-        setBack(shared, key, back(key, before.shared[key], after.shared[key], shared[key]));
+        const since = later.map((version) => version.shared[key]);
+        setBack(shared, key, back(key, before.shared[key], after.shared[key], shared[key], since));
       }
       continue;
     }
@@ -664,8 +675,10 @@ export const undone = (
     }
     const values = { ...now.values };
     const key = change.field;
-    if (key !== null)
-      setBack(values, key, back(key, was.values[key], made.values[key], values[key]));
+    if (key !== null) {
+      const since = later.map((version) => entryOf(version, name)?.values[key]);
+      setBack(values, key, back(key, was.values[key], made.values[key], values[key], since));
+    }
     entries[change.entry] = { on: change.field === null ? was.on : now.on, values };
   }
   return { values: { shared, entries }, missing: [...missing] };
@@ -775,7 +788,7 @@ export const waitingIn = (
  * saved before the fields changed reads, and is undone, as the ones since are.
  */
 export const compared = (
-  declared: Pick<Declared, "declaration" | "seed" | "adopted">,
+  declared: Pick<Declared, "declaration" | "seed" | "past">,
   before: WorkflowSettingsValues,
   after: WorkflowSettingsValues,
   later: ReadonlyArray<WorkflowSettingsValues>,
@@ -791,7 +804,7 @@ export const compared = (
       ),
     );
   const read = (saved: WorkflowSettingsValues): WorkflowSettingsValues => {
-    const values = filled(declaration, declared.adopted(saved));
+    const values = filled(declaration, declared.past(saved));
     return {
       shared: unconfirmed(declaration.shared, values.shared),
       entries: Object.fromEntries(
@@ -923,6 +936,7 @@ export const declare = (
       : { from: String(given.from), values: filled(declaration, seedValues(given)) };
   const adopted = (values: WorkflowSettingsValues) =>
     seed === undefined || input.adopt === undefined ? values : input.adopt(values, seed.values);
+  const past = (values: WorkflowSettingsValues) => input.adopt?.(values, {}) ?? values;
   if (seed !== undefined) {
     // Once values are saved, the seed gives only the confirm fields, so only they must be right:
     // each on its own, and under the workflow's rules beside the saved values they join.
@@ -1004,7 +1018,7 @@ export const declare = (
       return found === undefined || !found.on ? undefined : found.values;
     },
   };
-  return { declaration, check: input.check, outside: input.outside, seed, adopted, handle };
+  return { declaration, check: input.check, outside: input.outside, seed, adopted, past, handle };
 };
 
 /**

@@ -28,11 +28,11 @@ fuzz_target!(|data: &[u8]| {
     let Ok(read) = parse_step(&value, "run-1", &format!("merge/{HEAD}")) else {
         return;
     };
-    let project = Step {
-        name: "project".into(),
+    let reviewers = Step {
+        name: "reviewers".into(),
         kind: "step".into(),
         status: "completed".into(),
-        result: json!({"reviewers": [{"name": "glm"}]}),
+        result: json!(["glm"]),
         request: Value::Null,
         asking: None,
     };
@@ -47,7 +47,7 @@ fuzz_target!(|data: &[u8]| {
     let run = Run {
         run_id: "run-1".into(),
         workflow: read.workflow,
-        steps: vec![project, review, read.step],
+        steps: vec![reviewers, review, read.step],
     };
     let gate = Gate {
         run: "run-1".into(),

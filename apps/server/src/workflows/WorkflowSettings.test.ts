@@ -1351,6 +1351,50 @@ it.effect("undo sets back only the model slots that version added, removed or ch
   }),
 );
 
+it.effect("undo leaves a model slot that was taken out or put back since to that version", () =>
+  Effect.gen(function* () {
+    const { read, save, undo } = yield* slotApp();
+    yield* save("a:gpt"); // 2 removes b
+    yield* undo(2); // 3 puts b back
+    yield* save("a:gpt"); // 4 removes b again
+    yield* undo(2);
+    assert.deepStrictEqual(yield* read, ["a:gpt"]);
+    yield* undo(4);
+    assert.deepStrictEqual(yield* read, ["a:gpt", "b:opus"]);
+    yield* save("a:gpt", "b:kimi"); // 6 changes b
+    yield* save("a:gpt"); // 7 removes it
+    yield* save("a:gpt", "b:glm"); // 8 adds another of its name
+    yield* undo(6);
+    assert.deepStrictEqual(yield* read, ["a:gpt", "b:glm"]);
+  }),
+);
+
+it.effect("undo of the first model slots keeps those added since", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded(slotLoop());
+    const group = Effect.map(service.list, (list) => list.groups[0]!);
+    const saveOff = Effect.fn(function* (slots?: ReadonlyArray<string>) {
+      const now = yield* group;
+      const { reviewers: _, ...bare } = now.values.entries["app"]!.values;
+      const off = { ...now.values, entries: { app: { on: false, values: bare } } };
+      const values = slots === undefined ? off : withSlots(off, slots);
+      yield* service.save({ name: "loop", baseVersion: now.version, values }, app);
+    });
+    const undo = Effect.fn(function* (version: number) {
+      const now = yield* group;
+      yield* service.undo({ name: "loop", baseVersion: now.version, version }, app);
+      return (yield* group).values;
+    });
+    yield* saveOff(); // 2
+    yield* saveOff(["a:gpt", "b:opus"]); // 3
+    // With none added since, the field is as it was: not there.
+    assert.notProperty((yield* undo(3)).entries["app"]!.values, "reviewers"); // 4
+    yield* saveOff(["a:gpt", "b:opus"]); // 5
+    yield* saveOff(["a:gpt", "b:opus", "c:glm"]); // 6
+    assert.deepStrictEqual(slotsOf(yield* undo(5)), ["c:glm"]);
+  }),
+);
+
 it.effect("undo of a version later ones undid already changes nothing", () =>
   Effect.gen(function* () {
     const { group, save, undo } = yield* slotApp();

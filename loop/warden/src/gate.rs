@@ -11,7 +11,7 @@ use crate::holds::Hold;
 use crate::policy::{MAX_REASON, MergePolicy};
 use crate::pulls::{CheckResult, PullRequest, Pulls, Required, require};
 use crate::request::{Gate, PrRef, clip};
-use crate::runs::{PROJECT, Run, Runs, read_run, round_number};
+use crate::runs::{REVIEWERS, Run, Runs, read_run, round_number};
 
 /// Everything the gate decides on, each part read by the warden: the PR, its checks and the
 /// required ones from GitHub, the run from V3 Studio, the rest from the owner's config.
@@ -208,17 +208,17 @@ pub fn review_step(name: &str) -> Option<(u64, &str)> {
     Some((round_number(round)?, reviewer))
 }
 
-/// The reviewers the run had: those its `project` step names, which it journals once as it
-/// starts, so a change to the settings since changes nothing here.
+/// The reviewers the run had: those its `reviewers` step names, which it journals once from the
+/// settings it started with, so a change to them since changes nothing here.
 fn run_reviewers(run: &Run) -> Result<BTreeSet<&str>, String> {
-    let unnamed = || "the run's project step doesn't name its reviewers".to_owned();
+    let unnamed = || "the run's reviewers step doesn't name its reviewers".to_owned();
     run.steps
         .iter()
-        .find(|step| step.name == PROJECT && step.status == "completed")
-        .and_then(|step| step.result["reviewers"].as_array())
+        .find(|step| step.name == REVIEWERS && step.status == "completed")
+        .and_then(|step| step.result.as_array())
         .ok_or_else(unnamed)?
         .iter()
-        .map(|reviewer| reviewer["name"].as_str().ok_or_else(unnamed))
+        .map(|reviewer| reviewer.as_str().ok_or_else(unnamed))
         .collect()
 }
 
