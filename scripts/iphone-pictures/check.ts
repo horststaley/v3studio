@@ -43,6 +43,8 @@ const PHONES: ReadonlyArray<Phone> = [
 
 interface Page {
   readonly name: string;
+  /** What puts the page's tab in the bar, pressed when it isn't there. */
+  readonly first?: ReadonlyArray<string>;
   /** What to press, one after the other: a tab first. */
   readonly press: ReadonlyArray<string>;
   /** What must be there before the picture is taken, not under the keyboard or another window. */
@@ -54,6 +56,11 @@ interface Page {
 const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
 const NEEDS_YOU = "control:Needs you";
+/** Pull requests and issues share one tab, which starts as pull requests. */
+const ISSUES = {
+  first: ["control:Pulls", "control:Pull requests, switch list", "control:Issues"],
+  press: ["control:Issues", "control:By project"],
+};
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
@@ -94,6 +101,34 @@ export const PAGES: ReadonlyArray<Page> = [
     press: ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
     shows: "Kimi K3.1 Pro",
   },
+  // The Garden project, which is pinned, until another was looked at.
+  { name: "tickets", ...ISSUES, shows: "Say in plain words why a bed was not watered" },
+  { name: "tickets-run", ...ISSUES, shows: "control:Workflow run: DEMO-15" },
+  {
+    name: "ticket",
+    ...ISSUES,
+    press: [...ISSUES.press, "Water the beds by weather"],
+    shows: "control:Project: Garden",
+  },
+  {
+    name: "tickets-done",
+    ...ISSUES,
+    press: [...ISSUES.press, "control:Done, 6"],
+    shows: "Add a bed",
+  },
+  {
+    name: "tickets-none",
+    ...ISSUES,
+    press: [...ISSUES.press, "control:Project: Garden", "control:Attic"],
+    shows: "No tickets yet",
+  },
+  // Back to the first project, so that the next pose starts where this one did.
+  {
+    name: "tickets-switched",
+    ...ISSUES,
+    press: [...ISSUES.press, "control:Project: Attic", "control:Garden"],
+    shows: "Say in plain words why a bed was not watered",
+  },
 ];
 
 interface Options {
@@ -131,6 +166,12 @@ export const photograph = Effect.fn("photograph")(function* (
       Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
       Effect.retry({ times: 10 }),
       Effect.andThen(activate(tab)),
+    );
+  /** Its failure is the tab's to report. */
+  const putTabInBar = ([tab = "", ...rest]: ReadonlyArray<string>) =>
+    pressTab(tab).pipe(
+      Effect.andThen(Effect.forEach(rest, press, { discard: true })),
+      Effect.ignore,
     );
   const relaunch = sim("terminate", APP).pipe(Effect.ignore, Effect.andThen(sim("app", APP)));
   // x86Sim folds a phone only from a flow file.
@@ -218,7 +259,14 @@ export const photograph = Effect.fn("photograph")(function* (
         Effect.andThen(ready),
       );
       yield* Effect.gen(function* () {
-        yield* open.pipe(Effect.catch(() => relaunch.pipe(Effect.andThen(open))));
+        yield* open.pipe(
+          Effect.catch(() =>
+            relaunch.pipe(
+              Effect.andThen(page.first === undefined ? Effect.void : putTabInBar(page.first)),
+              Effect.andThen(open),
+            ),
+          ),
+        );
         for (const appearance of ["light", "dark"]) {
           yield* sim("ui", "appearance", appearance);
           yield* ready;

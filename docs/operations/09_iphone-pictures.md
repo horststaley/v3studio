@@ -32,9 +32,9 @@ scripts/iphone-pictures/pictures.sh check <commit>
 ```
 
 It builds the commit's JavaScript, puts it into main's newest simulator build of the app, connects
-both phones to a throwaway server with made-up projects, threads and workflow questions, and walks
-the chats, a thread, Needs you, a question, answering it, the workflows, the settings, a workflow's
-settings and the list of models for its planner. The Duo is folded, open, and open and turned. The
+both phones to a throwaway server with made-up projects, threads, tickets and workflow questions, and
+walks the chats, a thread, Needs you, a question, answering it, the workflows, the settings, a
+workflow's settings, the list of models for its planner, and a project's tickets. The Duo is folded, open, and open and turned. The
 iPhone 17 Pro is only upright: the app turns only on a phone with a hinge. Every page is taken in
 light and in dark.
 
