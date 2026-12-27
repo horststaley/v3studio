@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   StackActions,
-  useFocusEffect,
+  useIsFocused,
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
@@ -20,7 +20,7 @@ import {
 import { EnvironmentId, NO_PROJECT_ID, ProjectId, type ProjectTicket } from "@t3tools/contracts";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT, useMessages } from "gt-react-native";
-import { useCallback, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Platform, ScrollView, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -106,7 +106,11 @@ export function ProjectTicketsRouteScreen({ route }: StaticScreenProps<ProjectTi
   const refreshShown = useEffectEvent(() => {
     if (answer !== null && !view.isPending) view.refresh("background");
   });
-  useFocusEffect(useCallback(() => refreshShown(), []));
+  const focused = useIsFocused();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the tickets again on the server when the page comes back into view
+  useEffect(() => {
+    if (focused) refreshShown();
+  }, [focused]);
 
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const environments = useWorkspaceEnvironments();
