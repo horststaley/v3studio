@@ -235,7 +235,7 @@ fn write_config(dir: &Path) -> PathBuf {
         "studio": {"url": "http://127.0.0.1:9", "token": dir.join("secrets/token")},
         "gate": {
             "confirmed_sessions": ["session-phone"],
-            "reviewers": ["glm", "kimi"],
+            "reviewers": 2,
             "repos": {"o/r": {"required_checks": ["Lint"]}},
         },
     });

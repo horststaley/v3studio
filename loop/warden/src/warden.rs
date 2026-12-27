@@ -103,7 +103,8 @@ pub struct Shown {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ShownGate {
-    pub reviewers: BTreeSet<String>,
+    /// The fewest reviewers a run may merge with.
+    pub reviewers: usize,
     pub repos: BTreeMap<String, ShownRepo>,
     /// How many of the owner's devices the gate takes answers from.
     pub confirmed_sessions: usize,
@@ -203,7 +204,7 @@ impl Warden {
                 .as_ref()
                 .map(|c| c.builders_changing_ci().clone()),
             gate: self.outside.as_ref().map(|outside| ShownGate {
-                reviewers: outside.config.reviewers.clone(),
+                reviewers: outside.config.reviewers,
                 repos: outside
                     .config
                     .repos
@@ -390,7 +391,6 @@ impl Warden {
             &pr,
             gate,
             &repo.required_checks,
-            &outside.config.reviewers,
         );
         let Gathered {
             pull,
@@ -414,7 +414,7 @@ impl Warden {
             app,
             holds,
             run,
-            reviewers: outside.config.reviewers.clone(),
+            reviewers: outside.config.reviewers,
             confirmed: outside.config.confirmed_sessions.clone(),
         };
         // Held until the post is done, so a forbid takes effect before the decision or after it.
@@ -496,12 +496,7 @@ impl Warden {
     /// the branch's rules or protection, which the config's `required_checks` are to mirror,
     /// guard them at merge.
     fn run_changed(&self, outside: &Outside, gate: &Gate, facts: &Facts) -> Option<String> {
-        match read_run(
-            outside.studio.as_ref(),
-            &gate.run,
-            &facts.reviewers,
-            &gate.head,
-        ) {
+        match read_run(outside.studio.as_ref(), &gate.run, &gate.head) {
             Ok(run) if run == facts.run => None,
             Ok(_) => Some("the run's reviews or merge question changed before posting".to_owned()),
             Err(why) => Some(format!("re-reading the run before posting: {why}")),
@@ -2260,7 +2255,7 @@ mod tests {
         .with_outside(Outside {
             config: serde_json::from_value(serde_json::json!({
                 "confirmed_sessions": ["phone"],
-                "reviewers": ["glm"],
+                "reviewers": 1,
                 "repos": {"o/r": {}},
             }))
             .unwrap(),

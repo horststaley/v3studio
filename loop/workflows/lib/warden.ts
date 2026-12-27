@@ -24,7 +24,11 @@ export interface WardenSettings {
   readonly daily_floors: Readonly<Record<string, number>> | null;
   readonly builders_change_ci: ReadonlyArray<string> | null;
   readonly gate: {
-    readonly reviewers: ReadonlyArray<string>;
+    /**
+     * The fewest reviewers a run may merge with. A warden from before runs named their own answers
+     * with the names it takes reviews from, and refuses a run whose reviewers have others.
+     */
+    readonly reviewers: number | ReadonlyArray<string>;
     readonly repos: Readonly<Record<string, { readonly required_checks: ReadonlyArray<string> }>>;
     readonly confirmed_sessions: number;
   } | null;

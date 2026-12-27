@@ -7,7 +7,6 @@ import {
   type WorkflowSettingsChoices,
   type WorkflowSettingsChoicesInput,
   WorkflowSettingsError,
-  type WorkflowSettingsField,
   type WorkflowSettingsGroup,
   type WorkflowSettingsList,
   WorkflowSettingsOutside,
@@ -41,7 +40,6 @@ import {
   problemText,
   same,
   type SettingsSource,
-  slotNames,
   type Stored,
   undone,
   waitingIn,
@@ -191,6 +189,13 @@ export class WorkflowSettings extends Context.Service<
 
 const HISTORY_SHOWN = 50;
 
+const TOOK_OVER = "Took over ";
+/**
+ * Whether a version is what `adopt` made of the one before it. That was the files' doing, not a
+ * change to undo, and the files may no longer say what they gave then.
+ */
+const tookOver = (row: SettingsRow) => row.note?.startsWith(TOOK_OVER) === true;
+
 const refusal = (message: string, found: ReadonlyArray<WorkflowSettingsProblem> = []) =>
   new WorkflowSettingsError({ message, problems: found });
 
@@ -228,9 +233,9 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
   };
 
   /**
-   * Takes `file`'s declarations, and imports what a seed holds where nothing is saved yet. An
-   * entry the files bring in once values are saved gets a version of its own, so a later save
-   * changes it from the values it came in with.
+   * Takes `file`'s declarations, and imports what a seed holds where nothing is saved yet. Once
+   * values are saved, what `adopt` makes of them and an entry the files bring in get a version of
+   * their own, so a later save changes them from the values they came in with.
    */
   const accept = Effect.fn("WorkflowSettings.accept")(function* (
     file: string,
@@ -248,17 +253,33 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         const brought = Object.entries(entriesFromFiles(one) ?? {})
           .filter(([entry]) => entryOf(saved.values, entry) === undefined)
           .toSorted(([a], [b]) => a.localeCompare(b));
-        if (brought.length === 0) continue;
+        const adopted = one.adopted(saved.values);
+        const taken = [
+          ...new Set(
+            changes(one.declaration, saved.values, adopted).map(
+              (change) =>
+                [...one.declaration.shared, ...one.declaration.fields]
+                  .find((field) => field.key === change.field)
+                  ?.title.toLowerCase() ?? "settings",
+            ),
+          ),
+        ];
+        if (brought.length === 0 && taken.length === 0) continue;
         const values = {
-          ...saved.values,
-          entries: { ...saved.values.entries, ...Object.fromEntries(brought) },
+          ...adopted,
+          entries: { ...adopted.entries, ...Object.fromEntries(brought) },
         };
         const version = yield* store.insert(
           name,
           saved.version,
           values,
           { label: one.seed.from },
-          `Brought in ${brought.map(([entry]) => entry).join(", ")} from ${one.seed.from}`,
+          [
+            ...(taken.length === 0 ? [] : [`${TOOK_OVER}${taken.join(", ")}`]),
+            ...(brought.length === 0
+              ? []
+              : [`Brought in ${brought.map(([entry]) => entry).join(", ")}`]),
+          ].join(" and ") + ` from ${one.seed.from}`,
         );
         if (version !== "stale") live.set(name, { version, values });
         continue;
@@ -343,7 +364,10 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
             savedAt: row.savedAt,
             savedBy: row.savedBy,
             note: row.note,
-            changes: before === undefined ? [] : changedBy(one, before.values, row.values),
+            changes:
+              before === undefined || tookOver(row)
+                ? []
+                : changedBy(one, before.values, row.values),
           };
         });
       const now = one.handle.now();
@@ -417,38 +441,6 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         ...place,
         message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
       }));
-      // Slots whose names the files give keep those names, and so their number; only their
-      // models change here.
-      const renamedIn = (
-        fields: ReadonlyArray<WorkflowSettingsField>,
-        entry: string | null,
-        given: Readonly<Record<string, unknown>> | undefined,
-        files: Readonly<Record<string, unknown>> | undefined,
-      ) =>
-        fields
-          .filter(
-            (field) =>
-              field.fixedNames === true &&
-              !same(slotNames(given?.[field.key]), slotNames(files?.[field.key])),
-          )
-          .map((field) => ({
-            entry,
-            field: field.key,
-            message: `The names and number of ${field.title.toLowerCase()} come from ${seed?.from ?? "the workflow's files"} on the server: change them there.`,
-          }));
-      const renamed = [
-        ...renamedIn(declaration.shared, null, values.shared, current.shared),
-        ...[...new Set([...Object.keys(values.entries), ...Object.keys(current.entries)])]
-          .toSorted()
-          .flatMap((entry) =>
-            renamedIn(
-              declaration.fields,
-              entry,
-              entryOf(values, entry)?.values,
-              fromFiles(entry)?.values,
-            ),
-          ),
-      ];
       // Where entries have confirm fields, the files list their entries (`now` reads them so):
       // one they list, taken out here, would come back. One added here waits, off, until they
       // list it and give its confirm fields.
@@ -474,12 +466,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
                   message: `${entry} stays off until ${from} on the server lists it.`,
                 })),
             ].toSorted((a, b) => a.entry.localeCompare(b.entry));
-      const found = [
-        ...unlisted,
-        ...unconfirmed,
-        ...renamed,
-        ...problems(at.declared, values, waiting),
-      ];
+      const found = [...unlisted, ...unconfirmed, ...problems(at.declared, values, waiting)];
       if (found.length > 0) {
         return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
       }
@@ -539,6 +526,11 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
             input.version === 1
               ? "The first version is where the history starts: there is nothing before it to go back to."
               : `There is no version ${input.version} to undo.`,
+          );
+        }
+        if (tookOver(after)) {
+          return yield* refusal(
+            `Version ${input.version} only took over what the files on the server said, so there is nothing to undo.`,
           );
         }
         const now = at.declared.handle.now();

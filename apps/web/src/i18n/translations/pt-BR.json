@@ -23877,7 +23877,17 @@
   "ac3140520860ff19": "semanas",
   "420d6223a90d1083": "Unidade",
   "81d6edcfb8f05e58": "Escolha o projeto primeiro.",
+  "73c9cd1de8c1ccb8": ["Revisor ", ["number"]],
+  "ef60038b86663ca0": ["Revisor ", ["number"], " (agora ", ["moved"], ")"],
+  "f11cf2d377a54037": [["where"], ["who"], ": agora vê as imagens"],
+  "79b3b15f498ece17": [["where"], ["who"], ": não vê mais as imagens"],
+  "b969e9f2ce8b9130": ["Remover o revisor ", ["number"]],
+  "22273dfc41687f93": "Padrão do servidor",
+  "baaa710ad7e50bc7": ["Padrão do servidor (", ["model"], ")"],
+  "f7ffabe4c0006fea": "Escolher modelo",
   "4eca866525b47030": "Usar o padrão do servidor",
+  "3e38a1728bc3bed7": "Raciocínio",
+  "247f76f4c42e77ec": "Escolher nível",
   "83557aa9b4d1c4a9": [["where"], "desativado"],
   "25778e90bcffb8c0": [["where"], "adicionado"],
   "cf578c48e354b003": [["where"], "removido"],
@@ -23943,8 +23953,17 @@
     },
     " não é um branch do projeto agora. Ele fica até você escolher outro."
   ],
+  "8634598df9d2d4d6": "Vê as imagens",
+  "511f788a19356b08": "Adicionar um revisor",
+  "0427bf9168ecf55e": [
+    "Ficam pelo menos ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Adicione um para remover outro."
+  ],
   "52907942889a7b58": "Nenhum modelo definido.",
-  "588086943b6ac521": "Usar o padrão do servidor · Escolher um modelo",
   "5fd07b52c386807b": [
     {
       "i": 1,
@@ -23952,6 +23971,10 @@
     },
     " não está neste servidor (não encontrado)"
   ],
+  "048bc479ac53722a": "Raciocínio",
+  "1baf9d0d1d24f8f4": "Escolha um modelo para definir o raciocínio",
+  "96f581f2e6d2f4a7": "Este modelo não tem níveis de raciocínio",
+  "1dc2bcfc1eaf4b70": "Desconhecido para este modelo",
   "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
   "bb54549f70c0fa56": [
     {
@@ -23973,7 +23996,12 @@
   "89f3894a3a93c33b": "Uma opção salva que este campo não oferece mais fica até você removê-la.",
   "4bdcd7a7e0a60909": "ligado",
   "709c52f644d0a54d": "desligado",
-  "0d20e4ad54010fe6": "Escolher um modelo",
+  "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
+  "8c6b6554b00ce27d": "padrão",
+  "ddbf806b057f4ca2": [["where"], ["who"], ": raciocínio ", ["before"], " → ", ["after"]],
+  "636e897fe7e5e20f": [["where"], ["who"], ": ", ["option"], " ", ["before"], " → ", ["after"]],
+  "72ed57de0e53350a": [["where"], "Revisor ", ["number"], " removido: ", ["model"]],
+  "c4be22ba710da5e7": [["where"], "Revisor ", ["number"], " adicionado: ", ["model"]],
   "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
   "75ff4f50ae6b9bf4": "Nova issue",

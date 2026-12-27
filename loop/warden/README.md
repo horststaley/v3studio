@@ -46,7 +46,7 @@ One JSON object per line, answered by one JSON object per line:
 - `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
 - `settings` shows what the config holds that is safe to show, for V3 Studio's workflow settings
   page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`, the
-  `builders_change_ci` projects (both null without a config), the gate's `reviewers`, its
+  `builders_change_ci` projects (both null without a config), the gate's `reviewers` (a number), its
   `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
   (`gate` is null without one), and the policy files' names in `policies`. It never shows a key,
   a token, the App's or an installation's id, or a session id, and reads neither GitHub nor V3
@@ -302,7 +302,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
   "builders_change_ci": [],
   "gate": {
     "confirmed_sessions": ["<the phone's session id>"],
-    "reviewers": ["glm", "kimi"],
+    "reviewers": 2,
     "repos": {
       "owner/repo": { "required_checks": ["Lint", "Test"] }
     }
@@ -341,7 +341,9 @@ them, and won't start if any of them isn't so; its errors name the file, never w
   owner still answers every merge; read a chosen project's CI changes before saying yes. It
   needs the App to have the Workflows permission (below).
 - `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
-- `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
+- `gate.reviewers`: the fewest reviewers a run may merge with, 1 or more. Which reviewers a run has
+  is set in V3 Studio, and every one of them must approve whatever this says; a run with fewer than
+  this is refused. A list of names, as configs had before, counts as that many.
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
   named in another case. GitHub's names ignore case and Cedar's don't, so a policy names a gated
   repo and its PRs in lower case too. Each needs an installation in `github.installations`.
@@ -434,17 +436,17 @@ warden itself, never taken from the request:
    has none of the owner's holds in force on the PR (see "Holds"), whatever the PR's labels say.
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
    has the run. Review steps are agent steps named `review/<round>/<reviewer>`, rounds counting
-   from 1, one for each reviewer the config names. The warden lists the run's steps
-   (`GET /api/workflows/runs/<run>/steps`) and reads every review step there of a configured
-   reviewer, in any round, so the latest round is the run's own: neither a request nor a gap in
-   the numbering can point it at an older one. A review under a reviewer the config doesn't name
-   is never read and doesn't count; the config's reviewers are the ones the gate requires, so to
-   make another reviewer count, add it there. If the list can't be read, a configured
-   reviewer's review step has a round that isn't a number from 1 up (such as `01`), a listed
-   review can't then be read, or reading the run takes V3 Studio longer than 60 seconds (a read
-   under way then runs on to its own 15-second timeout, so the gate waits at most about 75
-   seconds), the gate refuses. Each reviewer must have a step in that round, completed with
-   `{"verdict": "approve", "head": "<head>"}` as its result.
+   from 1, one for each of the run's reviewers. Which those are the run's `reviewers` step says, a
+   list of their names it journals once from the settings it started with, so changing them in the
+   app changes only later runs. There must be at least `gate.reviewers` of them, each under a name of its own. The warden
+   lists the run's steps (`GET /api/workflows/runs/<run>/steps`) and reads every review step there,
+   in any round, so the latest round is the run's own: neither a request nor a gap in the numbering
+   can point it at an older one. If the list or the `reviewers` step can't be read, a review step has
+   no reviewer's name or a round that isn't a number from 1 up (such as `01`), a listed review can't
+   then be read, or reading the run takes V3 Studio longer than 60 seconds (a read under way then
+   runs on to its own 15-second timeout, so the gate waits at most about 75 seconds), the gate
+   refuses. Each of the run's reviewers must have a step in that round, and every review step in it
+   must be completed with `{"verdict": "approve", "head": "<head>"}` as its result.
 4. **The merge.** A Cedar permit allows `Loop::Action::"merge"` on `Loop::PullRequest::"owner/repo#7"`
    (in its `Loop::Repo`), for the principal `Loop::Agent::"<the run's workflow>"`; or the owner
    answered the run's merge question for this head, the question step named `merge/<head>`, of

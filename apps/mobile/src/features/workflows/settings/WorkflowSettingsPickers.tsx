@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   branchNames,
+  modelSlots,
   withEntry,
+  withSlot,
   withValue,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
@@ -62,28 +64,15 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
   const values =
     target.entry === null ? draft.values.shared : draft.values.entries[target.entry]?.values;
   const raw = values?.[target.field];
-  const slot = target.slot === undefined || !Array.isArray(raw) ? undefined : raw[target.slot];
-  const value =
-    target.slot === undefined
-      ? raw
-      : typeof slot === "object" && slot !== null && !Array.isArray(slot)
-        ? (slot as { readonly model?: Json }).model
-        : undefined;
+  const slot = modelSlots(raw).find((candidate) => candidate.name === target.slot);
+  const value = target.slot === undefined ? raw : slot?.model;
   const projectValue = field?.project === undefined ? undefined : values?.[field.project];
   const locked = busyOf(draft, group) || !canSave || field?.confirm === true;
   const write = (inner: Readonly<Record<string, Json>>, next: Json | undefined) => {
     if (target.slot === undefined) return withValue(inner, target.field, next);
-    const slots = inner[target.field];
-    if (!Array.isArray(slots) || next === undefined) return inner;
-    return withValue(
-      inner,
-      target.field,
-      slots.map((other, index) =>
-        index === target.slot && typeof other === "object" && other !== null
-          ? { ...(other as Record<string, Json>), model: next }
-          : other,
-      ),
-    );
+    if (next === undefined) return inner;
+    const slots = modelSlots(inner[target.field]);
+    return withValue(inner, target.field, withSlot(slots, target.slot, { model: next }));
   };
   const set = (next: Json | undefined) => {
     if (locked) return;
@@ -98,7 +87,9 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
             })),
     }));
   };
-  return field === undefined || values === undefined
+  return field === undefined ||
+    values === undefined ||
+    (target.slot !== undefined && slot === undefined)
     ? null
     : {
         target,
