@@ -13,6 +13,11 @@ describe("a project's dispatcher", () => {
         yield* w.migrate;
         yield* w.serve(
           Effect.gen(function* () {
+            // What an earlier version kept, before its project file was a file.
+            const workflows = yield* Workflows.Workflows;
+            yield* workflows.storeSet("dispatcher/project-1/notes", {
+              text: "Ship the cart first.",
+            });
             // The first look starts its thread; with nothing going and no ticket ready, it is idle.
             yield* w.watch;
             yield* w.restsAt("events/2");
@@ -41,7 +46,8 @@ describe("a project's dispatcher", () => {
     const [thread, ...rest] = w.turns;
     expect(thread?.step).toBe("thread");
     expect(thread?.prompt).toContain("You are the dispatcher of the project example");
-    expect(thread?.prompt).toContain("Your project file is empty");
+    expect(thread?.prompt).toContain("Keep your project file");
+    expect(thread?.prompt).toContain("Ship the cart first.");
     // Every turn runs as the dispatcher, whose tools the server holds to its own project.
     expect(w.turns.every((turn) => turn.role === "dispatcher")).toBe(true);
     expect(rest.map((turn) => turn.step)).toEqual(["wake/1/0", "wake/2/0", "wake/3/0"]);

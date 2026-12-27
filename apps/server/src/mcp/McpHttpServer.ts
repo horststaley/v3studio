@@ -1420,7 +1420,7 @@ const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, Workflow
 const layerDispatchToolkit = servedToolkitRegistration(
   DispatchToolkit,
   DispatchHandlers.layer,
-).pipe(Layer.provide(DispatcherSites.layer));
+).pipe(Layer.provide(DispatcherSites.layer), Layer.provide(OrchestratorMcpService.layer));
 
 const layerPicturesToolkit = Layer.mergeAll(
   servedToolkitRegistration(PictureSlotsToolkit, PictureHandlers.layerSlots),

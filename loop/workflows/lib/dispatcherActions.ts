@@ -1,7 +1,7 @@
 // What a project's dispatcher does beyond reading: it proposes a ticket, which the owner says yes
-// or no to on a card, and it starts the run of a ticket the owner said yes to, within the owner's
-// number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
-// V3 Studio project, which is how each finds the project entry it acts for.
+// or no to on a card, starts the run of a ticket the owner said yes to, within the owner's number,
+// and sets itself a wake-up. The server's `t3_dispatch` starts these runs for the dispatcher's
+// thread, naming its V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchesOf } from "./decide.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
@@ -12,7 +12,7 @@ import { afterAnswer } from "./sites.ts";
 import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
-const { workflow, step, ask, stop, start, store, issues, within } = T3;
+const { workflow, step, ask, sleep, stop, start, store, issues, within } = T3;
 type Issue = typeof T3.Issue.Type;
 /** The ticket workflow, which a start runs. */
 type TicketWorkflow = Parameters<
@@ -30,6 +30,8 @@ const asIssue = Schema.decodeEffect(T3.Issue);
 export const PROPOSALS = "loop-dispatcher-propose";
 /** The workflow of its requests for internet sites, told of the same way. */
 export const SITES = "loop-dispatcher-site";
+/** The workflow of the wake-ups it sets itself, told of the same way. */
+export const WAKES = "loop-dispatcher-wake";
 /** How many runs one read of a list gives. */
 const RUNS_PAGE = 500;
 /** How long a proposal's card waits for the owner. */
@@ -558,6 +560,32 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             ? allowed
             : `${allowed}, but ${site} stays closed: the settings still refuse ${saved.shut}`,
       };
+    }),
+  );
+
+  workflow(
+    WAKES,
+    {
+      version: 1,
+      title: "A dispatcher's wake-up",
+      description: "Waits as long as a project's dispatcher asked, then wakes it.",
+      // The watcher tells the dispatcher this run's end, and these words with it.
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        projectId: Schema.String,
+        minutes: Schema.Number,
+        /** What it is for, in the dispatcher's own words. */
+        text: Schema.String,
+      }),
+    },
+    Effect.fn(function* ({ projectId, minutes, text }) {
+      const who = yield* acting({ projectId });
+      if (who === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, sets itself a wake-up");
+      }
+      yield* T3.title(`Wake-up for ${who.name}'s dispatcher`);
+      yield* sleep("until", Duration.minutes(minutes));
+      return { text };
     }),
   );
 

@@ -7,6 +7,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { hiddenFromThreadsButDispatchers } from "../../workflowRoles.ts";
 
 export const WORKFLOW_READ_ACTIONS = ["list", "read", "questions", "store"] as const;
 
@@ -17,7 +18,7 @@ const ExactName = Schema.String.check(
 
 const WorkflowTool = Tool.make("t3_workflow", {
   description:
-    "Durable workflow runs on this server. start: `workflow`, `input`, `idempotencyKey` (same key, same run). list: runs, newest first, by `status`, `tag` and `subject` (the web address or thread id a run is about); page with `limit` and `before` (the last run's id), and `more` says whether older runs follow (a page lists a skipped run no other run invoked only by `status`). read: one run and its steps. questions: what runs ask a person, by `kind`. hooks: the URL paths that start runs. store: what workflows keep, under keys starting with `key`; store_set a `key` to `value`; store_delete. signal: wake a wait with `value`, addressed by `runId` and `wait`, or by `workflow` and `channel`; answers a question as `{choice, reason?, asking}`, `asking` being the one `questions` or `read` gives for it: an answer to an earlier asking is refused. withdraw: end the question `wait` of `runId` unanswered, with an optional `reason`; its run goes on as if the question timed out. resume: run a paused run's failed step again. cancel.",
+    "Durable workflow runs on this server. start: `workflow`, `input`, `idempotencyKey` (same key, same run). list: runs, newest first, by `status`, `tag` and `subject` (the web address or thread id a run is about); page with `limit` and `before` (the last run's id), and `more` says whether older runs follow (a page lists a skipped run no other run invoked only by `status`). read: one run and its steps. questions: what runs ask a person, by `kind`. hooks: the URL paths that start runs. store: what workflows keep, under keys starting with `key`; store_set a `key` to `value`; store_delete. signal: wake a wait with `value`, addressed by `runId` and `wait`, or by `workflow` and `channel`; answers a question as `{choice, reason?, asking}`, `asking` being the one `questions` or `read` gives for it: an answer to an earlier asking is refused. withdraw: end the question `wait` of `runId` unanswered, with an optional `reason`; its run goes on as if the question timed out. resume: run a paused run's failed step again. cancel. A project's dispatcher has list, read, questions, resume and cancel, for its own project's runs.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...WORKFLOW_READ_ACTIONS,
@@ -77,7 +78,7 @@ const WorkflowTool = Tool.make("t3_workflow", {
   .annotate(Tool.Title, "Workflow runs")
   .annotate(Tool.Destructive, true)
   // Outside clients and the CLI drive workflows. An agent in a thread reaches them through the
-  // CLI, so the tool costs no thread any context.
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+  // CLI, so the tool costs no thread any context but a project's dispatcher, whose box has no CLI.
+  .annotate(McpSchema.EnabledWhen, hiddenFromThreadsButDispatchers);
 
 export const WorkflowToolkit = Toolkit.make(WorkflowTool);

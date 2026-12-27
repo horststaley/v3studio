@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
+import { aboutTicketOf } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { QUESTION_LIMIT, QUESTION_TITLE_LIMIT, questionsKey } from "./tools.ts";
 
@@ -32,9 +33,9 @@ const NOT_SHOWN =
 export const oneLine = (text: string) => text.trim() !== "" && !NOT_SHOWN.test(text);
 
 /**
- * What a run that asks the owner for a dispatcher is about: the dispatcher's thread, which shows
- * its card. It names the project it is for, which stays when the thread moves; the loop reads
- * that as this project's run.
+ * What a run a dispatcher starts for itself is about: the dispatcher's thread, which shows the card
+ * of one that asks the owner. It names the project it is for, which stays when the thread moves;
+ * the loop reads that as this project's run.
  */
 export const aboutDispatcher = Effect.fn("dispatch.aboutDispatcher")(function* (projectId: string) {
   const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
@@ -65,7 +66,6 @@ export const ask = Effect.fn("dispatch.ask")(function* (
     readonly ticket?: string | undefined;
     readonly runId?: string | undefined;
   },
-  aboutProject: (run: WorkflowRun, projectId: string) => boolean,
 ) {
   const { title, body, choices, ticket, runId: about } = input;
   if (title === undefined || body === undefined || body.trim() === "" || choices === undefined) {
@@ -90,7 +90,7 @@ export const ask = Effect.fn("dispatch.ask")(function* (
   let run: string | undefined;
   if (about !== undefined) {
     const found = yield* workflows.get(about).pipe(Effect.mapError(refused));
-    if (!aboutProject(found.run, projectId)) {
+    if (!aboutTicketOf(found.run, projectId)) {
       return yield* invalid(`Run ${about} is not about a ticket of your project.`);
     }
     run = found.run.title;

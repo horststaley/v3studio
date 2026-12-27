@@ -298,9 +298,10 @@ export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined)
   handoff == null || handoff.state === "failed";
 
 export const threadCanChangeProject = (
-  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff">,
+  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff" | "workflowRun">,
 ): boolean =>
   thread.lineage.sideChat !== true &&
+  thread.workflowRun?.role !== "dispatcher" &&
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 

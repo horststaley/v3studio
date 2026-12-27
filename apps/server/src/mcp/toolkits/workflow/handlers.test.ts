@@ -304,3 +304,155 @@ it.effect("a paged list asks for one run more than its limit to say whether more
     expect(asked).toEqual([{ limit: 3 }, { limit: 4, before: "r0" }, {}]);
   }),
 );
+
+it.effect("a project's dispatcher reads, resumes and cancels its own project's runs alone", () =>
+  Effect.gen(function* () {
+    const about = (runId: string, kind: string, projectId: string): WorkflowRun => ({
+      ...makeRun(runId),
+      subject: { kind, key: runId, address: { projectId }, title: "", url: null },
+    });
+    const OWN = "project:mcp-test";
+    const answered = (name: string, session?: string) => ({
+      name,
+      kind: "ask" as const,
+      status: "completed" as const,
+      attempts: 1,
+      detail: null,
+      threadId: null,
+      environmentId: null,
+      said: null,
+      result: {
+        choice: "Go on",
+        reason: `Typed in ${name}`,
+        note: `Typed in ${name}`,
+        ...(session === undefined ? {} : { answeredBySession: session }),
+      },
+      outcome: `Answered: Typed in ${name}`,
+      points: [`The answer: Typed in ${name}`],
+      startedAt: "2026-11-20T00:00:00.000Z",
+      endedAt: "2026-11-20T00:00:00.000Z",
+    });
+    /** What a dispatcher gets of the two: no word of an answer no signed-in app sent. */
+    const told = [
+      { name: "cli", result: { choice: "Go on" } },
+      { name: "long", result: null },
+      { name: "withdrawn", detail: "withdrawn", result: null },
+      {
+        name: "app",
+        result: { choice: "Go on", reason: "Typed in app", answeredBySession: "s-1" },
+        outcome: "Answered: Typed in app",
+        points: ["The answer: Typed in app"],
+      },
+    ];
+    const others = Array.from({ length: 500 }, (_, at) =>
+      about(`other-${at}`, "issue", "project:another"),
+    );
+    const older = [
+      about("ticket", "issue", OWN),
+      about("wake-up", "thread", OWN),
+      makeRun("no-subject"),
+      about("pull", "pull_request", OWN),
+      about("ticket-2", "issue", OWN),
+    ];
+    const done: Array<ReadonlyArray<string | undefined>> = [];
+    const never = () => Effect.die("not a dispatcher's");
+    const layer = handlersWith(
+      {
+        list: (filter?: { readonly before?: string }) =>
+          Effect.succeed(filter?.before === "other-499" ? older : others),
+        get: (runId: string) => {
+          const run = [...others, ...older].find((one) => one.runId === runId)!;
+          return Effect.succeed({
+            ...emptyRun,
+            run,
+            steps: [
+              answered("cli"),
+              // One too long to keep whole is kept as its JSON cut short.
+              { ...answered("cli"), name: "long", result: '{"reason":"Typed in cli…' },
+              {
+                ...answered("cli"),
+                name: "withdrawn",
+                detail: "withdrawn by cli: Typed in cli",
+                result: { withdrawn: { by: "cli", reason: "Typed in cli" } },
+              },
+              answered("app", "s-1"),
+            ],
+          });
+        },
+        questions: Effect.succeed(
+          ["other-1", "ticket"].map((runId) => ({
+            runId,
+            name: "merge",
+            request: {},
+            askedAt: "2026-11-20T00:00:00.000Z",
+            thread: null,
+          })),
+        ),
+        resume: (runId: string) => Effect.sync(() => void done.push(["resume", runId])),
+        cancel: (runId: string, reason?: string) =>
+          Effect.sync(() => void done.push(["cancel", runId, reason])),
+        start: never,
+        signal: never,
+        withdraw: never,
+        stored: never,
+        storeSet: never,
+        storeDelete: never,
+        hooks: Effect.die("not a dispatcher's"),
+      },
+      {
+        client: undefined,
+        thread: {
+          threadId: ThreadId.make("thread-dispatcher"),
+          providerSessionId: "session-dispatcher",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          subagent: false,
+          workflowRole: "dispatcher",
+        },
+      },
+    );
+    const run = (input: WorkflowCallInput) => call(input).pipe(Effect.provide(layer));
+    const ids = (listed: unknown) =>
+      (listed as { readonly runs: ReadonlyArray<WorkflowRun> }).runs.map((one) => one.runId);
+
+    // Behind a page of other projects' runs too.
+    expect(ids(yield* run({ action: "list" }))).toEqual(["ticket", "wake-up", "ticket-2"]);
+    const paged = yield* run({ action: "list", limit: 2 });
+    expect(ids(paged)).toEqual(["ticket", "wake-up"]);
+    expect(paged).toMatchObject({ more: true });
+    expect(yield* run({ action: "questions" })).toMatchObject({ questions: [{ runId: "ticket" }] });
+    const read = yield* run({ action: "read", runId: "ticket" });
+    expect(read).toMatchObject({ run: { runId: "ticket" }, steps: told });
+    const resumed = yield* run({ action: "resume", runId: "ticket" });
+    expect(resumed).toMatchObject({ steps: told });
+    expect(JSON.stringify([read, resumed])).not.toContain("Typed in cli");
+    yield* run({ action: "cancel", runId: "ticket", reason: "The ticket changed" });
+    yield* run({ action: "cancel", runId: "wake-up" });
+    const expected = [
+      ["resume", "ticket"],
+      ["cancel", "ticket", "Its project's dispatcher cancelled it: The ticket changed"],
+      ["cancel", "wake-up", "Its project's dispatcher cancelled it"],
+    ];
+    expect(done).toEqual(expected);
+
+    for (const action of ["read", "resume", "cancel"]) {
+      for (const runId of ["other-1", "no-subject", "pull"]) {
+        expect(yield* run({ action, runId }), `${action} ${runId}`).toMatchObject({
+          code: "invalid_request",
+        });
+      }
+    }
+    // Starting is held to the owner's Yes in `t3_dispatch`, and answering is the owner's.
+    for (const input of [
+      { action: "start", workflow: "loop-ticket", idempotencyKey: "mine", input: {} },
+      { action: "signal", runId: "ticket", wait: "merge", value: { choice: "Yes" } },
+      { action: "withdraw", runId: "ticket", wait: "merge" },
+      { action: "store" },
+      { action: "store_set", key: "loop/", value: 1 },
+      { action: "store_delete", key: "loop/" },
+      { action: "hooks" },
+    ]) {
+      expect(yield* run(input), input.action).toMatchObject({ code: "invalid_request" });
+    }
+    expect(done).toEqual(expected);
+  }),
+);

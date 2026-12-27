@@ -23,7 +23,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadCanChangeProject,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -166,6 +170,23 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   lastError: null,
   expiresAt: DateTime.makeUnsafe("2026-12-20T00:00:00.000Z"),
   ...overrides,
+});
+
+it("offers no move to another project for a dispatcher's thread", () => {
+  const thread = { lineage: v2Projection.thread.lineage, handoff: null };
+  const step = {
+    environmentId: EnvironmentId.make("environment-1"),
+    runId: "run-1",
+    workflow: "loop-dispatcher",
+    step: "thread",
+  };
+  expect(threadCanChangeProject({ ...thread, workflowRun: null })).toBe(true);
+  expect(threadCanChangeProject({ ...thread, workflowRun: { ...step, role: "builder" } })).toBe(
+    true,
+  );
+  expect(threadCanChangeProject({ ...thread, workflowRun: { ...step, role: "dispatcher" } })).toBe(
+    false,
+  );
 });
 
 describe("linkThroughRoutes", () => {

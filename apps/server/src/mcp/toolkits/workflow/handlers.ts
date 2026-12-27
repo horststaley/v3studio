@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
+import { callingDispatcherProject, ownRun, ownRuns } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
@@ -17,14 +18,46 @@ const refused = (error: Workflows.WorkflowError) => invalid(error.message);
 const isRead = (action: string): action is (typeof WORKFLOW_READ_ACTIONS)[number] =>
   (WORKFLOW_READ_ACTIONS as ReadonlyArray<string>).includes(action);
 
+/** What a project's dispatcher may do here, on its own project's runs alone. */
+const DISPATCHER_ACTIONS: ReadonlySet<string> = new Set([
+  "list",
+  "read",
+  "questions",
+  "resume",
+  "cancel",
+]);
+/** How many runs a dispatcher's list gives when it names no `limit`. */
+const DISPATCHER_LISTS = 50;
+
+/** The project a dispatcher calling is held to, once `action` is one it has; undefined for others. */
+const heldTo = Effect.fn("workflow.heldTo")(function* (action: string) {
+  const projectId = yield* callingDispatcherProject;
+  if (projectId !== undefined && !DISPATCHER_ACTIONS.has(action)) {
+    return yield* invalid(
+      `A project's dispatcher has no \`${action}\` here: it lists, reads, resumes and cancels its project's runs, and lists their questions. Tickets start through \`t3_dispatch\`, and only the owner answers.`,
+    );
+  }
+  return projectId;
+});
+
 export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
   t3_workflow: McpToolAccess.either(
     (input) => isRead(input.action),
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
+        const own = yield* heldTo(input.action);
         if (input.action === "questions") {
-          const questions = yield* workflows.questions.pipe(Effect.mapError(refused));
+          const all = yield* workflows.questions.pipe(Effect.mapError(refused));
+          const questions =
+            own === undefined
+              ? all
+              : yield* Effect.filter(all, (question) =>
+                  ownRun(workflows, own, question.runId).pipe(
+                    Effect.as(true),
+                    Effect.orElseSucceed(() => false),
+                  ),
+                );
           return {
             questions:
               input.kind === undefined
@@ -38,27 +71,34 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           };
         }
         if (input.action === "list") {
+          const filter = {
+            ...(input.status === undefined ? {} : { status: input.status }),
+            ...(input.tag === undefined ? {} : { tag: input.tag }),
+            ...(input.subject === undefined ? {} : { subject: input.subject }),
+            ...(input.before === undefined ? {} : { before: input.before }),
+          };
+          if (own !== undefined) {
+            return yield* ownRuns(workflows, own, filter, input.limit ?? DISPATCHER_LISTS);
+          }
           const paged = input.limit !== undefined || input.before !== undefined;
           const limit = input.limit ?? 500;
-          const runs = yield* workflows
-            .list({
-              ...(input.status === undefined ? {} : { status: input.status }),
-              ...(input.tag === undefined ? {} : { tag: input.tag }),
-              ...(input.subject === undefined ? {} : { subject: input.subject }),
+          const runs = yield* (
+            workflows
               // One more than asked, to tell whether more follow.
-              ...(paged ? { limit: limit + 1 } : {}),
-              ...(input.before === undefined ? {} : { before: input.before }),
-            })
-            .pipe(Effect.mapError(refused));
+              .list({ ...filter, ...(paged ? { limit: limit + 1 } : {}) })
+              .pipe(Effect.mapError(refused))
+          );
           return paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : { runs };
         }
         const runId = yield* required(input.runId, "runId");
+        if (own !== undefined) return yield* ownRun(workflows, own, runId);
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
       }),
     ),
     McpToolAccess.writesOwnerWork("start or change workflow runs, or read hook paths", (input) =>
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
+        const own = yield* heldTo(input.action);
         // A hook's path holds its secret, and posting to it starts a run.
         if (input.action === "hooks") {
           return { hooks: yield* workflows.hooks.pipe(Effect.mapError(refused)) };
@@ -93,8 +133,8 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           }
           const random = yield* SecureRandom.SecureRandom;
           const id = input.signalId ?? (yield* random.uuidV4());
-          // The server refuses a thread's call to this tool, so the caller is a client. An agent
-          // answers through the CLI, a client it names after its thread.
+          // No thread gets here (`heldTo` stops a dispatcher's), so the caller is a client. An
+          // agent answers through the CLI, a client it names after its thread.
           const answeredBy = (yield* McpInvocationContext.McpInvocationContext).client?.label;
           const delivery = yield* workflows
             .signal(address, value, { id, ...(answeredBy === undefined ? {} : { answeredBy }) })
@@ -127,11 +167,18 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           return { entries: yield* workflows.stored(key).pipe(Effect.mapError(refused)) };
         }
         const runId = yield* required(input.runId, "runId");
+        if (own !== undefined) yield* ownRun(workflows, own, runId);
         yield* (
           input.action === "resume"
             ? workflows.resume(runId)
-            : workflows.cancel(runId, input.reason)
+            : workflows.cancel(
+                runId,
+                own === undefined
+                  ? input.reason
+                  : `Its project's dispatcher cancelled it${input.reason === undefined ? "" : `: ${input.reason}`}`,
+              )
         ).pipe(Effect.mapError(refused));
+        if (own !== undefined) return yield* ownRun(workflows, own, runId);
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
       }),
     ),

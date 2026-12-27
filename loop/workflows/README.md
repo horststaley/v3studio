@@ -285,9 +285,22 @@ What a maintainer could get wrong:
 A project that turns on "Project dispatcher" in the app gets one thread its runs wake: a run of
 `loop-dispatcher` makes it in its first agent step, in a loop box under the `dispatcher` role, and
 each wake is a later step that continues it, naming that role again. It is listed in the sidebar.
-Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_dispatch`, which reads
-the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
-store. Each new thread starts from that file.
+Its tools are its own project's tickets (`list_issues`, `read_issue`), its runs (`t3_workflow`) and
+`t3_dispatch`, beside what its box gives it. It keeps its project file, its goals, rules and
+decisions, in its home folder, so set one up for it (`loop/boxes/README.md`): without one, nothing
+but its thread lasts between wakes. A file an earlier version kept in the store, under
+`dispatcher/<project id>/notes`, comes with every brief, so when a run starts its thread or goes on
+in it, to move there unless the file is there already.
+
+In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
+questions: the runs about the project's tickets, and those it started for itself, such as a card, a
+start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
+from no signed-in app, or in withdrawing a question, and the step's own lines on them: of such an
+answer it reads the choice alone. What a workflow puts in its run's own title, outcome or result it
+reads as it is. It can't start a run there, answer or withdraw a question, or see what workflows
+store. Like any thread, it resumes and cancels only with full access: where new threads start with
+less, it can read the runs alone. A run it cancels says so. A resume runs the failed steps again and
+needs no card: what they spend still counts to the project's daily limit, which the warden holds.
 
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
 role, box, repo and daily limit: while it runs, the step the warden reads (`GET
@@ -352,11 +365,14 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   approved text, the ticket still reads so when the run reaches the question, read afresh then,
   and the project's dispatcher is on; an edit after the Yes asks again, and with the dispatcher
   off the loop asks as it did before it had one.
-- runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
-  again counts, reviewers side by side included), one retry at a time (counted under
-  `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
-  for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
-  the warden's own words in `warden.rs`, which a test pins.
+- sends a message to the agent building in one of its runs, into the turn it is working on. The
+  message says it comes from the dispatcher, not the owner. Only a builder takes one: a reviewer
+  judges without the dispatcher's word.
+- sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
+  that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
+  tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled
+  tells it nothing. T3's own scheduled tasks aren't its: a message from one would run in its thread
+  outside the run's steps.
 
 A ticket whose last run ended without a merge starts again only on a new Yes: to the ticket as it
 now reads, answered after that run ended, and not used by another start. The dispatcher asks for it

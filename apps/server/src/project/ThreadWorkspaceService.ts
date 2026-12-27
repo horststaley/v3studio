@@ -213,6 +213,14 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
+      if (
+        thread.workflowRun?.role === "dispatcher" &&
+        (target.type === "project" || target.type === "scratch")
+      ) {
+        return yield* new ThreadWorkspaceError({
+          reason: "A dispatcher belongs to its project, so its thread stays there.",
+        });
+      }
       const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
           turnItemTypes: [],

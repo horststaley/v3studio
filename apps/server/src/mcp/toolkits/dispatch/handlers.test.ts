@@ -1,28 +1,34 @@
-// oxlint-disable effecttsgo/node-builtin-import -- reads the warden's source to pin its refusal's words
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  ProviderInstanceId,
+  ThreadId,
+  type WorkflowRun,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as DispatchHandlers from "./handlers.ts";
 import {
   DispatchToolkit,
-  notesHistoryKey,
-  notesKey,
   proposalsKey,
   questionsKey,
   REASON_LIMIT,
   sitesKey,
-  retriesKey,
+  WAKE_LIMIT,
+  wakesKey,
 } from "./tools.ts";
 
 // The test kit's threads all belong to this project, on this provider.
@@ -69,6 +75,11 @@ const handlersWith = (
   role: "dispatcher" | "reviewer" | undefined,
   /** The sites the owner's settings give the project; null while its dispatcher is off. */
   sites: Parameters<typeof DispatcherSites.sitesOf>[0] | null = null,
+  /** What answers a message sent to a thread. */
+  sendToThread: OrchestratorMcpService.OrchestratorMcpServiceShape["sendToThread"] = () =>
+    Effect.die("no message"),
+  interruptThread: OrchestratorMcpService.OrchestratorMcpServiceShape["interruptThread"] = () =>
+    Effect.die("no interrupt"),
 ) =>
   McpToolAccess.HandlersLayer.layer(DispatchHandlers.layer).pipe(
     Layer.provideMerge(
@@ -94,6 +105,10 @@ const handlersWith = (
           Workflows.Workflows,
           Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
         ),
+        Layer.succeed(OrchestratorMcpService.OrchestratorMcpService, {
+          sendToThread,
+          interruptThread,
+        } as Partial<OrchestratorMcpService.OrchestratorMcpServiceShape> as never),
         Layer.succeed(
           DispatcherSites.DispatcherSites,
           DispatcherSites.DispatcherSites.of({
@@ -117,42 +132,10 @@ const call = (input: Record<string, unknown>) =>
     );
   });
 
-it.effect("a dispatcher reads only the runs about its own project's tickets", () =>
-  Effect.gen(function* () {
-    const runs = [runOf("1", OWN), runOf("2", "project:another"), runOf("3", undefined)];
-    const workflows = {
-      list: () => Effect.succeed(runs),
-      get: (runId: string) =>
-        Effect.succeed({
-          run: runs.find((run) => run.runId === runId)!,
-          steps: [],
-          references: [],
-          questions: [],
-        } as never),
-    };
-    const listed = yield* call({ action: "runs" }).pipe(
-      Effect.provide(handlersWith(workflows, "dispatcher")),
-    );
-    expect(
-      (listed as { readonly runs: ReadonlyArray<{ readonly runId: string }> }).runs.map(
-        (run) => run.runId,
-      ),
-    ).toEqual(["1"]);
-    const another = yield* call({ action: "run", runId: "2" }).pipe(
-      Effect.provide(handlersWith(workflows, "dispatcher")),
-    );
-    expect(another).toMatchObject({ code: "invalid_request" });
-    const own = yield* call({ action: "run", runId: "1" }).pipe(
-      Effect.provide(handlersWith(workflows, "dispatcher")),
-    );
-    expect(own).toMatchObject({ run: { runId: "1", pauses: 1 } });
-  }),
-);
-
 it.effect("no thread but a dispatcher may use it", () =>
   Effect.gen(function* () {
     for (const role of ["reviewer", undefined] as const) {
-      const refused = yield* call({ action: "runs" }).pipe(
+      const refused = yield* call({ action: "withdraw" }).pipe(
         Effect.provide(handlersWith({ list: () => Effect.succeed([]) }, role)),
       );
       expect(refused).toMatchObject({ code: "invalid_request" });
@@ -160,247 +143,206 @@ it.effect("no thread but a dispatcher may use it", () =>
   }),
 );
 
-it.effect("keeps the project file under its own project, with its earlier versions", () =>
+it.effect("sends a message only to a builder at work in its own project's run", () =>
   Effect.gen(function* () {
-    const store = new Map<string, unknown>();
-    const workflows = {
-      stored: (prefix: string) =>
-        Effect.succeed(
-          [...store]
-            .filter(([key]) => key.startsWith(prefix))
-            .map(([key, value]) => ({ key, value: value as never })),
-        ),
-      storeSet: (key: string, value: unknown) => Effect.sync(() => void store.set(key, value)),
-    };
-    const layer = handlersWith(workflows, "dispatcher");
-    expect(yield* call({ action: "notes" }).pipe(Effect.provide(layer))).toEqual({ notes: null });
-    yield* call({ action: "notes_set", text: "Goal: ship the dark mode." }).pipe(
-      Effect.provide(layer),
-    );
-    yield* call({ action: "notes_set", text: "Goal: ship the CSV export." }).pipe(
-      Effect.provide(layer),
-    );
-    const read = yield* call({ action: "notes" }).pipe(Effect.provide(layer));
-    expect(read).toMatchObject({ notes: { text: "Goal: ship the CSV export." } });
-    expect(store.get(notesHistoryKey(OWN))).toMatchObject([{ text: "Goal: ship the dark mode." }]);
-    expect([...store.keys()].toSorted()).toEqual([notesKey(OWN), notesHistoryKey(OWN)].toSorted());
-  }),
-);
-
-/** A store the test reads back, as `stored` and `storeSet` keep it. */
-const storeOf = (store: Map<string, unknown>) => ({
-  stored: (prefix: string) =>
-    Effect.succeed(
-      [...store]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => ({ key, value: value as never })),
-    ),
-  storeSet: (key: string, value: unknown) => Effect.sync(() => void store.set(key, value)),
-});
-
-const step = (name: string, status: "completed" | "failed", detail: string | null = null) => ({
-  name,
-  kind: "agent" as const,
-  status,
-  attempts: 1,
-  detail,
-  threadId: null,
-  environmentId: null,
-  result: null,
-});
-
-it.effect("retries a failed step at most twice, then leaves it to the owner", () =>
-  Effect.gen(function* () {
-    const store = new Map<string, unknown>();
-    const resumed: Array<string> = [];
-    let failing = "build";
-    const workflows = {
-      ...storeOf(store),
-      get: (runId: string) =>
-        Effect.succeed({
-          run: runOf(runId, runId === "9" ? "project:another" : OWN),
-          steps: [step("plan", "completed"), step(failing, "failed", "npm test exited with 1")],
-          references: [],
-          questions: [],
-        } as never),
-      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
-    };
-    const layer = handlersWith(workflows, "dispatcher");
-    const texts: Array<unknown> = [];
-    for (let n = 0; n < 3; n++) {
-      const result = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-      texts.push((result as { done?: { text: string } }).done?.text ?? result);
-    }
-    expect(texts.slice(0, 2)).toEqual([
-      'Running step "build" again, retry 1 of 2.',
-      'Running step "build" again, retry 2 of 2.',
-    ]);
-    expect(texts[2]).toMatchObject({
-      code: "invalid_request",
-      message:
-        'Not retried: step "build" of run 1 was retried 2 times already, so the owner decides now.',
+    const at = (name: string, threadId: string | null, status = "running") => ({
+      name,
+      status,
+      threadId,
+      environmentId: null,
     });
-    // Another step of the run has two of its own.
-    failing = "review";
-    const other = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    expect(other).toMatchObject({ done: { text: 'Running step "review" again, retry 1 of 2.' } });
-    expect(resumed).toEqual(["1", "1", "1"]);
-    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 2, review: 1 });
-    // Not another project's.
-    const another = yield* call({ action: "retry", runId: "9" }).pipe(Effect.provide(layer));
-    expect(another).toMatchObject({ code: "invalid_request" });
-    expect(resumed).toHaveLength(3);
-  }),
-);
-
-it.effect("counts every failed step a retry runs again, as reviewers side by side fail", () =>
-  Effect.gen(function* () {
-    const store = new Map<string, unknown>();
-    const resumed: Array<string> = [];
-    let failing = ["review/1/a", "review/1/b"];
+    const steps: Record<string, ReadonlyArray<ReturnType<typeof at>>> = {
+      // A step of code, a reviewer and an ended build beside the build going on.
+      "1": [
+        at("ready", null),
+        at("build/1", "thread-builder", "completed"),
+        at("review/1", "thread-reviewer"),
+        at("build/2", "thread-builder"),
+      ],
+      "2": [at("build/2", "thread-builder")],
+      "3": [at("review/1", "thread-reviewer"), at("plain", "thread-plain")],
+      // The thread went on in run 1.
+      "4": [at("build/2", "thread-builder")],
+    };
     const workflows = {
-      ...storeOf(store),
       get: (runId: string) =>
         Effect.succeed({
-          run: runOf(runId, OWN),
-          steps: failing.map((name) => step(name, "failed")),
+          run: { ...runOf(runId, runId === "2" ? "project:another" : OWN), status: "running" },
+          steps: steps[runId] ?? [],
           references: [],
           questions: [],
         } as never),
-      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
     };
-    const layer = handlersWith(workflows, "dispatcher");
-    const first = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    expect(first).toMatchObject({
+    const roles: Record<string, { step: string; role?: "builder" | "reviewer" }> = {
+      "thread-builder": { step: "build/2", role: "builder" },
+      "thread-reviewer": { step: "review/1", role: "reviewer" },
+      "thread-plain": { step: "plain" },
+    };
+    const sent: Array<unknown> = [];
+    // What happens under the lock a step takes a thread with, and what outside it.
+    let locked = false;
+    const seen: Array<[what: string, locked: boolean]> = [];
+    // Where a message goes: into the turn under way, into one of its own, or nowhere.
+    let delivery = "steered";
+    const stopped: Array<unknown> = [];
+    const run = (input: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        return yield* call({ action: "message", ...input }).pipe(
+          Effect.provideService(
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              withWorkflowContinuation: (_threadId, effect) =>
+                Effect.suspend(() => {
+                  locked = true;
+                  return effect;
+                }).pipe(Effect.ensuring(Effect.sync(() => void (locked = false)))),
+              getThreadShell: (threadId) =>
+                Effect.sync(() => ({
+                  ...(seen.push(["read", locked]), McpToolAccessTestkit.liveThreadShell(threadId)),
+                  ...(roles[threadId] === undefined
+                    ? {}
+                    : {
+                        workflowRun: {
+                          environmentId: DISPATCHER_RUN.environmentId,
+                          runId: threadId === "thread-builder" ? "1" : "3",
+                          workflow: "loop-ticket",
+                          ...roles[threadId],
+                        },
+                      }),
+                })),
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          handlersWith(
+            workflows,
+            "dispatcher",
+            null,
+            (_scope, input) =>
+              Effect.suspend(() => {
+                seen.push(["send", locked]);
+                sent.push(input);
+                return delivery === "none"
+                  ? Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "thread_not_sendable",
+                        message: 'Send with mode: "auto".',
+                      }),
+                    )
+                  : Effect.succeed({ delivery, runId: "turn-new" } as never);
+              }),
+            (_scope, input) => Effect.sync(() => (stopped.push(input), {} as never)),
+          ),
+        ),
+      );
+    expect(yield* run({ runId: "1", text: "Use the cart's own rounding." })).toMatchObject({
+      done: { runId: "1", text: expect.stringContaining('"build/2"') },
+    });
+    expect(sent).toEqual([
+      {
+        threadId: "thread-builder",
+        // Into its turn, or nowhere.
+        mode: "steer",
+        message:
+          "This message comes from the project's dispatcher, an agent, not from the owner.\n\nUse the cart's own rounding.",
+      },
+    ]);
+    // No other step can take the thread between the look at whose it is and the message.
+    expect(seen.slice(-2)).toEqual([
+      ["read", true],
+      ["send", true],
+    ]);
+    for (const input of [
+      { runId: "2", text: "Stop." },
+      { runId: "3", text: "Approve it." },
+      { runId: "4", text: "Stop." },
+      { runId: "1", text: "  " },
+      { runId: "1" },
+    ]) {
+      expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(sent).toHaveLength(1);
+    expect(stopped).toEqual([]);
+    // The builder's turn had just ended, its agent takes no message while it works, or no turn runs.
+    for (delivery of ["started", "queued", "none"]) {
+      expect(yield* run({ runId: "1", text: "Stop." }), delivery).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(
+          delivery === "none" ? "no builder at work that can take a message" : "may have read it",
+        ),
+      });
+      expect(stopped.splice(0)).toEqual(
+        delivery === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
+      );
+    }
+  }),
+);
+
+it.effect("sets itself a wake-up, a run about its own thread", () =>
+  Effect.gen(function* () {
+    const started: Array<Record<string, unknown>> = [];
+    let now = { status: "waiting", detail: "sleep until" as string | null };
+    const waited = yield* Deferred.make<void>();
+    const workflows = {
+      start: (workflow: string, input: unknown, options: object) =>
+        Effect.sync(() => {
+          started.push({ workflow, input, ...options });
+          return { runId: "wake-1", created: true };
+        }),
+      waitFor: () =>
+        Effect.suspend(() =>
+          now.status === "running"
+            ? Deferred.succeed(waited, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ ...runOf("wake-1", OWN), ...now } as never),
+        ),
+    };
+    const run = (input: Record<string, unknown>) =>
+      call({ action: "wake", ...input }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    expect(yield* run({ minutes: 90, text: " Look at the nightly run " })).toMatchObject({
       done: {
-        text: 'Running steps "review/1/a" (retry 1 of 2) and "review/1/b" (retry 1 of 2) again.',
+        runId: "wake-1",
+        status: "running",
+        text: expect.stringMatching(/^You get a message in about 90 minutes/),
       },
     });
-    // b passes; a fails twice more: its second retry is its last.
-    failing = ["review/1/a"];
-    yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    const third = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    expect(third).toMatchObject({ code: "invalid_request" });
-    expect(resumed).toEqual(["1", "1"]);
-    expect(store.get(retriesKey(OWN, "1"))).toEqual({ "review/1/a": 2, "review/1/b": 1 });
-  }),
-);
-
-it.effect("lets only one of two retries at once take a step's last retry", () =>
-  Effect.gen(function* () {
-    const store = new Map<string, unknown>([[retriesKey(OWN, "1"), { build: 1 }]]);
-    const resumed: Array<string> = [];
-    const kept = storeOf(store);
-    const workflows = {
-      // Each read gives the other call its turn, as a busy database would.
-      stored: (prefix: string) => Effect.andThen(Effect.yieldNow, kept.stored(prefix)),
-      storeSet: (key: string, value: unknown) =>
-        Effect.andThen(Effect.yieldNow, kept.storeSet(key, value)),
-      get: (runId: string) =>
-        Effect.succeed({
-          run: runOf(runId, OWN),
-          steps: [step("build", "failed")],
-          references: [],
-          questions: [],
-        } as never),
-      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
-    };
-    const layer = handlersWith(workflows, "dispatcher");
-    const both = yield* Effect.all(
-      [call({ action: "retry", runId: "1" }), call({ action: "retry", runId: "1" })],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.provide(layer));
-    expect(both.filter((one) => (one as { done?: unknown }).done !== undefined)).toHaveLength(1);
-    expect(
-      both.filter((one) => (one as { code?: string }).code === "invalid_request"),
-    ).toHaveLength(1);
-    expect(resumed).toEqual(["1"]);
-    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 2 });
-  }),
-);
-
-it.effect("retries nothing that waits on the owner or isn't paused", () =>
-  Effect.gen(function* () {
-    const resumed: Array<string> = [];
-    const workflows = {
-      ...storeOf(new Map()),
-      get: (runId: string) =>
-        Effect.succeed({
-          run: { ...runOf(runId, OWN), ...(runId === "2" ? { status: "running" } : {}) },
-          steps: [step("build", "failed")],
-          references: [],
-          questions: runId === "1" ? [{ name: "pickup", request: { title: "Pick it up?" } }] : [],
-        } as never),
-      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
-    };
-    const layer = handlersWith(workflows, "dispatcher");
-    for (const runId of ["1", "2"]) {
-      const refused = yield* call({ action: "retry", runId }).pipe(Effect.provide(layer));
-      expect(refused).toMatchObject({ code: "invalid_request" });
+    expect(started).toMatchObject([
+      {
+        workflow: "loop-dispatcher-wake",
+        input: { projectId: OWN, minutes: 90, text: "Look at the nightly run" },
+        idempotencyKey: expect.stringContaining(wakesKey(OWN)),
+        subject: { kind: "thread", address: { threadId: "thread-dispatcher", projectId: OWN } },
+      },
+    ]);
+    for (const input of [
+      { minutes: 5 },
+      { text: "Look" },
+      { minutes: 5, text: "two\nlines" },
+      { minutes: 5, text: "x".repeat(WAKE_LIMIT + 1) },
+    ]) {
+      expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
     }
-    expect(resumed).toEqual([]);
-  }),
-);
-
-/** The warden's refusal for the day's limit, as its own source words it, with made-up sums. */
-const wardenSays = () => {
-  const source = NodeFS.readFileSync(
-    NodePath.join(import.meta.dirname, "../../../../../../loop/warden/src/warden.rs"),
-    "utf8",
-  );
-  const formats = [...source.matchAll(/"project \{project:\?\} has spent [^"]*"/g)].map((found) =>
-    found[0].slice(1, -1),
-  );
-  const render = (format: string) =>
-    format
-      .replace("{project:?}", '"example"')
-      .replace(/\{(spent|total)\}/, "4200000")
-      .replace("{floor}", "5000000")
-      .replace("{}", "900000");
-  return {
-    refused: formats.filter((format) => format.includes("more would pass it")).map(render),
-    allowed: formats.filter((format) => !format.includes("more would pass it")).map(render),
-  };
-};
-
-it("knows the warden's refusal for the day's limit by its own words, and only that", () => {
-  const { refused, allowed } = wardenSays();
-  expect(refused).toHaveLength(1);
-  expect(allowed.length).toBeGreaterThan(0);
-  for (const text of refused) expect(DispatchHandlers.SPENDING_REFUSED.test(text)).toBe(true);
-  for (const text of allowed) expect(DispatchHandlers.SPENDING_REFUSED.test(text)).toBe(false);
-});
-
-it.effect("doesn't count a retry the day's spending limit refuses, and says why", () =>
-  Effect.gen(function* () {
-    const store = new Map<string, unknown>();
-    const resumed: Array<string> = [];
-    const [refusal] = wardenSays().refused;
-    let detail = `credential refused: ${refusal}`;
-    const workflows = {
-      ...storeOf(store),
-      get: (runId: string) =>
-        Effect.succeed({
-          run: runOf(runId, OWN),
-          steps: [step("build", "failed", detail)],
-          references: [],
-          questions: [],
-        } as never),
-      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
-    };
-    const layer = handlersWith(workflows, "dispatcher");
-    const refused = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    expect(refused).toMatchObject({ code: "invalid_request" });
-    expect((refused as { message: string }).message).toContain(
-      "the project has spent all the owner allows it today",
-    );
-    expect(resumed).toEqual([]);
-    expect(store.size).toBe(0);
-    // Worded otherwise, it fails as any step does, and counts.
-    detail = "the project went over its budget";
-    const counted = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
-    expect(counted).toMatchObject({ done: { text: 'Running step "build" again, retry 1 of 2.' } });
-    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 1 });
+    expect(started).toHaveLength(1);
+    // The dispatcher was turned off meanwhile, or the run's first step failed.
+    for (const [status, text] of [
+      ["stopped", "Only while it is on"],
+      ["paused", "The runs can't be read"],
+    ] as const) {
+      now = { status, detail: text };
+      expect(yield* run({ minutes: 5, text: "Look" })).toMatchObject({ done: { status, text } });
+    }
+    // Still at its first step a minute on, it may yet fail.
+    now = { status: "running", detail: null };
+    const slow = yield* Effect.forkChild(run({ minutes: 5, text: "Look" }));
+    yield* Deferred.await(waited);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Fiber.join(slow)).toMatchObject({
+      done: { status: "running", text: expect.stringMatching(/^Not set yet/) },
+    });
   }),
 );
 
@@ -459,11 +401,14 @@ it.effect("proposes and starts for its own project, for its own project", () =>
       { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
     ]);
     expect(started[0]!.key.startsWith(proposalsKey(OWN))).toBe(true);
-    // The proposal is about the dispatcher's thread, which shows its card, and names its project.
-    expect(started[0]!.subject).toMatchObject({
-      kind: "thread",
-      address: { threadId: "thread-dispatcher", projectId: OWN },
-    });
+    // Each is about the dispatcher's thread, which shows a proposal's card, and names its project:
+    // so the dispatcher can read a start that ends after its call did.
+    for (const { subject } of started) {
+      expect(subject).toMatchObject({
+        kind: "thread",
+        address: { threadId: "thread-dispatcher", projectId: OWN },
+      });
+    }
     // Each call its own run: two starts are two checks.
     expect(new Set(started.map((one) => one.key)).size).toBe(3);
   }),
@@ -598,7 +543,7 @@ it.effect("lists its own open questions, and takes back only one of those", () =
       call({ action: "withdraw", ...input }).pipe(
         Effect.provide(handlersWith(workflows, "dispatcher")),
       );
-    expect(yield* run({})).toMatchObject({ runs: [{ runId: "1" }, { runId: "4" }] });
+    expect(yield* run({})).toMatchObject({ open: [{ runId: "1" }, { runId: "4" }] });
     expect(yield* run({ runId: "1" })).toMatchObject({ done: { runId: "1" } });
     for (const runId of ["2", "3", "4"]) {
       expect(yield* run({ runId })).toMatchObject({ code: "invalid_request" });
@@ -623,11 +568,11 @@ it.effect("lists an open question behind a page of other waiting runs", () =>
     const listed = yield* call({ action: "withdraw" }).pipe(
       Effect.provide(handlersWith(workflows, "dispatcher")),
     );
-    expect(listed).toMatchObject({ runs: [{ runId: "1" }] });
+    expect(listed).toMatchObject({ open: [{ runId: "1" }] });
   }),
 );
 
-it.effect("leaves propose, start, retry, advise, ask and withdraw to a dispatcher", () =>
+it.effect("leaves every action to a dispatcher", () =>
   Effect.gen(function* () {
     const workflows = {
       start: () => Effect.die("no start"),
@@ -636,7 +581,8 @@ it.effect("leaves propose, start, retry, advise, ask and withdraw to a dispatche
     for (const input of [
       { action: "propose", title: "X" },
       { action: "start", ticket: "https://linear.app/team/issue/GEN-1" },
-      { action: "retry", runId: "1" },
+      { action: "message", runId: "1", text: "Stop." },
+      { action: "wake", minutes: 5, text: "Look" },
       { action: "advise", runId: "1", question: "merge", text: "Yes" },
       { action: "ask", ...QUESTION },
       { action: "withdraw", runId: "1" },
