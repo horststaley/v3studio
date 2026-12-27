@@ -54,15 +54,11 @@ const MERGE = "Merge DEMO-12";
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
-  // By way of another tab: Settings has a row called Threads too.
-  {
-    name: "chats",
-    press: ["control:Needs you", "control:Threads"],
-    shows: "Make remote coding feel local",
-  },
+  // Not the thread that the next page opens, whose own page has its title too.
+  { name: "chats", press: ["control:Chats"], shows: "Put the command center in your pocket" },
   {
     name: "thread",
-    press: ["control:Needs you", "control:Threads", "Make remote coding feel local"],
+    press: ["control:Chats", "Make remote coding feel local"],
     shows: "Terminal state follows you",
   },
   {
@@ -107,8 +103,15 @@ export const photograph = Effect.fn("photograph")(function* (
   const path = yield* Path.Path;
   const device = `run-${phone.saved}`;
   const sim = (...args: ReadonlyArray<string>) => run("x86sim", ["--phone", device, ...args]);
-  const shown = (target: string, seconds = 15) =>
+  const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
+  // What a turned phone has no room for is further down the page.
+  const shown = (target: string) =>
+    expected(target, 8).pipe(
+      Effect.catch(() =>
+        sim("scroll-to", target).pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
+      ),
+    );
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const press = (target: string) =>
     shown(target).pipe(Effect.andThen(sim("ax-action", "activate", target)));
@@ -140,7 +143,7 @@ export const photograph = Effect.fn("photograph")(function* (
 
   // A fresh install doesn't always come to the front the first time.
   const pair = "Connect locally instead";
-  yield* sim("app", APP).pipe(Effect.andThen(shown(pair, 60)), Effect.retry({ times: 2 }));
+  yield* sim("app", APP).pipe(Effect.andThen(expected(pair, 60)), Effect.retry({ times: 2 }));
   yield* press(pair);
   yield* shown("Address");
   const code = yield* demo.pairingCode;
@@ -148,7 +151,7 @@ export const photograph = Effect.fn("photograph")(function* (
     // oxlint-disable-next-line t3code/require-error-cause -- the command's own error names the code
     Effect.mapError(() => new ScenarioError({ message: "Could not type the pairing code." })),
   );
-  yield* shown("Make remote coding feel local", 60);
+  yield* expected("Make remote coding feel local", 60);
 
   const picture = Effect.fnUntraced(function* (folder: string, name: string) {
     // A phone that has just started is busy, and its pictures come out black or half drawn.
@@ -190,6 +193,8 @@ export const photograph = Effect.fn("photograph")(function* (
         ),
       );
       yield* sim("ui", "appearance", "light").pipe(Effect.ignore);
+      // A tab opens on the page it was left on.
+      yield* back;
       if (page.name === "answered") yield* demo.askMerge(`merge-${pose.name}`);
     }
     yield* Console.error(`== ${phone.saved} ${pose.name}: done`);

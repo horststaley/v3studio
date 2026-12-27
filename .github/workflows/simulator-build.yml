@@ -43,28 +43,16 @@ jobs:
           hash="$(scripts/iphone-pictures/fingerprint.sh)"
           echo "name=simulator-$hash" >> "$GITHUB_OUTPUT"
 
-      - name: List the native parts (temporary)
-        run: |
-          cd apps/mobile
-          APP_VARIANT=production node --eval "
-          const f = require('expo/fingerprint');
-          f.createFingerprintAsync(process.cwd(), {
-            platforms: ['ios'], silent: true, ignorePaths: ['android/**', 'ios/**'], debug: true,
-            sourceSkips: f.DEFAULT_SOURCE_SKIPS | f.SourceSkips.ExpoConfigExtraSection,
-          }).then((r) => {
-            for (const s of r.sources) console.log('PART', s.type, s.id || s.filePath, s.hash, (s.reasons || []).join(','));
-            for (const s of r.sources) if (s.type === 'contents') console.log('CONTENTS', s.id, String(s.contents));
-          });"
-
       - name: Look for main's build of them
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.fingerprint.outputs.name }}
         run: |
-          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
-            any(.artifacts[]; (.expired | not) and .workflow_run.head_branch == "main"
-              and .workflow_run.head_repository_id == .workflow_run.repository_id)')"
+          builds="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
+            .artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id) | .id')"
+          found="$([ -n "$builds" ] && echo true || echo false)"
           echo "$NAME: $found"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "found=$found" >> "$GITHUB_OUTPUT"
@@ -72,7 +60,7 @@ jobs:
   build:
     name: Build
     needs: fingerprint
-    if: false && needs.fingerprint.outputs.found == 'false'
+    if: needs.fingerprint.outputs.found == 'false'
     # GitHub's image with Xcode 27, as in ios-testflight.yml.
     runs-on: xcode-27
     timeout-minutes: 90

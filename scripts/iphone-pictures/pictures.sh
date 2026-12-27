@@ -90,11 +90,15 @@ collect() { # VOLUME FOLDER
 }
 
 commit_of() {
+  local id
   [[ $1 =~ ^[0-9a-f]{7,40}$ ]] || die "Name a commit by its id (7 to 40 of its letters and digits), not $1."
-  if ! git -C "$root" rev-parse --verify --quiet "$1^{commit}"; then
+  if ! id=$(git -C "$root" rev-parse --verify --quiet "$1^{commit}"); then
     git -C "$root" fetch --quiet origin "$1" || die "There is no commit $1 here or on GitHub."
-    git -C "$root" rev-parse --verify "$1^{commit}"
+    id=$(git -C "$root" rev-parse --verify "$1^{commit}")
   fi
+  # Git takes a branch of that name before a commit.
+  [[ $id == "$1"* ]] || die "$1 is also the name of a branch or tag. Name the commit by its whole id."
+  echo "$id"
 }
 
 new_folder() {
@@ -108,10 +112,10 @@ new_folder() {
 # repository's own branch: a fork's pull request can name an artifact anything.
 find_build() { # FINGERPRINT BRANCH
   local found
-  found=$(BRANCH=$2 gh api "repos/$REPO/actions/artifacts?name=simulator-$1&per_page=100" --jq '
-    [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.BRANCH
-      and .workflow_run.head_repository_id == .workflow_run.repository_id)]
-    | max_by(.id) // empty | "\(.id) \(.workflow_run.head_sha)"')
+  found=$(BRANCH=$2 gh api --paginate "repos/$REPO/actions/artifacts?name=simulator-$1&per_page=100" --jq '
+    .artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.BRANCH
+      and .workflow_run.head_repository_id == .workflow_run.repository_id)
+    | "\(.id) \(.workflow_run.head_sha)"' | sort --numeric-sort | tail -n 1)
   if [ -z "$found" ]; then
     code=3 die "No simulator build of $2 has this commit's native parts, so its pictures would be wrong.
 Either the commit changes native parts, or $2's build isn't done or is over 90 days old.
@@ -163,10 +167,11 @@ find_mac_app() { # COMMIT-OR-TAG
   if [ -n "$tag" ]; then
     gh release download "$tag" --repo "$REPO" --pattern 'V3-Studio-*-arm64.zip' --dir "$work/mac"
   else
-    run=$(gh run list --repo "$REPO" --workflow fork-ci.yml --event workflow_dispatch --commit "$commit" \
-      --status success --json databaseId --jq '.[0].databaseId // empty')
-    [ -z "$run" ] || gh run download "$run" --repo "$REPO" --name release-assets --dir "$work/mac" || run=
-    [ -n "$run" ] || code=3 die "Nothing has built the Mac app of $commit.
+    for run in $(gh run list --repo "$REPO" --workflow fork-ci.yml --event workflow_dispatch \
+      --commit "$commit" --status success --json databaseId --jq '.[].databaseId'); do
+      ! gh run download "$run" --repo "$REPO" --name release-assets --dir "$work/mac" 2> /dev/null || break
+    done
+    [ -d "$work/mac" ] || code=3 die "Nothing has built the Mac app of $commit.
 docs/operations/09_iphone-pictures.md says how to have it built."
   fi
   build=$(ls "$work"/mac/V3-Studio-*-arm64.zip)
@@ -236,7 +241,10 @@ setup() {
 
 remove() {
   begin
-  podman volume rm --force "$PHONES" "$MAC" > /dev/null
+  local volume
+  for volume in "$PHONES" "$MAC"; do
+    ! podman volume exists "$volume" || podman volume rm --force "$volume" > /dev/null
+  done
   podman image rm --force --ignore "$IMAGE" > /dev/null
   rm -rf "$home/builds"
   say "removed. The pictures stay in $home/pictures until you delete them."

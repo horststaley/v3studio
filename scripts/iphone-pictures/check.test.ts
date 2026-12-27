@@ -59,7 +59,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
           const picture = `screenshot duo-open/${index + 1}-${page.name}-${appearance}.png`;
           const at = calls.indexOf(picture);
           const since = calls.slice(calls.lastIndexOf(`ui appearance ${appearance}`, at), at);
-          assert.include(since, `expect ${page.shows} --timeout 15`, picture);
+          assert.include(since, `expect ${page.shows} --timeout 8`, picture);
           assert.equal(since.at(-1), "wait still 10", picture);
         }
       }

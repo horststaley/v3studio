@@ -48,7 +48,7 @@ const artifact = (id: number, branch: string, more: object = {}) => ({
 /** Runs pictures.sh from a small repository of its own, with stand-ins for podman and gh. */
 const pictures = Effect.fnUntraced(function* (
   args: (commit: string) => ReadonlyArray<string>,
-  { artifacts = [artifact(7, "main")], checkExit = 0, noDevices = 0 } = {},
+  { artifacts = [artifact(7, "main")], checkExit = 0, noDevices = 0, branchLikeIt = false } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -74,6 +74,10 @@ const pictures = Effect.fnUntraced(function* (
   yield* git("add", ".");
   yield* git("commit", "--quiet", "--no-gpg-sign", "--message", "test");
   const commit = (yield* git("rev-parse", "HEAD")).stdout.trim();
+  if (branchLikeIt) {
+    yield* git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "--message", "another");
+    yield* git("branch", commit.slice(0, 10));
+  }
 
   // setsid: with no terminal, so nobody can be asked.
   const command = ["--wait", "bash", path.join(scripts, "run.sh"), ...args(commit)];
@@ -186,6 +190,25 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 1);
       assert.include(ran.stderr, "Name a commit by its id");
       assert.deepEqual(inside(ran.podman), []);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("doesn't take a branch for the commit whose id it is named like", () =>
+    Effect.gen(function* () {
+      const args = (commit: string) => ["check", commit.slice(0, 10)];
+      const ran = yield* pictures(args, { branchLikeIt: true });
+      assert.equal(ran.exitCode, 1);
+      assert.include(ran.stderr, "is also the name of a branch or tag");
+      assert.deepEqual(inside(ran.podman), []);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("removes what there is when only one of the two was set up", () =>
+    Effect.gen(function* () {
+      const ran = yield* pictures(() => ["remove"], { noDevices: 1 });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      assert.isFalse(ran.podman.some((call) => call.startsWith("volume rm")));
+      assert.isTrue(ran.podman.some((call) => call.startsWith("image rm")));
     }).pipe(Effect.scoped),
   );
 
