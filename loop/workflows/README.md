@@ -527,12 +527,12 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   its private key's file and its installation. Each call mints a token for that one repo.
 - `models` says which models each role can run on this server: `planner`, `builder`, `reviewers`
   and `dispatcher`, each a list of names, where `claude-*` is every name that starts so. The app
-  lists only those for the role, marks a saved model that isn't among them, and a save with one is
-  refused and says why. Name what the role's
-  box can reach and the warden's proxy has a price for: with another model, the run would only fail
-  once it is under way. A role left out takes any model, and one that uses the server's default
-  model isn't checked. A change here counts once the server loads the loop's files again: when one
-  of them changes, or at its next start.
+  lists only those for the role and marks a saved model that isn't among them. A save is refused,
+  and says why, while a role has another model. Name what the role's box can reach and the warden's
+  proxy has a price for: with another model, the run would only fail once it is under way. A role
+  left out takes any model, and one that uses the server's default model isn't checked. A change
+  here counts once the server loads the loop's files again: when one of them changes, or at its
+  next start.
 - `github.gate_app` is the login the warden's App posts `loop/gate` statuses as.
 - Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
   `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
