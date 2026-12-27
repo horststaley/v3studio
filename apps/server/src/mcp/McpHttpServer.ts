@@ -41,6 +41,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as DispatcherPages from "../workflows/DispatcherPages.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -85,6 +86,8 @@ import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
 import * as DispatchHandlers from "./toolkits/dispatch/handlers.ts";
+import { PagesToolkit } from "./toolkits/pages/tools.ts";
+import * as PagesHandlers from "./toolkits/pages/handlers.ts";
 import {
   PictureSlotsToolkit,
   PicturesViewTool,
@@ -1417,6 +1420,9 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 const layerDispatchToolkit = servedToolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
+const layerPagesToolkit = servedToolkitRegistration(PagesToolkit, PagesHandlers.layer).pipe(
+  Layer.provide(DispatcherPages.layer),
+);
 
 const layerPicturesToolkit = Layer.mergeAll(
   servedToolkitRegistration(PictureSlotsToolkit, PictureHandlers.layerSlots),
@@ -1521,6 +1527,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadToolkit,
   layerWorkflowToolkit,
   layerDispatchToolkit,
+  layerPagesToolkit,
   layerPicturesToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

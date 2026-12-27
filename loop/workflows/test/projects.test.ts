@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 import { afterEach } from "vite-plus/test";
 
+import { sitesIn } from "../../../apps/server/src/workflows/DispatcherPages.ts";
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
@@ -156,6 +157,41 @@ describe("the loop's settings", () => {
         message: expect.stringContaining("no entry for web"),
       }),
     );
+  });
+  it("takes as sites a dispatcher may read only the names the server reads there", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const example = saved.entries["example"]!;
+    const refusedFor = (sites: string) =>
+      (
+        LOOP.check?.({
+          ...saved,
+          entries: {
+            example: { ...example, values: { ...example.values, dispatcher_sites: sites } },
+          },
+        }) ?? []
+      ).filter((problem) => typeof problem !== "string" && problem.field === "dispatcher_sites");
+    const good = ["docs.example.com", "*.example.org", "Example.net", "xn--bcher-kva.example"];
+    expect(refusedFor(good.join(" "))).toEqual([]);
+    expect(refusedFor(good.join(", "))).toEqual([]);
+    expect(refusedFor("")).toEqual([]);
+    expect(sitesIn(good.join(", "))).toEqual(good.map((site) => site.toLowerCase()));
+    for (const site of [
+      "https://docs.example.com",
+      "docs.example.com/guide",
+      "docs.example.com:8443",
+      "localhost",
+      "10.0.0.1",
+      "[::1]",
+      "*",
+      "*.com",
+      "docs.*.com",
+    ]) {
+      expect(refusedFor(`docs.example.com ${site}`), site).toEqual([
+        expect.objectContaining({ entry: "example", message: expect.stringContaining(site) }),
+      ]);
+      expect(sitesIn(site), site).toEqual([]);
+    }
   });
   it("leaves every entry's runs in a V3 Studio project to the dispatcher on in it", () => {
     settingsWith({});

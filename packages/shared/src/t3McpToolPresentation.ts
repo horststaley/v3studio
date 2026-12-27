@@ -97,7 +97,8 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
-  | "tool-search";
+  | "tool-search"
+  | "page-read";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -388,6 +389,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_dispatch: tool(["Use", "Using", "Used", "the project's workflow runs"], "thread-send"),
+  t3_page_read: tool(["Read", "Reading", "Read", "a web page"], "page-read"),
   t3_picture_slots: tool(["Get", "Getting", "Got", "upload addresses for pictures"], "thread-send"),
   t3_pictures_view: tool(["View", "Viewing", "Viewed", "the run's pictures"], "thread-read"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),

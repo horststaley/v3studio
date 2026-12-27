@@ -1822,6 +1822,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Read\nReading\nRead\na web page",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a web page",
+            completed: "Read a web page",
+            failed: "Failed to read a web page",
+            declined: "Declined to read a web page",
+            stopped: "Stopped reading a web page",
+            other: "Reading a web page",
+          },
+        )}`,
+    },
+  ],
+  [
     "Register\nRegistering\nRegistered\na project",
     {
       detail: ({ status }: { status: string }) =>

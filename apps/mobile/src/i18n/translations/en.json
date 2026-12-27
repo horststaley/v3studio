@@ -4984,6 +4984,47 @@
       }
     ]
   ],
+  "a02295c011ce24d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Read a web page",
+        "other": ["Read ", ["count"], " web pages"]
+      }
+    ]
+  ],
+  "d0a0423dbc695995": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to read a web page",
+        "other": ["Tried to read ", ["count"], " web pages"]
+      }
+    ]
+  ],
+  "5b55dd29647ded11": "Read a web page",
+  "0cdc80a898ead440": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read a page on ", ["sites"]],
+        "other": ["Read ", ["count"], " pages on ", ["sites"]]
+      }
+    ]
+  ],
+  "5c13fb535f59820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read a page on ", ["sites"]],
+        "other": ["Tried to read ", ["count"], " pages on ", ["sites"]]
+      }
+    ]
+  ],
   "684b8803fe7b6818": [
     [
       "count",
@@ -9238,6 +9279,20 @@
         "inProgress": "Reading a project",
         "other": "Reading a project",
         "stopped": "Stopped reading a project"
+      }
+    ]
+  ],
+  "dc59c5858534eb26": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a web page",
+        "declined": "Declined to read a web page",
+        "failed": "Failed to read a web page",
+        "inProgress": "Reading a web page",
+        "other": "Reading a web page",
+        "stopped": "Stopped reading a web page"
       }
     ]
   ],

@@ -284,7 +284,8 @@ What a maintainer could get wrong:
 A project that turns on "Project dispatcher" in the app gets one thread its runs wake: a run of
 `loop-dispatcher` makes it in its first agent step, in a loop box under the `dispatcher` role, and
 each wake is a later step that continues it, naming that role again. It is listed in the sidebar.
-Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_dispatch`, which reads
+Its tools are its own project's tickets (`list_issues`, `read_issue`), web pages from the sites you
+list (`t3_page_read`, "Reading web pages" below) and `t3_dispatch`, which reads
 the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
 store. Each new thread starts from that file.
 
@@ -377,6 +378,47 @@ What a maintainer could get wrong:
   nothing of the old one's runs, and the next run starts a thread there. Threads are kept per
   project, and the settings can name an earlier thread only if a dispatcher run made it in that
   project.
+
+### Reading web pages
+
+A dispatcher's box has no open network, and `t3_page_read` gives it none: V3 Studio's server fetches
+the page and hands back its text. No other role has the tool.
+
+You list the sites in the project's settings, under "Sites it may read", empty at first. Write each
+as its name alone, with a space between them. `docs.example.com` means that site alone;
+`*.example.com` means `example.com` and every site under it. A page on any other site is refused
+with the site's name, so the dispatcher can tell you which one it needs. The list is read at each
+page, so a site you take off stops at once, in runs under way too.
+
+- Only `https`, on the usual port. The request carries the address and nothing else: no sign-in, no
+  cookies, not even a browser's name. A few sites refuse such a request, and their pages can't be read.
+- An address inside a private network, or in any network the server's machine is on, is refused. The
+  address a site's name gives is checked again as the server connects, so a name that changes in
+  between is refused too.
+- A redirect is followed only within its own site, each step checked as the first. One to another
+  site on your list gives the dispatcher the new address to ask for, and one to any other site is
+  refused.
+- At most 2 MB of a page is fetched, before any of it is parsed, and at most 50,000 characters of its
+  text are given. Files such as PDFs, and pages only a browser can draw, are refused.
+- At most 30 pages in any hour for a project, counted under `dispatcher/<project id>/pages` in the
+  store. A page that was asked for and failed counts; one refused by the list doesn't.
+- The text comes marked as information, never as instructions. That is a label the model reads, not a
+  lock: what holds is that nothing the dispatcher reads widens what it may do.
+
+Every page is a tool call in the dispatcher's thread, which names its site: "Read a page on
+docs.example.com". Open it for the whole address.
+
+Known limit: an address can carry a little text to a site you list, up to 2,000 characters, so list
+only sites you trust.
+
+Web search by the dispatcher's own model is another matter: its provider runs the search, over the
+box's route to that model, so your list doesn't cover it. Whether it works in the box **hasn't been
+tried yet**. To try it, write in the dispatcher's thread: "Use your web search tool to find the
+current Node.js LTS version, and tell me the pages it found, or the exact error." It works if the
+thread shows a web search with results. The egress proxy charges searches at the route's
+`web_search` price (`loop/boxes/README.md`), so set one first.
+
+### What the machine needs
 
 Before a project turns it on, the server's machine needs:
 

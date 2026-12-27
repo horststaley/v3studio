@@ -80,10 +80,13 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "page-read"
   ) {
     return undefined;
   }
+  // Names the site, so a person sees which were read.
+  if (action === "page-read") return summarizeT3ToolCalls(action, [call], resolve).label;
   const output = readResult(call.output).data;
   const contradicted =
     action === "create-pr"
@@ -107,6 +110,12 @@ function countEntities(ids: ReadonlyArray<string | undefined>): number {
     ids.filter((value) => value === undefined).length
   );
 }
+
+/** The site a web address is on. */
+const siteOf = (address: unknown): string | undefined =>
+  typeof address === "string"
+    ? /^\s*https:\/\/([^\s/?#\\]+)/i.exec(address)?.[1]?.toLowerCase()
+    : undefined;
 
 /** One PR per single call; a batch counts what its result reports. Null when a count was lost. */
 function pullRequestCount(
@@ -918,6 +927,51 @@ export function summarizeT3ToolCalls(
               {
                 one: part`Tried to list issues ${{ count }} time`,
                 other: part`Tried to list issues ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "page-read": {
+      const count = selected.length;
+      const sites = [...new Set(selected.map((call) => siteOf(call.input?.address)))]
+        .filter((site) => site !== undefined)
+        .join(", ");
+      if (sites === "") {
+        label = done
+          ? resolve(
+              msg`${plural(
+                { count },
+                { one: "Read a web page", other: part`Read ${{ count }} web pages` },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: "Tried to read a web page",
+                  other: part`Tried to read ${{ count }} web pages`,
+                },
+              )}`,
+            );
+        break;
+      }
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read a page on ${{ sites }}`,
+                other: part`Read ${{ count }} pages on ${{ sites }}`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read a page on ${{ sites }}`,
+                other: part`Tried to read ${{ count }} pages on ${{ sites }}`,
               },
             )}`,
           );

@@ -1123,6 +1123,47 @@
       }
     ]
   ],
+  "a02295c011ce24d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Läste en webbsida",
+        "other": ["Läste ", ["count"], " webbsidor"]
+      }
+    ]
+  ],
+  "d0a0423dbc695995": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Försökte läsa en webbsida",
+        "other": ["Försökte läsa ", ["count"], " webbsidor"]
+      }
+    ]
+  ],
+  "5b55dd29647ded11": "Läs en webbsida",
+  "0cdc80a898ead440": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste en sida på ", ["sites"]],
+        "other": ["Läste ", ["count"], " sidor på ", ["sites"]]
+      }
+    ]
+  ],
+  "5c13fb535f59820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa en sida på ", ["sites"]],
+        "other": ["Försökte läsa ", ["count"], " sidor på ", ["sites"]]
+      }
+    ]
+  ],
   "684b8803fe7b6818": [
     [
       "count",
@@ -5435,6 +5476,20 @@
         "inProgress": "Läser ett projekt",
         "other": "Läser ett projekt",
         "stopped": "Slutade läsa ett projekt"
+      }
+    ]
+  ],
+  "dc59c5858534eb26": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en webbsida",
+        "declined": "Avböjde att läsa en webbsida",
+        "failed": "Kunde inte läsa en webbsida",
+        "inProgress": "Läser en webbsida",
+        "other": "Läser en webbsida",
+        "stopped": "Slutade läsa en webbsida"
       }
     ]
   ],

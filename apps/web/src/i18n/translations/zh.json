@@ -991,6 +991,43 @@
       }
     ]
   ],
+  "a02295c011ce24d4": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已读取 ", ["count"], " 个网页"]
+      }
+    ]
+  ],
+  "d0a0423dbc695995": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试读取 ", ["count"], " 个网页"]
+      }
+    ]
+  ],
+  "5b55dd29647ded11": "读取网页",
+  "0cdc80a898ead440": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已读取 ", ["sites"], " 上的 ", ["count"], " 个页面"]
+      }
+    ]
+  ],
+  "5c13fb535f59820e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试读取 ", ["sites"], " 上的 ", ["count"], " 个页面"]
+      }
+    ]
+  ],
   "684b8803fe7b6818": [
     [
       "count",
@@ -4937,6 +4974,20 @@
         "inProgress": "正在读取项目",
         "other": "正在读取项目",
         "stopped": "已停止读取项目"
+      }
+    ]
+  ],
+  "dc59c5858534eb26": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取网页",
+        "declined": "已拒绝读取网页",
+        "failed": "读取网页失败",
+        "inProgress": "正在读取网页",
+        "other": "正在读取网页",
+        "stopped": "已停止读取网页"
       }
     ]
   ],

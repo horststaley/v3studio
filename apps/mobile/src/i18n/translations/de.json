@@ -5040,6 +5040,47 @@
       }
     ]
   ],
+  "a02295c011ce24d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Webseite gelesen",
+        "other": [["count"], " Webseiten gelesen"]
+      }
+    ]
+  ],
+  "d0a0423dbc695995": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Versucht, eine Webseite zu lesen",
+        "other": ["Versucht, ", ["count"], " Webseiten zu lesen"]
+      }
+    ]
+  ],
+  "5b55dd29647ded11": "Webseite lesen",
+  "0cdc80a898ead440": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Seite auf ", ["sites"], " gelesen"],
+        "other": [["count"], " Seiten auf ", ["sites"], " gelesen"]
+      }
+    ]
+  ],
+  "5c13fb535f59820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, eine Seite auf ", ["sites"], " zu lesen"],
+        "other": ["Versucht, ", ["count"], " Seiten auf ", ["sites"], " zu lesen"]
+      }
+    ]
+  ],
   "684b8803fe7b6818": [
     [
       "count",
@@ -9419,6 +9460,20 @@
         "inProgress": "Projekt wird gelesen",
         "other": "Projekt wird gelesen",
         "stopped": "Lesen eines Projekts abgebrochen"
+      }
+    ]
+  ],
+  "dc59c5858534eb26": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Webseite gelesen",
+        "declined": "Lesen einer Webseite abgelehnt",
+        "failed": "Webseite konnte nicht gelesen werden",
+        "inProgress": "Webseite wird gelesen",
+        "other": "Webseite wird gelesen",
+        "stopped": "Lesen einer Webseite abgebrochen"
       }
     ]
   ],

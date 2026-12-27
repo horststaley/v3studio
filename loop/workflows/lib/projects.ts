@@ -205,6 +205,8 @@ const DISPATCHER = "Project dispatcher";
 /** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
+/** A site as the owner lists it, as the server's `DispatcherPages` reads it. */
+const SITE = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
 
 /** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
 interface Fields {
@@ -235,6 +237,7 @@ interface Fields {
   readonly dispatcher_model?: typeof Model.Type;
   readonly dispatcher_runs?: number;
   readonly dispatcher_wakes?: number;
+  readonly dispatcher_sites?: string;
   readonly dispatcher_thread?: string;
   readonly brief_dispatcher?: string;
 }
@@ -349,6 +352,16 @@ const problems = (values: WorkflowSettingsValues) => {
         found.push({
           field: "dispatcher",
           message: "a project dispatcher runs on this server, so its project's agents must too",
+        });
+      }
+      const notSites = (fields.dispatcher_sites ?? "")
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter((site) => site !== "" && !SITE.test(site));
+      if (notSites.length > 0) {
+        found.push({
+          field: "dispatcher_sites",
+          message: `write each site as its name alone, such as docs.example.com or *.example.com, not ${notSites.join(", ")}`,
         });
       }
       if (fields.started === fields.done) {
@@ -597,6 +610,13 @@ export const LOOP = {
       min: 1,
       max: 60,
       default: DISPATCHER_WAKES,
+      group: DISPATCHER,
+    },
+    dispatcher_sites: {
+      kind: "text",
+      title: "Sites it may read",
+      help: "Websites whose public pages it may read, with a space between them, such as docs.example.com. For a site and every site under it, write *.example.com. Leave empty for none.",
+      optional: true,
       group: DISPATCHER,
     },
     dispatcher_thread: {

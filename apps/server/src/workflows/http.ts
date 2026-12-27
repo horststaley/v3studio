@@ -128,13 +128,20 @@ const WATCHED = /^loop\/dispatcher\/[^/]+\/watched\/$/;
 const WATCHED_WITHIN_MS = 3 * 60_000;
 
 /**
- * Whether an entry of the loop's saved settings is on with its dispatcher on for `projectId`.
- * Read here, not from the run: one turned off ends its run only when the watcher next looks.
+ * The entry of the loop's saved settings that is on with its dispatcher on for `projectId`, the
+ * first by name as the loop picks it. Read here, not from the run: one turned off ends its run
+ * only when the watcher next looks.
  */
+export const dispatcherEntryIn = (saved: ReadonlyMap<string, Stored>, projectId: ProjectId) =>
+  Object.entries(saved.get(LOOP_SETTINGS)?.values.entries ?? {})
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, entry]) => entry)
+    .find(
+      (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
+    );
+
 export const dispatcherOnIn = (saved: ReadonlyMap<string, Stored>, projectId: ProjectId) =>
-  Object.values(saved.get(LOOP_SETTINGS)?.values.entries ?? {}).some(
-    (entry) => entry.on && entry.values.dispatcher === true && entry.values.project === projectId,
-  );
+  dispatcherEntryIn(saved, projectId) !== undefined;
 
 /**
  * Whether the loop's watcher looked at `projectId`'s dispatcher within the last few minutes: it

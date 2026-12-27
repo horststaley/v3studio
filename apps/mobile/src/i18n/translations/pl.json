@@ -5339,6 +5339,55 @@
       }
     ]
   ],
+  "a02295c011ce24d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Przeczytano stronę internetową",
+        "few": ["Przeczytano ", ["count"], " strony internetowe"],
+        "many": ["Przeczytano ", ["count"], " stron internetowych"],
+        "other": ["Przeczytano ", ["count"], " strony internetowej"]
+      }
+    ]
+  ],
+  "d0a0423dbc695995": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Próbowano przeczytać stronę internetową",
+        "few": ["Próbowano przeczytać ", ["count"], " strony internetowe"],
+        "many": ["Próbowano przeczytać ", ["count"], " stron internetowych"],
+        "other": ["Próbowano przeczytać ", ["count"], " strony internetowej"]
+      }
+    ]
+  ],
+  "5b55dd29647ded11": "Przeczytaj stronę internetową",
+  "0cdc80a898ead440": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeczytano stronę w witrynie ", ["sites"]],
+        "few": ["Przeczytano ", ["count"], " strony w witrynie ", ["sites"]],
+        "many": ["Przeczytano ", ["count"], " stron w witrynie ", ["sites"]],
+        "other": ["Przeczytano ", ["count"], " strony w witrynie ", ["sites"]]
+      }
+    ]
+  ],
+  "5c13fb535f59820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano przeczytać stronę w witrynie ", ["sites"]],
+        "few": ["Próbowano przeczytać ", ["count"], " strony w witrynie ", ["sites"]],
+        "many": ["Próbowano przeczytać ", ["count"], " stron w witrynie ", ["sites"]],
+        "other": ["Próbowano przeczytać ", ["count"], " strony w witrynie ", ["sites"]]
+      }
+    ]
+  ],
   "684b8803fe7b6818": [
     [
       "count",
@@ -10162,6 +10211,20 @@
         "inProgress": "Czytanie projektu",
         "other": "Czytanie projektu",
         "stopped": "Zatrzymano czytanie projektu"
+      }
+    ]
+  ],
+  "dc59c5858534eb26": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeczytano stronę internetową",
+        "declined": "Odrzucono czytanie strony internetowej",
+        "failed": "Nie udało się przeczytać strony internetowej",
+        "inProgress": "Czytanie strony internetowej",
+        "other": "Czytanie strony internetowej",
+        "stopped": "Zatrzymano czytanie strony internetowej"
       }
     ]
   ],

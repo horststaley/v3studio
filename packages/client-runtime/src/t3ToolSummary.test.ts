@@ -29,6 +29,27 @@ describe("summarizeT3ToolCalls", () => {
     });
   });
 
+  it("names the sites whose pages were read, and none that was refused", () => {
+    const read = (address: string) => completed({ address }, { address, cut: false });
+    const refused = completed(
+      { address: "https://other.example/" },
+      { _tag: "OrchestratorMcpFailure" },
+    );
+    const calls = [
+      read("https://docs.example.com/a?b=c"),
+      read("https://docs.example.com/d"),
+      read("https://help.example.org"),
+      refused,
+    ];
+    expect(summarizeT3ToolCalls("page-read", calls)).toEqual({
+      label: "Read 3 pages on docs.example.com, help.example.org",
+      failedCount: 1,
+    });
+    expect(summarizeT3ToolCalls("page-read", [refused]).label).toBe(
+      "Tried to read a page on other.example",
+    );
+  });
+
   it("does not confuse a child's failure or wait timeout with failure of the orchestration call", () => {
     const failedChild = { taskId: "task-1", status: "failed", summary: "command not found" };
     expect(

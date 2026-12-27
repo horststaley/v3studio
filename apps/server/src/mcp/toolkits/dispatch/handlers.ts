@@ -60,7 +60,7 @@ const decodeHistory = Schema.decodeUnknownOption(Schema.Array(DispatchNotes));
 const decodeRetries = Schema.decodeUnknownOption(DispatchRetries);
 
 /** The project of the dispatcher calling, which every action is held to. */
-const dispatcherProject = Effect.gen(function* () {
+export const dispatcherProject = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (scope.thread?.workflowRole !== "dispatcher") {
     return yield* invalid("Only a project's dispatcher thread can use this tool.");
