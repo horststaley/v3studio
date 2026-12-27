@@ -179,9 +179,9 @@ impl<'a> Tunnel<'a> {
         }
     }
 
-    /// Tells the box the tunnel is open, as its caller just found the site allowed, then passes `early`, what the box sent already, and
-    /// everything after it each way, until the tunnel ends and both connections are closed: how
-    /// many bytes went from the box, and to it.
+    /// Tells the box the tunnel is open, as its caller just found the site allowed, then passes
+    /// `early`, what the box sent already, and everything after it each way, until the tunnel ends
+    /// and both connections are closed: how many bytes went from the box, and to it.
     pub fn run(self, boxed: Box<dyn Conn>, early: &[u8], far: Box<dyn Conn>) -> (u64, u64) {
         let (from_box, to_box) = (AtomicU64::new(0), AtomicU64::new(0));
         // Set once for both directions: the clones share their socket's timeouts.
