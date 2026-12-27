@@ -126,7 +126,9 @@ describe("the loop's settings", () => {
     settingsWith({
       reviewers: reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[0]?.model })),
     });
-    expect(declared).toThrow("example: each reviewer needs a model of its own");
+    expect(declared).toThrow(
+      /example: Reviewers 1 and 2 are both on .*\. Each reviewer needs a model of its own\./,
+    );
   });
   it("refuses a model its role can't run on this server, and only where the file says so", () => {
     const models = { builder: ["claude-opus-5-6"], reviewers: ["claude-*"] };
@@ -544,7 +546,7 @@ describe("reviewers in the app", () => {
         Effect.map(Effect.flip(app.save(slots)), (error) => error.message);
       expect(yield* refused([first!])).toContain("Reviewers");
       expect(yield* refused([first!, { ...second!, model: first!.model }])).toContain(
-        "each reviewer needs a model of its own",
+        "Reviewers 1 and 2 are both on",
       );
       const { images: _, ...silent } = second!;
       expect(yield* refused([first!, silent])).toContain("whether it looks at pictures");

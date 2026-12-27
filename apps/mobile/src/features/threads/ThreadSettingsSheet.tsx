@@ -859,16 +859,18 @@ function ThreadSettingsOptionsItem(props: {
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
-      <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
-        <Text className="text-xs font-t3-semibold text-foreground-muted">
-          <T>Options</T>
-        </Text>
-        {props.showModel && session.currentModelLabel ? (
-          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {`· ${session.currentModelLabel}`}
+      {session.isSetting && session.displayedDescriptors.length === 0 ? null : (
+        <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
+          <Text className="text-xs font-t3-semibold text-foreground-muted">
+            <T>Options</T>
           </Text>
-        ) : null}
-      </View>
+          {props.showModel && session.currentModelLabel ? (
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {`· ${session.currentModelLabel}`}
+            </Text>
+          ) : null}
+        </View>
+      )}
       <Animated.View
         className="overflow-hidden rounded-2xl bg-grouped-card"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}

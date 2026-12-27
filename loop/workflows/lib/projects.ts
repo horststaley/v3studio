@@ -366,7 +366,10 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
 };
 
 /** Today's rules, across a project's fields and across projects. */
-const problems = (values: WorkflowSettingsValues) => {
+const problems = (
+  values: WorkflowSettingsValues,
+  nameOf = (model: typeof Model.Type) => model.model,
+) => {
   const entries = Object.entries(values.entries).map(
     ([name, entry]) => [name, entry.values as unknown as Fields, entry.on] as const,
   );
@@ -400,12 +403,17 @@ const problems = (values: WorkflowSettingsValues) => {
     ...entries.flatMap(([entry, fields, on]) => {
       // One that is off may have none yet.
       const reviewers = fields.reviewers ?? [];
-      const models = reviewers.map(
-        (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
-      );
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
-      if (new Set(models).size !== models.length) {
-        found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      const numbered = reviewers.map(({ model }, at) => ({ number: at + 1, model }));
+      for (const [first, ...others] of Object.values(
+        Object.groupBy(numbered, ({ model }) => `${model.instanceId} ${model.model}`),
+      ).map((group) => group ?? [])) {
+        if (first === undefined || others.length === 0) continue;
+        const numbers = [first, ...others].map(({ number }) => number);
+        found.push({
+          field: "reviewers",
+          message: `Reviewers ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} are ${others.length === 1 ? "both" : "all"} on ${nameOf(first.model)}. Each reviewer needs a model of its own.`,
+        });
       }
       if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
         found.push({

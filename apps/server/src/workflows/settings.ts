@@ -71,8 +71,14 @@ export interface SettingsInput {
   readonly entries?: string;
   readonly shared?: Readonly<Record<string, FieldInput>>;
   readonly fields?: Readonly<Record<string, FieldInput>>;
-  /** Rules across fields and entries, as problems; nothing is saved while one is found. */
-  readonly check?: (values: WorkflowSettingsValues) => ReadonlyArray<ProblemInput>;
+  /**
+   * Rules across fields and entries, as problems; nothing is saved while one is found. `nameOf`
+   * gives what the app calls a model, for the problem's words.
+   */
+  readonly check?: (
+    values: WorkflowSettingsValues,
+    nameOf: ModelName,
+  ) => ReadonlyArray<ProblemInput>;
   /**
    * What the workflow's own files say. Imported once while nothing is saved, and the source of
    * every `confirm` field each time the file loads, until the app can confirm such a change.
@@ -598,7 +604,7 @@ export const problems = (
   // The workflow's own rules read whole values, so they wait until each field is right.
   if (own.length > 0 || declared.check === undefined) return own;
   try {
-    return declared.check(values).map(problemOf);
+    return declared.check(values, save.nameOf ?? slugOf).map(problemOf);
   } catch (error) {
     return [
       {

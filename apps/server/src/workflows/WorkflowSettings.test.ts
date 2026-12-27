@@ -1180,7 +1180,7 @@ it("once values are saved, the workflow's rules still hold for the confirm field
   };
   assert.throws(() => declare("loop", twice, source), "each reviewer needs a model of its own");
   assert.doesNotThrow(() =>
-    declare("loop", { ...twice, check: (values) => twice.check!(values).slice(1) }, source),
+    declare("loop", { ...twice, check: (...given) => twice.check!(...given).slice(1) }, source),
   );
 });
 
@@ -1459,6 +1459,10 @@ it.effect(
           reviewers: { ...input.fields.reviewers, models: ["gpt", "opus", "glm-*"] },
           builder: { kind: "model", title: "Builder", optional: true, models: ["gpt"] },
         },
+        check: (values, nameOf) => {
+          const { base, builder } = values.entries["app"]!.values;
+          return base === "forbidden" ? [`Not with ${nameOf(builder as never)}.`] : [];
+        },
       });
       const now = (yield* service.list).groups[0]!;
       const save = (values: WorkflowSettingsValues) =>
@@ -1477,6 +1481,10 @@ it.effect(
         one.message,
         "Builder is on GPT-MINI, which can't run in this role on this server. Pick another model for it.",
       );
+      const rule = yield* Effect.flip(
+        save(withEntry(now.values, "app", { base: "forbidden", builder: model("gpt") })),
+      );
+      assert.strictEqual(rule.message, "Not with GPT.");
       yield* save(withSlots(now.values, ["a:gpt", "b:glm-5"]));
     }),
 );
