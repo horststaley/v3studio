@@ -3,6 +3,7 @@
 // number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
 // V3 Studio project, which is how each finds the project entry it acts for.
 import { spelled, written } from "./briefs.ts";
+import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
 import { GOING, going, ofAnotherProject } from "./wakes.ts";
@@ -181,6 +182,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           ? `${detail.displayKey} is closed`
           : undefined,
     );
+
+  dispatcherQuestions(loop, acting, ownTicket);
 
   workflow(
     PROPOSALS,

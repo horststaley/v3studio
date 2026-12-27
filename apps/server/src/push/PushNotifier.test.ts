@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/tes
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { type ApplePushKey, makeApplePush } from "./ApplePush.ts";
-import { makeNotifier } from "./PushNotifier.ts";
+import { makeNotifier, projectOfSubject } from "./PushNotifier.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126 (the one outboundHttp.test.ts uses).
 const TLS_KEY = `-----BEGIN PRIVATE KEY-----
@@ -400,4 +400,11 @@ describe("PushNotifier", () => {
       expect(received.map((each) => each.body.body?.asking)).toEqual(["a1", "a2", "a2", "a3"]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
+});
+
+it("names the project a dispatcher's card was made for, and none for another thread's", () => {
+  const about = (address: Record<string, string>) =>
+    projectOfSubject({ kind: "thread", key: "thread-1", address, title: "", url: null });
+  expect(about({ threadId: "thread-1", projectId: "project-1" })).toEqual(Option.some("project-1"));
+  expect(about({ threadId: "thread-1" })).toEqual(Option.none());
 });
