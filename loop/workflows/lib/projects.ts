@@ -622,7 +622,7 @@ export const LOOP = {
     dispatcher_sites_refused: {
       kind: "text",
       title: "Sites it may not reach",
-      help: "Always closed, even with all other sites on. It can't ask for them again. Written the same way.",
+      help: "Always closed, even with all other sites on. It can't ask for them again. Written the same way. Git, npm and its other tools still reach what the server's own list opens for this project.",
       optional: true,
       group: DISPATCHER,
     },
