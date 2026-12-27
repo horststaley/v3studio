@@ -41,6 +41,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as DispatcherSites from "../workflows/dispatcherSites.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1416,7 +1417,10 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
-const layerDispatchToolkit = servedToolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
+const layerDispatchToolkit = servedToolkitRegistration(
+  DispatchToolkit,
+  DispatchHandlers.layer,
+).pipe(Layer.provide(DispatcherSites.layer));
 
 const layerPicturesToolkit = Layer.mergeAll(
   servedToolkitRegistration(PictureSlotsToolkit, PictureHandlers.layerSlots),

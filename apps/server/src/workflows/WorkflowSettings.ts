@@ -40,6 +40,7 @@ import {
   problems,
   problemText,
   same,
+  type SaveSettings,
   type SettingsSource,
   slotNames,
   type Stored,
@@ -203,7 +204,15 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
 ) {
   const live = new Map(yield* store.latest);
   const declared = new Map<string, { readonly file: string; readonly declared: Declared }>();
-  const source: SettingsSource = { get: (name) => live.get(name) };
+  /** Set with the service, which every save goes through. */
+  let saving: SaveSettings | undefined;
+  const source: SettingsSource = {
+    get: (name) => live.get(name),
+    save: (...input) =>
+      Effect.suspend(
+        () => saving?.(...input) ?? Effect.fail(refusal("The settings aren't ready to be saved.")),
+      ),
+  };
 
   /**
    * Why `file` cannot declare these, when another file declares one of them already. What files
@@ -512,6 +521,23 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       live.set(name, { version, values: kept });
       yield* deps.changed(at.file);
       return { version };
+    });
+
+    // `keep` refuses an answer with no signed-in app's session, as it does any such save.
+    saving = Effect.fn("WorkflowSettings.saveAnswer")(function* (name, change, by, note) {
+      const now = declared.get(name)?.declared.handle.now();
+      if (now === undefined)
+        return yield* refusal(`No loaded workflow declares settings("${name}").`);
+      return yield* keep(
+        name,
+        now.version,
+        change(now),
+        {
+          label: by.answeredBy ?? "a card's answer",
+          sessionId: by.answeredBySession === "" ? undefined : by.answeredBySession,
+        },
+        note,
+      );
     });
 
     return WorkflowSettings.of({

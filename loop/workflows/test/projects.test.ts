@@ -93,6 +93,27 @@ describe("the loop's settings", () => {
     settingsWith({ repo: "Owner/Example" });
     expect(declared).toThrow("example: write repo in lowercase, owner/example");
   });
+  it("refuses a dispatcher's site that is more than a site's name", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const { on, values } = saved.entries["example"]!;
+    const refusals = (field: string, sites: string) =>
+      LOOP.check?.({
+        ...saved,
+        entries: { example: { on, values: { ...values, [field]: sites } } },
+      });
+    for (const field of ["dispatcher_sites", "dispatcher_sites_refused"]) {
+      expect(refusals(field, "docs.example.com *.example.org")).toEqual([]);
+      expect(refusals(field, "docs.example.com https://example.org/a")).toEqual([
+        {
+          entry: "example",
+          field,
+          message:
+            "Write each site as its name alone, such as docs.example.com or *.example.com, not https://example.org/a",
+        },
+      ]);
+    }
+  });
   it("refuses two reviewers on one model", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{
       readonly name: string;

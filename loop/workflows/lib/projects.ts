@@ -10,6 +10,7 @@ import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
 import { BLANKS } from "./briefs.ts";
 import { type WardenRead, wardenView } from "./outside.ts";
+import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
 const Model = Schema.Struct({
@@ -235,6 +236,9 @@ interface Fields {
   readonly dispatcher_model?: typeof Model.Type;
   readonly dispatcher_runs?: number;
   readonly dispatcher_wakes?: number;
+  readonly dispatcher_sites?: string;
+  readonly dispatcher_sites_refused?: string;
+  readonly dispatcher_all_sites?: boolean;
   readonly dispatcher_thread?: string;
   readonly brief_dispatcher?: string;
 }
@@ -350,6 +354,15 @@ const problems = (values: WorkflowSettingsValues) => {
           field: "dispatcher",
           message: "a project dispatcher runs on this server, so its project's agents must too",
         });
+      }
+      for (const field of ["dispatcher_sites", "dispatcher_sites_refused"] as const) {
+        const wrong = notSites(fields[field]);
+        if (wrong.length > 0) {
+          found.push({
+            field,
+            message: `Write each site as its name alone, such as docs.example.com or *.example.com, not ${wrong.join(", ")}`,
+          });
+        }
       }
       if (fields.started === fields.done) {
         found.push({
@@ -597,6 +610,27 @@ export const LOOP = {
       min: 1,
       max: 60,
       default: DISPATCHER_WAKES,
+      group: DISPATCHER,
+    },
+    dispatcher_sites: {
+      kind: "text",
+      title: "Sites it may reach",
+      help: "Besides GitHub and the usual package registries, which are always open. Put a space between names, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you on a card before it uses a new one.",
+      optional: true,
+      group: DISPATCHER,
+    },
+    dispatcher_sites_refused: {
+      kind: "text",
+      title: "Sites it may not reach",
+      help: "Always closed, even with all other sites on. It can't ask for them again. Written the same way.",
+      optional: true,
+      group: DISPATCHER,
+    },
+    dispatcher_all_sites: {
+      kind: "switch",
+      title: "All other sites",
+      help: "Lets it reach every public site without asking, except the ones listed above as closed. This server and private networks always stay closed.",
+      default: false,
       group: DISPATCHER,
     },
     dispatcher_thread: {

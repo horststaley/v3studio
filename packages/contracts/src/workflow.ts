@@ -271,6 +271,17 @@ export const WorkflowStepRepository = Schema.Struct({
 export type WorkflowStepRepository = typeof WorkflowStepRepository.Type;
 
 /**
+ * The internet sites a project's dispatcher may reach. A name stands for that site alone, and
+ * `*.` before one for it and every site under it. `refused` wins over `allowed` and `all`.
+ */
+export const WorkflowDispatcherSites = Schema.Struct({
+  all: Schema.Boolean,
+  allowed: Schema.Array(Schema.String),
+  refused: Schema.Array(Schema.String),
+});
+export type WorkflowDispatcherSites = typeof WorkflowDispatcherSites.Type;
+
+/**
  * One step of one run as it stands, for a service that acts for it: the loop's warden handing the
  * step's session its credentials, or gating on a question step's request and answer. Read-only.
  */
@@ -298,6 +309,11 @@ export const WorkflowRunStepRead = Schema.Struct({
       repository: Schema.NullOr(WorkflowStepRepository),
     }),
   ),
+  /**
+   * The sites the step's box may reach, for a step of a project's dispatcher while it is on.
+   * Absent for every other step, whose box reaches none, and from an older server.
+   */
+  sites: Schema.optional(WorkflowDispatcherSites),
 });
 export type WorkflowRunStepRead = typeof WorkflowRunStepRead.Type;
 

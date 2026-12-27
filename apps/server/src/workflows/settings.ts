@@ -2,19 +2,21 @@
 // draws the form), the checks a value passes before it is saved, and the handle its code reads
 // them through. The values live in the server's own table (`WorkflowSettings.ts`), never in the
 // store, which agents can write.
-import type {
-  WorkflowSettingsBlank,
-  WorkflowSettingsChange,
-  WorkflowSettingsDeclaration,
-  WorkflowSettingsEntry,
-  WorkflowSettingsField,
-  WorkflowSettingsFieldKind,
-  WorkflowSettingsOutside,
-  WorkflowSettingsProblem,
-  WorkflowSettingsSource,
-  WorkflowSettingsValues,
+import {
+  type WorkflowSettingsBlank,
+  type WorkflowSettingsChange,
+  type WorkflowSettingsDeclaration,
+  type WorkflowSettingsEntry,
+  WorkflowSettingsError,
+  type WorkflowSettingsField,
+  type WorkflowSettingsFieldKind,
+  type WorkflowSettingsOutside,
+  type WorkflowSettingsProblem,
+  type WorkflowSettingsSource,
+  type WorkflowSettingsValues,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 
 import { checkOptions, durationOf } from "./options.ts";
@@ -93,6 +95,8 @@ export interface Stored {
 /** Where a declaration reads the values saved now. Each load is handed the runtime's. */
 export interface SettingsSource {
   readonly get: (name: string) => Stored | undefined;
+  /** Saves through the settings' own service. Absent where nothing is saved, as in a check. */
+  readonly save?: SaveSettings;
 }
 export const noSettings: SettingsSource = { get: () => undefined };
 
@@ -101,12 +105,34 @@ export interface SettingsNow extends WorkflowSettingsValues {
   readonly version: number;
 }
 
+/** Who answered a card, as `ask`'s answer says it. */
+export interface AnsweredBy {
+  readonly answeredBy?: string | undefined;
+  readonly answeredBySession?: string | undefined;
+}
+export type SaveSettings = (
+  name: string,
+  change: (now: SettingsNow) => WorkflowSettingsValues,
+  by: AnsweredBy,
+  note: string,
+) => Effect.Effect<{ readonly version: number }, WorkflowSettingsError>;
+
 export interface SettingsHandle {
   readonly name: string;
   /** The settings in force now. Read them in a step, so a run journals what it started with. */
   readonly now: () => SettingsNow;
   /** One entry's values, or undefined for an entry that is not there or is turned off. */
   readonly entry: (name: string) => WorkflowSettingsEntry["values"] | undefined;
+  /**
+   * Saves what `change` makes of the settings in force, as a change the owner made by answering a
+   * card: checked as a save in the app is, kept in the history with `note`, and refused unless an
+   * app the owner signed in to gave the answer. Inside `step` only.
+   */
+  readonly save: (
+    change: (now: SettingsNow) => WorkflowSettingsValues,
+    by: AnsweredBy,
+    note: string,
+  ) => ReturnType<SaveSettings>;
 }
 
 /** A declaration as the runtime keeps it. */
@@ -1029,6 +1055,11 @@ export const declare = (
       const found = entryOf(now(), entry);
       return found === undefined || !found.on ? undefined : found.values;
     },
+    save: (change, by, note) =>
+      source.save?.(name, change, by, note) ??
+      Effect.fail(
+        new WorkflowSettingsError({ message: `${where} can't be saved here.`, problems: [] }),
+      ),
   };
   return { declaration, check: input.check, outside: input.outside, seed, handle };
 };

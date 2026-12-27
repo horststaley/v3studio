@@ -6,6 +6,7 @@ import {
   ProjectId,
   type RepositoryIdentity,
   ThreadId,
+  type WorkflowDispatcherSites,
   type WorkflowRunStepNames,
   type WorkflowRunStepRead,
   type WorkflowStepRepository,
@@ -31,6 +32,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
+import { DispatcherSites, LOOP_SETTINGS, WATCHED } from "./dispatcherSites.ts";
 import type { Stored } from "./settings.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
@@ -109,6 +111,8 @@ export interface WorkflowStepSources<E> {
   readonly ownerTurn: (threadId: ThreadId) => Effect.Effect<boolean, E>;
   /** Whether the loop has the project's dispatcher on: its saved settings say so, and its watcher looked lately. */
   readonly dispatcherOn: (projectId: ProjectId) => Effect.Effect<boolean, E>;
+  /** The sites the project's dispatcher may reach; null while it has none on. */
+  readonly sites: (projectId: ProjectId) => Effect.Effect<WorkflowDispatcherSites | null, E>;
   readonly projectRoot: (projectId: ProjectId) => Effect.Effect<string | null, E>;
   readonly repositoryIdentity: (
     workspaceRoot: string,
@@ -119,11 +123,6 @@ const isRunNotFound = Schema.is(Workflows.WorkflowRunNotFoundError);
 
 /** The workflow whose steps run a project's dispatcher, the one role a turn of the owner's keeps. */
 const DISPATCHER_WORKFLOW = "loop-dispatcher";
-/** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
-const LOOP_SETTINGS = "loop";
-
-/** Where the loop's watcher keeps, for each project entry, what it saw at its last look. */
-const WATCHED = /^loop\/dispatcher\/[^/]+\/watched\/$/;
 /** The watcher looks each minute at each dispatcher the loop has on, and at no other. */
 const WATCHED_WITHIN_MS = 3 * 60_000;
 
@@ -210,11 +209,16 @@ export const makeStepReader =
         (yield* sources
           .ownerTurn(ThreadId.make(step.threadId))
           .pipe(Effect.orElseSucceed(() => false)));
+      const sites =
+        role === "dispatcher" && detail.run.workflow === DISPATCHER_WORKFLOW && project !== null
+          ? yield* sources.sites(project.id).pipe(Effect.mapError(failed))
+          : null;
       return {
         run: { runId: detail.run.runId, workflow: detail.run.workflow, status: detail.run.status },
         step: ownersTurn ? { ...step, status: "running" as const } : step,
         role,
         project,
+        ...(sites === null ? {} : { sites }),
       } satisfies WorkflowRunStepRead;
     });
 
@@ -277,6 +281,7 @@ export const layerStepReader = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
     const settings = yield* WorkflowSettings.makeStore;
+    const dispatcherSites = yield* DispatcherSites;
     const here = yield* ServerEnvironment.ServerEnvironment.pipe(
       Effect.flatMap((environment) => environment.getEnvironmentId),
     );
@@ -304,6 +309,7 @@ export const layerStepReader = Layer.effect(
                 dispatcherOnIn(saved, projectId) && watchedIn(stored, projectId, now),
             ),
           ),
+        sites: dispatcherSites.of,
         projectRoot: (projectId) =>
           projects
             .getById(projectId)

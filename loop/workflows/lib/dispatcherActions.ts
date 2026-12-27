@@ -8,6 +8,7 @@ import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
+import { answered } from "./sites.ts";
 import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
@@ -27,10 +28,18 @@ const kept = { bookkeeping: true } as const;
 const asIssue = Schema.decodeEffect(T3.Issue);
 /** The workflow of a dispatcher's proposals, whose ends the watcher tells it of. */
 export const PROPOSALS = "loop-dispatcher-propose";
+/** The workflow of its requests for internet sites, told of the same way. */
+export const SITES = "loop-dispatcher-site";
 /** How many runs one read of a list gives. */
 const RUNS_PAGE = 500;
 /** How long a proposal's card waits for the owner. */
 const PROPOSAL_WAITS = "7 days";
+/** The choices of a site's card, and what each does to the project's settings. */
+const SITE_ANSWERS = {
+  "Allow this site": "site",
+  "Allow all sites from now on": "all",
+  No: "no",
+} as const;
 /** The kind of question a proposal asks, as a workflow's `asks` lists it. */
 export const PROPOSAL_ASKS = { proposal: "Approve a ticket" } as const;
 
@@ -439,6 +448,111 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         text: asApproved
           ? `${did} ${written.displayKey}, approved`
           : `${did} ${written.displayKey}, but the tracker keeps its text otherwise than the owner saw it, so it isn't approved`,
+      };
+    }),
+  );
+
+  workflow(
+    SITES,
+    {
+      version: 1,
+      title: "A site for a dispatcher",
+      description: "Asks the owner to let a project's dispatcher reach an internet site.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        projectId: Schema.String,
+        /** The site's whole name, which the server checked. */
+        site: Schema.String,
+        /** Why the dispatcher wants it, in its own words. */
+        why: Schema.String,
+      }),
+      asks: { site: "Allow a site" },
+    },
+    Effect.fn(function* ({ projectId, site, why }, run) {
+      yield* T3.title(`Site: ${site}`);
+      const who = yield* acting({ projectId });
+      if (who === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, asks for sites");
+      }
+      const another = yield* step(
+        "another",
+        { returns: Schema.Boolean, label: { title: "Looking for another card for it", ...kept } },
+        Effect.map(
+          T3.runs({
+            workflow: SITES,
+            keyPrefix: `${keys.dispatcherSites(projectId)}${site}/`,
+            status: GOING,
+          }),
+          // Newest first: the oldest going one asks.
+          (runs) => runs.length > 0 && runs[runs.length - 1]?.id !== run.id,
+        ),
+      );
+      if (another) return yield* stop(`The owner has a card for ${site} already`);
+      const answer = yield* ask("site", {
+        kind: "site",
+        title: `Let ${who.name}'s dispatcher reach ${site}?`,
+        choices: [
+          { value: "Allow this site", description: `It may use ${site} from now on.` },
+          {
+            value: "Allow all sites from now on",
+            description:
+              "It may use every public site without asking, except those you said no to.",
+          },
+          { value: "No", description: `${site} stays closed, and it can't ask again.` },
+        ],
+        data: {
+          body: `It says why: ${inline(spelled(why))}\n\nA site you allow could receive this project's code. You can change your answer in the project's workflow settings.`,
+        },
+        timeout: PROPOSAL_WAITS,
+      });
+      if (Option.isNone(answer)) {
+        return {
+          text: `The owner didn't answer within ${PROPOSAL_WAITS}, so ${site} stays closed`,
+        };
+      }
+      const by = answer.value;
+      if (typeof by.answeredBySession !== "string" || by.answeredBySession === "") {
+        return {
+          text: `${site} stays closed: the answer came from no app the owner signed in to`,
+        };
+      }
+      const change = SITE_ANSWERS[by.choice];
+      const saved = yield* step(
+        "save",
+        {
+          returns: Schema.Union([
+            Schema.Struct({ version: Schema.Number }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+          label: { title: "Saving the answer in the project's settings" },
+        },
+        Effect.gen(function* () {
+          // The card may have waited days: saved for the entry whose dispatcher is on now.
+          const now = yield* actingNow(projectId);
+          if (now === null) return { refused: OFF };
+          return yield* loop.save(
+            (settings) => {
+              const entry = settings.entries[now.name];
+              if (entry === undefined) return settings;
+              const values = { ...entry.values, ...answered(entry.values, site, change) };
+              return {
+                shared: settings.shared,
+                entries: { ...settings.entries, [now.name]: { ...entry, values } },
+              };
+            },
+            by,
+            `Answered a card about ${site}`,
+          );
+        }),
+      );
+      if ("refused" in saved) return { text: `${site} stays closed: ${saved.refused}` };
+      return {
+        text:
+          change === "no"
+            ? `The owner said no to ${site}`
+            : change === "all"
+              ? "The owner allowed all sites from now on"
+              : `The owner allowed ${site}`,
       };
     }),
   );

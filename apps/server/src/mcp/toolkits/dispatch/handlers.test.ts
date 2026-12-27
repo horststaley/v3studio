@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -19,6 +20,8 @@ import {
   notesKey,
   proposalsKey,
   questionsKey,
+  REASON_LIMIT,
+  sitesKey,
   retriesKey,
 } from "./tools.ts";
 
@@ -64,6 +67,8 @@ const runOf = (runId: string, projectId: string | undefined): WorkflowRun => ({
 const handlersWith = (
   workflows: Partial<Workflows.Workflows["Service"]>,
   role: "dispatcher" | "reviewer" | undefined,
+  /** The sites the owner's settings give the project; null while its dispatcher is off. */
+  sites: Parameters<typeof DispatcherSites.sitesOf>[0] | null = null,
 ) =>
   McpToolAccess.HandlersLayer.layer(DispatchHandlers.layer).pipe(
     Layer.provideMerge(
@@ -88,6 +93,15 @@ const handlersWith = (
         Layer.succeed(
           Workflows.Workflows,
           Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
+        ),
+        Layer.succeed(
+          DispatcherSites.DispatcherSites,
+          DispatcherSites.DispatcherSites.of({
+            of: (projectId) =>
+              Effect.succeed(
+                sites === null || projectId !== OWN ? null : DispatcherSites.sitesOf(sites),
+              ),
+          }),
         ),
       ),
     ),
@@ -690,4 +704,59 @@ it.effect(
       }
       expect(advised).toHaveLength(1);
     }),
+);
+
+it.effect("asks the owner for a new site, and for none that is open, refused or misspelt", () =>
+  Effect.gen(function* () {
+    const started: Array<{ workflow: string; payload: unknown; key: string | undefined }> = [];
+    const workflows = {
+      start: (workflow: string, payload: unknown, options?: { idempotencyKey?: string }) =>
+        Effect.sync(() => {
+          started.push({ workflow, payload, key: options?.idempotencyKey });
+          return { runId: "card-1" } as never;
+        }),
+      waitFor: () => Effect.succeed({ ...runOf("card-1", OWN), status: "waiting" } as never),
+    };
+    const layer = handlersWith(workflows, "dispatcher", {
+      dispatcher_sites: "docs.example.com",
+      dispatcher_sites_refused: "*.example.net",
+    });
+    const ask = (site: string, text = "Its docs say how tax rounds.") =>
+      call({ action: "site", site, text }).pipe(Effect.provide(layer));
+
+    for (const [site, says] of [
+      ["docs.example.com", "is open to your box already"],
+      ["api.github.com", "is open to your box already"],
+      ["tracker.example.net", "The owner said no to tracker.example.net"],
+      ["https://new.example.org/page", "one site's whole name"],
+      ["*.example.org", "one site's whole name"],
+      ["10.0.0.1", "one site's whole name"],
+    ] as const) {
+      const refused = yield* ask(site);
+      expect(refused, site).toMatchObject({ code: "invalid_request" });
+      expect((refused as { message: string }).message, site).toContain(says);
+    }
+    for (const why of ["", "two\nlines", "x".repeat(REASON_LIMIT + 1)]) {
+      expect(yield* ask("new.example.org", why)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(started).toEqual([]);
+
+    expect(yield* ask(" New.Example.org. ")).toMatchObject({
+      done: { runId: "card-1", status: "waiting" },
+    });
+    expect(started).toMatchObject([
+      {
+        workflow: "loop-dispatcher-site",
+        payload: { projectId: OWN, site: "new.example.org", why: "Its docs say how tax rounds." },
+      },
+    ]);
+    // Under the project's proposals, whose ends the loop's watcher tells the dispatcher of.
+    expect(started[0]?.key?.startsWith(`${sitesKey(OWN)}new.example.org/`)).toBe(true);
+
+    const off = yield* call({ action: "site", site: "new.example.org", text: "Its docs." }).pipe(
+      Effect.provide(handlersWith(workflows, "dispatcher")),
+    );
+    expect(off).toMatchObject({ code: "invalid_request" });
+    expect(started).toHaveLength(1);
+  }),
 );

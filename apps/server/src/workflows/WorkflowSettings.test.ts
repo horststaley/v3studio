@@ -323,6 +323,47 @@ it.effect("only a signed-in app saves, and only over the version it read", () =>
   }),
 );
 
+it.effect("a card's answer from a signed-in app saves as that app would, and no other does", () =>
+  Effect.gen(function* () {
+    const { made, service, reloads, store } = yield* loaded(loop(seeded()));
+    const save = (change: Readonly<Record<string, unknown>>, answeredBySession?: string) =>
+      made.handle.save(
+        (now) => withEntry(now, "app", change),
+        { answeredBy: "Phone", answeredBySession },
+        "Answered a card",
+      );
+    for (const session of [undefined, ""]) {
+      const unsigned = yield* save({ rounds: 4 }, session).pipe(Effect.flip);
+      assert.include(unsigned.message, "Only a signed-in app can change workflow settings");
+    }
+    const ruled = yield* save({ base: "forbidden" }, "session-1").pipe(Effect.flip);
+    assert.strictEqual(ruled.problems[0]?.message, "That base is not allowed.");
+    assert.deepStrictEqual(reloads, []);
+
+    assert.deepStrictEqual(yield* save({ rounds: 4 }, "session-1"), { version: 2 });
+    assert.strictEqual(made.handle.entry("app")?.["rounds"], 4);
+    assert.deepStrictEqual(reloads, ["loop.ts"]);
+    // The same answer again, as a step run twice gives it, is no second change.
+    assert.deepStrictEqual(yield* save({ rounds: 4 }, "session-1"), { version: 2 });
+    const [group] = (yield* service.list).groups;
+    assert.deepStrictEqual(
+      group?.history.map((one) => [one.version, one.savedBy, one.note]),
+      [
+        [2, "Phone", "Answered a card"],
+        [1, "projects.json", "Imported from projects.json"],
+      ],
+    );
+    assert.strictEqual((yield* store.versions("loop", 10)).length, 2);
+
+    // A file checked outside the runtime has nowhere to save.
+    const checked = declare("loop", loop(seeded()), { get: () => undefined });
+    const nowhere = yield* checked.handle
+      .save((now) => now, { answeredBySession: "session-1" }, "Answered a card")
+      .pipe(Effect.flip);
+    assert.include(nowhere.message, "can't be saved here");
+  }),
+);
+
 it.effect("a save that breaks a rule or changes a confirm field keeps nothing", () =>
   Effect.gen(function* () {
     const { service, reloads } = yield* loaded(loop(seeded()));

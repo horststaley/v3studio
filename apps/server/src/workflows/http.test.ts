@@ -243,12 +243,15 @@ const runDetail = (runId: string) =>
 /** The lister over that run. */
 const list = WorkflowHttp.makeStepLister(runDetail);
 
+const SITES = { all: false, allowed: ["docs.example.com"], refused: ["tracker.example.net"] };
+
 /** The reader over in-memory sources: one run, one project, a fork's checkout. */
 const read = WorkflowHttp.makeStepReader({
   run: runDetail,
   thread: (threadId) => Effect.succeed(threads[threadId] ?? null),
   ownerTurn: () => Effect.succeed(true),
   dispatcherOn: () => Effect.succeed(true),
+  sites: () => Effect.succeed(SITES),
   projectRoot: (projectId) => Effect.succeed(projectId === "project-1" ? "/work/repo" : null),
   repositoryIdentity: () =>
     Effect.succeed(
@@ -312,6 +315,7 @@ describe("makeStepReader", () => {
         thread: () => Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "x" })),
         ownerTurn: () => Effect.succeed(false),
         dispatcherOn: () => Effect.succeed(true),
+        sites: () => Effect.succeed(null),
         projectRoot: () => Effect.succeed(null),
         repositoryIdentity: () => Effect.succeed(null),
       });
@@ -332,6 +336,7 @@ describe("a dispatcher's step while the owner's turn runs", () => {
     readonly run?: Partial<WorkflowRun>;
     readonly role?: "builder" | "dispatcher";
     readonly on?: Effect.Effect<boolean, Workflows.WorkflowRunNotFoundError>;
+    readonly sites?: Effect.Effect<typeof SITES | null, Workflows.WorkflowRunNotFoundError>;
   }) =>
     WorkflowHttp.makeStepReader({
       run: () => Effect.succeed({ run: { ...dispatcherRun, ...options.run }, steps: wakes }),
@@ -343,6 +348,8 @@ describe("a dispatcher's step while the owner's turn runs", () => {
       ownerTurn: () => options.owner,
       dispatcherOn: (projectId) =>
         projectId === "project-1" ? (options.on ?? Effect.succeed(true)) : Effect.succeed(false),
+      sites: (projectId) =>
+        projectId === "project-1" ? (options.sites ?? Effect.succeed(SITES)) : Effect.succeed(null),
       projectRoot: () => Effect.succeed("/work/project-1"),
       repositoryIdentity: () => Effect.succeed(null),
     });
@@ -365,6 +372,27 @@ describe("a dispatcher's step while the owner's turn runs", () => {
       expect(yield* status({ owner: Effect.succeed(true), run: { status: "waiting" } })).toBe(
         "running",
       );
+    }),
+  );
+
+  it.effect("names the sites of a dispatcher's box, and of no other", () =>
+    Effect.gen(function* () {
+      const owner = Effect.succeed(false);
+      const sites = (options: Omit<Parameters<typeof reader>[0], "owner">) =>
+        reader({ owner, ...options })("run-d", "wake/2/0");
+      expect((yield* sites({})).sites).toEqual(SITES);
+      for (const other of [
+        { role: "builder" },
+        { run: { workflow: "loop-ticket" } },
+        // Its dispatcher is off.
+        { sites: Effect.succeed(null) },
+      ] as const) {
+        expect(yield* sites(other)).not.toHaveProperty("sites");
+      }
+      expect(yield* read("run-1", "build")).not.toHaveProperty("sites");
+      // Settings that can't be read are no sites to go by.
+      const unread = Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "run-d" }));
+      expect((yield* Effect.flip(sites({ sites: unread }))).reason).toBe("failed");
     }),
   );
 

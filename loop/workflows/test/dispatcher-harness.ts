@@ -23,6 +23,7 @@ import {
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import type { GitHubConfig } from "../lib/github.ts";
 import { issue as sample, MIGRATIONS, REPO } from "./harness.ts";
 
@@ -120,8 +121,11 @@ export const world = (
     readonly warden?: number;
     /** The workflow whose runs the watcher takes for the tickets'. */
     readonly watches?: "stand-in-picked";
+    /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
+    readonly saves?: boolean;
   } = {},
 ) => {
+  const saves = options.saves ?? false;
   const busy = options.busy ?? new Set<string>();
   const stopped = options.stopped ?? new Set<string>();
   const failed = options.failed ?? new Map<string, string>();
@@ -287,9 +291,23 @@ export const world = (
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
+  /** The loop's settings saved in the app, kept across the test server's lives. */
+  const settings = WorkflowSettings.memoryStore();
   const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>, module = MODULE) =>
     Effect.gen(function* () {
-      const loaded = yield* Effect.orDie(loadDefinitions(module, ++lifetimes));
+      const registry = yield* WorkflowSettings.makeRegistry(settings);
+      const scope = { source: registry.source, declared: [] };
+      const loaded = yield* Effect.orDie(
+        loadDefinitions(module, ++lifetimes, undefined, undefined, scope),
+      );
+      if (saves) {
+        yield* registry.accept("dispatching.ts", scope.declared);
+        registry.service({
+          runsUnderWay: () => Effect.succeed(0),
+          changed: () => Effect.void,
+          verify: () => Effect.undefined,
+        });
+      }
       return yield* Effect.scoped(
         Effect.provide(
           body,
@@ -379,6 +397,8 @@ export const world = (
     watch,
     restsAt,
     dispatcherRun,
+    /** The versions of the loop's settings saved, newest first. */
+    settings: settings.versions("loop", 50),
     ticket,
     run,
     write,
