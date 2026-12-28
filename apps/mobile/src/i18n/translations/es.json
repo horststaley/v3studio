@@ -662,6 +662,103 @@
   "0a85b907cb9dc873": "Terminado",
   "d01cbbcbbb3545c6": "Subir",
   "020d18c320e5dd3f": "Bajar",
+  "c851b86a2d90f3e5": "Se cambió aquí después de traerlo",
+  "595dad9416c9c2a6": "Se cambió aquí y en Linear después de traerlo",
+  "15cb7bb0f0c7fa04": "Otro ticket de aquí tiene este número",
+  "d33df7ebb53a1843": "V3 Studio no puede usar su número",
+  "32c31d5485c82514": "Linear ya no lo tiene",
+  "7056b378a91e63ed": "Linear no dejó que V3 Studio lo leyera",
+  "53a14faca102cee4": "No se pudo acceder a él",
+  "7d782ff2685bd84a": "Pesa más de 100 MB",
+  "6874df442a8c9561": "El servidor no pudo guardarlo",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyendo Linear: ", ["count"], " ticket hasta ahora"],
+        "other": ["Leyendo Linear: ", ["count"], " tickets hasta ahora"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Detenido tras leer ", ["count"], " ticket"],
+        "other": ["Detenido tras leer ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Trayendo tickets: ", ["done"], " de ", ["total"]],
+  "e1dd86e8ca224648": ["Detenido tras ", ["done"], " de ", ["total"]],
+  "5bf7eb30a9ee0a44": "No hay nada nuevo que traer",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se traerá ", ["count"], " ticket"],
+        "other": ["Se traerán ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "No se trajo nada nuevo",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se trajo ", ["count"], " ticket"],
+        "other": ["Se trajeron ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "Linear solo deja que las apps lean cierta cantidad por hora. Esto seguirá solo a las ",
+    ["time"],
+    "."
+  ],
+  "cc2817d211b404c9": "Puedes cerrar esta página. El servidor continúa.",
+  "08b75559785ca392": "Aquí todavía no ha cambiado nada.",
+  "20d02d22f8823547": "Este proyecto ahora usa los tickets de V3 Studio.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ejecución de flujo de trabajo sobre uno de sus tickets sigue en curso y terminará con Linear."
+        ],
+        "other": [
+          ["count"],
+          " ejecuciones de flujos de trabajo sobre sus tickets siguen en curso y terminarán con Linear."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "Por estado",
+  "918f4bc13c09d370": "Qué se trae",
+  "f9eaf23af71e0d3b": ["Los tickets conservan sus números. Los nuevos empiezan en ", ["keys"], "."],
+  "f90af56a06571f33": "Tickets nuevos",
+  "cb4fa1d560070b22": "Tickets de aquí que se actualizan",
+  "9fee73fef652b246": "Comentarios",
+  "a0d2f49cbb35d416": "Imágenes y archivos",
+  "e6f8bf490834c5f7": "Se quedan como están",
+  "76408034d0c17fc6": "Ya están aquí, sin nada nuevo",
+  "c30cae96488dac1c": "Cambiados aquí después de traerlos",
+  "a6ba1901153ac2e0": "Su número no se puede usar aquí",
+  "890c855077ba50d5": "Qué no se puede traer",
+  "01f5d78622d1d665": "Los tickets sin proyecto de Linear también se quedan fuera.",
+  "23ac0b04a9ca2543": "Tickets en la papelera de Linear",
+  "2c1e7bc5e30740e5": "A quién están asignados los tickets",
+  "a0f9bb0962b9786d": "Fechas de vencimiento",
+  "494abf20dfd1b8eb": "Prioridades",
+  "1ebbc6deba9e60aa": "Estimaciones",
+  "d6d620a7fe7dcd92": "Ciclos",
+  "4dc3cc107abd1806": "Reacciones con emoji",
   "3869625fab56d674": [
     [
       "count",
@@ -2756,6 +2853,7 @@
   "5dcbe777fa8e5518": "Proveedores en la nube",
   "0fbd3d602ac34d33": "Proveedor",
   "24c9086f53cbbcf3": "Gestor de issues",
+  "3834116105b71dec": "Traer tickets",
   "7fb67bd2033ffe8f": "Tarea programada",
   "91f39260b17d267c": "Aviso de licencia",
   "49cdf81a7cacba8c": "Legal",
@@ -3594,6 +3692,8 @@
   "efb476970bebe324": "Interrumpido",
   "9e54267112d61252": "Otros",
   "4c363d865e9f082e": "Elige un proyecto",
+  "015e64d4b448dbb9": "Mirar",
+  "69647c790bdedf0b": "Primero, un vistazo a todo lo que se traería. En Linear nunca cambia nada.",
   "5d3ec9d6b326fe06": "No se pudo iniciar el análisis",
   "38f9abb166d8185b": [["message"], " Ejecuta ", ["command"], " en una terminal de esa máquina."],
   "53aa3165c34a2082": "Copiar comando",
@@ -11774,6 +11874,9 @@
   "c47dc3908b63dd1e": "Ajustar a dos líneas",
   "e829707b333ba513": ["Mostrar ", ["item"], " como"],
   "7eb7d22f232d5a47": ["Ocultar ", ["item"]],
+  "f9e0de2901434418": "Primero conecta Linear en Gestores de issues, con su clave.",
+  "73a213320f9ded56": "Proyecto de Linear",
+  "21f0d0a9271a9e04": "Preguntando a Linear…",
   "51193c00b6c7443c": "Este entorno",
   "8fad9df87dfc16db": "Buscar modelos o idiomas",
   "840f960ceb691cbb": "Cerrar modelos de transcripción",
@@ -13892,6 +13995,8 @@
     ["tracker"],
     " para cada proyecto. Sus issues aparecen junto a las del repositorio, y los agentes crean issues nuevas en el primero, salvo que se les pida otro."
   ],
+  "f957e5c348af7b61": "Copia aquí los tickets de un proyecto de Linear con sus números, comentarios y archivos. En Linear no cambia nada.",
+  "72483cce3c80187e": "Traer tickets de Linear",
   "97c2f81dfd3f97c7": "Los flujos de trabajo están desactivados",
   "cc0a023cc43ba340": "Actívalos en Ajustes → Experimentos del servidor, desde la app de escritorio o web.",
   "a0e48041016cb06a": [
@@ -14059,6 +14164,8 @@
   "ac3140520860ff19": "semanas",
   "7d8ffe2859155d11": "Personalizado",
   "ba30007427030d21": "Ninguno",
+  "544ddf4a68cd3620": "Elige uno",
+  "67e85754ae1a9e41": "Va a",
   "bc5ec5a92e253965": "Personalizado…",
   "a9d12fc831bed0a8": "Cantidad",
   "420d6223a90d1083": "Unidad",
@@ -14296,6 +14403,41 @@
   "58eedc0166d16a3e": "Solo lectura",
   "325e7764724adb29": "Te necesitan",
   "9d2f6279b9c6a099": "Tickets",
+  "dc330331b43457d0": "Tickets de aquí que se actualizaron",
+  "f8a2195b0d758e22": "Tickets en la papelera de Linear, excluidos",
+  "a3cee5fe3361724b": "Tickets que no se trajeron",
+  "ca0ef2324be12b96": "Archivos que no se pudieron copiar",
+  "80eb19f5d765cf79": "Sus tickets siguen apuntando a Linear para esos archivos. Vuelve a traerlos para intentarlo otra vez.",
+  "ffb51066f90c65af": "Tickets que conviene revisar en Linear",
+  "0045deacc6062e94": "Tienen más etiquetas, enlaces o tickets relacionados de los que Linear entrega de una vez.",
+  "dfecb81954988d23": "Detener",
+  "6e685f65b22fffdd": "Dejar de usar los tickets de V3 Studio",
+  "4230a762e366b311": ["Volver a ", ["tracker"]],
+  "88e4a02849c09b6f": ["¿Dejar de usar los tickets de V3 Studio para ", ["project"], "?"],
+  "1e5dc3380c8bde78": ["¿Volver a ", ["tracker"], " para los tickets de ", ["project"], "?"],
+  "4c5f827a65da7f28": [
+    "Lo que se creó o cambió aquí desde entonces no está en ",
+    ["tracker"],
+    ". Se queda en este servidor, pero la app y sus flujos de trabajo dejan de leerlo."
+  ],
+  "8ef46c1bd25f15f0": "Continuar",
+  "aadab1f6c517e860": "Empezar de nuevo",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Traer ", ["count"], " ticket"],
+        "other": ["Traer ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Mirar de nuevo",
+  "228f8b8121ab33a8": "Usar V3 Studio para este proyecto",
+  "71f499ac04e9d91f": ["¿Usar V3 Studio para los tickets de ", ["project"], "?"],
+  "ea57b09bf69f1706": "La app, sus agentes y sus flujos de trabajo leerán y escribirán aquí los tickets de este proyecto a partir de ahora. Las ejecuciones de flujos de trabajo que ya estén en curso sobre un ticket terminarán con Linear. En Linear no cambia nada, y puedes volver atrás.",
+  "1553da4218f3bebf": "Traer de nuevo",
+  "96d677e2ed9d44c1": [["name"], ", archivado en Linear"],
   "022900589d616a01": "No se pudo enviar la respuesta.",
   "b0c9e883d8069750": ["Respuesta a ", ["header"]],
   "24054138f13bba1b": "O escribe tu propia respuesta",

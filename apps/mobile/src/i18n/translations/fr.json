@@ -669,6 +669,107 @@
   "0a85b907cb9dc873": "Terminé",
   "d01cbbcbbb3545c6": "Monter",
   "020d18c320e5dd3f": "Descendre",
+  "c851b86a2d90f3e5": "Modifié ici depuis son transfert",
+  "595dad9416c9c2a6": "Modifié ici et dans Linear depuis son transfert",
+  "15cb7bb0f0c7fa04": "Un autre ticket ici porte ce numéro",
+  "d33df7ebb53a1843": "V3 Studio ne peut pas utiliser son numéro",
+  "32c31d5485c82514": "Linear ne l’a plus",
+  "7056b378a91e63ed": "Linear n’a pas laissé V3 Studio le lire",
+  "53a14faca102cee4": "Il est inaccessible",
+  "7d782ff2685bd84a": "Il dépasse 100 Mo",
+  "6874df442a8c9561": "Le serveur n’a pas pu l’enregistrer",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lecture de Linear : ", ["count"], " ticket pour l’instant"],
+        "other": ["Lecture de Linear : ", ["count"], " tickets pour l’instant"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arrêté après la lecture de ", ["count"], " ticket"],
+        "other": ["Arrêté après la lecture de ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Transfert des tickets : ", ["done"], " sur ", ["total"]],
+  "e1dd86e8ca224648": ["Arrêté après ", ["done"], " sur ", ["total"]],
+  "5bf7eb30a9ee0a44": "Rien de nouveau à transférer",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket sera transféré"],
+        "other": [["count"], " tickets seront transférés"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "Rien de nouveau n’a été transféré",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket transféré"],
+        "other": [["count"], " tickets transférés"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "Linear limite ce que les applications peuvent lire chaque heure. La lecture reprendra d’elle-même à ",
+    ["time"],
+    "."
+  ],
+  "cc2817d211b404c9": "Vous pouvez fermer cette page. Le serveur continue.",
+  "08b75559785ca392": "Rien n’a encore changé ici.",
+  "20d02d22f8823547": "Ce projet utilise maintenant les tickets de V3 Studio.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " exécution de workflow sur l’un de ses tickets est encore en cours et se terminera avec Linear."
+        ],
+        "other": [
+          ["count"],
+          " exécutions de workflow sur ses tickets sont encore en cours et se termineront avec Linear."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "Par état",
+  "918f4bc13c09d370": "Ce qui est transféré",
+  "f9eaf23af71e0d3b": [
+    "Les tickets gardent leur numéro. Les nouveaux commencent à ",
+    ["keys"],
+    "."
+  ],
+  "f90af56a06571f33": "Nouveaux tickets",
+  "cb4fa1d560070b22": "Tickets d’ici à mettre à jour",
+  "9fee73fef652b246": "Commentaires",
+  "a0d2f49cbb35d416": "Images et fichiers",
+  "e6f8bf490834c5f7": "Laissés tels quels",
+  "76408034d0c17fc6": "Déjà ici, sans nouveauté",
+  "c30cae96488dac1c": "Modifiés ici depuis leur transfert",
+  "a6ba1901153ac2e0": "Leur numéro ne peut pas être utilisé ici",
+  "890c855077ba50d5": "Ce qui ne peut pas suivre",
+  "01f5d78622d1d665": "Les tickets sans projet Linear restent aussi de côté.",
+  "23ac0b04a9ca2543": "Tickets dans la corbeille de Linear",
+  "2c1e7bc5e30740e5": "À qui les tickets sont attribués",
+  "a0f9bb0962b9786d": "Échéances",
+  "494abf20dfd1b8eb": "Priorités",
+  "1ebbc6deba9e60aa": "Estimations",
+  "d6d620a7fe7dcd92": "Cycles",
+  "4dc3cc107abd1806": "Réactions emoji",
   "3869625fab56d674": [
     [
       "count",
@@ -2773,6 +2874,7 @@
   "5dcbe777fa8e5518": "Fournisseurs cloud",
   "0fbd3d602ac34d33": "Fournisseur",
   "24c9086f53cbbcf3": "Gestionnaire de tickets",
+  "3834116105b71dec": "Transférer des tickets",
   "7fb67bd2033ffe8f": "Tâche planifiée",
   "91f39260b17d267c": "Mention de licence",
   "49cdf81a7cacba8c": "Mentions légales",
@@ -3607,6 +3709,8 @@
   "efb476970bebe324": "Interrompu",
   "9e54267112d61252": "Autres",
   "4c363d865e9f082e": "Choisir un projet",
+  "015e64d4b448dbb9": "Regarder",
+  "69647c790bdedf0b": "D’abord un aperçu de tout ce qui serait transféré. Rien ne change jamais dans Linear.",
   "5d3ec9d6b326fe06": "Impossible de lancer le tri",
   "38f9abb166d8185b": [
     ["message"],
@@ -11824,6 +11928,9 @@
   "c47dc3908b63dd1e": "Sur deux lignes",
   "e829707b333ba513": ["Afficher ", ["item"], " comme"],
   "7eb7d22f232d5a47": ["Masquer ", ["item"]],
+  "f9e0de2901434418": "Connectez d’abord Linear dans Gestionnaires de tickets, avec sa clé.",
+  "73a213320f9ded56": "Projet Linear",
+  "21f0d0a9271a9e04": "Interrogation de Linear…",
   "51193c00b6c7443c": "Cet environnement",
   "8fad9df87dfc16db": "Rechercher des modèles ou des langues",
   "840f960ceb691cbb": "Fermer les modèles de transcription",
@@ -13937,6 +14044,8 @@
     ["tracker"],
     " pour chaque projet. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination."
   ],
+  "f957e5c348af7b61": "Copie ici les tickets d’un projet Linear avec leurs numéros, commentaires et fichiers. Rien ne change dans Linear.",
+  "72483cce3c80187e": "Transférer des tickets depuis Linear",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "cc0a023cc43ba340": "Activez-les dans Paramètres → Labs du serveur, depuis l’application de bureau ou web.",
   "a0e48041016cb06a": [
@@ -14104,6 +14213,8 @@
   "ac3140520860ff19": "semaines",
   "7d8ffe2859155d11": "Personnalisé",
   "ba30007427030d21": "Aucun",
+  "544ddf4a68cd3620": "Choisir",
+  "67e85754ae1a9e41": "Destination",
   "bc5ec5a92e253965": "Personnalisé…",
   "a9d12fc831bed0a8": "Quantité",
   "420d6223a90d1083": "Unité",
@@ -14341,6 +14452,41 @@
   "58eedc0166d16a3e": "Lecture seule",
   "325e7764724adb29": "Vous attendent",
   "9d2f6279b9c6a099": "Tickets",
+  "dc330331b43457d0": "Tickets d’ici mis à jour",
+  "f8a2195b0d758e22": "Tickets dans la corbeille de Linear, laissés de côté",
+  "a3cee5fe3361724b": "Tickets non transférés",
+  "ca0ef2324be12b96": "Fichiers qui n’ont pas pu être copiés",
+  "80eb19f5d765cf79": "Leurs tickets pointent toujours vers Linear pour ces fichiers. Transférez de nouveau pour réessayer.",
+  "ffb51066f90c65af": "Tickets à vérifier dans Linear",
+  "0045deacc6062e94": "Ils ont plus d’étiquettes, de liens ou de tickets associés que Linear n’en donne à la fois.",
+  "dfecb81954988d23": "Arrêter",
+  "6e685f65b22fffdd": "Ne plus utiliser les tickets de V3 Studio",
+  "4230a762e366b311": ["Revenir à ", ["tracker"]],
+  "88e4a02849c09b6f": ["Ne plus utiliser les tickets de V3 Studio pour ", ["project"], " ?"],
+  "1e5dc3380c8bde78": ["Revenir à ", ["tracker"], " pour les tickets de ", ["project"], " ?"],
+  "4c5f827a65da7f28": [
+    "Ce qui a été créé ou modifié ici depuis n’est pas dans ",
+    ["tracker"],
+    ". Cela reste sur ce serveur, mais l’application et ses workflows ne le lisent plus."
+  ],
+  "8ef46c1bd25f15f0": "Continuer",
+  "aadab1f6c517e860": "Recommencer",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Transférer ", ["count"], " ticket"],
+        "other": ["Transférer ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Regarder à nouveau",
+  "228f8b8121ab33a8": "Utiliser V3 Studio pour ce projet",
+  "71f499ac04e9d91f": ["Utiliser V3 Studio pour les tickets de ", ["project"], " ?"],
+  "ea57b09bf69f1706": "L’application, ses agents et ses workflows lisent et écrivent désormais ici les tickets de ce projet. Les exécutions de workflow déjà en cours sur un ticket se terminent avec Linear. Rien ne change dans Linear, et vous pouvez revenir en arrière.",
+  "1553da4218f3bebf": "Transférer à nouveau",
+  "96d677e2ed9d44c1": [["name"], ", archivé dans Linear"],
   "022900589d616a01": "Impossible d’envoyer la réponse.",
   "b0c9e883d8069750": ["Réponse à ", ["header"]],
   "24054138f13bba1b": "Ou écrivez votre propre réponse",

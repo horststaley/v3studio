@@ -7909,6 +7909,41 @@
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "9d2f6279b9c6a099": "Tickets",
+  "dc330331b43457d0": "Tickets hier, die aktualisiert wurden",
+  "f8a2195b0d758e22": "Tickets im Papierkorb von Linear, ausgelassen",
+  "a3cee5fe3361724b": "Tickets, die nicht übernommen wurden",
+  "ca0ef2324be12b96": "Dateien, die nicht kopiert werden konnten",
+  "80eb19f5d765cf79": "Ihre Tickets verweisen dafür weiterhin auf Linear. Übernimm sie erneut, um es noch einmal zu versuchen.",
+  "ffb51066f90c65af": "Tickets, die du in Linear prüfen solltest",
+  "0045deacc6062e94": "Sie haben mehr Labels, Links oder verknüpfte Tickets, als Linear auf einmal liefert.",
+  "dfecb81954988d23": "Anhalten",
+  "6e685f65b22fffdd": "Tickets von V3 Studio nicht mehr verwenden",
+  "4230a762e366b311": ["Zurück zu ", ["tracker"]],
+  "88e4a02849c09b6f": ["Tickets von V3 Studio für ", ["project"], " nicht mehr verwenden?"],
+  "1e5dc3380c8bde78": ["Für die Tickets von ", ["project"], " zurück zu ", ["tracker"], "?"],
+  "4c5f827a65da7f28": [
+    "Was seitdem hier erstellt oder geändert wurde, ist nicht in ",
+    ["tracker"],
+    ". Es bleibt auf diesem Server, aber die App und ihre Workflows lesen es nicht mehr."
+  ],
+  "8ef46c1bd25f15f0": "Weitermachen",
+  "aadab1f6c517e860": "Neu beginnen",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket übernehmen"],
+        "other": [["count"], " Tickets übernehmen"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Erneut nachsehen",
+  "228f8b8121ab33a8": "V3 Studio für dieses Projekt verwenden",
+  "71f499ac04e9d91f": ["V3 Studio für die Tickets von ", ["project"], " verwenden?"],
+  "ea57b09bf69f1706": "Die App, ihre Agenten und ihre Workflows lesen und schreiben die Tickets dieses Projekts ab jetzt hier. Workflow-Ausführungen, die zu einem Ticket schon laufen, werden mit Linear abgeschlossen. In Linear ändert sich nichts, und du kannst zurückwechseln.",
+  "1553da4218f3bebf": "Erneut übernehmen",
+  "96d677e2ed9d44c1": [["name"], ", in Linear archiviert"],
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
   "19180f7cff28da58": "Thread konnte nicht erledigt werden",
@@ -20830,6 +20865,17 @@
   "101fae6e491fcc9e": "Wird an den Prompt für neue und neu generierte Thread-Titel angehängt.",
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
+  "72483cce3c80187e": "Tickets aus Linear übernehmen",
+  "f957e5c348af7b61": "Kopiert die Tickets eines Linear-Projekts mit Nummern, Kommentaren und Dateien hierher. In Linear ändert sich nichts.",
+  "73a213320f9ded56": "Linear-Projekt",
+  "21f0d0a9271a9e04": "Linear wird gefragt…",
+  "544ddf4a68cd3620": "Auswählen",
+  "67e85754ae1a9e41": "Kommt nach",
+  "71f555ea51244e5b": "Öffnen",
+  "809ea6d7356f821c": "Tickets aus Linear übernehmen",
+  "69647c790bdedf0b": "Zuerst ein Blick auf alles, was übernommen würde. In Linear ändert sich nie etwas.",
+  "ca94a683f0d7e57b": "Verbinde zuerst Linear unter „Issue-Tracker“ mit seinem Schlüssel.",
+  "8c2b1536d549a617": "Nachsehen",
   "66029954dc3532cb": "MCP-Server",
   "1ed037385c0ab77b": "Server dieses Projekts",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
@@ -21474,6 +21520,7 @@
   "28245cf117e2dba3": "Standard-Merge-Methode",
   "05687ad16a38bd2d": "pull request merge squash rebase zuletzt gewählt",
   "8741aa00df2aae1a": "linear jira issues tracker team api-schlüssel verbinden zuordnen projekt",
+  "884731a377afc6e0": "tickets aus linear übernehmen importieren import",
   "c3b53d05717c10dd": "Versionskontrolle",
   "21eb8942d936fa12": "Git-Fetch-Intervall",
   "ae890328c0aa7f00": "automatisch remote branch aktualisieren hintergrund zugangsdaten sicherheitsschlüssel sekunden aus",
@@ -23648,6 +23695,103 @@
   "00965e5fc25107db": ["Unterbrechen (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Nach oben",
   "020d18c320e5dd3f": "Nach unten",
+  "c851b86a2d90f3e5": "Seit der Übernahme hier geändert",
+  "595dad9416c9c2a6": "Seit der Übernahme hier und in Linear geändert",
+  "15cb7bb0f0c7fa04": "Ein anderes Ticket hier hat diese Nummer",
+  "d33df7ebb53a1843": "V3 Studio kann seine Nummer nicht verwenden",
+  "32c31d5485c82514": "Linear hat sie nicht mehr",
+  "7056b378a91e63ed": "Linear hat V3 Studio den Zugriff darauf verweigert",
+  "53a14faca102cee4": "Sie war nicht erreichbar",
+  "7d782ff2685bd84a": "Sie ist größer als 100 MB",
+  "6874df442a8c9561": "Der Server konnte sie nicht speichern",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Linear wird gelesen: bisher ", ["count"], " Ticket"],
+        "other": ["Linear wird gelesen: bisher ", ["count"], " Tickets"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nach ", ["count"], " gelesenen Ticket angehalten"],
+        "other": ["Nach ", ["count"], " gelesenen Tickets angehalten"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Tickets werden übernommen: ", ["done"], " von ", ["total"]],
+  "e1dd86e8ca224648": ["Nach ", ["done"], " von ", ["total"], " angehalten"],
+  "5bf7eb30a9ee0a44": "Nichts Neues zu übernehmen",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket wird übernommen"],
+        "other": [["count"], " Tickets werden übernommen"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "Nichts Neues übernommen",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket übernommen"],
+        "other": [["count"], " Tickets übernommen"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "Linear lässt Apps pro Stunde nur eine begrenzte Menge lesen. Um ",
+    ["time"],
+    " geht es von selbst weiter."
+  ],
+  "cc2817d211b404c9": "Du kannst diese Seite schließen. Der Server macht weiter.",
+  "08b75559785ca392": "Hier hat sich noch nichts geändert.",
+  "20d02d22f8823547": "Dieses Projekt verwendet jetzt die Tickets von V3 Studio.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Workflow-Ausführung zu einem seiner Tickets läuft noch und wird mit Linear abgeschlossen."
+        ],
+        "other": [
+          ["count"],
+          " Workflow-Ausführungen zu seinen Tickets laufen noch und werden mit Linear abgeschlossen."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "Nach Status",
+  "918f4bc13c09d370": "Was übernommen wird",
+  "f9eaf23af71e0d3b": ["Tickets behalten ihre Nummern. Neue beginnen bei ", ["keys"], "."],
+  "f90af56a06571f33": "Neue Tickets",
+  "cb4fa1d560070b22": "Tickets hier, die aktualisiert werden",
+  "9fee73fef652b246": "Kommentare",
+  "a0d2f49cbb35d416": "Bilder und Dateien",
+  "e6f8bf490834c5f7": "Bleiben, wie sie sind",
+  "76408034d0c17fc6": "Schon hier, ohne Neues",
+  "c30cae96488dac1c": "Seit der Übernahme hier geändert",
+  "a6ba1901153ac2e0": "Ihre Nummer kann hier nicht verwendet werden",
+  "890c855077ba50d5": "Was nicht mitkommen kann",
+  "01f5d78622d1d665": "Tickets ohne Linear-Projekt bleiben ebenfalls außen vor.",
+  "23ac0b04a9ca2543": "Tickets im Papierkorb von Linear",
+  "2c1e7bc5e30740e5": "Wem Tickets zugewiesen sind",
+  "a0f9bb0962b9786d": "Fälligkeitsdaten",
+  "494abf20dfd1b8eb": "Prioritäten",
+  "1ebbc6deba9e60aa": "Schätzungen",
+  "d6d620a7fe7dcd92": "Zyklen",
+  "4dc3cc107abd1806": "Emoji-Reaktionen",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],

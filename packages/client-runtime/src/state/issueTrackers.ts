@@ -38,6 +38,14 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
   });
   const refresh = (environmentId: Parameters<typeof connections>[0]["environmentId"]) =>
     connections({ environmentId, input: {} });
+  // Read again while the server works on it, so the page follows along.
+  const importStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issue-trackers:import",
+    tag: WS_METHODS.issueTrackersImport,
+    staleTimeMs: 0,
+    refreshIntervalMs: 1_500,
+    isFinal: (status) => status?.running !== true,
+  });
   // Connect, disconnect and bind all edit one environment's tracker state; serialized so a
   // disconnect cannot race the bind of a project to the tracker being removed.
   const serialPerEnvironment = {
@@ -46,6 +54,26 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
   };
   return {
     connections,
+    /** The Linear projects that can be brought over. Each read asks Linear. */
+    importSources: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:issue-trackers:import-sources",
+      tag: WS_METHODS.issueTrackersImportSources,
+    }),
+    importStatus,
+    importAct: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:issue-trackers:import-act",
+      tag: WS_METHODS.issueTrackersImportAct,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId, input: { projectId, action } }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(importStatus({ environmentId, input: { projectId } }));
+          registry.refresh(importStatus({ environmentId, input: {} }));
+          // Only these two change which tracker a project uses.
+          if (action._tag === "move" || action._tag === "go-back")
+            registry.refresh(refresh(environmentId));
+        }),
+    }),
     /** Saves a credential the tracker accepted, or removes the stored one with a null token. */
     connect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:connect",

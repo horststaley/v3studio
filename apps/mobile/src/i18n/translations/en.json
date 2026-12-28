@@ -659,6 +659,103 @@
   "0a85b907cb9dc873": "Done",
   "d01cbbcbbb3545c6": "Move up",
   "020d18c320e5dd3f": "Move down",
+  "c851b86a2d90f3e5": "Changed here since it came over",
+  "595dad9416c9c2a6": "Changed here and in Linear since it came over",
+  "15cb7bb0f0c7fa04": "Another ticket here has this number",
+  "d33df7ebb53a1843": "V3 Studio can't use its number",
+  "32c31d5485c82514": "Linear no longer has it",
+  "7056b378a91e63ed": "Linear didn't let V3 Studio read it",
+  "53a14faca102cee4": "It couldn't be reached",
+  "7d782ff2685bd84a": "It is larger than 100 MB",
+  "6874df442a8c9561": "The server couldn't save it",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reading Linear: ", ["count"], " ticket so far"],
+        "other": ["Reading Linear: ", ["count"], " tickets so far"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stopped after reading ", ["count"], " ticket"],
+        "other": ["Stopped after reading ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Bringing tickets over: ", ["done"], " of ", ["total"]],
+  "e1dd86e8ca224648": ["Stopped after ", ["done"], " of ", ["total"]],
+  "5bf7eb30a9ee0a44": "Nothing new to bring over",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket will come over"],
+        "other": [["count"], " tickets will come over"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "Nothing new came over",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket came over"],
+        "other": [["count"], " tickets came over"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "Linear lets apps read only so much each hour. This goes on by itself at ",
+    ["time"],
+    "."
+  ],
+  "cc2817d211b404c9": "You can close this page. The server carries on.",
+  "08b75559785ca392": "Nothing here has changed yet.",
+  "20d02d22f8823547": "This project uses V3 Studio's tickets now.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " workflow run about one of its tickets is still going, and finishes with Linear."
+        ],
+        "other": [
+          ["count"],
+          " workflow runs about its tickets are still going, and finish with Linear."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "By state",
+  "918f4bc13c09d370": "What comes over",
+  "f9eaf23af71e0d3b": ["Tickets keep their numbers. New ones start at ", ["keys"], "."],
+  "f90af56a06571f33": "New tickets",
+  "cb4fa1d560070b22": "Tickets here to bring up to date",
+  "9fee73fef652b246": "Comments",
+  "a0d2f49cbb35d416": "Pictures and files",
+  "e6f8bf490834c5f7": "Left as they are",
+  "76408034d0c17fc6": "Here already, with nothing new",
+  "c30cae96488dac1c": "Changed here since they came over",
+  "a6ba1901153ac2e0": "Their number can't be used here",
+  "890c855077ba50d5": "What can't come along",
+  "01f5d78622d1d665": "Tickets in no Linear project stay out too.",
+  "23ac0b04a9ca2543": "Tickets in Linear's trash",
+  "2c1e7bc5e30740e5": "Who tickets are assigned to",
+  "a0f9bb0962b9786d": "Due dates",
+  "494abf20dfd1b8eb": "Priorities",
+  "1ebbc6deba9e60aa": "Estimates",
+  "d6d620a7fe7dcd92": "Cycles",
+  "4dc3cc107abd1806": "Emoji reactions",
   "3869625fab56d674": [
     [
       "count",
@@ -2720,6 +2817,7 @@
   "5dcbe777fa8e5518": "Cloud providers",
   "0fbd3d602ac34d33": "Provider",
   "24c9086f53cbbcf3": "Issue tracker",
+  "3834116105b71dec": "Bring tickets over",
   "7fb67bd2033ffe8f": "Scheduled task",
   "91f39260b17d267c": "License notice",
   "49cdf81a7cacba8c": "Legal",
@@ -3542,6 +3640,8 @@
   "efb476970bebe324": "Interrupted",
   "9e54267112d61252": "Other",
   "4c363d865e9f082e": "Choose a project",
+  "015e64d4b448dbb9": "Look",
+  "69647c790bdedf0b": "First a look at everything that would come over. Nothing in Linear ever changes.",
   "5d3ec9d6b326fe06": "Could not start triage",
   "38f9abb166d8185b": [
     ["message"],
@@ -11592,6 +11692,9 @@
   "c47dc3908b63dd1e": "Wrap to two lines",
   "e829707b333ba513": ["Show ", ["item"], " as"],
   "7eb7d22f232d5a47": ["Hide ", ["item"]],
+  "f9e0de2901434418": "Connect Linear under Issue trackers first, with its key.",
+  "73a213320f9ded56": "Linear project",
+  "21f0d0a9271a9e04": "Asking Linear…",
   "51193c00b6c7443c": "This environment",
   "8fad9df87dfc16db": "Search models or languages",
   "840f960ceb691cbb": "Close transcription models",
@@ -13678,6 +13781,8 @@
     ["scopes"],
     " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
   ],
+  "f957e5c348af7b61": "Copies a Linear project's tickets here with their numbers, comments and files. Nothing in Linear changes.",
+  "72483cce3c80187e": "Bring tickets over from Linear",
   "97c2f81dfd3f97c7": "Workflows are off",
   "cc0a023cc43ba340": "Turn them on in the server's Settings → Labs, on the desktop or web app.",
   "a0e48041016cb06a": [
@@ -13845,6 +13950,8 @@
   "ac3140520860ff19": "weeks",
   "7d8ffe2859155d11": "Custom",
   "ba30007427030d21": "None",
+  "544ddf4a68cd3620": "Choose one",
+  "67e85754ae1a9e41": "Goes to",
   "bc5ec5a92e253965": "Custom…",
   "a9d12fc831bed0a8": "Amount",
   "420d6223a90d1083": "Unit",
@@ -14083,6 +14190,41 @@
   "58eedc0166d16a3e": "Read only",
   "325e7764724adb29": "Needs you",
   "9d2f6279b9c6a099": "Tickets",
+  "dc330331b43457d0": "Tickets here brought up to date",
+  "f8a2195b0d758e22": "Tickets in Linear's trash, left out",
+  "a3cee5fe3361724b": "Tickets that didn't come over",
+  "ca0ef2324be12b96": "Files that couldn't be copied",
+  "80eb19f5d765cf79": "Their tickets still point at Linear for them. Bring over again to try once more.",
+  "ffb51066f90c65af": "Tickets to check in Linear",
+  "0045deacc6062e94": "They have more labels, links or related tickets than Linear gives at once.",
+  "dfecb81954988d23": "Stop",
+  "6e685f65b22fffdd": "Stop using V3 Studio's tickets",
+  "4230a762e366b311": ["Go back to ", ["tracker"]],
+  "88e4a02849c09b6f": ["Stop using V3 Studio's tickets for ", ["project"], "?"],
+  "1e5dc3380c8bde78": ["Go back to ", ["tracker"], " for ", ["project"], "'s tickets?"],
+  "4c5f827a65da7f28": [
+    "What was made or changed here since is not in ",
+    ["tracker"],
+    ". It stays on this server, but the app and its workflows stop reading it."
+  ],
+  "8ef46c1bd25f15f0": "Go on",
+  "aadab1f6c517e860": "Start again",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bring ", ["count"], " ticket over"],
+        "other": ["Bring ", ["count"], " tickets over"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Look again",
+  "228f8b8121ab33a8": "Use V3 Studio for this project",
+  "71f499ac04e9d91f": ["Use V3 Studio for ", ["project"], "'s tickets?"],
+  "ea57b09bf69f1706": "The app, its agents and its workflows read and write this project's tickets here from now on. Workflow runs already going about a ticket finish with Linear. Nothing in Linear changes, and you can go back.",
+  "1553da4218f3bebf": "Bring over again",
+  "96d677e2ed9d44c1": [["name"], ", archived in Linear"],
   "022900589d616a01": "Could not send the answer.",
   "b0c9e883d8069750": ["Answer to ", ["header"]],
   "24054138f13bba1b": "Or write your own answer",

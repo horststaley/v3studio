@@ -60,8 +60,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A tracker credential and a project's binding are settings, saved under the same grant.
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
-  [WS_METHODS.issueTrackersImportSources]: AuthSettingsWriteScope,
-  [WS_METHODS.issueTrackersImport]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersImportAct]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,

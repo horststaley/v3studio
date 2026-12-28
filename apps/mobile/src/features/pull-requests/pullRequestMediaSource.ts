@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { ticketFileAsset } from "@t3tools/client-runtime/ticket-files";
 import { SOURCE_CONTROL_MEDIA_ASSET, type EnvironmentId } from "@t3tools/contracts";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import type { AssetUrlState } from "../../state/asset-url-state";
@@ -11,6 +12,8 @@ export interface PullRequestMediaLocation {
 
 /** Keep the original resource identity so previewers can resolve and renew its capability. */
 export function pullRequestMediaSource(url: string, location: PullRequestMediaLocation | null) {
+  const own = ticketFileAsset(url);
+  if (own && location) return { environmentId: location.environmentId, resource: own.resource };
   const fetchUrl = sourceControlClients.mediaUrl(url)?.fetchUrl;
   return location && fetchUrl
     ? {
@@ -30,7 +33,7 @@ export function pullRequestImageSource(
   location: PullRequestMediaLocation | null,
 ): FilePreviewItem {
   const source = pullRequestMediaSource(url, location);
-  return source.resource !== undefined && source.resource.url !== url
+  return source.resource?._tag === SOURCE_CONTROL_MEDIA_ASSET && source.resource.url !== url
     ? { kind: "image", ...source, directUrl: url }
     : { kind: "image", ...source };
 }
@@ -44,7 +47,8 @@ export function pullRequestMediaUri(
   proxied: boolean,
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
-  if (!proxied || (asset._tag === "Failure" && asset.reason === "failed")) {
+  const direct = asset._tag === "Failure" && asset.reason === "failed" && /^https?:/i.test(url);
+  if (!proxied || direct) {
     return { uri: url, proxied: false, unavailable: false };
   }
   return {

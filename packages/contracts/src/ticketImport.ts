@@ -97,6 +97,8 @@ export const TicketImport = Schema.Struct({
   projectId: ProjectId,
   /** The Linear project's name. */
   source: Schema.String,
+  /** Its id, as `TicketImportSource` names it. */
+  sourceId: Schema.String,
   /** `looking` reads Linear, `looked` has a preview, `bringing` writes, `brought` has a result. */
   step: Schema.Literals(["looking", "looked", "bringing", "brought"]),
   /** False for a `looking` or `bringing` that stopped and can go on. */
@@ -120,7 +122,10 @@ export const TicketImport = Schema.Struct({
 });
 export type TicketImport = typeof TicketImport.Type;
 
-export const TicketImportInput = Schema.Struct({ projectId: ProjectId });
+export const TicketImportInput = Schema.Struct({
+  /** Absent for the project whose tickets were looked at last. */
+  projectId: Schema.optionalKey(ProjectId),
+});
 export type TicketImportInput = typeof TicketImportInput.Type;
 
 export const TicketImportActInput = Schema.Struct({

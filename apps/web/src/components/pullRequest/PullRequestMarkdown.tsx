@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { ticketFileAsset } from "@t3tools/client-runtime/ticket-files";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
@@ -158,9 +159,11 @@ function PullRequestBodySegmentView({
       </div>
     );
   }
+  // The markdown below shows a ticket's own file through the server that keeps it.
+  const ownFile = segment.kind === "attachment" && ticketFileAsset(segment.url) !== null;
   const hostMedia =
     segment.kind === "attachment" ? sourceControlClients.mediaUrl(segment.url) : null;
-  if (segment.kind === "markdown" || segment.media !== "video") {
+  if (segment.kind === "markdown" || segment.media !== "video" || ownFile) {
     const markdown = (
       <ChatMarkdown
         text={
@@ -191,7 +194,7 @@ function PullRequestBodySegmentView({
         }
       />
     );
-    if (segment.kind === "markdown" || segment.media === "image") return markdown;
+    if (segment.kind === "markdown" || segment.media === "image" || ownFile) return markdown;
     const fallback = (
       <PullRequestAttachmentLink
         attachmentUrl={segment.url}

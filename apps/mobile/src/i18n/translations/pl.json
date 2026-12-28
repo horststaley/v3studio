@@ -734,6 +734,119 @@
   "0a85b907cb9dc873": "Dokończone",
   "d01cbbcbbb3545c6": "Przenieś w górę",
   "020d18c320e5dd3f": "Przenieś w dół",
+  "c851b86a2d90f3e5": "Zmienione tutaj po przeniesieniu",
+  "595dad9416c9c2a6": "Zmienione tutaj i w Linear po przeniesieniu",
+  "15cb7bb0f0c7fa04": "Inne zgłoszenie tutaj ma ten numer",
+  "d33df7ebb53a1843": "V3 Studio nie może użyć jego numeru",
+  "32c31d5485c82514": "Linear już go nie ma",
+  "7056b378a91e63ed": "Linear nie pozwolił V3 Studio go odczytać",
+  "53a14faca102cee4": "Nie udało się do niego dotrzeć",
+  "7d782ff2685bd84a": "Ma ponad 100 MB",
+  "6874df442a8c9561": "Serwer nie mógł go zapisać",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytywanie Linear: na razie ", ["count"], " zgłoszenie"],
+        "few": ["Odczytywanie Linear: na razie ", ["count"], " zgłoszenia"],
+        "many": ["Odczytywanie Linear: na razie ", ["count"], " zgłoszeń"],
+        "other": ["Odczytywanie Linear: na razie ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zatrzymano po odczytaniu ", ["count"], " zgłoszenia"],
+        "few": ["Zatrzymano po odczytaniu ", ["count"], " zgłoszeń"],
+        "many": ["Zatrzymano po odczytaniu ", ["count"], " zgłoszeń"],
+        "other": ["Zatrzymano po odczytaniu ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Przenoszenie zgłoszeń: ", ["done"], " z ", ["total"]],
+  "e1dd86e8ca224648": ["Zatrzymano po ", ["done"], " z ", ["total"]],
+  "5bf7eb30a9ee0a44": "Nie ma nic nowego do przeniesienia",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zgłoszenie zostanie przeniesione"],
+        "few": [["count"], " zgłoszenia zostaną przeniesione"],
+        "many": [["count"], " zgłoszeń zostanie przeniesionych"],
+        "other": [["count"], " zgłoszenia zostanie przeniesione"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "Nie przeniesiono nic nowego",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeniesiono ", ["count"], " zgłoszenie"],
+        "few": ["Przeniesiono ", ["count"], " zgłoszenia"],
+        "many": ["Przeniesiono ", ["count"], " zgłoszeń"],
+        "other": ["Przeniesiono ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "Linear pozwala aplikacjom odczytać tylko określoną ilość danych na godzinę. Odczyt ruszy dalej sam o ",
+    ["time"],
+    "."
+  ],
+  "cc2817d211b404c9": "Możesz zamknąć tę stronę. Serwer działa dalej.",
+  "08b75559785ca392": "Nic się tu jeszcze nie zmieniło.",
+  "20d02d22f8823547": "Ten projekt korzysta teraz ze zgłoszeń V3 Studio.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " uruchomienie workflowu dotyczące jednego z jego zgłoszeń wciąż trwa i zakończy się z Linear."
+        ],
+        "few": [
+          ["count"],
+          " uruchomienia workflowów dotyczące jego zgłoszeń wciąż trwają i zakończą się z Linear."
+        ],
+        "many": [
+          ["count"],
+          " uruchomień workflowów dotyczących jego zgłoszeń wciąż trwa i zakończy się z Linear."
+        ],
+        "other": [
+          ["count"],
+          " uruchomienia workflowów dotyczącego jego zgłoszeń wciąż trwa i zakończy się z Linear."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "Według stanu",
+  "918f4bc13c09d370": "Co zostanie przeniesione",
+  "f9eaf23af71e0d3b": ["Zgłoszenia zachowują numery. Nowe zaczynają się od ", ["keys"], "."],
+  "f90af56a06571f33": "Nowe zgłoszenia",
+  "cb4fa1d560070b22": "Tutejsze zgłoszenia do zaktualizowania",
+  "9fee73fef652b246": "Komentarze",
+  "a0d2f49cbb35d416": "Obrazy i pliki",
+  "e6f8bf490834c5f7": "Pozostają bez zmian",
+  "76408034d0c17fc6": "Już tutaj, bez nowości",
+  "c30cae96488dac1c": "Zmienione tutaj po przeniesieniu",
+  "a6ba1901153ac2e0": "Nie można tu użyć ich numeru",
+  "890c855077ba50d5": "Czego nie da się przenieść",
+  "01f5d78622d1d665": "Zgłoszenia bez projektu Linear też zostają pominięte.",
+  "23ac0b04a9ca2543": "Zgłoszenia w koszu Linear",
+  "2c1e7bc5e30740e5": "Do kogo przypisano zgłoszenia",
+  "a0f9bb0962b9786d": "Terminy",
+  "494abf20dfd1b8eb": "Priorytety",
+  "1ebbc6deba9e60aa": "Szacunki",
+  "d6d620a7fe7dcd92": "Cykle",
+  "4dc3cc107abd1806": "Reakcje emoji",
   "3869625fab56d674": [
     [
       "count",
@@ -2863,6 +2976,7 @@
   "5dcbe777fa8e5518": "Dostawcy chmury",
   "0fbd3d602ac34d33": "Dostawca",
   "24c9086f53cbbcf3": "Tracker zgłoszeń",
+  "3834116105b71dec": "Przenieś zgłoszenia",
   "7fb67bd2033ffe8f": "Zaplanowane zadanie",
   "91f39260b17d267c": "Nota licencyjna",
   "49cdf81a7cacba8c": "Informacje prawne",
@@ -3716,6 +3830,8 @@
   "efb476970bebe324": "Przerwano",
   "9e54267112d61252": "Inne",
   "4c363d865e9f082e": "Wybierz projekt",
+  "015e64d4b448dbb9": "Sprawdź",
+  "69647c790bdedf0b": "Najpierw podgląd wszystkiego, co zostałoby przeniesione. W Linear nigdy nic się nie zmienia.",
   "5d3ec9d6b326fe06": "Nie udało się uruchomić triage",
   "38f9abb166d8185b": [["message"], " Uruchom ", ["command"], " w terminalu na tej maszynie."],
   "53aa3165c34a2082": "Kopiuj polecenie",
@@ -12789,6 +12905,9 @@
   "c47dc3908b63dd1e": "Zawijaj do dwóch linii",
   "e829707b333ba513": ["Pokaż ", ["item"], " jako"],
   "7eb7d22f232d5a47": ["Ukryj: ", ["item"]],
+  "f9e0de2901434418": "Najpierw połącz Linear w sekcji Trackery zgłoszeń, podając jego klucz.",
+  "73a213320f9ded56": "Projekt Linear",
+  "21f0d0a9271a9e04": "Pytanie Linear…",
   "51193c00b6c7443c": "To środowisko",
   "8fad9df87dfc16db": "Szukaj modeli lub języków",
   "840f960ceb691cbb": "Zamknij modele transkrypcji",
@@ -15002,6 +15121,8 @@
     ["tracker"],
     " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że poprosisz o inny."
   ],
+  "f957e5c348af7b61": "Kopiuje tutaj zgłoszenia projektu Linear z numerami, komentarzami i plikami. W Linear nic się nie zmienia.",
+  "72483cce3c80187e": "Przenieś zgłoszenia z Linear",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "cc0a023cc43ba340": "Włącz je w Ustawieniach → Laboratorium serwera, w aplikacji desktopowej lub webowej.",
   "a0e48041016cb06a": [
@@ -15169,6 +15290,8 @@
   "ac3140520860ff19": "tygodnie",
   "7d8ffe2859155d11": "Niestandardowe",
   "ba30007427030d21": "Brak",
+  "544ddf4a68cd3620": "Wybierz",
+  "67e85754ae1a9e41": "Dokąd",
   "bc5ec5a92e253965": "Niestandardowe…",
   "a9d12fc831bed0a8": "Ilość",
   "420d6223a90d1083": "Jednostka",
@@ -15414,6 +15537,43 @@
   "58eedc0166d16a3e": "Tylko do odczytu",
   "325e7764724adb29": "Potrzebuje Ciebie",
   "9d2f6279b9c6a099": "Zgłoszenia",
+  "dc330331b43457d0": "Tutejsze zgłoszenia, które zaktualizowano",
+  "f8a2195b0d758e22": "Zgłoszenia w koszu Linear, pominięte",
+  "a3cee5fe3361724b": "Zgłoszenia, których nie przeniesiono",
+  "ca0ef2324be12b96": "Pliki, których nie udało się skopiować",
+  "80eb19f5d765cf79": "Ich zgłoszenia nadal wskazują te pliki w Linear. Przenieś ponownie, aby spróbować jeszcze raz.",
+  "ffb51066f90c65af": "Zgłoszenia do sprawdzenia w Linear",
+  "0045deacc6062e94": "Mają więcej etykiet, linków lub powiązanych zgłoszeń, niż Linear podaje naraz.",
+  "dfecb81954988d23": "Zatrzymaj",
+  "6e685f65b22fffdd": "Przestań używać zgłoszeń V3 Studio",
+  "4230a762e366b311": ["Wróć do ", ["tracker"]],
+  "88e4a02849c09b6f": ["Przestać używać zgłoszeń V3 Studio w projekcie ", ["project"], "?"],
+  "1e5dc3380c8bde78": ["Wrócić do ", ["tracker"], " dla zgłoszeń projektu ", ["project"], "?"],
+  "4c5f827a65da7f28": [
+    "Tego, co od tamtej pory utworzono lub zmieniono tutaj, nie ma w ",
+    ["tracker"],
+    ". Zostaje na tym serwerze, ale aplikacja i jej workflowy przestają to odczytywać."
+  ],
+  "8ef46c1bd25f15f0": "Kontynuuj",
+  "aadab1f6c517e860": "Zacznij od nowa",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przenieś ", ["count"], " zgłoszenie"],
+        "few": ["Przenieś ", ["count"], " zgłoszenia"],
+        "many": ["Przenieś ", ["count"], " zgłoszeń"],
+        "other": ["Przenieś ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Sprawdź ponownie",
+  "228f8b8121ab33a8": "Używaj V3 Studio w tym projekcie",
+  "71f499ac04e9d91f": ["Używać V3 Studio do zgłoszeń projektu ", ["project"], "?"],
+  "ea57b09bf69f1706": "Aplikacja, jej agenci i workflowy będą od teraz odczytywać i zapisywać zgłoszenia tego projektu tutaj. Trwające już uruchomienia workflowów dotyczące zgłoszenia zakończą się z Linear. W Linear nic się nie zmienia i możesz do niego wrócić.",
+  "1553da4218f3bebf": "Przenieś ponownie",
+  "96d677e2ed9d44c1": [["name"], ", zarchiwizowany w Linear"],
   "022900589d616a01": "Nie udało się wysłać odpowiedzi.",
   "b0c9e883d8069750": ["Odpowiedź na: ", ["header"]],
   "24054138f13bba1b": "Albo napisz własną odpowiedź",

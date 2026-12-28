@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   hasIssueTrackerTeams,
   issueTrackerAccounts,
@@ -33,6 +33,7 @@ import {
   IssueTrackerCredentialForm,
   IssueTrackerProjectRows,
 } from "./components/IssueTrackerSection";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -43,7 +44,7 @@ import { AppSignInRow } from "./components/SourceControlSignInSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
-function useDetailEnvironment(environmentId: EnvironmentId) {
+export function useDetailEnvironment(environmentId: EnvironmentId) {
   const { environments } = useEnvironments();
   const environment = environments.find(
     (entry): entry is SettingsTarget =>
@@ -58,7 +59,7 @@ function useDetailEnvironment(environmentId: EnvironmentId) {
   return { environment, canWrite: writable.has(environmentId) };
 }
 
-function DetailPage(props: { readonly title: string; readonly children: ReactNode }) {
+export function DetailPage(props: { readonly title: string; readonly children: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={props.title}>
@@ -76,7 +77,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
   );
 }
 
-const Unavailable = () => (
+export const Unavailable = () => (
   <Text className="px-2 text-base text-foreground-muted">
     <T>Connect this environment to change its settings.</T>
   </Text>
@@ -176,6 +177,7 @@ export function SettingsIssueTrackerRouteScreen({
 }>) {
   const gt = useGT();
   const messages = useMessages();
+  const navigation = useNavigation();
   const { environmentId } = route.params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const query = useEnvironmentQuery(
@@ -229,6 +231,19 @@ export function SettingsIssueTrackerRouteScreen({
                 refreshing={query.isPending}
                 refreshFailed={query.error !== null}
                 disabled={disabled}
+              />
+            </SettingsSection>
+          ) : null}
+          {tracker.builtIn === true &&
+          environment.serverConfig.environment.capabilities.ticketImport === true ? (
+            <SettingsSection
+              footer={gt`Copies a Linear project's tickets here with their numbers, comments and files. Nothing in Linear changes.`}
+            >
+              <SettingsRow
+                icon="tray.and.arrow.down"
+                label={gt`Bring tickets over from Linear`}
+                disabled={disabled}
+                onPress={() => navigation.navigate("SettingsTicketImport", { environmentId })}
               />
             </SettingsSection>
           ) : null}

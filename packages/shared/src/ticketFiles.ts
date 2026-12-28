@@ -1,9 +1,11 @@
+export const TICKET_FILE_SCHEME = "v3studio";
+
 /**
  * The address of a file V3 Studio keeps for its own tickets, as ticket text writes it:
  * `v3studio://files/<attachment id>/<file name>`. The apps show it through the server's
  * attachments; anywhere else it is only text.
  */
-const PREFIX = "v3studio://files/";
+const PREFIX = `${TICKET_FILE_SCHEME}://files/`;
 const LINK = /v3studio:\/\/files\/(ticket-files-[a-z0-9-]+)\/([^\s<>()"'`[\]\\]+)/gi;
 
 /** Whose attachments they are, in the ids of the files. */

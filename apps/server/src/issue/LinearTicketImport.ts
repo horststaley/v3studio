@@ -149,9 +149,9 @@ export class LinearTicketImport extends Context.Service<
   {
     /** The Linear projects every connected account reads. */
     readonly sources: Effect.Effect<TicketImportSources, TicketImportError>;
-    /** Where a project's import stands, or null before anyone looked. */
+    /** Where a project's import stands, or null before anyone looked. The last one, without a project. */
     readonly status: (
-      projectId: ProjectId,
+      projectId: ProjectId | undefined,
     ) => Effect.Effect<TicketImport | null, TicketImportError>;
     readonly act: (
       input: TicketImportActInput,
@@ -187,6 +187,7 @@ const make = Effect.gen(function* () {
       -- The number each prefix's next new ticket gets at least, past all Linear gave out.
       first_numbers TEXT NOT NULL,
       problem TEXT,
+      started_at TEXT NOT NULL,
       -- The binding the project had before it moved to V3 Studio, "null" for none; NULL unmoved.
       moved_from TEXT
     )
@@ -550,9 +551,13 @@ const make = Effect.gen(function* () {
   const trackerName = (binding: IssueTrackerProjectBinding | null) =>
     binding === null ? "" : binding.tracker === LINEAR ? "Linear" : binding.tracker;
 
-  const status = Effect.fn("LinearTicketImport.status")(function* (projectId: ProjectId) {
-    const job = yield* readJob(projectId);
-    if (job === undefined) return null;
+  const status = Effect.fn("LinearTicketImport.status")(function* (asked: ProjectId | undefined) {
+    const [last] = yield* sql<{ readonly project_id: ProjectId }>`
+      SELECT project_id FROM ticket_imports ORDER BY started_at DESC LIMIT 1
+    `;
+    const projectId = asked ?? last?.project_id;
+    const job = projectId === undefined ? undefined : yield* readJob(projectId);
+    if (projectId === undefined || job === undefined) return null;
     const rows = yield* readRows(projectId);
     const moved = (yield* bindingOf(projectId))?.tracker === BuiltInIssueTracker.KIND;
     const running = active?.projectId === projectId ? active : null;
@@ -575,6 +580,7 @@ const make = Effect.gen(function* () {
     return {
       projectId,
       source: job.source_name,
+      sourceId: job.source_id,
       step: job.step,
       running: running !== null,
       problem: running === null ? job.problem : null,
@@ -728,18 +734,19 @@ const make = Effect.gen(function* () {
     }
     const source = (yield* sourcesOf(accountId)).find((one) => one.id === sourceId);
     if (source === undefined) return yield* refused("Linear no longer has this project.");
+    const startedAt = DateTime.formatIso(yield* DateTime.now);
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`DELETE FROM ticket_import_tickets WHERE project_id = ${projectId}`;
         yield* sql`
           INSERT INTO ticket_imports (project_id, source_id, source_name, account_id, workspace,
-            step, cursor, read_all, first_numbers, problem, moved_from)
+            step, cursor, read_all, first_numbers, problem, started_at, moved_from)
           VALUES (${projectId}, ${source.id}, ${source.name}, ${accountId}, ${source.workspace},
-            'looking', NULL, 0, '{}', NULL, NULL)
+            'looking', NULL, 0, '{}', NULL, ${startedAt}, NULL)
           ON CONFLICT (project_id) DO UPDATE SET source_id = excluded.source_id,
             source_name = excluded.source_name, account_id = excluded.account_id,
             workspace = excluded.workspace, step = excluded.step, cursor = NULL, read_all = 0,
-            first_numbers = '{}', problem = NULL
+            first_numbers = '{}', problem = NULL, started_at = excluded.started_at
         `;
       }),
     );

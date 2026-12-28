@@ -189,6 +189,9 @@ const act = (action: TicketImportAction, projectId = GARDEN) =>
 const status = Effect.flatMap(LinearTicketImport.LinearTicketImport, (service) =>
   service.status(GARDEN),
 );
+const last = Effect.flatMap(LinearTicketImport.LinearTicketImport, (service) =>
+  service.status(undefined),
+);
 
 /** Where it stands once the work in the background has ended, or rests. */
 const settled = Effect.gen(function* () {
@@ -271,7 +274,10 @@ describe("LinearTicketImport", () => {
       expect(stopped.problem).toContain("Out for a moment.");
     });
     const second = Effect.gen(function* () {
-      expect(yield* status).toMatchObject({ step: "looking", running: false, read: 110 });
+      const stopped = { step: "looking", running: false, read: 110 };
+      expect(yield* status).toMatchObject(stopped);
+      // The page opens on it before anyone picks a project.
+      expect(yield* last).toMatchObject({ ...stopped, projectId: GARDEN, sourceId: "p-garden" });
       stopAt = null;
       yield* act({ _tag: "go-on" });
       const looked = yield* settled;

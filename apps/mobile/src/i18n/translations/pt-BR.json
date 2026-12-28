@@ -662,6 +662,103 @@
   "0a85b907cb9dc873": "Concluído",
   "d01cbbcbbb3545c6": "Mover para cima",
   "020d18c320e5dd3f": "Mover para baixo",
+  "c851b86a2d90f3e5": "Alterado aqui depois de ser trazido",
+  "595dad9416c9c2a6": "Alterado aqui e no Linear depois de ser trazido",
+  "15cb7bb0f0c7fa04": "Outro ticket aqui tem este número",
+  "d33df7ebb53a1843": "O V3 Studio não pode usar o número dele",
+  "32c31d5485c82514": "O Linear não tem mais esse arquivo",
+  "7056b378a91e63ed": "O Linear não deixou o V3 Studio ler o arquivo",
+  "53a14faca102cee4": "Não foi possível acessar o arquivo",
+  "7d782ff2685bd84a": "Tem mais de 100 MB",
+  "6874df442a8c9561": "O servidor não conseguiu salvar o arquivo",
+  "1c346819985501bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lendo o Linear: ", ["count"], " ticket até agora"],
+        "other": ["Lendo o Linear: ", ["count"], " tickets até agora"]
+      }
+    ]
+  ],
+  "4f7424b04ab38a52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Interrompido após ler ", ["count"], " ticket"],
+        "other": ["Interrompido após ler ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "aa897e9b35b8c8fb": ["Trazendo tickets: ", ["done"], " de ", ["total"]],
+  "e1dd86e8ca224648": ["Interrompido após ", ["done"], " de ", ["total"]],
+  "5bf7eb30a9ee0a44": "Nada de novo para trazer",
+  "c076764823e3747b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket será trazido"],
+        "other": [["count"], " tickets serão trazidos"]
+      }
+    ]
+  ],
+  "386c93588f61a166": "Nada de novo foi trazido",
+  "ab0fe7a8210c92ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket foi trazido"],
+        "other": [["count"], " tickets foram trazidos"]
+      }
+    ]
+  ],
+  "52226ca0bea15c6e": [
+    "O Linear limita quanto os apps podem ler por hora. Isto continua sozinho às ",
+    ["time"],
+    "."
+  ],
+  "cc2817d211b404c9": "Você pode fechar esta página. O servidor continua.",
+  "08b75559785ca392": "Nada mudou aqui ainda.",
+  "20d02d22f8823547": "Este projeto agora usa os tickets do V3 Studio.",
+  "7fd66b93b11fe8ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " execução de workflow sobre um dos tickets dele ainda está em andamento e termina com o Linear."
+        ],
+        "other": [
+          ["count"],
+          " execuções de workflow sobre os tickets dele ainda estão em andamento e terminam com o Linear."
+        ]
+      }
+    ]
+  ],
+  "6eb588c685c071da": "Por estado",
+  "918f4bc13c09d370": "O que é trazido",
+  "f9eaf23af71e0d3b": ["Os tickets mantêm seus números. Os novos começam em ", ["keys"], "."],
+  "f90af56a06571f33": "Novos tickets",
+  "cb4fa1d560070b22": "Tickets daqui a atualizar",
+  "9fee73fef652b246": "Comentários",
+  "a0d2f49cbb35d416": "Imagens e arquivos",
+  "e6f8bf490834c5f7": "Ficam como estão",
+  "76408034d0c17fc6": "Já estão aqui, sem novidades",
+  "c30cae96488dac1c": "Alterados aqui depois de serem trazidos",
+  "a6ba1901153ac2e0": "O número deles não pode ser usado aqui",
+  "890c855077ba50d5": "O que não pode vir junto",
+  "01f5d78622d1d665": "Tickets sem projeto no Linear também ficam de fora.",
+  "23ac0b04a9ca2543": "Tickets na lixeira do Linear",
+  "2c1e7bc5e30740e5": "A quem os tickets estão atribuídos",
+  "a0f9bb0962b9786d": "Prazos",
+  "494abf20dfd1b8eb": "Prioridades",
+  "1ebbc6deba9e60aa": "Estimativas",
+  "d6d620a7fe7dcd92": "Ciclos",
+  "4dc3cc107abd1806": "Reações com emoji",
   "3869625fab56d674": [
     [
       "count",
@@ -2757,6 +2854,7 @@
   "5dcbe777fa8e5518": "Provedores na nuvem",
   "0fbd3d602ac34d33": "Provedor",
   "24c9086f53cbbcf3": "Rastreador de issues",
+  "3834116105b71dec": "Trazer tickets",
   "7fb67bd2033ffe8f": "Tarefa agendada",
   "91f39260b17d267c": "Aviso de licença",
   "49cdf81a7cacba8c": "Jurídico",
@@ -3592,6 +3690,8 @@
   "efb476970bebe324": "Interrompido",
   "9e54267112d61252": "Outros",
   "4c363d865e9f082e": "Escolha um projeto",
+  "015e64d4b448dbb9": "Olhar",
+  "69647c790bdedf0b": "Primeiro, uma visão de tudo o que seria trazido. Nada muda no Linear.",
   "5d3ec9d6b326fe06": "Não foi possível iniciar a triagem",
   "38f9abb166d8185b": [["message"], " Execute ", ["command"], " em um terminal naquela máquina."],
   "53aa3165c34a2082": "Copiar comando",
@@ -11761,6 +11861,9 @@
   "c47dc3908b63dd1e": "Quebrar em duas linhas",
   "e829707b333ba513": ["Mostrar ", ["item"], " como"],
   "7eb7d22f232d5a47": ["Ocultar ", ["item"]],
+  "f9e0de2901434418": "Primeiro conecte o Linear em Rastreadores de issues, com a chave dele.",
+  "73a213320f9ded56": "Projeto do Linear",
+  "21f0d0a9271a9e04": "Consultando o Linear…",
   "51193c00b6c7443c": "Este ambiente",
   "8fad9df87dfc16db": "Pesquisar modelos ou idiomas",
   "840f960ceb691cbb": "Fechar modelos de transcrição",
@@ -13880,6 +13983,8 @@
     ["tracker"],
     " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
   ],
+  "f957e5c348af7b61": "Copia para cá os tickets de um projeto do Linear com números, comentários e arquivos. Nada muda no Linear.",
+  "72483cce3c80187e": "Trazer tickets do Linear",
   "97c2f81dfd3f97c7": "Os workflows estão desativados",
   "cc0a023cc43ba340": "Ative-os em Configurações → Labs do servidor, no app desktop ou web.",
   "a0e48041016cb06a": [
@@ -14047,6 +14152,8 @@
   "ac3140520860ff19": "semanas",
   "7d8ffe2859155d11": "Personalizado",
   "ba30007427030d21": "Nenhum",
+  "544ddf4a68cd3620": "Escolha um",
+  "67e85754ae1a9e41": "Vai para",
   "bc5ec5a92e253965": "Personalizado…",
   "a9d12fc831bed0a8": "Quantidade",
   "420d6223a90d1083": "Unidade",
@@ -14285,6 +14392,41 @@
   "58eedc0166d16a3e": "Somente leitura",
   "325e7764724adb29": "Precisam de você",
   "9d2f6279b9c6a099": "Tickets",
+  "dc330331b43457d0": "Tickets daqui atualizados",
+  "f8a2195b0d758e22": "Tickets na lixeira do Linear, deixados de fora",
+  "a3cee5fe3361724b": "Tickets que não foram trazidos",
+  "ca0ef2324be12b96": "Arquivos que não puderam ser copiados",
+  "80eb19f5d765cf79": "Os tickets ainda apontam para o Linear para esses arquivos. Traga de novo para tentar mais uma vez.",
+  "ffb51066f90c65af": "Tickets a conferir no Linear",
+  "0045deacc6062e94": "Eles têm mais etiquetas, links ou tickets relacionados do que o Linear fornece de uma vez.",
+  "dfecb81954988d23": "Parar",
+  "6e685f65b22fffdd": "Parar de usar os tickets do V3 Studio",
+  "4230a762e366b311": ["Voltar para ", ["tracker"]],
+  "88e4a02849c09b6f": ["Parar de usar os tickets do V3 Studio em ", ["project"], "?"],
+  "1e5dc3380c8bde78": ["Voltar para ", ["tracker"], " nos tickets de ", ["project"], "?"],
+  "4c5f827a65da7f28": [
+    "O que foi criado ou alterado aqui desde então não está em ",
+    ["tracker"],
+    ". Continua neste servidor, mas o app e seus workflows deixam de ler."
+  ],
+  "8ef46c1bd25f15f0": "Continuar",
+  "aadab1f6c517e860": "Começar de novo",
+  "34a729f7abad6084": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trazer ", ["count"], " ticket"],
+        "other": ["Trazer ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "29aa685875f7469e": "Olhar de novo",
+  "228f8b8121ab33a8": "Usar o V3 Studio neste projeto",
+  "71f499ac04e9d91f": ["Usar o V3 Studio nos tickets de ", ["project"], "?"],
+  "ea57b09bf69f1706": "O app, seus agentes e seus workflows passam a ler e gravar aqui os tickets deste projeto. Execuções de workflow já em andamento sobre um ticket terminam com o Linear. Nada muda no Linear, e você pode voltar atrás.",
+  "1553da4218f3bebf": "Trazer de novo",
+  "96d677e2ed9d44c1": [["name"], ", arquivado no Linear"],
   "022900589d616a01": "Não foi possível enviar a resposta.",
   "b0c9e883d8069750": ["Resposta para ", ["header"]],
   "24054138f13bba1b": "Ou escreva sua própria resposta",

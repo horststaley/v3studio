@@ -14,6 +14,7 @@ import {
   type IssueTrackerProjectBinding,
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -28,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { Tool } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -172,6 +174,7 @@ interface HarnessOptions {
   readonly trackers?: ReadonlyArray<StandaloneIssueTrackerApi>;
   readonly binding?: IssueTrackerProjectBinding;
   readonly issueOverrides?: Partial<IssueService.IssueService["Service"]> | null;
+  readonly workflowRun?: OrchestrationV2ThreadShell["workflowRun"];
 }
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
@@ -215,6 +218,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       const shell = {
         ...liveThreadShell(THREAD_ID),
         projectId: PROJECT_ID,
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
       };
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         {
@@ -357,7 +361,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       ),
       Effect.provideContext(built),
     );
-  return { links, call, threadIssues };
+  return { links, call, threadIssues, services: built };
 });
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -464,6 +468,54 @@ describe("issue toolkit handlers", () => {
         expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
         expect(unbound.message).toContain("Use one of: ENG, OPS.");
         expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+      }),
+    ),
+  );
+
+  it.effect("files an issue where a run about a ticket began, once its project has moved", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const filedIn = (kind: IssueTrackerKind) =>
+          makeLinearTracker({
+            kind,
+            create: ({ scope }) =>
+              Effect.succeed({ key: `${scope}-1`, url: "https://linear.app/x", displayKey: "x" }),
+          });
+        const BUILT_IN = IssueTrackerKind.make("v3studio");
+        for (const [subject, tracker] of [
+          ["issue", LINEAR],
+          [null, BUILT_IN],
+        ] as const) {
+          const harness = yield* makeHarness({
+            trackers: [filedIn(LINEAR), filedIn(BUILT_IN)],
+            binding: { tracker: LINEAR, scope: "ENG" },
+            issueOverrides: null,
+            workflowRun: {
+              environmentId: ENVIRONMENT_ID,
+              runId: "run-7",
+              workflow: "fix",
+              step: "write",
+            },
+          });
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+                title, status, started_at, updated_at, subject_kind)
+              VALUES ('run-7', 'fix', 1, 't', 'k', 'k', 'running', '2026-08-02T00:00:00.000Z',
+                '2026-08-02T00:00:00.000Z', ${subject})
+            `;
+            const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+            yield* bindings.set({
+              projectId: PROJECT_ID,
+              binding: { tracker: BUILT_IN, scope: "ENG" },
+              updatedAt: "2026-08-03T00:00:00.000Z",
+            });
+          }).pipe(Effect.provideContext(harness.services));
+          expect(yield* harness.call("create_issue", { title: "A part left over" })).toMatchObject({
+            tracker,
+          });
+        }
       }),
     ),
   );

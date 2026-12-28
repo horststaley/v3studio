@@ -836,6 +836,14 @@
       "types": "./src/pullRequestReviewers.ts",
       "default": "./src/pullRequestReviewers.ts"
     },
+    "./state/ticket-import": {
+      "types": "./src/state/ticketImport.ts",
+      "default": "./src/state/ticketImport.ts"
+    },
+    "./ticket-files": {
+      "types": "./src/ticketFiles.ts",
+      "default": "./src/ticketFiles.ts"
+    },
     "./issue-links": {
       "types": "./src/issueLinks.ts",
       "default": "./src/issueLinks.ts"

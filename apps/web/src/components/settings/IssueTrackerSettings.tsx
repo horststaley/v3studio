@@ -43,6 +43,7 @@ import { Skeleton } from "../ui/skeleton";
 import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { TicketImportRow } from "./TicketImportDialog";
 import { useSearchableSetting } from "./settingsSearch";
 
 // The choice of none of a tracker's scopes, which no scope's key can be.
@@ -60,8 +61,8 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
-  const canAddAccounts =
-    useServerConfigs().get(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
+  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
+  const canAddAccounts = capabilities?.issueTrackerAccounts === true;
   const trackers = query.data?.trackers ?? [];
   const accounts = query.data?.accounts ?? [];
   if (query.data === null && query.isPending) {
@@ -108,6 +109,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
             refreshing={query.isPending}
             refreshFailed={query.error !== null}
             canAddAccount={canAddAccount && account.accountId === undefined}
+            canImport={tracker.builtIn === true && capabilities?.ticketImport === true}
           />
         ));
       })}
@@ -123,6 +125,7 @@ function TrackerRow({
   refreshing,
   refreshFailed,
   canAddAccount,
+  canImport,
 }: {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
@@ -131,6 +134,7 @@ function TrackerRow({
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
   readonly canAddAccount: boolean;
+  readonly canImport: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -311,6 +315,7 @@ function TrackerRow({
                   refreshFailed={refreshFailed}
                 />
               ) : null}
+              {canImport ? <TicketImportRow environmentId={environmentId} /> : null}
               {canAddAccount ? (
                 <AddAccountRow
                   tracker={tracker}

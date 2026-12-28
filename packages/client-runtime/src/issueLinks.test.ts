@@ -117,6 +117,43 @@ describe("resolveIssueLinkTarget", () => {
   ])("leaves %s an ordinary link", (url) => {
     expect(resolveIssueLinkTarget({ url, projects })).toBeNull();
   });
+
+  it("opens a ticket that was brought over here, with no Linear account left", () => {
+    const own = IssueTrackerKind.make("v3studio");
+    const trackers = {
+      trackers: [
+        {
+          tracker: own,
+          displayName: "V3 Studio",
+          host: "v3studio",
+          scopeNoun: "prefix",
+          credential: { label: "", helpUrl: null },
+          connected: true,
+          builtIn: true,
+          account: "this server",
+          detail: null,
+          scopes: [],
+        },
+      ],
+      bindings: { [ProjectId.make("p1")]: { tracker: own, scope: "MOB" } },
+      broughtOver: [
+        {
+          workspace: "Acme",
+          projectId: ProjectId.make("p1"),
+          keys: { "MOB-12": "MOB-12", "OLD-3": "MOB-14" },
+        },
+      ],
+    };
+    const resolve = (url: string) => resolveIssueLinkTarget({ url, projects, trackers })?.ref;
+    const here = { projectId: "p1", tracker: "v3studio", host: "v3studio", scope: "MOB" };
+    expect(resolve("https://linear.app/acme/issue/MOB-12/fix-it")).toEqual({
+      ...here,
+      key: "MOB-12",
+    });
+    expect(resolve("https://linear.app/acme/issue/OLD-3")).toEqual({ ...here, key: "MOB-14" });
+    expect(resolve("https://linear.app/acme/issue/MOB-99")).toBeUndefined();
+    expect(resolve("https://linear.app/other/issue/MOB-12")).toBeUndefined();
+  });
 });
 
 describe("mayContainStandaloneIssueLink", () => {
