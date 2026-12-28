@@ -442,17 +442,23 @@ const make = Effect.gen(function* () {
     return { in: projectId, withoutBroughtOver: binding?.tracker !== BuiltInIssueTracker.KIND };
   });
 
-  /** The ticket of ours a key of another tracker now names, once its project uses V3 Studio. */
+  /**
+   * The ticket of ours a key of another tracker now names, once its project uses V3 Studio. Named
+   * by one project, only the owner's apps are led to another project's.
+   */
   const broughtOverAs = Effect.fn("IssueService.broughtOverAs")(function* (named: {
     readonly key: string;
     readonly workspace?: string;
+    readonly projectId?: ProjectId;
   }) {
     const own = yield* ownTracker;
     if (own === null) return undefined;
-    const found = yield* own.issues
+    const all = yield* own.issues
       .broughtOver(named)
       .pipe(Effect.mapError(toIssueError("resolveUrl")));
-    for (const ticket of found) {
+    const near = all.filter((ticket) => ticket.projectId === named.projectId);
+    const anywhere = named.projectId === undefined || (yield* EveryProjectsTickets);
+    for (const ticket of anywhere ? [...near, ...all] : near) {
       if (ticket.projectId === null) continue;
       const binding = (yield* readBindings(ticket.projectId)).get(ticket.projectId);
       if (binding?.tracker === BuiltInIssueTracker.KIND) return ticket;
@@ -605,7 +611,7 @@ const make = Effect.gen(function* () {
     ) {
       return ref;
     }
-    const now = yield* broughtOverAs({ key: ref.key });
+    const now = yield* broughtOverAs({ key: ref.key, projectId: ref.projectId });
     return now === undefined
       ? ref
       : {

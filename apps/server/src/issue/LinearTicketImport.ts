@@ -548,23 +548,30 @@ const make = Effect.gen(function* () {
     yield* sql`UPDATE ticket_imports SET step = 'brought' WHERE project_id = ${job.project_id}`;
   });
 
+  /**
+   * Runs going that finish with Linear: about one of the project's tickets there, or invoked by a
+   * run that was, ended or not. What a counted run invoked is part of it.
+   */
   const goingRuns = Effect.fn("LinearTicketImport.goingRuns")(function* (projectId: ProjectId) {
     const [row] = yield* sql<{ readonly going: number }>`
-      WITH about AS (
-        SELECT DISTINCT r.run_id, r.parent_run_id FROM workflow_runs r
+      WITH RECURSIVE above (going, run_id, parent_run_id) AS (
+        SELECT run_id, run_id, parent_run_id FROM workflow_runs WHERE ended_at IS NULL
+        UNION
+        SELECT a.going, r.run_id, r.parent_run_id
+        FROM above a JOIN workflow_runs r ON r.run_id = a.parent_run_id
+      ), held AS (
+        SELECT DISTINCT a.going FROM above a
+        JOIN workflow_runs r ON r.run_id = a.run_id
         LEFT JOIN workflow_run_references ref ON ref.run_id = r.run_id
           AND ref.origin = 'trigger' AND ref.kind = ${WorkflowReferenceKind.issue}
-        WHERE r.ended_at IS NULL AND (
-          (r.subject_kind = ${WorkflowReferenceKind.issue}
+        WHERE (r.subject_kind = ${WorkflowReferenceKind.issue}
             AND json_extract(r.subject_json, '$.address.projectId') = ${projectId}
             AND json_extract(r.subject_json, '$.address.tracker') = ${LINEAR})
           OR (json_extract(ref.address_json, '$.projectId') = ${projectId}
             AND json_extract(ref.address_json, '$.tracker') = ${LINEAR})
-        )
       )
-      -- What a counted run invoked is part of it.
-      SELECT COUNT(*) AS going FROM about
-      WHERE parent_run_id IS NULL OR parent_run_id NOT IN (SELECT run_id FROM about)
+      SELECT COUNT(*) AS going FROM held h JOIN workflow_runs r ON r.run_id = h.going
+      WHERE r.parent_run_id IS NULL OR r.parent_run_id NOT IN (SELECT going FROM held)
     `;
     return row?.going ?? 0;
   });

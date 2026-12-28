@@ -704,8 +704,9 @@ describe("LinearTicketImport", () => {
       yield* run("ticket", "dispatcher", about(GARDEN));
       yield* run("part", "ticket", about(GARDEN));
       yield* run("over", null, about(GARDEN), "2026-01-02");
+      yield* run("its review", "over", null);
       yield* run("another project's", null, about(MEADOW));
-      expect((yield* status)?.runsGoing).toBe(1);
+      expect((yield* status)?.runsGoing).toBe(2);
     }).pipe(Effect.provide(freshServer(linearStandIn(world([linearIssue("DEMO-1")])))));
   });
 
@@ -801,6 +802,16 @@ describe("LinearTicketImport", () => {
       // A thread's link names the old ticket, not its address.
       const kept = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" };
       expect(yield* issues.detail(kept)).toMatchObject({ tracker: V3, title: "Ticket DEMO-1" });
+
+      // Another project's agent still reads it in Linear, and the owner is led to it.
+      const elsewhere = { ...kept, projectId: MEADOW };
+      yield* connections.bindProject({
+        projectId: MEADOW,
+        binding: { tracker: V3, scope: "SHED" },
+      });
+      expect(yield* issues.detail(elsewhere)).toMatchObject({ tracker: LINEAR });
+      expect(yield* asOwner(issues.detail(elsewhere))).toMatchObject({ tracker: V3 });
+      yield* connections.bindProject({ projectId: MEADOW, binding: null });
 
       // What began before the move finishes with Linear.
       const before = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
