@@ -7579,7 +7579,7 @@
   "f8a2195b0d758e22": "Tickets en la papelera de Linear, excluidos",
   "a3cee5fe3361724b": "Tickets que no se trajeron",
   "ca0ef2324be12b96": "Archivos que no se pudieron copiar",
-  "80eb19f5d765cf79": "Sus tickets siguen apuntando a Linear para esos archivos. Vuelve a traerlos para intentarlo otra vez.",
+  "640e52375746dffa": "Sus tickets siguen apuntando a Linear para esos archivos. Vuelve a traerlos para intentarlo otra vez. Con los tickets que se cambiaron aquí o están en la papelera de Linear no se vuelve a intentar.",
   "ffb51066f90c65af": "Tickets que conviene revisar en Linear",
   "0045deacc6062e94": "Tienen más etiquetas, enlaces o tickets relacionados de los que Linear entrega de una vez.",
   "dfecb81954988d23": "Detener",

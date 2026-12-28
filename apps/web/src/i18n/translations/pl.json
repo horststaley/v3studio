@@ -4198,7 +4198,7 @@
   "f8a2195b0d758e22": "Zgłoszenia w koszu Linear, pominięte",
   "a3cee5fe3361724b": "Zgłoszenia, których nie przeniesiono",
   "ca0ef2324be12b96": "Pliki, których nie udało się skopiować",
-  "80eb19f5d765cf79": "Ich zgłoszenia nadal wskazują te pliki w Linear. Przenieś ponownie, aby spróbować jeszcze raz.",
+  "640e52375746dffa": "Ich zgłoszenia nadal wskazują te pliki w Linear. Przenieś ponownie, aby spróbować jeszcze raz. W przypadku zgłoszeń zmienionych tutaj lub znajdujących się w koszu Linear próba nie jest ponawiana.",
   "ffb51066f90c65af": "Zgłoszenia do sprawdzenia w Linear",
   "0045deacc6062e94": "Mają więcej etykiet, linków lub powiązanych zgłoszeń, niż Linear podaje naraz.",
   "dfecb81954988d23": "Zatrzymaj",

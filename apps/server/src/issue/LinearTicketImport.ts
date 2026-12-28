@@ -456,8 +456,13 @@ const make = Effect.gen(function* () {
     return fetched;
   });
 
-  /** One left as it is may lack files from when it came over, which are named again. */
-  const settle = (job: JobRow, row: ReadRow, outcome: Standing, unread = row.own_unread ?? "[]") =>
+  /** One of this project that is left as it is may lack files, which are named again. */
+  const settle = (
+    job: JobRow,
+    row: ReadRow,
+    outcome: Standing,
+    unread = (row.own_place === "here" ? row.own_unread : null) ?? "[]",
+  ) =>
     sql`
       UPDATE ticket_import_tickets
       SET outcome = ${outcome}, unread_json = ${unread}, ticket_json = ''

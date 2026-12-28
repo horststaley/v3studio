@@ -290,7 +290,9 @@ function resultSections(job: TicketImport, resolve: M): TicketImportSection[] {
       key: "files",
       title: resolve(msg("Files that couldn't be copied")),
       note: resolve(
-        msg("Their tickets still point at Linear for them. Bring over again to try once more."),
+        msg(
+          "Their tickets still point at Linear for them. Bring over again to try once more. Tickets changed here or in Linear's trash aren't tried again.",
+        ),
       ),
       lines: result.files.map(({ key, name, reason }, at) => ({
         key: `${key}:${at}`,

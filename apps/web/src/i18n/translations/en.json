@@ -3198,7 +3198,7 @@
   "f8a2195b0d758e22": "Tickets in Linear's trash, left out",
   "a3cee5fe3361724b": "Tickets that didn't come over",
   "ca0ef2324be12b96": "Files that couldn't be copied",
-  "80eb19f5d765cf79": "Their tickets still point at Linear for them. Bring over again to try once more.",
+  "640e52375746dffa": "Their tickets still point at Linear for them. Bring over again to try once more. Tickets changed here or in Linear's trash aren't tried again.",
   "ffb51066f90c65af": "Tickets to check in Linear",
   "0045deacc6062e94": "They have more labels, links or related tickets than Linear gives at once.",
   "dfecb81954988d23": "Stop",

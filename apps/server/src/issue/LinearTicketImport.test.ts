@@ -1408,8 +1408,9 @@ describe("LinearTicketImport", () => {
       "/w/f/plan": () => new Response(null, { status: 403 }),
     };
     const page = { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } };
-    const issue = linearIssue("DEMO-1", { description: `![Plan](${PLAN})`, attachments: page });
-    const linear = linearStandIn(world([issue], files), ({ operation }) =>
+    const holds = { description: `![Plan](${PLAN})`, attachments: page };
+    const garden = world([linearIssue("DEMO-1", holds)], files);
+    const linear = linearStandIn(garden, ({ operation }) =>
       operation === "query T3ImportBeside"
         ? Response.json({
             data: {
@@ -1430,6 +1431,16 @@ describe("LinearTicketImport", () => {
     };
     return Effect.gen(function* () {
       expect((yield* lookAndBring).result).toMatchObject({ fresh: 1, ...missing });
+      // Another project here that leaves the ticket where it is lacks no file.
+      const service = yield* LinearTicketImport.LinearTicketImport;
+      yield* act({ _tag: "look", sourceId: "p-garden" }, MEADOW);
+      yield* service.drain;
+      yield* act({ _tag: "bring" }, MEADOW);
+      yield* service.drain;
+      expect((yield* service.status(MEADOW))?.result).toMatchObject({
+        left: [{ key: "DEMO-1", reason: "in-another-project" }],
+        files: [],
+      });
       yield* comment("DEMO-1", "Changed here.");
       files["/w/f/plan"] = png;
       expect((yield* lookAndBring).result).toMatchObject({
@@ -1437,6 +1448,8 @@ describe("LinearTicketImport", () => {
         ...missing,
       });
       expect((yield* ticket("DEMO-1")).body).toContain(PLAN);
+      garden.projects[0]!.issues = [linearIssue("DEMO-1", { ...holds, trashed: true })];
+      expect((yield* lookAndBring).result).toMatchObject({ trash: 1, files: missing.files });
     }).pipe(Effect.provide(freshServer(linear)));
   });
 

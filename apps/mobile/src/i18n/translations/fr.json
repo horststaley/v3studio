@@ -7601,7 +7601,7 @@
   "f8a2195b0d758e22": "Tickets dans la corbeille de Linear, laissés de côté",
   "a3cee5fe3361724b": "Tickets non transférés",
   "ca0ef2324be12b96": "Fichiers qui n’ont pas pu être copiés",
-  "80eb19f5d765cf79": "Leurs tickets pointent toujours vers Linear pour ces fichiers. Transférez de nouveau pour réessayer.",
+  "640e52375746dffa": "Leurs tickets pointent toujours vers Linear pour ces fichiers. Transférez de nouveau pour réessayer. Aucun nouvel essai n’est fait pour les tickets modifiés ici ou placés dans la corbeille de Linear.",
   "ffb51066f90c65af": "Tickets à vérifier dans Linear",
   "0045deacc6062e94": "Ils ont plus d’étiquettes, de liens ou de tickets associés que Linear n’en donne à la fois.",
   "dfecb81954988d23": "Arrêter",

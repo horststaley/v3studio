@@ -7545,7 +7545,7 @@
   "f8a2195b0d758e22": "Tickets na lixeira do Linear, deixados de fora",
   "a3cee5fe3361724b": "Tickets que não foram trazidos",
   "ca0ef2324be12b96": "Arquivos que não puderam ser copiados",
-  "80eb19f5d765cf79": "Os tickets ainda apontam para o Linear para esses arquivos. Traga de novo para tentar mais uma vez.",
+  "640e52375746dffa": "Os tickets ainda apontam para o Linear para esses arquivos. Traga de novo para tentar mais uma vez. Para tickets alterados aqui ou que estão na lixeira do Linear, não há nova tentativa.",
   "ffb51066f90c65af": "Tickets a conferir no Linear",
   "0045deacc6062e94": "Eles têm mais etiquetas, links ou tickets relacionados do que o Linear fornece de uma vez.",
   "dfecb81954988d23": "Parar",

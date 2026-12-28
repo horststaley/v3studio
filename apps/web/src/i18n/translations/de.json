@@ -3848,7 +3848,7 @@
   "f8a2195b0d758e22": "Tickets im Papierkorb von Linear, ausgelassen",
   "a3cee5fe3361724b": "Tickets, die nicht übernommen wurden",
   "ca0ef2324be12b96": "Dateien, die nicht kopiert werden konnten",
-  "80eb19f5d765cf79": "Ihre Tickets verweisen dafür weiterhin auf Linear. Übernimm sie erneut, um es noch einmal zu versuchen.",
+  "640e52375746dffa": "Ihre Tickets verweisen dafür weiterhin auf Linear. Übernimm sie erneut, um es noch einmal zu versuchen. Bei Tickets, die hier geändert wurden oder im Papierkorb von Linear liegen, wird es nicht erneut versucht.",
   "ffb51066f90c65af": "Tickets, die du in Linear prüfen solltest",
   "0045deacc6062e94": "Sie haben mehr Labels, Links oder verknüpfte Tickets, als Linear auf einmal liefert.",
   "dfecb81954988d23": "Anhalten",

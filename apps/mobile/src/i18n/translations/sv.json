@@ -7341,7 +7341,7 @@
   "f8a2195b0d758e22": "Ärenden i Linears papperskorg, utelämnade",
   "a3cee5fe3361724b": "Ärenden som inte togs över",
   "ca0ef2324be12b96": "Filer som inte kunde kopieras",
-  "80eb19f5d765cf79": "Deras ärenden pekar fortfarande på Linear för dem. Ta över igen för att försöka en gång till.",
+  "640e52375746dffa": "Deras ärenden pekar fortfarande på Linear för dem. Ta över igen för att försöka en gång till. För ärenden som har ändrats här eller ligger i Linears papperskorg görs inget nytt försök.",
   "ffb51066f90c65af": "Ärenden att kontrollera i Linear",
   "0045deacc6062e94": "De har fler etiketter, länkar eller relaterade ärenden än Linear ger på en gång.",
   "dfecb81954988d23": "Stoppa",
