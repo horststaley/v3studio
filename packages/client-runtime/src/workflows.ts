@@ -594,6 +594,8 @@ export function workflowRunState(
     tone: "working",
   } as const;
   if (node.questions.length > 0) return input;
+  // Something below it holds it up, or asks on though it was cancelled; say that over the rest.
+  if (run.status !== "paused" && node.children.some(workflowNeedsPerson)) return input;
   switch (run.status) {
     case "paused":
       return {
@@ -602,8 +604,6 @@ export function workflowRunState(
       };
     case "running":
     case "waiting": {
-      // Something below it holds it up; say that over what it does meanwhile.
-      if (node.children.some(workflowNeedsPerson)) return input;
       if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
@@ -875,15 +875,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: Workflo
   const holding = below.find(
     (child) => child.questions.length > 0 || child.run.status === "paused",
   );
+  if (holding !== undefined && run.status !== "paused") {
+    return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve, clock)}`;
+  }
   switch (run.status) {
     case "paused":
       // Its state beside this says it paused, so why is enough; its page names the step.
       return pauseReason(run, resolve) || workflowPauseLine(run, resolve);
     case "running":
     case "waiting": {
-      if (holding !== undefined) {
-        return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve, clock)}`;
-      }
       const step = run.progress?.step;
       if (run.status === "running") {
         const title =

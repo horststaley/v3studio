@@ -108,6 +108,10 @@ export const workflowListTitle = (
 const rank = ({ kind, node }: WorkflowListRow) =>
   kind === "dispatcher" ? 0 : workflowNeedsPerson(node) ? 1 : node.run.endedAt === null ? 2 : 3;
 
+/** Whether a run, or one it invoked, hasn't ended: a cancelled run's own can still go on or ask. */
+const underWay = (node: WorkflowRunNode): boolean =>
+  node.run.endedAt === null || node.children.some(underWay);
+
 /**
  * One server's runs as a list a person reads: pieces of work by project, newest change first. A
  * run another invoked is reached through that one. What counts as background is each workflow's
@@ -155,8 +159,8 @@ export function workflowList(
     if (!same) dispatchers.set(node, projectKey);
   }
   for (const node of roots) {
+    if (tab === "running" && !underWay(node)) continue;
     const { run } = node;
-    if (tab === "running" && run.endedAt !== null) continue;
     const { row, projectKey } = rowOf(node);
     const as = listedAs.get(run.workflow);
     if (dispatchers.has(node) && (run.endedAt === null || row.project !== null)) {

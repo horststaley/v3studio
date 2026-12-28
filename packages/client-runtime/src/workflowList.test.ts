@@ -294,6 +294,24 @@ describe("the list of work", () => {
     expect(background).toEqual(["nothing"]);
   });
 
+  it("keeps a cancelled run under Running while one it invoked still asks or goes on", () => {
+    const cancelled = { ...done(3), status: "cancelled" } as const;
+    const { projects } = listOf(
+      [
+        run("over", cancelled),
+        run("asked", cancelled),
+        run("asking", { parentRunId: "asked", status: "waiting", detail: "approve" }),
+        run("stopping", cancelled),
+        run("going", { parentRunId: "stopping" }),
+      ],
+      { tab: "running", questions: [asks("asking")] },
+    );
+    expect(projects.flatMap(([, rows]) => rows)).toEqual([
+      "asked | Needs you | asking: Asks: Plant the beans?",
+      "stopping | Cancelled | Ended early",
+    ]);
+  });
+
   it("tells a round, a wake-up's time, and since when, with no step's name or id", () => {
     const progress = (step: Partial<NonNullable<WorkflowRun["progress"]>["step"]>) => ({
       progress: {
