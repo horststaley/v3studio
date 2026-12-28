@@ -455,17 +455,16 @@ const make = Effect.gen(function* () {
   });
 
   /** Every read of a binding, so one that fails is never taken for a project without one. */
+  const bindingUnread = (cause: unknown) =>
+    new IssueOperationError({
+      operation: "listProjects",
+      detail: "The project's issue tracker binding could not be read.",
+      cause,
+    });
   const readBindings = (projectId?: ProjectId) =>
-    bindings.list(projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project's issue tracker binding could not be read.",
-            cause,
-          }),
-      ),
-    );
+    bindings.list(projectId).pipe(Effect.mapError(bindingUnread));
+  const pastAccount = (projectId: ProjectId, tracker: IssueTrackerKind) =>
+    bindings.pastAccount(projectId, tracker).pipe(Effect.mapError(bindingUnread));
 
   /**
    * One project's own tickets. Those that came over are for its agents and workflows only once it
@@ -585,21 +584,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const pastAccount = (projectId: ProjectId, tracker: IssueTrackerKind) =>
-    bindings.pastAccount(projectId, tracker).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project's issue tracker binding could not be read.",
-            cause,
-          }),
-      ),
-    );
-
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
-   * references with the account it last read that tracker with. The tracker decides what the account may change.
+   * references with the account it last read that tracker with. The tracker decides what the
+   * account may change.
    */
   const requireStandaloneProject = (
     ref: IssueScopeRef,
