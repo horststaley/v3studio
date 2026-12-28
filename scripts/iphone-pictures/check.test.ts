@@ -93,6 +93,7 @@ const walk = Effect.fnUntraced(function* (
   };
   const noted = yield* Ref.make({
     lostPresses: 0,
+    goneSidebars: [] as ReadonlyArray<string>,
     knownFaults: [] as ReadonlyArray<string>,
     crashes: [] as ReadonlyArray<string>,
     blackScreens: 0,
@@ -278,6 +279,31 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
         const never = yield* walk((call) => call.includes(`expect ${tab} `), { pages });
         assert.lengthOf(never.missed, 1);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("opens a sidebar that is gone while its button says it is open, and counts that", () =>
+    Effect.gen(function* () {
+      const pages = [{ name: "list", press: ["control:PRs"] as const, shows: "a row" }];
+      // The app takes the sidebar for open, and only a second press brings it back.
+      let button = "Hide";
+      let there = false;
+      const gone = yield* walk(
+        (call) => {
+          const pressed = /activate control:(Hide|Show) sidebar/.exec(call)?.[1];
+          if (pressed !== undefined && pressed !== button) return true;
+          if (pressed === "Show") there = true;
+          if (pressed !== undefined) button = pressed === "Hide" ? "Show" : "Hide";
+          if (/expect control:(Hide|Show) sidebar/.test(call)) return !call.includes(button);
+          return !there && /expect control:(Chats|Issues|Needs you|PRs) /.test(call);
+        },
+        { pages },
+      );
+      assert.deepEqual(gone.missed, []);
+      assert.lengthOf(gone.goneSidebars, 1);
+      // A sidebar that is there stays as it is.
+      const fine = yield* walk((call) => call.includes("Show sidebar"), { pages });
+      assert.deepEqual([fine.missed, fine.goneSidebars], [[], []]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("doesn't press again when the page took the tabs away", () =>
@@ -489,11 +515,18 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it("says in GitHub's 140 characters what was missed and what a second try changed", () => {
     const miss = (page: string) => ({ step: `duo-open-turned ${page}`, why: "a phone's words" });
-    const none = { missed: [], lostPresses: 0, knownFaults: [], crashes: [], blackScreens: 0 };
+    const none = {
+      missed: [],
+      lostPresses: 0,
+      knownFaults: [],
+      crashes: [],
+      blackScreens: 0,
+      goneSidebars: [],
+    };
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
-      "All 44 steps passed, 2 only when tried again alone. Lost tab presses: 3",
+      "All 44 steps passed, 2 only when tried again alone. Lost presses: 3",
     );
     const most = {
       missed: [],
@@ -501,10 +534,14 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       knownFaults: ["a", "b", "c"],
       crashes: Array.from({ length: 100 }, () => "d"),
       blackScreens: 10,
+      goneSidebars: Array.from({ length: 100 }, () => "e"),
     };
     const passed = statusLine(444, most, 400);
     assert.isAtMost(passed.length, 140);
-    assert.match(passed, /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10$/);
+    assert.match(
+      passed,
+      /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10\. No sidebar: 100$/,
+    );
     const long = statusLine(
       444,
       { ...most, missed: Array.from({ length: 100 }, () => miss("a".repeat(20))) },

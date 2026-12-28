@@ -147,6 +147,8 @@ const Noted = Schema.Struct({
   crashes: Schema.Array(Schema.String),
   /** How often a phone's opened screen stayed black, which is the simulator's fault and not the app's. */
   blackScreens: Schema.Number,
+  /** The steps where a turned Duo's sidebar was gone while the app took it for open. A fault of the app. */
+  goneSidebars: Schema.Array(Schema.String),
 });
 const Walked = Schema.Struct({
   ...Noted.fields,
@@ -236,18 +238,30 @@ export const photograph = Effect.fn("photograph")(function* (
     );
   const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
+  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
+  const activate = (target: string) => sim("ax-action", "activate", target);
+  let step = "";
+  // The button says "Hide sidebar", but no sidebar is there: a person presses it twice. It is counted, not hidden.
+  const reopenSidebar = Effect.gen(function* () {
+    if (!(yield* succeeds(expected("control:Hide sidebar", 1)))) return;
+    if (yield* succeeds(expected("control:Needs you", 3))) return;
+    yield* activate("control:Hide sidebar");
+    yield* expected("control:Show sidebar", 3);
+    yield* activate("control:Show sidebar");
+    yield* Ref.update(noted, (all) => ({ ...all, goneSidebars: [...all.goneSidebars, step] }));
+  }).pipe(Effect.ignore);
   // What a turned phone has no room for is further down the page.
   // A busy phone's keyboard can take long to come up, and scrolling would only send it away.
   const shown = (target: string) =>
     target.startsWith("key:")
       ? expected(target, 45)
-      : expected(target, 8).pipe(
-          Effect.catch(() =>
-            sim("scroll-to", target).pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
-          ),
-        );
-  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
-  const activate = (target: string) => sim("ax-action", "activate", target);
+      : Effect.firstSuccessOf([
+          expected(target, 8),
+          sim("scroll-to", target).pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
+          // It stops as soon as the target is on the screen, which can be under the tab bar.
+          sim("scroll", "down", "0.3").pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
+          reopenSidebar.pipe(Effect.andThen(expected(target, 8))),
+        ]);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
   /** Waits until this tab is there, or the other one, and returns the one that is. */
   const tabThere = (tab: string, other = tab) =>
@@ -255,7 +269,9 @@ export const photograph = Effect.fn("photograph")(function* (
       Effect.as(tab),
       Effect.catch(() => expected(other, 1).pipe(Effect.as(other))),
       // On an open Duo that is turned, the tabs are in the sidebar. An app that is still starting has neither.
-      Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
+      Effect.tapError(() =>
+        activate("control:Show sidebar").pipe(Effect.catch(() => reopenSidebar)),
+      ),
       Effect.retry({ times: 20 }),
     );
   // Now and then a press is lost, most often the first after the app starts.
@@ -291,7 +307,6 @@ export const photograph = Effect.fn("photograph")(function* (
     Effect.map(({ stdout }) => hidden(stdout)),
     Effect.orElseSucceed(() => ""),
   );
-  let step = "";
   let lastExit = "";
   // The walk's own way to end the app shows as a SIGKILL, now and then only after the next start.
   let endedByWalk = false;
@@ -548,7 +563,7 @@ export const photograph = Effect.fn("photograph")(function* (
 /** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
 export const statusLine = (
   total: number,
-  { missed, lostPresses, knownFaults, crashes, blackScreens }: Walked,
+  { missed, lostPresses, knownFaults, crashes, blackScreens, goneSidebars }: Walked,
   /** How many steps were walked a second time; undefined on the first walk. */
   again?: number,
 ) => {
@@ -559,11 +574,12 @@ export const statusLine = (
     return `Missed ${missed.length} of ${total} steps${twice}: ${named.join(", ")}${more}`;
   }
   const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
-  const lost = lostPresses === 0 ? "" : `. Lost tab presses: ${lostPresses}`;
+  const lost = lostPresses === 0 ? "" : `. Lost presses: ${lostPresses}`;
   const known = knownFaults.length === 0 ? "" : `. Known faults: ${knownFaults.length}`;
   const crashed = crashes.length === 0 ? "" : `. Crashes: ${crashes.length}`;
   const black = blackScreens === 0 ? "" : `. Black screens: ${blackScreens}`;
-  return `All ${total} steps passed${alone}${lost}${known}${crashed}${black}`;
+  const sidebars = goneSidebars.length === 0 ? "" : `. No sidebar: ${goneSidebars.length}`;
+  return `All ${total} steps passed${alone}${lost}${known}${crashed}${black}${sidebars}`;
 };
 
 const check = Effect.fn("check")(function* (options: {
@@ -597,6 +613,7 @@ const check = Effect.fn("check")(function* (options: {
 
   const noted = yield* Ref.make<Noted>({
     lostPresses: before?.lostPresses ?? 0,
+    goneSidebars: before?.goneSidebars ?? [],
     knownFaults: before?.knownFaults ?? [],
     crashes: before?.crashes ?? [],
     blackScreens: before?.blackScreens ?? 0,
@@ -644,6 +661,7 @@ const check = Effect.fn("check")(function* (options: {
     ...reasons(walked.missed),
     ...walked.crashes.map((crash) => `The app crashed in ${crash}`),
     `Lost tab presses, pressed again: ${walked.lostPresses}`,
+    ...walked.goneSidebars.map((name) => `The sidebar was gone but taken for open in ${name}`),
     `Opened screens that stayed black, the simulator's fault: ${walked.blackScreens}`,
     ...(walked.knownFaults.length === 0
       ? []
