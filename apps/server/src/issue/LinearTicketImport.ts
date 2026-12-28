@@ -702,9 +702,14 @@ const make = Effect.gen(function* () {
                   ...file,
                 })),
               ),
-              // One with nothing new too: what Linear holds beyond its limit shows no change.
+              // One with nothing new too, as what Linear holds beyond its limit shows no change, and
+              // one that is in Linear's trash since.
               cutShort: rows
-                .filter((row, at) => row.cut_short === 1 && IS_HERE.has(standings[at]!))
+                .filter(
+                  (row, at) =>
+                    row.cut_short === 1 &&
+                    (IS_HERE.has(standings[at]!) || row.own_place === "here"),
+                )
                 .map(named),
             },
       runsGoing: yield* goingRuns(projectId),

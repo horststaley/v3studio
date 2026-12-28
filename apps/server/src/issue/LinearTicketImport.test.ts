@@ -1483,7 +1483,7 @@ describe("LinearTicketImport", () => {
       });
       expect((yield* ticket("DEMO-1")).body).toContain(PLAN);
       garden.projects[0]!.issues = [linearIssue("DEMO-1", { ...holds, trashed: true })];
-      expect((yield* lookAndBring).result).toMatchObject({ trash: 1, files: missing.files });
+      expect((yield* lookAndBring).result).toMatchObject({ trash: 1, ...missing });
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
