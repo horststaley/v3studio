@@ -29,6 +29,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
 import { Menu } from "../../../components/ui/Menu";
+import { KeyboardScrollTarget } from "../../../components/ui/KeyboardScrollView";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
@@ -198,29 +199,32 @@ export function IssueTrackerCredentialForm(props: {
   return (
     <View className="gap-3 p-4">
       {fields.map((field) => (
-        <ConnectionFormField
-          key={field.key}
-          label={field.label}
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder={field.placeholder ?? field.label}
-          editable={!locked}
-          value={drafts[field.key] ?? ""}
-          onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
-        />
+        <KeyboardScrollTarget key={field.key}>
+          <ConnectionFormField
+            label={field.label}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={field.placeholder ?? field.label}
+            editable={!locked}
+            value={drafts[field.key] ?? ""}
+            onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
+          />
+        </KeyboardScrollTarget>
       ))}
-      <SecretTextInput
-        accessibilityLabel={tracker.credential.label}
-        placeholder={
-          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
-        }
-        value={draft}
-        onChangeText={setDraft}
-        onSubmitEditing={(value) => {
-          if (value.trim()) void submit(value.trim());
-        }}
-        editable={!locked}
-      />
+      <KeyboardScrollTarget>
+        <SecretTextInput
+          accessibilityLabel={tracker.credential.label}
+          placeholder={
+            replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
+          }
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={(value) => {
+            if (value.trim()) void submit(value.trim());
+          }}
+          editable={!locked}
+        />
+      </KeyboardScrollTarget>
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">
           {failure}

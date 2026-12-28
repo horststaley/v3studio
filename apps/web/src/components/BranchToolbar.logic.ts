@@ -4,7 +4,7 @@ import type { VcsRef } from "@t3tools/contracts/git";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
-import { type M, mSource, msg } from "gt-react";
+import { type M, mSource, msg, type Msg } from "gt-react";
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -115,10 +115,10 @@ export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = mS
   return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
 }
 
-export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
-  recursive: msg("Recursive"),
-  "top-level": msg("Top level only"),
-  none: msg("Skip"),
+export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string | Msg> = {
+  recursive: msg({ context: "which git submodules" })`All`,
+  "top-level": msg("Only the repository's own"),
+  none: msg({ context: "which git submodules" })`None`,
 };
 
 export function resolveCurrentWorkspaceLabel(

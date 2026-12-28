@@ -10,6 +10,7 @@ import * as Activity from "effect/workflow/Activity";
 import * as DurableDeferred from "effect/workflow/DurableDeferred";
 import { checkOptions } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
+import type { InStep } from "./stepServices.ts";
 import {
   claim,
   type InRun,
@@ -57,6 +58,11 @@ const LOST_READS = 4;
 /** `V` is the value the label's functions are given: the agent's, or for `agent.try` its attempt. */
 export interface AgentOptions<A, I, V = A> extends AgentLaunch {
   readonly brief: string;
+  /**
+   * Makes the brief anew when the step starts its job again from the top: resumed after a pause,
+   * or once more after its turn died. Without it, the job starts again with `brief`.
+   */
+  readonly rebrief?: Effect.Effect<string, never, InStep>;
   /** Which T3 tools the new thread's agent may call. Unset is every tool, as for any thread. */
   readonly role?: WorkflowAgentRole;
   /** The new thread's title. `<workflow>: <step>` by default. */
@@ -90,6 +96,7 @@ type Attempt<A> =
 
 const AGENT_OPTIONS = [
   "brief",
+  "rebrief",
   "returns",
   "model",
   "project",
@@ -449,6 +456,17 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     );
 
   for (let round = 0; ; round++) {
+    // Journaled before the turn starts, so a start that is run again asks for the same.
+    const brief =
+      round === 0 || options.rebrief === undefined
+        ? options.brief
+        : yield* journaled(
+            run,
+            name,
+            `agent/${name}/${round}/brief`,
+            Schema.String,
+            Effect.provideContext(options.rebrief, run.forStep(name)),
+          );
     let turn = yield* journaled(
       run,
       name,
@@ -462,7 +480,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           labelStart(options.label),
           agentMessageId(keyOf(`${round}`)),
         ),
-        start(`${round}`, options.brief, options.thread),
+        start(`${round}`, brief, options.thread),
       ),
     );
     // Counted from the step's first turn, so corrections do not buy more time.

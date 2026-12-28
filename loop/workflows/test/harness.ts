@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../../../apps/server/src/persistence/Migrations/110_Workflows.ts";
@@ -172,6 +173,14 @@ export interface WardenScript {
   holds: Array<unknown>;
 }
 
+/** A new text of the ticket. */
+export interface Rewrite {
+  readonly title?: string;
+  readonly body: string;
+  /** Made in the tracker alone. */
+  readonly edit?: true;
+}
+
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
@@ -192,6 +201,19 @@ export interface Scenario {
     | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
     | null
     | undefined;
+  /**
+   * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
+   * question before it is answered, a wait by its name, or `reading` as it reads its ticket.
+   */
+  readonly tells?: (
+    at: string,
+  ) => { readonly text: string; readonly beforeMerge?: true } | undefined;
+  /**
+   * How the ticket changes once the run is at `at`, as for `tells`: each text in turn, put in the
+   * tracker, and approved by the owner unless it is an `edit`. `gate/<head>` is once the gate allowed
+   * that head. Its news is in `World.news`.
+   */
+  readonly rewrites?: (at: string) => ReadonlyArray<Rewrite> | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -380,6 +402,9 @@ export interface World {
   readonly ticketComments: Array<string>;
   /** The ticket's body as the tracker holds it now; a test may edit it mid-run. */
   ticketBody: string;
+  ticketTitle: string;
+  /** What waits for the project's dispatcher at the run's end, when a scenario rewrites the ticket. */
+  news: ReadonlyArray<{ readonly id: string; readonly kind: string }>;
   /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
   /** Moves the tracker refused. */
@@ -389,10 +414,14 @@ export interface World {
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** What came of each message of `Scenario.tells`, by where the run was. */
+  readonly told: Array<readonly [at: string, came: string]>;
   /** How each sweep a scenario runs ended, and what it named itself. */
   readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
   /** The fake Aristotle as it stands; undefined without one. */
   readonly aristotle: () => FakeAristotle | undefined;
+  /** Changes the ticket, as a scenario's `rewrites` has it, once the gate allowed this head. */
+  gated?: (head: string) => Promise<void>;
   /** The run as it paused at `upgrade.at`, before the restart. */
   paused?: Ended;
 }
@@ -728,7 +757,9 @@ const wardenServer = (world: World) =>
             creator: { login: GATE_APP },
           });
           world.warden.afterGate?.(gate, world);
-          return reply("allow", decided.reasons);
+          return void (world.gated?.(gate.head) ?? Promise.resolve()).then(() =>
+            reply("allow", decided.reasons),
+          );
         }
         default:
           return reply("deny", ["unknown op"]);
@@ -750,6 +781,12 @@ const ticketDetail = (world: World) => {
   return {
     ...issue,
     state: TICKET_STATES.find((state) => state.name === name) ?? { category: "open", name },
+    // As Linear's address, which ends in the title's words, so a new title changes it.
+    url:
+      world.ticketTitle === issue.title
+        ? issue.url
+        : `${issue.url}/${world.ticketTitle.toLowerCase().replaceAll(" ", "-")}`,
+    title: world.ticketTitle,
     body: world.ticketBody,
     writable: true,
     states: TICKET_STATES,
@@ -911,10 +948,13 @@ export const runTicket = async (scenario: Scenario) => {
     },
     wardenRequests: [],
     turns: [],
+    told: [],
     sweeps: [],
     agentStarts: [],
     ticketComments: [],
     ticketBody: "Please add the thing.",
+    ticketTitle: issue.title,
+    news: [],
     ticketStates: [],
     refusedMoves: [],
     answered: [],
@@ -981,6 +1021,7 @@ export const runTicket = async (scenario: Scenario) => {
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
       world.agentStarts.push(input.origin.step);
+      yield* tell(input.origin.runId, input.origin.step);
       if (!outputs.has(input.key)) {
         const turn: Turn = {
           key: input.key,
@@ -1018,13 +1059,60 @@ export const runTicket = async (scenario: Scenario) => {
       return yield* Effect.succeed("ended" as const);
     }),
   });
+  let server: Workflows.Workflows["Service"] | undefined;
+  /** The run being driven. */
+  let driven: string | undefined;
+  const toldAt = new Set<string>();
+  const rewrittenAt = new Set<string>();
+  let yeses = 0;
+  /** Changes the ticket as `scenario.rewrites` has it for `at`, once. */
+  const rewrite = Effect.fn("test.rewrite")(function* (at: string) {
+    const texts = rewrittenAt.has(at) ? undefined : scenario.rewrites?.(at);
+    if (texts === undefined || server === undefined) return;
+    rewrittenAt.add(at);
+    for (const { title, body, edit } of texts) {
+      world.ticketTitle = title ?? world.ticketTitle;
+      world.ticketBody = body;
+      if (edit === true) continue;
+      const { url } = ticketDetail(world);
+      const now = yield* DateTime.now;
+      yield* Effect.orDie(
+        server.storeSet(keys.dispatcherApproval("example", issue), {
+          url,
+          title: world.ticketTitle,
+          body,
+          sessionId: OWNER_SESSION,
+          // Beside the answers' own times, and never the same twice.
+          at: DateTime.formatIso(DateTime.add(now, { milliseconds: yeses++ })),
+        }),
+      );
+    }
+  });
+  if (scenario.rewrites !== undefined) {
+    world.gated = (head) => Effect.runPromise(rewrite(`gate/${head}`));
+  }
+  /** Sends what `scenario.tells` has for `at`, once. */
+  const tell = Effect.fn("test.tell")(function* (runId: string, at: string) {
+    yield* rewrite(at);
+    const message = toldAt.has(at) ? undefined : scenario.tells?.(at);
+    if (message === undefined || server === undefined) return;
+    toldAt.add(at);
+    const came = yield* Effect.orDie(
+      server.keepMessage(runId, { text: message.text, beforeMerge: message.beforeMerge === true }),
+    );
+    world.told.push([at, came]);
+  });
   const lostReplies = new Set<string>();
   const forge = WorkflowForge.of({
     ...unavailable,
     issues: {
       ...unavailable.issues,
       list: () => Effect.succeed(scenario.listed ?? []),
-      read: () => Effect.sync(() => ticketDetail(world)),
+      read: () =>
+        Effect.gen(function* () {
+          if (driven !== undefined) yield* tell(driven, "reading");
+          return ticketDetail(world);
+        }),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
       setState: (_, name) =>
         Effect.suspend(() => {
@@ -1079,6 +1167,25 @@ export const runTicket = async (scenario: Scenario) => {
       runId: string,
       until?: string,
     ) {
+      server = workflows;
+      driven = runId;
+      // A short sleep leaves the run running, so its step is looked for at each change.
+      if (scenario.tells !== undefined) {
+        yield* workflows.watch.pipe(
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const { steps } = yield* workflows.get(runId);
+              for (const step of steps) {
+                if (step.kind === "sleep" && step.status === "running") {
+                  yield* tell(runId, step.name);
+                }
+              }
+            }),
+          ),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
+      }
       for (;;) {
         const run = yield* workflows
           .waitFor(
@@ -1087,15 +1194,26 @@ export const runTicket = async (scenario: Scenario) => {
               ENDED.includes(now.status) ||
               (now.status === "waiting" &&
                 now.detail !== null &&
-                (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
+                (now.detail === until ||
+                  (!toldAt.has(now.detail) && scenario.tells?.(now.detail) !== undefined) ||
+                  (QUESTION.test(now.detail) && !asked.has(now.detail)))),
           )
           .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
         if (ENDED.includes(run.status)) {
+          if (scenario.rewrites !== undefined) {
+            const [watched] = yield* workflows.stored(keys.dispatcherWatched("example"));
+            const { queue } = watched!.value as unknown as {
+              readonly queue: ReadonlyArray<{ readonly event: World["news"][number] }>;
+            };
+            world.news = queue.map(({ event }) => event);
+          }
           return { run, steps: read.steps, references: read.references } as Ended;
         }
         const name = run.detail!;
+        yield* tell(runId, name);
         if (name === until) return undefined;
+        if (!QUESTION.test(name)) continue;
         asked.add(name);
         const question = read.questions.find((open) => open.name === name);
         const given = scenario.answer(name, world);
@@ -1123,6 +1241,23 @@ export const runTicket = async (scenario: Scenario) => {
           ...scenario.approved,
           sessionId: OWNER_SESSION,
           at: "2026-12-16T00:00:00.000Z",
+        });
+      }
+      if (scenario.rewrites !== undefined) {
+        // As the watcher's first look leaves it, with no run going yet.
+        yield* workflows.storeSet(keys.dispatcherWatched("example"), {
+          project: issue.projectId,
+          generation: 0,
+          told: [],
+          going: [],
+          sent: [],
+          idle: false,
+          checked: 0,
+          looked: 0,
+          next: 1,
+          queue: [],
+          delivered: 0,
+          batch: null,
         });
       }
       return scenario.sweep

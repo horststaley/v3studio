@@ -8,6 +8,7 @@ import * as NodeUtil from "node:util";
 
 import {
   builderBrief,
+  changeOf,
   dispatchBrief,
   type Earlier,
   fixBrief,
@@ -15,6 +16,7 @@ import {
   point,
   reviewerBrief,
   type SendBack,
+  type Ticket,
   written,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
@@ -29,11 +31,17 @@ import {
   prName,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
-import { approvedNow, dispatcherActions } from "./lib/dispatcherActions.ts";
+import {
+  approvalOf,
+  approvedNow,
+  dispatcherActions,
+  followsTicket,
+} from "./lib/dispatcherActions.ts";
 import { takeBackUnowned } from "./lib/dispatcherQuestions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import * as messages from "./lib/messages.ts";
 import * as proving from "./lib/proving.ts";
 import {
   LOOP,
@@ -59,6 +67,7 @@ import {
   TicketFacts,
   Verdict,
 } from "./lib/schemas.ts";
+import * as ticketChange from "./lib/ticketChange.ts";
 import * as warden from "./lib/warden.ts";
 import * as words from "./lib/words.ts";
 
@@ -168,6 +177,8 @@ const cleanup = Effect.fn("cleanup")(function* (
   end: { readonly id: string },
 ) {
   yield* commentedOf(end.id).delete;
+  yield* messages.atEnd(end.id);
+  yield* followsTicket(end.id).delete;
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   yield* store.entry(keys.proofLooks(end.id), Schema.Record(Schema.String, Schema.Number)).delete;
   const kept = worktreesOf(end.id);
@@ -257,7 +268,8 @@ export const ticket = workflow(
     const p = yield* step(
       "project",
       { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
-      readProject(loop, name),
+      // First of all, so a message is kept from here on.
+      Effect.andThen(messages.open(run.id), readProject(loop, name)),
     );
     // Only their names, for the warden's gate. It reads what V3 Studio shows of a step, which cuts
     // a long result short, and the settings above hold whole briefs. A run from before this step
@@ -273,14 +285,25 @@ export const ticket = workflow(
     const facts = yield* step(
       "ticket",
       { returns: TicketFacts, label: { title: "Reading the ticket", ...kept } },
-      ticketFacts(issue),
+      Effect.gen(function* () {
+        // Read before the ticket, so a Yes kept in between counts as newer than what is read.
+        const approval = yield* approvalOf(name, issue).get;
+        const read = yield* ticketFacts(issue);
+        yield* followsTicket(run.id).set(true);
+        return {
+          ...read,
+          messages: true as const,
+          approval: Option.getOrNull(Option.map(approval, (yes) => yes.at)),
+        };
+      }),
     );
     const builder = words.agentWord(p.builder, "The builder");
     const planner = words.agentWord(p.dispatch, "The planner");
     const reviewerWord = words.reviewerWords(p.reviewers);
     if (facts.closed) return yield* skip(`${facts.displayKey} is closed`);
     const at = { repo: p.repo, base: p.base };
-    const ticketText = {
+    // The text every agent gets, until a look finds one the owner approved since.
+    let ticketText: Ticket = {
       displayKey: facts.displayKey,
       title: facts.title,
       url: facts.url,
@@ -491,11 +514,94 @@ export const ticket = workflow(
         }),
       );
     }
+    // How many points each round that asked for changes raised.
+    const tally: Array<{ round: number; points: number }> = [];
+    // The owner's instructions, from their answers to the run's questions: every later agent gets
+    // them. A replay rebuilds them from the journaled answers.
+    const instructions: Array<Instruction> = [];
+    let approval = facts.approval;
+    /**
+     * Looks, in step `at`, whether the owner approved a newer text of the ticket, which every
+     * agent from then on gets; true if so. At the merge, `merge` says whether they said yes to it.
+     */
+    const ticketChanged = Effect.fn("ticketChanged")(function* (
+      at: string,
+      round: number,
+      merge?: { readonly approved: boolean },
+    ) {
+      if (approval === undefined) return false;
+      const has = ticketText;
+      const known = approval;
+      const changeTo = (now: { readonly title: string; readonly body: string }) =>
+        changeOf(has, now, round);
+      const { changed } = yield* step(
+        at,
+        {
+          returns: ticketChange.Look,
+          label: {
+            title: "Looking for a change to the ticket",
+            ...(round === 0 ? {} : { group: words.round(round) }),
+            outcome: words.lookOutcome(changeTo, merge),
+            bookkeeping: (found) => found.changed === null && !found.edited,
+          },
+        },
+        ticketChange.look({
+          loop,
+          name,
+          issue,
+          run: { id: run.id, title: `${issue.displayKey} ${issue.title}` },
+          has,
+          known,
+          merging: merge?.approved === true ? round : undefined,
+        }),
+      );
+      if (changed === null) return false;
+      const { at: kept, answered, ...now } = changed;
+      approval = kept;
+      const before = instructions.filter((one) => one.at === undefined || one.at < answered);
+      const change = changeOf(has, now, round, before.length);
+      ticketText = { ...has, ...now, changes: [...(has.changes ?? []), change] };
+      // The points so far were about the text before.
+      tally.length = 0;
+      return true;
+    });
+
+    /**
+     * The brief of builder step `name`, with what the project's dispatcher told the builder since
+     * its last step; once the step starts its job again, also with what came in between.
+     */
+    const briefed = Effect.fn("briefed")(function* (
+      name: string,
+      brief: (told: ReadonlyArray<messages.Message>) => string,
+      round = 0,
+    ) {
+      yield* ticketChanged(`${name}/ticket`, round);
+      if (facts.messages !== true) return { brief: brief([]) };
+      const told = yield* step(
+        `${name}/messages`,
+        {
+          returns: Schema.Array(messages.Message),
+          label: {
+            title: "Messages from the dispatcher",
+            ...(round === 0 ? {} : { group: words.round(round) }),
+            outcome: words.messagesOutcome,
+            bookkeeping: (given) => given.length === 0,
+          },
+        },
+        messages.give(run.id, name),
+      );
+      return {
+        brief: brief(told),
+        rebrief: Effect.orDie(Effect.map(messages.give(run.id, name), brief)),
+      };
+    });
     const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
-      brief: builderBrief(p.templates, ticketText, build),
+      ...(yield* briefed("build", (told) =>
+        builderBrief(p.templates, ticketText, build, [], told),
+      )),
       returns: Built,
       label: {
         title: `${builder} is building it`,
@@ -506,7 +612,7 @@ export const ticket = workflow(
     yield* step(
       "build/kept",
       { returns: Schema.Void, label: saved },
-      remember(run.id, built.thread),
+      Effect.andThen(remember(run.id, built.thread), messages.finish(run.id, "build")),
     );
     const opened = yield* step(
       "pr",
@@ -549,22 +655,24 @@ export const ticket = workflow(
         stop(reason),
       );
 
-    // The owner's instructions, from their answers to the run's questions: every later agent gets
-    // them. A replay rebuilds them from the journaled answers.
-    const instructions: Array<Instruction> = [];
-
     /** Sends work back from `head` to the builder, in a new builder thread on the PR's branch. */
     const sendBack = Effect.fn("sendBack")(function* (
       name: string,
       why: SendBack,
-      group: string,
+      round: number,
       head: string,
     ) {
+      const group = words.round(round);
       const who = (reviewer: string) => reviewerWord.get(reviewer) ?? reviewer;
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions),
+        ...(yield* briefed(
+          name,
+          (told) =>
+            fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions, told),
+          round,
+        )),
         returns: Fixed,
         label: {
           title: words.fixTitle(builder, why),
@@ -576,7 +684,7 @@ export const ticket = workflow(
       yield* step(
         `${name}/kept`,
         { returns: Schema.Void, label: saved },
-        remember(run.id, fixed.thread),
+        Effect.andThen(remember(run.id, fixed.thread), messages.finish(run.id, name)),
       );
       return fixed.value;
     });
@@ -608,7 +716,7 @@ export const ticket = workflow(
       runId: run.id,
       number,
       pr,
-      ticket: ticketText,
+      ticket: () => ticketText,
       branch,
       instructions,
       builder,
@@ -619,9 +727,13 @@ export const ticket = workflow(
     const askedHeads = new Set<string>();
     /**
      * Asks the owner whether to merge `head`, once a head: null once they say merge, what to
-     * change when they send it back, and otherwise the run stops.
+     * change when they send it back, and otherwise the run stops. `changed` when the ticket did
+     * since the reviews, before anything was asked.
      */
     const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
+      if (yield* ticketChanged(`ticket/${round}/merge`, round, { approved: false })) {
+        return "changed" as const;
+      }
       askedHeads.add(head);
       const answer = yield* cards.merge(
         {
@@ -630,7 +742,7 @@ export const ticket = workflow(
           head,
           ticket: facts.displayKey,
           why,
-          note: words.smallPoints(small),
+          note: words.mergeNote(small, ticketText.changes !== undefined),
           links: proving.mergeLinks(proofs, head),
           timeout: span(p.timeouts.question),
         },
@@ -724,8 +836,9 @@ export const ticket = workflow(
     let wanted = "";
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head), `conflict`, the checks that failed on it after all or what the owner sent it back for
-     * (the builder fixes each), or stops.
+     * head), `changed` (review it again, against the ticket's new text), `conflict`, the checks
+     * that failed on it after all or what the owner sent it back for (the builder fixes each), or
+     * stops.
      */
     const gateAndLand = Effect.fn(function* (
       round: number,
@@ -744,6 +857,11 @@ export const ticket = workflow(
         if (back !== null) return back;
       }
       for (let attempt = 1; ; attempt++) {
+        // Also after each answer: a card can wait for days, and the ticket change under it.
+        const approved = askedHeads.has(head);
+        if (yield* ticketChanged(`ticket/${round}/gate/${attempt}`, round, { approved })) {
+          return "changed" as const;
+        }
         const askGate = warden.gate(p.warden, { run: run.id, pr, head });
         // What the gate just said, for the merge step's first try alone, which takes it as it
         // starts. A later one, after a failure or a resume, finds none and asks again.
@@ -791,9 +909,18 @@ export const ticket = workflow(
                 },
                 said === undefined ? askGate : Effect.succeed(said),
                 (name) => warden.holdsOn(p.warden, name),
+                // The step can start again long after the look above, as after a pause.
+                approval === undefined
+                  ? undefined
+                  : Effect.map(
+                      ticketChange.approvedSince(name, issue, ticketText, approval),
+                      (newer) => newer !== undefined,
+                    ),
               );
             }),
           );
+          // The next look finds it, and says what changed.
+          if (landed.outcome === "ticket") continue;
           if (landed.outcome === "merged") return "merged" as const;
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;
@@ -848,15 +975,46 @@ export const ticket = workflow(
       }
     });
 
+    /**
+     * Whether the dispatcher's messages hold the merge of round `round`, which goes back to the
+     * builder with them if so. As the round's merge begins, `begin`, none can come after the look.
+     */
+    const heldByMessages = Effect.fn(function* (
+      name: string,
+      round: number,
+      head: string,
+      begin: boolean,
+    ) {
+      if (facts.messages !== true) return false;
+      const held = yield* step(
+        name,
+        {
+          returns: Schema.Boolean,
+          label: {
+            title: "Looking for a message to fix first",
+            group: words.round(round),
+            outcome: (holds) =>
+              holds ? "The dispatcher asked for a fix before the merge" : undefined,
+            bookkeeping: (holds) => !holds,
+          },
+        },
+        begin ? messages.beginMerge(run.id) : messages.holdsMerge(run.id),
+      );
+      if (!held) return false;
+      // The owner reads this on a card: never the message, which is an agent's.
+      last = "The project's dispatcher asked for a fix before the merge";
+      const fixed = yield* sendBack(`fix/${round}`, { kind: "messages" }, round, head);
+      pending = fixed.head === head ? undefined : "fix";
+      return true;
+    });
+
     let budget = p.rounds;
     let last = "";
     // Each round's findings the builder was sent and its answers, which later reviewers read.
     const earlier: Array<Earlier> = [];
     // What the round before left for this one to review, which the rounds' question says.
     let pending: "fix" | "moved" | undefined;
-    // How many points each round that asked for changes raised, and the round the run last asked
-    // to go on in.
-    const tally: Array<{ round: number; points: number }> = [];
+    // The round the run last asked to go on in.
     let asked: number | undefined;
     /**
      * Sends `head` back to the builder for what the owner wants changed, an instruction every
@@ -865,11 +1023,11 @@ export const ticket = workflow(
     const sendBackForOwner = Effect.fn("sendBackForOwner")(function* (
       round: number,
       head: string,
-      reason: string | undefined,
+      said: cards.OwnWords | undefined,
     ) {
-      if (reason !== undefined) {
-        instructions.push({ round, text: reason });
-        wanted = reason;
+      if (said !== undefined) {
+        instructions.push({ round, ...said });
+        wanted = said.text;
       }
       // A Merge they gave an earlier head was for before this: a push back to it isn't what they want.
       for (const earlier of askedHeads) returned.add(earlier);
@@ -877,9 +1035,14 @@ export const ticket = workflow(
       last = `You sent it back: ${wanted}`;
       // The points so far were about the version before what the owner asked for.
       tally.length = 0;
-      yield* sendBack(`fix/${round}`, { kind: "owner", reason: wanted }, words.round(round), head);
+      yield* sendBack(`fix/${round}`, { kind: "owner", reason: wanted }, round, head);
       pending = "fix";
     });
+    /** The ticket changed since the round's reviews: one more, over the settings' own. */
+    const reviewAgain = () => {
+      budget++;
+      pending = undefined;
+    };
     for (let round = 1; ; round++) {
       if (round > budget) {
         asked = round;
@@ -898,7 +1061,7 @@ export const ticket = workflow(
           return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
         }
         if (said.instruction !== undefined) {
-          instructions.push({ round: round - 1, text: said.instruction });
+          instructions.push({ round: round - 1, ...said.instruction });
         }
         budget += p.rounds;
       }
@@ -910,7 +1073,7 @@ export const ticket = workflow(
         yield* sendBack(
           `fix/${round}`,
           { kind: "ci", failing: ci.failing, logs: ci.logs },
-          words.round(round),
+          round,
           ci.head,
         );
         pending = "fix";
@@ -923,12 +1086,7 @@ export const ticket = workflow(
           continue;
         }
         last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(
-          `fix/${round}`,
-          { kind: "conflict", base: p.base },
-          words.round(round),
-          ci.head,
-        );
+        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, round, ci.head);
         pending = "fix";
         continue;
       }
@@ -957,6 +1115,8 @@ export const ticket = workflow(
         yield* sendBackForOwner(round, head, said.instruction);
         continue;
       }
+      // Once for all of the round's reviewers, so they judge by one text.
+      yield* ticketChanged(`ticket/${round}`, round);
       const verdicts = yield* Effect.forEach(
         p.reviewers,
         (reviewer) =>
@@ -1057,13 +1217,13 @@ export const ticket = workflow(
             );
           }
           if (said.instruction !== undefined) {
-            instructions.push({ round, text: said.instruction });
+            instructions.push({ round, ...said.instruction });
           }
         }
         const fixed = yield* sendBack(
           `fix/${round}`,
           { kind: "review", findings: next.findings },
-          words.round(round),
+          round,
           head,
         );
         earlier.push({ round, findings: next.findings, answers: fixed.answers });
@@ -1099,6 +1259,12 @@ export const ticket = workflow(
         );
       }
       if (proofs !== undefined) {
+        // Before a proof is asked for, which uses credits on a head that is about to change.
+        if (yield* heldByMessages(`messages/${round}`, round, head, false)) continue;
+        if (yield* ticketChanged(`ticket/${round}/proof`, round, { approved: false })) {
+          reviewAgain();
+          continue;
+        }
         const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
         if (proven.kind === "moved") {
           pending = "moved";
@@ -1111,7 +1277,7 @@ export const ticket = workflow(
           const fixed = yield* sendBack(
             `fix/${round}`,
             { kind: "review", findings: proven.findings },
-            words.round(round),
+            round,
             head,
           );
           earlier.push({ round, findings: proven.findings, answers: fixed.answers });
@@ -1124,9 +1290,21 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
+      if (yield* heldByMessages(`messages/${round}/merge`, round, head, true)) continue;
       const landed = yield* gateAndLand(round, head, held, small.length);
+      if (landed !== "merged" && facts.messages === true) {
+        yield* step(
+          `messages/${round}/reopen`,
+          { returns: Schema.Void, label: kept },
+          messages.leaveMerge(run.id),
+        );
+      }
       if (landed === "moved") {
         pending = "moved";
+        continue;
+      }
+      if (landed === "changed") {
+        reviewAgain();
         continue;
       }
       if (typeof landed === "object" && "sentBack" in landed) {
@@ -1138,7 +1316,7 @@ export const ticket = workflow(
         yield* sendBack(
           `fix/${round}`,
           { kind: "ci", failing: landed.failing, logs: landed.logs },
-          words.round(round),
+          round,
           head,
         );
         pending = "fix";
@@ -1146,12 +1324,7 @@ export const ticket = workflow(
       }
       if (landed === "conflict") {
         last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(
-          `fix/${round}`,
-          { kind: "conflict", base: p.base },
-          words.round(round),
-          head,
-        );
+        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, round, head);
         pending = "fix";
         continue;
       }

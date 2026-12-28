@@ -8,7 +8,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
-import { adviseOn, encodeJson, giveChat, placeLoop, serverSettings } from "./demo-loop.ts";
+import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -92,40 +93,13 @@ export const startDemo = Effect.fn("startDemo")(
     const { garden, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
       run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
+    const ask = (kind: string, key: string, ticket?: object) =>
+      start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
     yield* serve;
-    const ask = (kind: string, key: string) =>
-      start(
-        "demo-ticket",
-        {
-          kind,
-          project: kind === "naming" ? greenhouse : garden,
-          // The one the Tickets page has too.
-          ...(kind === "design" ? { ticket: waterTicket(garden) } : {}),
-        },
-        key,
-      );
-    yield* start("demo-dispatcher", { kind: "garden", project: garden }, "dispatcher");
-    yield* start("demo-watcher", { kind: "garden", project: garden }, "watcher");
-    // The one that is due at once fails.
-    yield* Effect.forEach(
-      [
-        [0, "Ask again about the frost dates"],
-        [25, "Look at DEMO-26's review"],
-        [50, "See whether DEMO-12 was merged"],
-        [80, "Read the weather for the week"],
-        [120, "Look at DEMO-22's build"],
-        [180, "Count the tickets that wait"],
-        [240, "Check the rain gauge's readings"],
-        [300, "See whether DEMO-15 was answered"],
-        [360, "Look for tickets without a label"],
-        [420, "Write down what was done today"],
-      ] as const,
-      ([minutes, text]) => start("demo-wake-up", { minutes, text }, `wake-up-${minutes}`),
-      { concurrency: 4 },
-    );
-    for (const kind of ["build", "review", "merge", "design", "naming", "sent-back", "advised"]) {
-      yield* ask(kind, kind);
-    }
+    yield* ask("merge", "merge");
+    yield* ask("design", "design", waterTicket(garden));
+    for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
+    yield* startWork(start, garden);
     yield* giveChat(dbPath);
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(

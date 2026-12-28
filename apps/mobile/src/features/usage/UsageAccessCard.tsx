@@ -7,6 +7,7 @@ import {
   type UsageAccessPrompt,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
+import { splitByUse } from "@t3tools/client-runtime/settings-in-use";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -15,6 +16,7 @@ import { View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 
@@ -25,8 +27,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ProblemRow } from "../settings/components/ProblemRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
-/** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+/**
+ * Asks before T3 reads an agent's usage files or sign-in. It stays until every agent in use is
+ * answered; an answer counts only for the agents on screen.
+ */
+export function UsageAccessCard(props: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
@@ -37,6 +42,9 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showsMore, setShowsMore] = useState(false);
+  const { shown, more } = splitByUse(props.prompts, (prompt) => prompt.inUse);
+  const prompts = showsMore ? props.prompts : shown;
   const agents = usageAccessAgents(prompts, providersByEnvironment);
   const isDeclined = (agent: UsageAccessAgent) =>
     usageAccessAgentKeys(agent).some((key) => declined.has(key));
@@ -98,6 +106,13 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
               }
             />
           ))}
+          {more.length > 0 && !showsMore ? (
+            <ListActionRow
+              label={gt`More agents`}
+              disabled={saving}
+              onPress={() => setShowsMore(true)}
+            />
+          ) : null}
         </SettingsSection>
         {error === null ? null : (
           <SettingsSection>

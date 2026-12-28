@@ -85,6 +85,13 @@ head the warden gated.
    (`unchanged/<round>`). A dispatcher's advice under the question has a
    button that sends the PR back with that advice as the reason, exactly as the card shows it.
 
+   A clean round doesn't get this far while a message of the project's dispatcher waits that must
+   be fixed before the merge (`messages/<round>`, `messages/<round>/merge`): the builder gets it in
+   a fix step, and the next round counts to the settings' number like any other.
+
+   Nor does a version whose reviews used an old text of the ticket ("A ticket changed while it is
+   built", below): it goes to one more round, over the settings' number.
+
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
@@ -116,6 +123,34 @@ required `loop/gate` check won't stop that, because the status belongs to the co
 branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
+
+## A ticket changed while it is built
+
+The run reads the ticket at its start, and from then on takes a new text only from the owner's Yes to
+a dispatcher's proposal, the record a start reads too (`loop/dispatcher/<project>/approved/`). It
+looks (`lib/ticketChange.ts`) before the build and each fix (`<builder step>/ticket`), once a round
+before the reviews (`ticket/<round>`), so a round's reviewers judge by one text, before a proof, and
+at the merge: before each gate and just before the card. The merge step reads the Yes once more
+itself, since it can start again long after the last look, as after a pause. What a maintainer could
+get wrong:
+
+- A Yes is newer when it was kept at another time than the one on record as the run read the ticket,
+  or than the last it took, and its text reads otherwise (`lib/sameText.ts`). So a run started on a
+  permit keeps its text, whatever older Yes there is.
+- The text comes from the Yes, never from the tracker: an edit made after it would come along.
+- Every later agent gets the new text in place of the old, and each part that changed as it was and
+  as it is, quoted. It wins over the plan, an earlier finding or an older instruction of the owner
+  only where they rest on that part. Which instructions are older goes by when the owner answered
+  each card, not by the round.
+- Each look also reads the tracker while the project's dispatcher is on. An edit no one approved
+  changes nothing: the look queues one event for the dispatcher, once for each text.
+- A change found at the merge sends the same head to another round. When the owner had said Merge to
+  it, that answer stands once every reviewer approves the head again, since a merge question is asked
+  once for a head. The step says why nothing merged yet, and the dispatcher is told.
+- An agent at work, or resumed after a pause, keeps the text its step began with. A Yes in the moment
+  between the merge step's read and GitHub's merge comes too late.
+- A run that read its ticket before runs looked never does, and replays as it was. A run that does
+  marks itself in the store, which is how a proposal's card knows what a Yes does for the run going.
 
 ## What a failed job printed
 
@@ -354,7 +389,13 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
   filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
-  and its exact title and body, and only if the tracker keeps exactly the text the owner saw.
+  and its title and body, and only if the tracker keeps the text the owner saw. A body that
+  differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
+  that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
+  Any other difference is refused, and so is any inside a code block, even one of those. A blank
+  line above or below a quote counts too, as it decides what the quote reads as. A text with a
+  table, with a line that starts as HTML or says where a link goes (`[a]: b`), or where it can't be
+  told what is code, gets no such leeway.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -395,9 +436,34 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   approved text, the ticket still reads so when the run reaches the question, read afresh then,
   and the project's dispatcher is on; an edit after the Yes asks again, and with the dispatcher
   off the loop asks as it did before it had one.
-- sends a message to the agent building in one of its runs, into the turn it is working on. The
-  message says it comes from the dispatcher, not the owner. Only a builder takes one: a reviewer
-  judges without the dispatcher's word.
+- asks the owner to close one of the project's tickets, as Done or Cancelled, as a
+  `loop-dispatcher-close` run whose card says why. Only a Yes from an app the owner signed in to
+  moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
+  closed already, one whose run is going (end the run first), and a tracker that names no such state,
+  and all of that is read again after the Yes, in turn with the project's starts. The watcher
+  tells the dispatcher how each ended. A run the owner starts by hand takes no turn: one begun as
+  its ticket is being moved, before it names the ticket, isn't seen and goes on, on a closed ticket.
+- sends a message to a run's builder. One at work on this server gets it in the turn it is working
+  on, which keeps nothing: also one marked `beforeMerge` is then the builder's to heed. Otherwise
+  the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
+  message kept, in order, in a step named `<builder step>/messages` ("Messages from the
+  dispatcher"). The answer says which it was, so the dispatcher needs no wake-up to try again. The
+  brief quotes each and says it comes from the dispatcher, an agent, not the owner. Only a builder
+  gets one: a reviewer judges without the dispatcher's word, and no card shows it. A builder step
+  that starts its job again, as once you resume a run that paused at it, starts with what came
+  since too; the run's page shows only what the step was first given. Where no thread could be made
+  for its agent, as with its machine away, resuming asks for that same thread with the brief it had,
+  and what came since waits for the next builder step.
+  - `beforeMerge` marks a message whose point must be fixed before the merge: the run then does a
+    fix round instead of asking to merge (step 6). Once the run is at its merge it keeps no such
+    message, and the answer says to put advice on the merge card instead.
+  - A run keeps at most 20 messages at once, 40,000 characters in all, each until the builder step
+    it was given to is done. If the run ends before that, the watcher says so, with their text, when
+    it tells the dispatcher of the end: whole, up to 50,000 characters as quoted, where a quote mark
+    counts double. That holds for a run of the project's tickets the watcher otherwise tells
+    nothing of, as one started by hand. They stay in the store until that message was sent, so an
+    entry moved to another project before then loses none: the project's next dispatcher is told.
+  - A run that began before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
   entry in `projects.json` lists in `experiments` (none without it) and that says what its input is
@@ -457,15 +523,17 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Tickets at a time"
+review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
+without the owner's Yes, or changed before a merge they said yes to), and once each time fewer runs
+than "Tickets at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
 same store key). The tracker is read for that at most every five minutes, and at once after a run
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
-neither. Its first look at a project only notes the runs as they are, telling none of their events,
-though it tells whether ready tickets wait or none is left.
+neither. Its first look at a project only notes the runs as they are, telling none of their events
+but messages left with one, though it tells whether ready tickets wait or none is left.
 A project can also have a daily digest and a weekly report from its dispatcher, each off until you
 turn it on in its settings, at the times and in the time zone you give there. V3 Studio writes the
 facts (`factsOf` in `lib/reports.ts`): the open questions, what merged or ended since the last one,
@@ -503,8 +571,9 @@ What a maintainer could get wrong:
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
-  The owner's answer to a dispatcher's question, and the question, are quoted whole; a message
-  that would grow too long leaves the rest of its events to the next.
+  The owner's answer to a dispatcher's question, the question, and the dispatcher's own messages a
+  builder wasn't done with are quoted whole; a message that would grow too long leaves the rest of
+  its events to the next.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
   loop's settings are next saved or the server starts again (turning the dispatcher off and on
@@ -697,7 +766,11 @@ status for another PR on the same commit, the pickup and permit questions, the m
 started state (and when it moves nothing), a run in flight when that step lands or when builders
 began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
-and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
+and past a ticket the engine won't start again), a dispatcher's messages kept for the builder
+(over a restart, before a merge and with its card open, and by a run from before runs kept any), a
+ticket changed while it is built (during a build, a review and with the merge card open, over a
+restart, by an edit no one approved, and in a run from before runs looked),
+and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
 
 The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the

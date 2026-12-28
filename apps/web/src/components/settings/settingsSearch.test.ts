@@ -1,15 +1,32 @@
 import { describe, expect, it, afterEach, vi } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import germanTexts from "../../i18n/translations/de.json";
+import englishTexts from "../../i18n/translations/en.json";
 import {
+  agentSearchId,
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
   settingsNavGroups,
+  sourceControlHostSettingsSearchId,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
 } from "./settingsSearch";
+
+const german = new Map(
+  Object.entries(englishTexts).map(([key, text]) => [
+    text,
+    (germanTexts as Record<string, unknown>)[key],
+  ]),
+);
+const inGerman = (message: string | Msg) => {
+  const text = german.get(mSource(message));
+  return typeof text === "string" ? text : mSource(message);
+};
 
 const ITEMS: ReadonlyArray<SettingsSearchItem> = [
   {
@@ -239,5 +256,75 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("finds every agent and code host by name, also one its page keeps behind More", () => {
+    for (const { driverKind, label } of NEW_PROVIDER_DEFINITIONS) {
+      expect(searchSettings(label).map((item) => item.id)).toContain(agentSearchId(driverKind));
+    }
+    for (const { kind, label } of sourceControlClients.definitions) {
+      expect(searchSettings(label).map((item) => item.id)).toContain(
+        sourceControlHostSettingsSearchId(kind),
+      );
+    }
+  });
+
+  // Every setting and choice that got a new name, by the old one and the new one.
+  it.each(
+    Object.entries({
+      "provider-update-checks": ["Provider update checks", "Look for new agent versions"],
+      "hold-webhooks-while-offline": [
+        "Hold webhooks while offline",
+        "Keep webhooks while it's off",
+      ],
+      "t3-connect": [
+        "Managed tunnel",
+        "Connect from any network",
+        "Connect from anywhere",
+        "From any network, through T3 Connect",
+      ],
+      "preview-tunnel": [
+        "Preview tunnel",
+        "Open local servers elsewhere",
+        "Open its local sites from other devices",
+        "Such as a page an agent is building",
+      ],
+      "storage-artifacts": ["Delete old rotated logs", "Delete old logs"],
+      "storage-worktrees": ["Inherit", "Same as other projects"],
+      "new-threads": ["Inherit", "As the repository says"],
+      "worktree-submodules": [
+        "Inherit",
+        "As the repository says",
+        "Recursive",
+        "All",
+        "Top level only",
+        "Only the repository's own",
+        "Skip",
+        "None",
+      ],
+      "worktree-branch-naming": [
+        "Static prefix",
+        "Always the same prefix",
+        "Semantic prefix",
+        "A prefix that fits the work",
+      ],
+      "pull-request-routing": [
+        "Pull request routing",
+        "Pull request sharing",
+        "Read PRs",
+        "See pull requests",
+        "Read and act",
+        "See and change them",
+      ],
+      "source-control": ["Other hosts", "More code hosts"],
+      providers: ["More agents"],
+    }).flatMap(([id, names]) => names.map((name) => ({ id, name }))),
+  )("finds $id by $name", ({ id, name }) => {
+    // T3 Connect's own row is in the desktop app only.
+    env.isElectron = true;
+    expect(searchSettings(name).map((item) => item.id)).toContain(id);
+    expect(searchSettings(inGerman(name), undefined, inGerman).map((item) => item.id)).toContain(
+      id,
+    );
   });
 });

@@ -781,7 +781,7 @@ export function WorktreeCleanupSection() {
                     {mixedModes
                       ? gt`Mixed`
                       : mode === "inherit"
-                        ? gt`Inherit`
+                        ? gt`Same as other projects`
                         : mode === "off"
                           ? gt`Off`
                           : gt`Custom`}
@@ -789,7 +789,7 @@ export function WorktreeCleanupSection() {
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value="inherit">
-                    <T>Inherit</T>
+                    <T>Same as other projects</T>
                   </SelectItem>
                   <SelectItem value="off">
                     <T>Off</T>
@@ -1031,14 +1031,14 @@ export function StorageCleanupSections() {
         </AnimatedHeight>
         <AnimatedHeight>
           <SettingsRow
-            title={gt`Delete old rotated logs`}
+            title={gt`Delete old logs`}
             status={logsStatus}
             managedPaths={["storageCleanup.logsAfterDays"]}
-            description={gt`Delete inactive rotated log files after this many days. Current logs are kept.`}
+            description={gt`Deletes finished log files after this many days. Logs still being written are kept.`}
             serverScoped
             control={
               <RetentionControl
-                label={gt`Delete old rotated logs`}
+                label={gt`Delete old logs`}
                 value={settings.logsAfterDays}
                 onChange={(logsAfterDays, onFailed) => update({ logsAfterDays }, { onFailed })}
               />

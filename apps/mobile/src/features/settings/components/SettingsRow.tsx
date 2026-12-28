@@ -5,6 +5,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
+import { useCloseFloatingSidebar } from "../../layout/useSidebarToggle";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings, pushSettingsPage, type SettingsPageName } from "../settings-navigation";
@@ -23,6 +24,7 @@ export function SettingsRow(props: {
 }) {
   const navigation = useNavigation();
   const sidebar = use(SettingsSidebarContext);
+  const closeFloatingSidebar = useCloseFloatingSidebar();
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
   const inList = ["Home", "Settings"].includes(useRoute().name);
   const valueBelow =
@@ -36,6 +38,7 @@ export function SettingsRow(props: {
     disabled: props.disabled,
   };
   const onPress = () => {
+    if (sidebar && (props.target || props.opens)) closeFloatingSidebar();
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
       else pushSettingsPage(navigation, props.target);

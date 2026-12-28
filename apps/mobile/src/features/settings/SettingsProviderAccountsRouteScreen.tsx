@@ -1,4 +1,8 @@
-import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
+import {
+  NEW_PROVIDER_DEFINITIONS,
+  newProviderEnvironments,
+  newProviderOptions,
+} from "@t3tools/client-runtime/new-provider";
 import { useMessages, T, useGT } from "gt-react-native";
 import {
   type ProviderAccountRow,
@@ -7,7 +11,8 @@ import {
   providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
-import { useNavigation } from "@react-navigation/native";
+import { splitByUse } from "@t3tools/client-runtime/settings-in-use";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,7 +20,8 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
-import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
+import { EnvironmentMatrix, MatrixListRow } from "./components/EnvironmentMatrix";
+import { MoreSection } from "./components/MoreSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { AddProviderSheet } from "./AddProviderSheet";
@@ -28,12 +34,15 @@ import { useProviderAccounts } from "./providers";
 import { pushSettingsPage } from "./settings-navigation";
 
 /** Settings → Providers: every account once, with its state on each environment. */
-export function SettingsProviderAccountsRouteScreen() {
+export function SettingsProviderAccountsRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly find?: string } | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { scopeConfigPending } = useSettingsEnvironmentFilter();
+  const { scopeConfigPending, selectedIds, selectAll, selectProject } =
+    useSettingsEnvironmentFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
     newProviderEnvironments(online, projectSelected),
@@ -41,6 +50,17 @@ export function SettingsProviderAccountsRouteScreen() {
   const canAdd = featured.length + more.length + agents.length > 0;
   const readOnly = providersReadOnlyNote(online);
   const [adding, setAdding] = useState(false);
+  const listed = splitByUse(rows, (row) => row.cells.some((cell) => cell.inUse));
+  // An agent a search led here for: one nobody set up has no row, so it can only be added.
+  const find = route.params?.find;
+  const unlisted = rows.some((row) => row.driver === find)
+    ? undefined
+    : NEW_PROVIDER_DEFINITIONS.find(({ driverKind }) => driverKind === find);
+  // It may be set up on an environment the filter leaves out.
+  const filtered = projectSelected || selectedIds !== null;
+  const canAddUnlisted = [...featured, ...more, ...agents].some(
+    ({ driverKind }) => driverKind === unlisted?.driverKind,
+  );
   const insets = useSafeAreaInsets();
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -82,7 +102,7 @@ export function SettingsProviderAccountsRouteScreen() {
               />
             )}
             <EnvironmentMatrix
-              rows={rows}
+              rows={listed.shown}
               environments={online}
               renderIcon={(row) => <ProviderAccountIcon row={row} />}
               aside={(row) => providerRowVersion(row, m)}
@@ -105,6 +125,51 @@ export function SettingsProviderAccountsRouteScreen() {
                 />
               ) : null}
             </EnvironmentMatrix>
+            {listed.more.length > 0 || unlisted ? (
+              <MoreSection
+                label={gt`More agents`}
+                names={[...listed.more, ...(unlisted ? [{ name: unlisted.label }] : [])].map(
+                  ({ name }) => name,
+                )}
+                startsOpen={
+                  unlisted !== undefined || listed.more.some((row) => row.driver === find)
+                }
+              >
+                <EnvironmentMatrix
+                  rows={listed.more}
+                  environments={online}
+                  labelledColumns={false}
+                  renderIcon={(row) => <ProviderAccountIcon row={row} />}
+                  aside={(row) => providerRowVersion(row, m)}
+                  note={(row) => providerRowNote(row, m)}
+                  onOpen={open}
+                >
+                  {unlisted ? (
+                    <MatrixListRow
+                      leading={<ProviderIcon provider={unlisted.driverKind} size={22} />}
+                      title={unlisted.label}
+                      note={{
+                        text: filtered ? gt`Not set up with this filter` : gt`Not set up`,
+                      }}
+                      {...(filtered
+                        ? {
+                            action: gt`Clear filter`,
+                            onPress: () => {
+                              selectAll();
+                              selectProject(null);
+                            },
+                          }
+                        : canAddUnlisted
+                          ? {
+                              action: gt({ context: "verb, adds a provider" })`Add`,
+                              onPress: () => setAdding(true),
+                            }
+                          : {})}
+                    />
+                  ) : null}
+                </EnvironmentMatrix>
+              </MoreSection>
+            ) : null}
           </>
         )}
         <UsageSourcesSection

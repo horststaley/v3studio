@@ -1,6 +1,8 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
-import { answersTo, inline, point, written, type SendBack } from "./briefs.ts";
+import { answersTo, inline, point, written, type SendBack, type TicketChange } from "./briefs.ts";
+import type { Message } from "./messages.ts";
+import type { Look } from "./ticketChange.ts";
 import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
@@ -134,12 +136,14 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
       ? `Merge ${why.base} into the branch and resolve the conflict`
       : why.kind === "owner"
         ? { text: "Change what you sent it back for", points: [why.reason] }
-        : {
-            text: refutations(why)
-              ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
-              : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
-            points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
-          };
+        : why.kind === "messages"
+          ? "Fix what the project's dispatcher asked for before the merge"
+          : {
+              text: refutations(why)
+                ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
+                : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
+              points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+            };
 
 const answerWords = (answer: Answer | undefined) =>
   answer === undefined
@@ -188,7 +192,58 @@ export const fixTitle = (who: string, why: SendBack) =>
       ? `${who} is resolving the conflict with ${why.base}`
       : why.kind === "owner"
         ? `${who} is changing what you sent back`
-        : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+        : why.kind === "messages"
+          ? `${who} is fixing what the dispatcher asked for`
+          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+
+/** What a builder step was given of its dispatcher's messages, each to open whole; none, nothing. */
+export const messagesOutcome = (messages: ReadonlyArray<Message>) =>
+  messages.length === 0
+    ? undefined
+    : {
+        text: `Gave the builder ${count(messages.length, "message", "messages")} from the project's dispatcher, an agent`,
+        points: messages.map((message) =>
+          message.beforeMerge ? `To fix before the merge: ${message.text}` : message.text,
+        ),
+      };
+
+/**
+ * What a look for a change to the ticket found, if anything. One found at the merge, `merge`, has
+ * the version there reviewed again, also when the owner approved its merge.
+ */
+export const lookOutcome =
+  (
+    changeOf: (now: NonNullable<Look["changed"]>) => TicketChange,
+    merge?: { readonly approved: boolean },
+  ) =>
+  (found: Look) => {
+    if (found.changed === null) {
+      return found.edited
+        ? "The ticket was edited without your Yes, so the run keeps the text it has and told the project's dispatcher"
+        : undefined;
+    }
+    const { title, text } = changeOf(found.changed);
+    return {
+      text:
+        merge === undefined
+          ? "The ticket changed"
+          : `The ticket changed, so this version is reviewed once more${merge.approved ? " before your merge" : ""}`,
+      points: [
+        ...(title === undefined ? [] : [`Its title was “${title.was}”, and is now “${title.now}”`]),
+        ...(text === undefined
+          ? []
+          : [
+              ...(text.was.trim() === "" ? [] : [`It said: “${text.was}”`]),
+              text.now.trim() === ""
+                ? "It no longer says that"
+                : `${text.was.trim() === "" ? "It now also says" : "It says now"}: “${text.now}”`,
+            ]),
+        ...(found.edited
+          ? ["It was edited after your Yes: the run doesn't take that, and told the dispatcher"]
+          : []),
+      ],
+    };
+  };
 
 export const ciOutcome = (base: string) => (ci: Ci) =>
   ci.state === "passing"
@@ -341,6 +396,8 @@ export const landedOutcome = (number: number, base: string) => (landed: Landed) 
       return "The pull request was closed";
     case "conflict":
       return `The pull request conflicts with ${base}`;
+    case "ticket":
+      return "Not merged: the ticket changed";
     case "checks":
       return "GitHub is waiting for checks on the commit";
     case "refused":
@@ -391,6 +448,17 @@ export const smallPoints = (points: number) =>
   points === 0
     ? ""
     : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: see the round and the PR's Known limits.`;
+
+/** What the merge choice says beside what it merges, `changed` when the ticket did in the run. */
+export const mergeNote = (points: number, changed: boolean) =>
+  [
+    changed
+      ? "You changed the ticket during the run: this version was reviewed against the new text."
+      : "",
+    smallPoints(points),
+  ]
+    .filter((line) => line !== "")
+    .join(" ");
 
 const LIMITS_SHOWN = 30;
 const LIMIT_LENGTH = 500;

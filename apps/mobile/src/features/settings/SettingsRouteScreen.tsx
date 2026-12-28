@@ -33,10 +33,11 @@ import {
   SettingsEnvironmentFilterPills,
 } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
+import { NAMED_SETTINGS, filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
+import { useCloseFloatingSidebar } from "../layout/useSidebarToggle";
 import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { openSettings } from "./settings-navigation";
@@ -196,8 +197,14 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     // The Workflows tab is listed above the pages then, so its settings need a name of their own.
     overflowRows.some(({ id }) => id === "workflows") ? gt`Workflow settings` : gt`Workflows`,
   );
+  const namedRows = useNamedRows();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      { title: gt`Connections`, rows: props.connections },
+      ...indexSections,
+      ...(query.trim() ? [{ rows: namedRows }] : []),
+    ],
     query,
     m,
   );
@@ -331,6 +338,27 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
       ],
     },
   ];
+}
+
+function useNamedRows(): SettingsListRow[] {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const closeFloatingSidebar = useCloseFloatingSidebar();
+  const { selectedTargets, selectedProjectKey, selectProject } = useSettingsEnvironmentFilter();
+  return NAMED_SETTINGS.map(({ page, find, ...row }) => ({
+    ...row,
+    icon: page === "SettingsProviderAccounts" ? "person.crop.circle" : "arrow.triangle.branch",
+    value: page === "SettingsProviderAccounts" ? gt`Providers` : gt`Source control & issues`,
+    disabled: selectedTargets.length === 0,
+    onPress: () => {
+      // The page lists code hosts only while no project is chosen.
+      if (page === "SettingsEnvironmentSourceControl" && selectedProjectKey !== null) {
+        selectProject(null);
+      }
+      closeFloatingSidebar();
+      openSettings(navigation, page, { find });
+    },
+  }));
 }
 
 function useOverflowRows(): SettingsListRow[] {

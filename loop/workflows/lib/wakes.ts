@@ -70,6 +70,8 @@ export const WakeEvent = Schema.Struct({
     "ready",
     "answered",
     "report",
+    "edited",
+    "again",
   ]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
@@ -82,6 +84,8 @@ export const WakeEvent = Schema.Struct({
   answer: Schema.optional(Answered),
   /** For `report`: which, and what it covers. */
   report: Schema.optional(Report),
+  /** For `ended`: the dispatcher's messages no builder step of the run was done with. */
+  undone: Schema.optional(Schema.Array(Schema.String)),
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
@@ -205,9 +209,9 @@ const readyEvent = (number: number, runs: number, ready: number, count: number):
 
 /**
  * The watcher's pass, begun at `now`: what `state` becomes after seeing `runs`, and how many
- * events it queued. On its first pass it notes the runs as they are, telling no run's past
- * events, only whether ready tickets wait or none is left. `idle` is undefined when the tracker
- * wasn't read this pass; its `ready` are the open tickets of the project's labels with no run.
+ * events it queued. A first pass tells no run's past events but messages left with one, and whether
+ * ready tickets wait or none is left. `idle` is undefined when the tracker wasn't read this pass;
+ * its `ready` are the open tickets of the project's labels with no run.
  */
 export const watch = (
   state: Watched | undefined,
@@ -224,18 +228,19 @@ export const watch = (
   proposals: ReadonlyArray<Listed> = [],
   /** The owner's answers to those of them that are questions, by run. */
   answers: ReadonlyMap<string, Answered> = new Map(),
+  /** The dispatcher's messages that no builder step of an ended run was done with, by run. */
+  undone: ReadonlyMap<string, ReadonlyArray<string>> = new Map(),
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
   const ended = proposals.filter((run) => run.status !== "waiting" || isExperiment(run.key));
   const events = [...runs, ...ended].flatMap((run): ReadonlyArray<WakeEvent> => {
     const event = eventOf(run);
     if (event === undefined) return [];
+    if (event.kind !== "ended") return [event];
     const answer = answers.get(run.id);
-    return [
-      event.kind === "ended" && answer !== undefined
-        ? { ...event, kind: "answered", answer }
-        : event,
-    ];
+    if (answer !== undefined) return [{ ...event, kind: "answered", answer }];
+    const messages = undone.get(run.id) ?? [];
+    return [messages.length === 0 ? event : { ...event, undone: messages }];
   });
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
@@ -246,13 +251,17 @@ export const watch = (
     !wasGoing.has(run.key) &&
     run.endedAt !== null &&
     Date.parse(run.endedAt) < before.looked;
+  // Messages are left with a run that ended only until its end was sent, so it is news if not told.
   const fresher = new Set(
-    [...runs, ...ended].filter((run) => !endedBefore(run)).map((run) => run.id),
+    [...runs, ...ended]
+      .filter((run) => undone.has(run.id) || !endedBefore(run))
+      .map((run) => run.id),
   );
-  const added =
+  const added = events.filter((event) =>
     state === undefined
-      ? []
-      : events.filter((event) => !told.has(event.id) && fresher.has(event.runId ?? ""));
+      ? event.undone !== undefined
+      : !told.has(event.id) && fresher.has(event.runId ?? ""),
+  );
   const goingNow = runs.filter(going).length;
   const nowIdle = idle?.now ?? before.idle;
   if (idle !== undefined && nowIdle && !before.idle) {
@@ -298,6 +307,17 @@ export const watch = (
     queued: added.length,
   };
 };
+
+/** `state` with `event`, of a run going, queued after whatever waits; as it is if it was before. */
+export const queueOnce = (state: Watched, event: WakeEvent): Watched =>
+  state.told.includes(event.id)
+    ? state
+    : {
+        ...state,
+        told: [...state.told, event.id],
+        next: state.next + 1,
+        queue: [...state.queue, { seq: state.next, event }],
+      };
 
 /** `state` with `report` queued, after whatever waits. */
 export const queueReport = (state: Watched, report: Report): Watched => ({
@@ -366,7 +386,7 @@ export const markReport = (
  * one over it would be refused every time, and its events never told.
  */
 export const BATCH_MOST = 50;
-/** The most characters of events in one message: an owner's answer is told whole, however long. */
+/** The most characters of events in one message: some text is told whole, however long. */
 const MESSAGE_MOST = 100_000;
 
 /**
@@ -446,7 +466,7 @@ export const quote = (text: string) => {
   );
 };
 
-/** One answer longer than this, as quoted, is cut: a message past the server's limit never goes. */
+/** Text longer than this, as quoted, is cut: a message past the server's limit never goes. */
 const WORDS_MOST = 50_000;
 /** Text whole and exactly as given, in quotes that nothing in it can close. */
 const exactly = (text: string) => {
@@ -484,13 +504,18 @@ export const ENDINGS: Record<string, string> = {
   cancelled: "was cancelled",
 };
 
+const untold = (messages: ReadonlyArray<string>) =>
+  messages.length === 0
+    ? ""
+    : ` It ended before its builder was done with a step that had ${messages.length === 1 ? "this message" : `these ${messages.length} messages`} of yours: ${exactly(messages.join("\n\n"))}.`;
+
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
   const said = (lead: string) => (event.detail === null ? "" : ` ${lead} ${quote(event.detail)}.`);
   const run = `The run ${quote(event.title)}`;
   switch (event.kind) {
     case "ended":
-      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${link}`;
+      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${untold(event.undone ?? [])}${link}`;
     case "failed":
       return `${run} paused for the ${ordinal(event.pauses)} time, because a step failed.${said("It said:")}${link}`;
     case "asks":
@@ -503,6 +528,10 @@ const line = (event: WakeEvent) => {
       return event.answer === undefined
         ? `${run} ended.${link}`
         : `${answerLine(event.answer)}${link}`;
+    case "edited":
+      return `The ticket of the run ${quote(event.title)} was edited in its tracker, and the owner hasn't approved it as it reads now. The run goes on with the text it has. If the edit should count, propose the ticket as it reads now: on the owner's Yes the run takes it.${link}`;
+    case "again":
+      return `The owner said to merge the pull request of the run ${quote(event.title)}, but had changed its ticket meanwhile, so it isn't merged yet. The same version is reviewed once more, against the new text, and merges if every reviewer approves it.${link}`;
     case "report":
       return "";
     case "idle":

@@ -15,8 +15,8 @@ import {
 } from "./useScopedSettings";
 
 const MODES = {
-  static: msg("Static prefix"),
-  semantic: msg("Semantic prefix"),
+  static: msg("Always the same prefix"),
+  semantic: msg("A prefix that fits the work"),
   custom: msg("Custom instructions"),
 } satisfies Record<BranchNamingMode, string>;
 

@@ -2050,7 +2050,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
-      searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
+      searchTerms: [
+        "workflows",
+        "workflow",
+        "runs",
+        "automation",
+        "definitions",
+        gt`Edit workflow code`,
+        "schedule",
+      ],
       title: gt`Open workflows`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {

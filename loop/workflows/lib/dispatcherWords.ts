@@ -11,6 +11,10 @@ const TICKET = /^(#\d+|[A-Z][A-Z0-9_]*-\d+)\b/;
 const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const RUN = new RegExp(String.raw`^The run ${QUOTED}(.*)$`);
 const SAID = new RegExp(String.raw`It said: ${QUOTED}\.`);
+const EDITED = new RegExp(String.raw`^The ticket of the run ${QUOTED} was edited in its tracker`);
+const AGAIN = new RegExp(
+  String.raw`^The owner said to merge the pull request of the run ${QUOTED}, but`,
+);
 const ANSWERED = new RegExp(String.raw`^The owner answered your question ${QUOTED}`);
 // A run its workflow gave no title is titled its workflow and its key, which the loop makes.
 const UNTITLED = /^(\S+) loop\/\S+$/;
@@ -35,6 +39,12 @@ const nameOf = (title: string): string => {
 const whyOf = (line: string): string | undefined => {
   const answered = ANSWERED.exec(line);
   if (answered !== null) return `You answered: ${cut(unquoted(answered[1] ?? ""))}`;
+  const edited = EDITED.exec(line)?.[1];
+  if (edited !== undefined) return `${nameOf(unquoted(edited))} was edited without your Yes`;
+  const again = AGAIN.exec(line)?.[1];
+  if (again !== undefined) {
+    return `${nameOf(unquoted(again))} is reviewed once more: you changed its ticket`;
+  }
   if (line.startsWith("Fewer runs are going than ")) return "Tickets wait to be started";
   if (line.startsWith("Fewer runs are going (")) return "No ticket is left to start";
   const run = RUN.exec(line);

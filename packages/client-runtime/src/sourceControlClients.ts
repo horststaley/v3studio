@@ -95,34 +95,49 @@ export function appSignInTargetForRemote(remoteUrl: string): {
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
   item.status === "available" && item.auth.status === "authenticated";
 
-/** The line under a provider's name: whether it works on this server, and what to do if not. */
-export function sourceControlProviderSummary(
+/** The number alone: `gh version 2.45.0 (2025-07-18)` reads as `2.45.0`. */
+export function sourceControlToolVersion(item: {
+  readonly version: Option.Option<string>;
+}): string | null {
+  const version = Option.getOrNull(item.version);
+  return version?.match(/\d+(?:\.\d+)+/)?.[0] ?? version;
+}
+
+/** One short line on how a host stands on a server. `sourceControlHostSetup` says what to do. */
+export function sourceControlHostStatus(
   item: SourceControlProviderDiscoveryItem,
   resolve: M = mSource,
 ): string {
-  const installHint = sourceControlInstallHintText(item.installHint, resolve);
-  if (item.status !== "available")
-    return resolve(msg`Not available on this server: ${{ hint: installHint }}`);
+  if (item.status !== "available") return resolve(msg("Not set up on this server"));
   const { auth } = item;
-  const detail = Option.getOrNull(auth.detail);
   if (auth.status === "authenticated") {
     const account = Option.getOrNull(auth.account);
-    if (account && detail) return resolve(msg`Authenticated as ${{ account }} · ${{ detail }}`);
-    if (account) return resolve(msg`Authenticated as ${{ account }}`);
-    if (detail) return resolve(msg`Authenticated · ${{ detail }}`);
-    return resolve(msg("Authenticated"));
+    return account ? resolve(msg`Signed in as ${{ account }}`) : resolve(msg("Signed in"));
   }
-  if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
-    if (auth.accounts?.some((entry) => entry.authenticated))
-      return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
-    return resolve(
-      msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
-    );
-  }
-  return resolve(
-    msg`Could not verify ${{ provider: item.label }}. ${{ detail: detail ?? installHint }}`,
-  );
+  if (auth.status !== "unauthenticated") return resolve(msg("Couldn't check the sign-in"));
+  return auth.accounts?.some((entry) => entry.authenticated)
+    ? resolve(msg`Every ${{ provider: item.label }} host is turned off.`)
+    : resolve(msg("Not signed in"));
+}
+
+/** What an opened host says about setting it up, or what the server adds about its sign-in. */
+export function sourceControlHostSetup(
+  item: SourceControlProviderDiscoveryItem,
+  resolve: M = mSource,
+): string | null {
+  const installHint = sourceControlInstallHintText(item.installHint, resolve).replaceAll("`", "");
+  if (item.status !== "available") return installHint;
+  const { auth } = item;
+  const detail = Option.getOrNull(auth.detail);
+  if (auth.status === "authenticated") return detail;
+  if (auth.status !== "unauthenticated") return detail ?? installHint;
+  if (!item.executable) return installHint;
+  if (auth.accounts?.some((entry) => entry.authenticated)) return detail;
+  return sourceControlClients.find(item.kind)?.credentials
+    ? resolve(
+        msg`Sign in with the ${{ tool: item.executable }} tool on the server's computer, or save a token here.`,
+      )
+    : resolve(msg`Sign in with the ${{ tool: item.executable }} tool on the server's computer.`);
 }
 
 export type SourceControlHostSettings = NonNullable<SourceControlDefinition["settings"]>;

@@ -168,6 +168,32 @@ const isAdvice = (value: unknown): value is { readonly text: string; readonly at
   typeof (value as { readonly text?: unknown }).text === "string" &&
   typeof (value as { readonly at?: unknown }).at === "string";
 
+/**
+ * Where a run that takes a dispatcher's messages between its steps has them. Its workflow makes
+ * the entry, says there when it is at its merge, and marks each message with the step it gave it.
+ */
+const runMessagesKey = (runId: string) => `run-messages/${runId}/`;
+const RunMessages = Schema.Struct({
+  merging: Schema.Boolean,
+  /** The run's own key, once it has a message: the loop finds a run that ended with some by it. */
+  key: Schema.optional(Schema.String),
+  messages: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      at: Schema.String,
+      text: Schema.String,
+      beforeMerge: Schema.Boolean,
+      given: Schema.NullOr(Schema.Struct({ step: Schema.String, at: Schema.String })),
+    }),
+  ),
+});
+const RunMessagesJson = Schema.fromJsonString(RunMessages);
+const decodeRunMessages = Schema.decodeEffect(RunMessagesJson);
+const encodeRunMessages = Schema.encodeEffect(RunMessagesJson);
+/** The most messages, and characters of them, a run keeps at once: a brief has room for no more. */
+const MESSAGES_KEPT = 20;
+const MESSAGES_SIZE = 40_000;
+
 /** An open question as another run's step sees it: its name, kind, title and asking. */
 const questionSummary = (question: WorkflowQuestion | undefined) => {
   if (question === undefined) return null;
@@ -1620,6 +1646,38 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return "advised" as const;
     },
   );
+  const keepMessage: Workflows["Service"]["keepMessage"] = Effect.fn("Workflows.keepMessage")(
+    function* (runId, { text, beforeMerge }) {
+      yield* requireRun(runId);
+      const id = yield* Effect.sync(() => SecureRandom.uuidV4Unsafe());
+      const at = DateTime.formatIso(yield* DateTime.now);
+      const key = runMessagesKey(runId);
+      // One write with the checks: the run's own steps change the entry the same way, so none
+      // takes the messages, or begins its merge, between the look and the write.
+      return yield* keyValues.transaction(
+        Effect.gen(function* () {
+          const run = yield* store.run(runId);
+          if (run === undefined || run.ended_at !== null) return "ended" as const;
+          const row = yield* keyValues.get(key);
+          if (row === undefined) return "not_taken" as const;
+          const held = yield* Effect.orDie(decodeRunMessages(row));
+          if (beforeMerge && held.merging) return "merging" as const;
+          // Those given count until their step is done: one that starts its job again gets all.
+          const size = held.messages.reduce(
+            (sum, message) => sum + message.text.length,
+            text.length,
+          );
+          if (held.messages.length >= MESSAGES_KEPT || size > MESSAGES_SIZE) return "full" as const;
+          const messages = [...held.messages, { id, at, text, beforeMerge, given: null }];
+          yield* keyValues.set(
+            key,
+            yield* Effect.orDie(encodeRunMessages({ ...held, key: run.idempotency_key, messages })),
+          );
+          return "kept" as const;
+        }),
+      );
+    },
+  );
   const signalAll = Effect.fn("WorkflowEngine.signalAll")(function* (
     address: { readonly channel: string; readonly workflow?: string | undefined },
     value: Schema.Json,
@@ -1844,6 +1902,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     cancel,
     withdraw,
     advise,
+    keepMessage,
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);

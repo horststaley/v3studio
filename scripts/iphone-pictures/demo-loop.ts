@@ -1,13 +1,12 @@
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeSqlite from "node:sqlite";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { addChat, clock } from "./demo-dispatcher.ts";
 import { demoTickets } from "./demo-tickets.ts";
 
 const KIMI = "accounts/fireworks/models/kimi-k3p1-pro";
@@ -218,94 +217,6 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* fs.makeDirectory(glass);
   return { garden: project, greenhouse: yield* addProject("Greenhouse", glass) };
 });
-
-const CHAT = "garden-dispatcher";
-type MinutesAgo = (minutes: number) => string;
-const clock = Effect.map(
-  DateTime.now,
-  (now): MinutesAgo =>
-    (minutes) =>
-      DateTime.formatIso(DateTime.subtract(now, { minutes })),
-);
-
-/** The dispatcher's chat, which the server reads on its next start, as it does the demo threads. */
-const addChat = (
-  db: NodeSqlite.DatabaseSync,
-  project: string,
-  checkout: string,
-  minutesAgo: MinutesAgo,
-) => {
-  const said = [
-    ["user", "Keep an eye on frost this week, please.", 95],
-    [
-      "assistant",
-      "I will. DEMO-26 warns before the first frost, so I started it before the others.",
-      94,
-    ],
-    ["user", "Which tickets need me today?", 13],
-    [
-      "assistant",
-      "Four. DEMO-12, DEMO-21 and DEMO-24 are ready to merge, and DEMO-15 has a design for you to read. DEMO-22 and DEMO-26 go on without you.",
-      12,
-    ],
-  ] as const;
-  db.prepare(
-    `INSERT INTO projection_threads (
-       thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
-       worktree_path, latest_turn_id, latest_user_message_at, created_at, updated_at
-     ) VALUES (?, ?, 'Garden dispatcher', ?, 'full-access', 'default', ?, ?, ?, ?, ?)`,
-  ).run(
-    CHAT,
-    project,
-    '{"instanceId":"claudeAgent","model":"claude-opus-5-6"}',
-    checkout,
-    `${CHAT}-turn`,
-    minutesAgo(13),
-    minutesAgo(600),
-    minutesAgo(12),
-  );
-  const message = db.prepare(
-    `INSERT INTO projection_thread_messages (
-       message_id, thread_id, turn_id, role, text, is_streaming, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-  );
-  for (const [index, [role, text, minutes]] of said.entries()) {
-    const at = minutesAgo(minutes);
-    message.run(`${CHAT}-${index}`, CHAT, `${CHAT}-turn`, role, text, at, at);
-  }
-};
-
-/** Makes the dispatcher's wakes turns in its chat, some time apart; no agent runs here. */
-export const giveChat = (dbPath: string) =>
-  Effect.flatMap(clock, (minutesAgo) =>
-    Effect.try({
-      try: () => {
-        const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
-        try {
-          const turns = db
-            .prepare(
-              `SELECT rowid AS id FROM workflow_steps
-             WHERE run_id = (SELECT run_id FROM workflow_runs WHERE workflow = 'demo-dispatcher')
-               AND status = 'completed' AND (name = 'thread' OR name LIKE 'wake/%')
-             ORDER BY rowid DESC`,
-            )
-            .all();
-          if (turns.length < 6) throw new Error(`it was woken ${turns.length} times`);
-          const turn = db.prepare(
-            `UPDATE workflow_steps SET kind = 'agent', thread_id = ?, started_at = ?, ended_at = ?
-           WHERE rowid = ?`,
-          );
-          for (const [index, { id }] of turns.entries()) {
-            turn.run(CHAT, minutesAgo(16 + index * 47), minutesAgo(15 + index * 47), id as number);
-          }
-        } finally {
-          db.close();
-        }
-      },
-      catch: (cause) =>
-        new ScenarioError({ message: `The dispatcher has no chat: ${String(cause)}` }),
-    }),
-  ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
 /** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */
 export const adviseOn = Effect.fn("adviseOn")(function* (

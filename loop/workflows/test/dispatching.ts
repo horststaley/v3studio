@@ -2,6 +2,7 @@
 // each stand-in run ends, fails or asks as its payload says, keyed as a ticket's run is.
 import { dispatcherWorkflow } from "../lib/dispatcher.ts";
 import { dispatcherActions } from "../lib/dispatcherActions.ts";
+import * as messages from "../lib/messages.ts";
 import { LOOP } from "../lib/projects.ts";
 
 const loop = T3.settings("loop", LOOP);
@@ -11,12 +12,12 @@ T3.workflow(
   {
     version: 1,
     payload: Schema.Struct({
-      how: Schema.Literals(["end", "fail", "ask", "unsettled"]),
+      how: Schema.Literals(["end", "fail", "ask", "keep", "unsettled"]),
       title: Schema.String,
     }),
     asks: { merge: "Merge?", stuck: "Go on?" },
   },
-  Effect.fn(function* ({ how, title }) {
+  Effect.fn(function* ({ how, title }, { id }) {
     yield* T3.title(title);
     if (how === "end") return "merged";
     if (how === "fail") {
@@ -26,6 +27,8 @@ T3.workflow(
         Effect.fail(new Error("npm test exited with code 1")),
       );
     }
+    // As a ticket's run lets its dispatcher's messages be kept.
+    if (how === "keep") yield* T3.step("kept", { returns: Schema.Void }, messages.open(id));
     yield* T3.ask(how === "ask" ? "merge/3f2a9c1" : "unsettled/5", {
       title: how === "ask" ? "Merge example/shop#91 into main at 3f2a9c1?" : "Go on past round 5?",
       choices: ["Go on", "Stop"],

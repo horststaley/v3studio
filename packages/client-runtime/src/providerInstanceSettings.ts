@@ -341,6 +341,7 @@ export function deriveProviderInstanceRows(
     const defaultInstanceId = defaultInstanceIdForDriver(driver);
     if (
       driver === CURSOR_DRIVER &&
+      defaultInstanceId !== targetInstanceId &&
       !serverProviders.some((provider) => provider.instanceId === defaultInstanceId)
     ) {
       continue;

@@ -22,3 +22,14 @@ export function useSidebarToggle() {
     onPress: togglePrimarySidebar,
   } as const;
 }
+
+/**
+ * Closes a sidebar that floats over the page. A page that opens does so by itself, but the page
+ * that is already open doesn't change.
+ */
+export function useCloseFloatingSidebar() {
+  const { layout, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
+  return () => {
+    if (layout.variant === "medium") setPrimarySidebarVisible(false);
+  };
+}

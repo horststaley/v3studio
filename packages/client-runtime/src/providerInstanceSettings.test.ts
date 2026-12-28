@@ -2,13 +2,14 @@ import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
   managedInstanceLocks,
   canWriteProviderOverride,
+  deriveProviderInstanceRows,
   resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
 } from "./providerInstanceSettings.ts";
@@ -164,5 +165,17 @@ describe("managedInstanceLocks", () => {
     expect(locks && [...locks.configKeys]).toEqual(["binaryPath"]);
     expect(locks && [...locks.environmentNames]).toEqual(["OPENAI_BASE_URL", "HTTPS_PROXY"]);
     expect(locks?.reason).toBe("Managed by Example Corp.");
+  });
+});
+
+describe("deriveProviderInstanceRows", () => {
+  it("lists Cursor where the server doesn't report it only when something asks for it", () => {
+    const cursor = ProviderInstanceId.make("cursor");
+    const lists = (target?: ProviderInstanceId) =>
+      deriveProviderInstanceRows(DEFAULT_SERVER_SETTINGS, [], target).some(
+        (row) => row.instanceId === cursor,
+      );
+    expect(lists()).toBe(false);
+    expect(lists(cursor)).toBe(true);
   });
 });

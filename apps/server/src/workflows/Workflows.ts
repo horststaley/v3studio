@@ -153,6 +153,15 @@ export class Workflows extends Context.Service<
       asking: string,
       text: string,
     ) => Effect.Effect<"advised" | "not_open", WorkflowError>;
+    /**
+     * Keep a dispatcher's message for a run's next builder step, after those kept before.
+     * `merging` when it must be fixed before a merge and the run is already at its merge, `full`
+     * when too much waits, `not_taken` for a run whose workflow keeps none.
+     */
+    readonly keepMessage: (
+      runId: string,
+      message: { readonly text: string; readonly beforeMerge: boolean },
+    ) => Effect.Effect<"kept" | "merging" | "full" | "ended" | "not_taken", WorkflowError>;
     readonly get: (runId: string) => Effect.Effect<
       {
         readonly run: WorkflowStore.WorkflowRun;
@@ -257,6 +266,7 @@ export const disabled = Workflows.of({
   cancel: refuse,
   withdraw: refuse,
   advise: refuse,
+  keepMessage: refuse,
   get: Effect.fn("Workflows.get")(function* (runId) {
     return yield* new WorkflowRunNotFoundError({ runId });
   }),
@@ -343,6 +353,7 @@ export const off = Workflows.of({
   cancel: refuseOff,
   withdraw: refuseOff,
   advise: refuseOff,
+  keepMessage: refuseOff,
   get: refuseOff,
   list: refuseOff,
   about: refuseOff,
