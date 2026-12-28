@@ -15,7 +15,7 @@ export const issueProjectFilterAtom = Atom.make<IssueProjectFilter | null>(null)
   Atom.withLabel("mobile:issues:project-filter"),
 );
 
-/** The labels each project's Tickets page is narrowed to, by `ticketFiltersKey`. */
+/** The labels a project's Tickets page is narrowed to, by `ticketFiltersKey`: each tracker has its own. */
 export const ticketFiltersFamily = Atom.family((_project: string) =>
   Atom.make<IssueListFilters>({ labels: [], assignee: null }).pipe(Atom.setIdleTTL("10 minutes")),
 );
@@ -23,4 +23,5 @@ export const ticketFiltersFamily = Atom.family((_project: string) =>
 export const ticketFiltersKey = (project: {
   readonly environmentId: string;
   readonly projectId: string;
-}) => `${project.environmentId} ${project.projectId}`;
+  readonly host?: string;
+}) => `${project.environmentId} ${project.projectId} ${project.host ?? ""}`;

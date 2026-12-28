@@ -482,7 +482,8 @@ export function ProjectTickets(props: {
   const [labels, setLabels] = useState<ReadonlyArray<string>>([]);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [composing, setComposing] = useState(false);
-  const query = useDebouncedValue(typed.trim().slice(0, 200).trim(), 300);
+  const wanted = typed.trim().slice(0, 200).trim();
+  const query = useDebouncedValue(wanted, 300);
   const target = {
     environmentId,
     input: {
@@ -647,7 +648,7 @@ export function ProjectTickets(props: {
             value={typed}
             label={gt`Search tickets`}
             placeholder={gt`Search tickets`}
-            busy={typed.trim() !== query || (query !== "" && view.isPending)}
+            busy={wanted !== query || (query !== "" && view.isPending)}
             onChange={setTyped}
             onSubmit={setTyped}
           />
@@ -687,7 +688,11 @@ export function ProjectTickets(props: {
             <MenuPopup align="end">
               <MenuRadioGroup
                 value={answer.host ?? ""}
-                onValueChange={(next: string) => props.onShow({ environmentId, projectId }, next)}
+                onValueChange={(next: string) => {
+                  // Another tracker has labels of its own.
+                  setLabels([]);
+                  props.onShow({ environmentId, projectId }, next);
+                }}
               >
                 {view.trackers.map((tracker) => (
                   <MenuRadioItem key={tracker.host} value={tracker.host} closeOnClick>

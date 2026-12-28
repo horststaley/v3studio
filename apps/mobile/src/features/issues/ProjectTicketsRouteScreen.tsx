@@ -233,7 +233,7 @@ export function ProjectTicketsRouteScreen({ route }: StaticScreenProps<ProjectTi
         title={gt`This project has no issue tracker`}
         detail={gt`Choose V3 Studio or another tracker in the project’s settings.`}
       />
-    ) : filtered ? (
+    ) : answer.errors.length > 0 ? null : filtered ? (
       <EmptyState
         variant="plain"
         title={gt`Nothing matches that.`}

@@ -60,7 +60,7 @@ interface TicketWork {
 const decodePullRequestAddress = Schema.decodeUnknownOption(Schema.fromJsonString(PullRequestRef));
 
 /**
- * The newest run started for each ticket, and the newest pull request that run touched, by the
+ * The newest run started for each ticket, and the newest pull request its runs touched, by the
  * key runs keep an issue under. A run that only passed by, such as a sweep over every ticket, is
  * not the ticket's.
  */
@@ -105,8 +105,9 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray
       ) AS needs_you
     FROM newest n
     LEFT JOIN workflow_run_references pr ON pr.rowid = (
-      SELECT MAX(p.rowid) FROM workflow_run_references p
-      WHERE p.run_id = n.run_id AND p.kind = ${WorkflowReferenceKind.pullRequest}
+      SELECT MAX(p.rowid) FROM ticket_runs t
+      JOIN workflow_run_references p ON p.run_id = t.run_id
+      WHERE t.ticket = n.ticket AND p.kind = ${WorkflowReferenceKind.pullRequest}
     )
     WHERE n.place = 1
   `;

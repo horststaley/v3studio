@@ -402,23 +402,31 @@ describe("a project's tickets", () => {
       yield* run("new", 2);
       yield* run("child", 3, { parent: "new" });
       yield* run("skipped", 4, { status: "skipped" });
-      const address = JSON.stringify({
-        projectId: ORCHARD,
-        host: "github.com",
-        repository: "acme/web",
-        number: 9,
-      });
-      yield* sql`
+      const opens = (id: string, number: number) => sql`
         INSERT INTO workflow_run_references
           (run_id, kind, key, address_json, title, url, state, steps_json, origin, noted_at)
-        VALUES ('new', 'pullRequest', 'pr', ${address}, '', 'https://github.com/acme/web/pull/9',
-          'open', '[]', 'step', 'x')
+        VALUES (${id}, 'pullRequest', 'pr', ${JSON.stringify({
+          projectId: ORCHARD,
+          host: "github.com",
+          repository: "acme/web",
+          number,
+        })}, '', ${`https://github.com/acme/web/pull/${number}`}, 'open', '[]', 'step', 'x')
       `;
-      const work = new Map(
-        (yield* board(ORCHARD)).groups
-          .flatMap((group) => group.tickets)
-          .map((ticket) => [ticket.key, [ticket.run?.runId, ticket.pullRequest?.number]]),
+      const shown = board(ORCHARD).pipe(
+        Effect.map(
+          ({ groups }) =>
+            new Map(
+              groups
+                .flatMap((group) => group.tickets)
+                .map((ticket) => [ticket.key, [ticket.run?.runId, ticket.pullRequest?.number]]),
+            ),
+        ),
       );
+      // The newer run has opened none yet.
+      yield* opens("old", 8);
+      expect((yield* shown).get(built.key)).toEqual(["new", 8]);
+      yield* opens("new", 9);
+      const work = yield* shown;
       expect(work.get(built.key)).toEqual(["new", 9]);
       const needsYou = board(ORCHARD).pipe(
         Effect.map((read) =>

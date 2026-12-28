@@ -178,6 +178,27 @@ describe("a project's tickets by state", () => {
     expect(keysOf("Todo")).toEqual(["GEN-1"]);
   });
 
+  it("says so when a later page fails to be read again, or a source of it does", () => {
+    const { registry, atoms, target, answered, set, view, named, keysOf } = board();
+    const later = {
+      ...answer([group(TODO, null, ["2"])]),
+      errors: ["acme/web could not be read."],
+    };
+    answered("", [group(TODO, null, ["1"], "a")]);
+    set("a", AsyncResult.success(later));
+    atoms.showMore(registry, target, named("Todo"));
+    expect(view().answer?.errors).toEqual(["acme/web could not be read."]);
+    expect(view().failure).toBeNull();
+    set(
+      "a",
+      AsyncResult.failureWithPrevious(Cause.fail("offline"), {
+        previous: Option.some(AsyncResult.success(later)),
+      }),
+    );
+    expect(view().failure).not.toBeNull();
+    expect(keysOf("Todo")).toEqual(["1", "2"]);
+  });
+
   it("names another tracker once it is known to have tickets", () => {
     const { answered, view } = board();
     const hosts = () => view().trackers.map(({ host }) => host);

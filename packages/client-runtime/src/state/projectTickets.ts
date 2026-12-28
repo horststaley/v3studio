@@ -186,7 +186,7 @@ export function createProjectTicketsAtoms<E>({
       const target = JSON.parse(key) as ProjectTicketsTarget;
       const first = get(query(target));
       const answer = Option.getOrNull(AsyncResult.value(first));
-      const failure = first._tag === "Failure" ? first.cause : null;
+      let failure = first._tag === "Failure" ? first.cause : null;
       const last = get(shown(projectKey(target)));
       if (answer === null)
         return failure === null && last.view !== null
@@ -199,6 +199,7 @@ export function createProjectTicketsAtoms<E>({
       const isOpen = (state: IssueState) => folded[state.name] ?? startsOpen(state);
       let isPending = first.waiting;
       let groups = answer.groups;
+      const errors = new Set(answer.errors);
       const tails = new Map<
         string,
         Pick<TicketGroupView, "more" | "loading" | "failure"> & { readonly unread: boolean }
@@ -225,6 +226,9 @@ export function createProjectTicketsAtoms<E>({
             };
             break;
           }
+          // Rows of a page that could not be read again stay, as the first page's do.
+          if (result._tag === "Failure" && !result.waiting) failure ??= result.cause;
+          for (const error of next.errors) errors.add(error);
           groups = withPage(groups, next.groups);
           cursor = next.groups[0]?.cursor ?? null;
         }
@@ -256,7 +260,7 @@ export function createProjectTicketsAtoms<E>({
         ),
       );
       const view: ProjectTicketsView = {
-        answer,
+        answer: errors.size > answer.errors.length ? { ...answer, errors: [...errors] } : answer,
         trackers: answer.trackers.filter(
           ({ host }, index) => index === 0 || host === answer.host || hasTickets(host),
         ),
