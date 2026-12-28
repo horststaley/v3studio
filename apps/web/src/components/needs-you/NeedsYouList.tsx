@@ -2,6 +2,7 @@ import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/
 import { T, part, plural, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { RelativeLabel } from "../workflows/WorkflowQuestionCard";
 
@@ -18,7 +19,9 @@ function ItemRow({
   readonly serverLabel: string | null;
   readonly onSelect: () => void;
 }) {
-  const where = item.kind === "question" ? needsYouAbout(item).join(" · ") : item.thread.title;
+  const locale = useFormattingLocale();
+  const where =
+    item.kind === "question" ? needsYouAbout(item, locale).join(" · ") : item.thread.title;
   return (
     <li>
       <button

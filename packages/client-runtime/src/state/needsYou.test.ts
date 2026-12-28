@@ -220,12 +220,16 @@ describe("needsYouItems", () => {
 
   it("says once what a question's run is about", () => {
     const about = (title: string, subject: NeedsYouQuestion["subject"]) =>
-      needsYouAbout({ run: { ...run("run-1"), title }, subject } as NeedsYouQuestion);
+      needsYouAbout({ run: { ...run("run-1"), title }, subject } as NeedsYouQuestion, "en-US");
     const ticket = { label: "LUM-42", title: "Faster cache", url: "https://example.com/LUM-42" };
     expect(about("LUM-42 Faster cache", ticket)).toEqual(["LUM-42 Faster cache"]);
     // Titled by the ticket's other number, as one imported from another tracker has.
     expect(about("OLD-7: Faster cache", ticket)).toEqual(["OLD-7: Faster cache"]);
     expect(about("Nightly check", ticket)).toEqual(["LUM-42 Faster cache", "Nightly check"]);
+    // A run with no title of its own is known by its workflow and when it began, not by its key.
+    expect(about(`${run("run-1").workflow} loop/tries/${"0a".repeat(16)}/`, null)).toEqual([
+      expect.stringMatching(/^[A-Z][a-z ]+ · \w+ \d+, [\d:]+\s[AP]M$/),
+    ]);
     // An item with no name but its title.
     const page = { label: "Release notes", title: "Release notes", url: "https://example.com/n" };
     expect(about("Nightly check", page)).toEqual(["Release notes", "Nightly check"]);

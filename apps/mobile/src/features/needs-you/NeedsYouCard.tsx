@@ -35,6 +35,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
 import { draftAfterAnswer, type NeedsYouDraft } from "../../state/needs-you-drafts";
@@ -82,6 +83,7 @@ function QuestionCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { environmentId, question } = item;
   const detail = useEnvironmentQuery(
@@ -102,7 +104,7 @@ function QuestionCard({
   const openThread = question.thread === null ? null : threadOpener(question.thread);
   return (
     <>
-      <Context item={item} lines={needsYouAbout(item)} />
+      <Context item={item} lines={needsYouAbout(item, locale)} />
       <View className="px-3.5 py-3">
         <WorkflowQuestionCard
           environmentId={environmentId}

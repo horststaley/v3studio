@@ -13,6 +13,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, PanelsTopLeftIcon } from "lucide-react
 
 import { isElectron } from "~/env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needsYou";
@@ -48,6 +49,7 @@ function QuestionPane({
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
   readonly onOpenRun: () => void;
 }) {
+  const locale = useFormattingLocale();
   const projectTitle = useNeedsYouProjectTitle(item);
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({
@@ -69,7 +71,7 @@ function QuestionPane({
             {projectTitle === null ? null : (
               <span className="font-medium text-foreground">{projectTitle}</span>
             )}
-            {needsYouAbout(item).map((line) => (
+            {needsYouAbout(item, locale).map((line) => (
               <span key={line} className="min-w-0 truncate">
                 {line}
               </span>

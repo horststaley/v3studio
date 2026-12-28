@@ -14,6 +14,7 @@ import {
   workflowReferenceThreadId,
   workflowReferenceLabel,
   workflowReferencePullRequest,
+  workflowRunTitle,
 } from "../workflows.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
@@ -75,8 +76,11 @@ export function needsYouThreadKey(environmentId: string, threadId: string): stri
  * What a question's run is about, saying it once: a ticket's run is most often titled by its
  * ticket, and a thread with no title and address says nothing.
  */
-export function needsYouAbout({ run, subject }: NeedsYouQuestion): ReadonlyArray<string> {
-  const title = run === null ? [] : [run.title];
+export function needsYouAbout(
+  { run, subject }: NeedsYouQuestion,
+  locale: string | undefined,
+): ReadonlyArray<string> {
+  const title = run === null ? [] : [workflowRunTitle(run, undefined, locale)];
   return subject === null ||
     (subject.title === "" && subject.url === null) ||
     run?.title.includes(subject.label) === true ||

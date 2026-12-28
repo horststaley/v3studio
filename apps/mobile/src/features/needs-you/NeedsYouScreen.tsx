@@ -10,6 +10,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useLayoutSettled } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -30,7 +31,9 @@ function ItemRow(props: {
   const { item } = props;
   const gt = useGT();
   const project = useNeedsYouProjectTitle(item);
-  const where = item.kind === "question" ? needsYouAbout(item).join(" · ") : item.thread.title;
+  const locale = useFormattingLocale();
+  const where =
+    item.kind === "question" ? needsYouAbout(item, locale).join(" · ") : item.thread.title;
   const title =
     item.kind === "question"
       ? item.title
