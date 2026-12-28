@@ -32,6 +32,7 @@ describe("the end of a job's log", () => {
   it("leaves out a line whose start wasn't read, also when it is the only one", () => {
     const rest = "A".repeat(LOG_LIMIT * 2);
     expect(logEnd(rest, false, LOG_LIMIT)).toEqual({ end: "", cut: true });
+    expect(logEnd(`${rest}\n`, false, LOG_LIMIT)).toEqual({ end: "", cut: true });
     expect(logEnd(`${rest}\nafter`, false, LOG_LIMIT)).toEqual({ end: "after", cut: true });
   });
 
@@ -65,6 +66,8 @@ describe("the end of a job's log", () => {
     expect(logEnd(`cut\n${body}\n${TIME}${close}\nafter`, false, LOG_LIMIT).end).toBe(
       "[removed]\nafter",
     );
+    // A test that only prints a key's last line hides nothing before it.
+    expect(end(`failed\n${close}\nafter`)).toBe(`failed\n${close}\nafter`);
   });
 
   it("removes a secret before it cuts, so the cut never leaves half of one", () => {
@@ -90,6 +93,7 @@ describe("the end of a job's log", () => {
     (part) => {
       const log = part.repeat(Math.ceil(LOG_READ_BYTES / part.length));
       expect(end(log).length).toBeLessThanOrEqual(LOG_LIMIT);
+      expect(logEnd(`\n${log}`, false, LOG_LIMIT).end.length).toBeLessThanOrEqual(LOG_LIMIT);
     },
   );
 });

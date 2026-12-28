@@ -13,11 +13,12 @@ export const LOGS_LIMIT = 60_000;
 /** Each job's share of `LOGS_LIMIT` when `jobs` of them failed. */
 export const logShare = (jobs: number) => Math.min(LOG_LIMIT, Math.floor(LOGS_LIMIT / jobs));
 
+// The end of a key whose first line was before what was read.
+const KEY_END = /^[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----/;
+
 // Shapes a log prints that a file sent to Aristotle isn't refused for. Each repeat is bounded, so
 // no log can make one slow.
 const PRINTED: ReadonlyArray<readonly [RegExp, string]> = [
-  // The end of a key whose first line was before what was read.
-  [/^[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----/, "[removed]"],
   [/\b(npm_|pypi-|hf_|lin_api_|lin_oauth_)[A-Za-z0-9_-]{20,}/g, "[removed]"],
   [/(\bauthorization["']?[ \t]{0,4}[:=][ \t]{0,4})[^\r\n]+/gi, "$1[removed]"],
   [/(\b(?:bearer|basic)[ \t]{1,4})[A-Za-z0-9._~+/=-]{16,}/gi, "$1[removed]"],
@@ -47,9 +48,10 @@ export const logEnd = (read: string, whole: boolean, limit: number) => {
   const lines = NodeUtil.stripVTControlCharacters(read.slice(from))
     .replace(/\r\n?/g, "\n")
     .replace(/^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ?/gm, "");
+  const scrubbed = scrub(lines);
   const clean = PRINTED.reduce(
     (left, [pattern, by]) => left.replace(pattern, by),
-    scrub(lines),
+    whole ? scrubbed : scrubbed.replace(KEY_END, "[removed]"),
   ).trimEnd();
   if (clean.length <= limit) return { end: clean, cut: !whole };
   const last = clean.slice(-limit).replace(/^[\udc00-\udfff]/, "");
