@@ -643,6 +643,7 @@ describe("a project's dispatcher proposing and starting", () => {
             for (const [workflow, payload] of [
               ["loop-dispatcher-start", { ...elsewhere, ticket: url }],
               ["loop-dispatcher-propose", { ...elsewhere, title: "X", body: "" }],
+              [CLOSES, { ...elsewhere, ticket: url, as: "Done", why: "Shipped" }],
             ] as const) {
               const run = yield* act(workflows, workflow, payload);
               ended.push(`${run.status}: ${run.detail}`);
@@ -654,6 +655,7 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(ended).toEqual([
       "stopped: Only a project's dispatcher, while it is on, starts its runs",
       "stopped: Only a project's dispatcher, while it is on, proposes its tickets",
+      "stopped: your project's dispatcher is off now, or its entry is in another project",
     ]);
   });
 

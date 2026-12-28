@@ -8,7 +8,7 @@ const ITEM = /^([*+-]|\d{1,9}[.)])([ \t]+|$)/;
 const HTML = /^[\s>*+\-\d.)]*<(?:[a-z][a-z\d-]*(?:[\s/>]|$)|[!?/])/im;
 
 /** A line that says where a link goes, `[a]: b`, below which text doesn't go on as elsewhere. */
-const LINK = /^[\s>*+\-\d.)]*\[[^\]]+\]:/m;
+const LINK = /^[\s>*+\-\d.)]*\[(?:[^\\\]]|\\[^])+\]:/m;
 
 /** A line that quotes, also in a list. */
 const QUOTE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>/;

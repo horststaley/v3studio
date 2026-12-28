@@ -95,6 +95,7 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["the blank line above a later quote", "> a\n    b\n> 2. x", "> a\n    b\n\n> 2. x"],
     ["the blank line where a quote ends", "> - a\n    b\n- c", "> - a\n    b\n\n- c"],
     ["the blank line below a quote", "> a\n\nb", "> a\nb"],
+    ["the blank line above a link's address", "T\n[a\\]b]: x", "T\n\n[a\\]b]: x"],
     ["the blank line below a link's address", "1) [a]: b\n1\n- c", "1) [a]: b\n\n1\n- c"],
     ["a sign in HTML", "<pre>\n- keep\n</pre>", "<pre>\n+ keep\n</pre>"],
     ["a sign after a shorter fence", "````\n```\n- a\n````", "````\n```\n+ a\n````"],
