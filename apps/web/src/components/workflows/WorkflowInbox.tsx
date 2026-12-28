@@ -499,6 +499,12 @@ export function WorkflowInbox({
     if (ask !== null) {
       runOpenedFrom.current = opener;
       onOpenRunDetail(selected.runId);
+    } else if (shownTab !== null) {
+      // The run lies under its chat or a linked item, and takes focus once that has closed.
+      openedFrom.current = null;
+      viewerFocusPending.current = false;
+      refocusUnderLinked.current = runScroll.current;
+      return onCloseLinked();
     }
     focusRun();
   };

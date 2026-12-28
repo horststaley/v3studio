@@ -298,7 +298,13 @@ describe("WorkflowInbox", () => {
       await screen.getByRole("option", { name: /The garden's dispatcher/ }).click();
       expect(onOpenThread).toHaveBeenCalledTimes(calls);
     }
+    // O goes on to the run under the chat.
+    const onCloseLinked = vi.fn();
+    await screen.rerender(inbox({ onOpenThread, onCloseLinked, shownTab: { thread: "chat" } }));
+    await userEvent.keyboard("o");
+    expect(onCloseLinked).toHaveBeenCalledOnce();
     await screen.rerender(inbox({ onOpenThread }));
+    await expect.element(screen.getByRole("region", { name: "The run" })).toHaveFocus();
 
     expect(document.body.textContent).not.toContain("Wake at noon");
     await screen.getByRole("button", { name: "Show 1 background run" }).click();
