@@ -19,7 +19,7 @@ export const CLOSES = "loop-dispatcher-close";
 const WAITS = "7 days";
 
 /** What the trackers call the state of a ticket that won't be done, and why it closed. */
-const CANCELLED = /^(cancell?ed|not[ -]planned)$/i;
+const CANCELLED = /^(cancell?ed|not[ -]planned|removed)$/i;
 
 /** The tracker's own state for `as`, or undefined when it has none. */
 export const closedState = (

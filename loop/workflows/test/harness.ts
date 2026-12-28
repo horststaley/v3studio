@@ -194,7 +194,7 @@ export interface Scenario {
     | undefined;
   /**
    * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
-   * question before it is answered, or a wait by its name.
+   * question before it is answered, a wait by its name, or `reading` as it reads its ticket.
    */
   readonly tells?: (
     at: string,
@@ -1038,7 +1038,15 @@ export const runTicket = async (scenario: Scenario) => {
     issues: {
       ...unavailable.issues,
       list: () => Effect.succeed(scenario.listed ?? []),
-      read: () => Effect.sync(() => ticketDetail(world)),
+      read: () =>
+        Effect.gen(function* () {
+          const run =
+            scenario.tells === undefined || server === undefined
+              ? undefined
+              : (yield* Effect.orDie(server.list({ limit: 1 })))[0];
+          if (run !== undefined) yield* tell(run.runId, "reading");
+          return ticketDetail(world);
+        }),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
       setState: (_, name) =>
         Effect.suspend(() => {

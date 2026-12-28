@@ -93,11 +93,17 @@ describe("a dispatcher's messages to a run whose builder isn't working", () => {
     expect(ended.world.ticketComments.join()).not.toContain("round twice");
   });
 
-  it("reach the first build when they came while the ticket was planned", async () => {
+  it("reach the first build when they came while the ticket was read or planned", async () => {
     const ended = await run({
-      tells: (at) => (at === "dispatch" ? { text: "Reuse the cart's rounding." } : undefined),
+      tells: (at) =>
+        at === "reading"
+          ? { text: "The cart rounds already." }
+          : at === "dispatch"
+            ? { text: "Reuse the cart's rounding." }
+            : undefined,
     });
     expect(ended.run.status).toBe("completed");
+    expect(heard(ended.world, "The cart rounds already.")).toEqual(["build"]);
     expect(heard(ended.world, "Reuse the cart's rounding.")).toEqual(["build"]);
   });
 
@@ -259,11 +265,17 @@ describe("a dispatcher's messages to a run whose builder isn't working", () => {
       recursive: true,
     });
     const source = NodeFS.readFileSync(TICKET, "utf8");
-    const before = source.replace(
-      /Effect\.map\(\s*Effect\.tap\(ticketFacts\(issue\)[\s\S]*?as const \}\),\s*\),/,
+    const unmarked = source.replace(
+      /Effect\.map\(ticketFacts\(issue\), [\s\S]*?as const \}\)\),/,
       "ticketFacts(issue),",
     );
-    if (before === source) throw new Error("ticket.ts no longer marks a run that keeps messages.");
+    const before = unmarked.replace(
+      "Effect.andThen(messages.open(run.id), readProject(loop, name))",
+      "readProject(loop, name)",
+    );
+    if (unmarked === source || before === unmarked) {
+      throw new Error("ticket.ts no longer marks a run that keeps messages as this test reads it.");
+    }
     NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), before);
     try {
       const ended = await run({

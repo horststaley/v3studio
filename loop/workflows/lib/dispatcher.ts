@@ -797,7 +797,7 @@ export const dispatcherWorkflow = (
               reports.push({ kind, now: at, upTo: tells ? now : undefined });
             }
             let queuedHere = 0;
-            const after = yield* watched.update((state) => {
+            const update = watched.update((state) => {
               const was = Option.getOrUndefined(state);
               const pass = watchRuns(
                 moved ? undefined : was,
@@ -820,8 +820,13 @@ export const dispatcherWorkflow = (
                 project: entry.project,
               };
             });
+            // In one write: what is told of a run's messages is kept no longer.
+            const after = yield* store.transaction(
+              Effect.tap(update, () =>
+                Effect.forEach(undone.keys(), messages.forget, { discard: true }),
+              ),
+            );
             told += queuedHere;
-            yield* Effect.forEach(undone.keys(), messages.forget, { discard: true });
             // A run that handed its thread on, or ended itself, is followed by the next. One
             // cancelled, stopped or paused stays so until the loop's settings are next saved or
             // the server starts again (turning the dispatcher off and on saves them): then the

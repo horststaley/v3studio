@@ -429,7 +429,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
     it tells the dispatcher of the end: whole, up to 50,000 characters as quoted, where a quote mark
     counts double. That holds for a run of the project's tickets the watcher otherwise tells
     nothing of, as one started by hand.
-  - A run that had read its ticket before runs kept messages keeps none, and says so.
+  - A run that began before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
   entry in `projects.json` lists in `experiments` (none without it) and that says what its input is

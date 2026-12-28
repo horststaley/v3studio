@@ -259,7 +259,8 @@ export const ticket = workflow(
     const p = yield* step(
       "project",
       { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
-      readProject(loop, name),
+      // First of all, so a message is kept from here on.
+      Effect.andThen(messages.open(run.id), readProject(loop, name)),
     );
     // Only their names, for the warden's gate. It reads what V3 Studio shows of a step, which cuts
     // a long result short, and the settings above hold whole briefs. A run from before this step
@@ -275,10 +276,7 @@ export const ticket = workflow(
     const facts = yield* step(
       "ticket",
       { returns: TicketFacts, label: { title: "Reading the ticket", ...kept } },
-      Effect.map(
-        Effect.tap(ticketFacts(issue), () => messages.open(run.id)),
-        (read) => ({ ...read, messages: true as const }),
-      ),
+      Effect.map(ticketFacts(issue), (read) => ({ ...read, messages: true as const })),
     );
     const builder = words.agentWord(p.builder, "The builder");
     const dispatcher = words.agentWord(p.dispatch, "The dispatcher");
