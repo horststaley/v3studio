@@ -998,6 +998,49 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, () => key)));
   });
 
+  it.effect(
+    "doesn't move a project whose own account reaches another workspace than at the look",
+    () => {
+      const second = IssueTrackerAccountId.make("second");
+      let secondKey = "lin_api_second";
+      const ours = linearStandIn(world([linearIssue("DEMO-1")]));
+      const theirs = linearStandIn({ ...world([]), workspace: "other" });
+      const linear = {
+        answer: (request: Request) =>
+          (request.headers.get("authorization") === "lin_api_other" ? theirs : ours).answer(
+            request,
+          ),
+      };
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const noted = sql`SELECT workspace FROM builtin_issue_workspaces`;
+        const { addAccount } = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+        const { bindProject } = yield* IssueTrackerConnections.IssueTrackerConnections;
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        yield* addAccount({ tracker: LINEAR, accountId: second, createdAt });
+        yield* bindProject({
+          projectId: GARDEN,
+          binding: { tracker: LINEAR, scope: "DEMO", accountId: second },
+        });
+        // Both accounts list the project, and the first one reads it.
+        yield* lookAndBring;
+        expect(yield* noted).toEqual([{ workspace: "demo" }]);
+        secondKey = "lin_api_other";
+        expect(yield* Effect.flip(act({ _tag: "move" }))).toMatchObject({
+          detail: expect.stringContaining("reaches the workspace other now, and reached demo"),
+        });
+        expect(yield* noted).toEqual([{ workspace: "demo" }]);
+        // Looking again is the owner's word that it goes on with the other one.
+        yield* lookAndBring;
+        expect(yield* act({ _tag: "move" })).toMatchObject({ moved: true });
+        expect(yield* noted).toEqual([{ workspace: "other" }]);
+        expect(yield* act({ _tag: "go-back" })).toMatchObject({ moved: false });
+      }).pipe(
+        Effect.provide(freshServer(linear, (account) => (account === second ? secondKey : KEY))),
+      );
+    },
+  );
+
   it.effect("links a pull request the text names in a way the tracker doesn't find", () => {
     const pull = "https://github.com/demo/garden/pull";
     const attached = (number: number) => list([{ url: `${pull}/${number}`, title: "Beds" }]);
