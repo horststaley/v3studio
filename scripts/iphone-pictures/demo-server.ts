@@ -8,6 +8,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
   readonly address: string;
@@ -19,7 +20,7 @@ export interface Demo {
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
 }
 
-/** A server with made-up projects and threads and three questions waiting, until the scope closes. */
+/** A server with made-up projects, threads and tickets and three questions waiting, until the scope closes. */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
     const fs = yield* FileSystem.FileSystem;
@@ -60,17 +61,23 @@ export const startDemo = Effect.fn("startDemo")(
           }),
         ),
       );
-    const ask = (kind: string, key: string) =>
-      run(
-        "node",
-        cli("workflow", "start", "demo-ticket", "--input", `{"kind":"${kind}"}`).concat([
-          "--key",
-          key,
-          "--base-dir",
-          baseDir,
-        ]),
+    const ask = (kind: string, key: string, ticket?: object) =>
+      encodeJson({ kind, ticket }).pipe(
+        Effect.flatMap((input) =>
+          run(
+            "node",
+            cli("workflow", "start", "demo-ticket", "--input", input).concat([
+              "--key",
+              key,
+              "--base-dir",
+              baseDir,
+            ]),
+          ),
+        ),
         // The server's port opens a little before its commands find it; a key asks only once.
-      ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
+        Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
+        Effect.mapError((error) => new ScenarioError({ message: String(error) })),
+      );
 
     // The server makes its database on its first start and reads the threads put there on its next.
     const { dbPath } = yield* serve.pipe(
@@ -83,20 +90,13 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    yield* placeLoop(baseDir, dbPath, (workspace) =>
-      run(
-        "node",
-        cli("project", "add", "--base-dir", baseDir, "--title", "Garden", workspace),
-      ).pipe(
-        Effect.map(({ stdout }) => /[0-9a-f]{8}-[0-9a-f-]{27}/.exec(stdout)?.[0]),
-        Effect.filterOrFail(
-          (id) => id !== undefined,
-          () => new ScenarioError({ message: "The garden project was not added." }),
-        ),
-      ),
+    const { garden } = yield* placeLoop(baseDir, dbPath, (...args) =>
+      run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
     yield* serve;
-    for (const kind of ["merge", "design", "naming"]) yield* ask(kind, kind);
+    yield* ask("merge", "merge");
+    yield* ask("design", "design", waterTicket(garden));
+    yield* ask("naming", "naming");
 
     return {
       address: `127.0.0.1:${port}`,

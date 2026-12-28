@@ -1,7 +1,7 @@
 import type { IssueDetail, IssueState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { issueWriteAccess } from "./issuePresentation.ts";
+import { issuePlace, issueWriteAccess, openIssueStage } from "./issuePresentation.ts";
 
 const workflow: ReadonlyArray<IssueState> = [
   { category: "open", name: "Backlog" },
@@ -29,4 +29,18 @@ describe("issueWriteAccess", () => {
     expect(issueWriteAccess(issue({}), false).states).toEqual([]);
     expect(issueWriteAccess(issue({ states: [] }), true).states).toEqual([]);
   });
+});
+
+it("tells an open issue's stage by its state's name, and no other's", () => {
+  const stage = (category: IssueState["category"], name: string) =>
+    openIssueStage({ category, name });
+  expect(
+    ["Backlog", "To Do", "In Progress", "In Review"].map((name) => stage("open", name)),
+  ).toEqual(["backlog", "todo", "started", "review"]);
+  expect([stage("open", "Open"), stage("closed", "In Review")]).toEqual([null, null]);
+});
+
+it("names the project of an issue whose key says its scope, and else the scope", () => {
+  expect(issuePlace("GEN-7", "GEN", "Garden")).toBe("Garden");
+  expect(issuePlace("#7", "acme/web", "Garden")).toBe("acme/web");
 });

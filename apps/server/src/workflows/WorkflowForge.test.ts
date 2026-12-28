@@ -429,3 +429,37 @@ it.effect("a step reads a listing a page at a time, and knows when a scope was l
     }).pipe(Effect.provide(makeForge(project, issueAnswers)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("a step's link to a V3 Studio ticket reaches only the project the step names", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-forge-" });
+    const reads: Array<string> = [];
+    const owners = new Map([
+      ["GEN-1", projectId],
+      ["GEN-2", ProjectId.make("project-2")],
+    ]);
+    const context = yield* Layer.build(
+      makeForge(workspaceRoot, {
+        resolveUrl: (url) => {
+          const key = url.slice(url.lastIndexOf("/") + 1);
+          return Effect.succeed({
+            projectId: owners.get(key)!,
+            tracker: IssueTrackerKind.make("v3studio"),
+            host: "v3studio",
+            scope: "GEN",
+            key,
+            writable: true,
+          });
+        },
+        comment: ({ key }) => Effect.sync(() => void reads.push(key)),
+      }),
+    );
+    const forge = Context.get(context, WorkflowForge.WorkflowForge);
+    const at = (key: string) => ({ project: projectId, url: `v3studio://tickets/${key}` });
+    yield* forge.issues.comment(at("GEN-1"), "Mine.");
+    const refused = yield* Effect.flip(forge.issues.comment(at("GEN-2"), "Not mine."));
+    assert.include(refused.message, "among the project's tickets");
+    assert.deepStrictEqual(reads, ["GEN-1"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

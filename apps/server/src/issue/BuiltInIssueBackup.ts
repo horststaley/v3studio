@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ProjectId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
@@ -62,6 +63,11 @@ export const TicketBackup = Schema.Struct({
       createdAt: Text,
       updatedAt: Text,
       closedAt: Schema.NullOr(Text),
+      /**
+       * The project it belongs to, null for none. A file from before tickets had one leaves it
+       * out, and the ticket gets the project its prefix is bound to, as kept tickets did.
+       */
+      projectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
       labels: Schema.Array(Text),
       comments: Schema.Array(Schema.Struct({ body: Text, by: Writer, createdAt: Text })),
       history: Schema.Array(
@@ -160,6 +166,7 @@ export const exportTickets = Effect.gen(function* () {
           readonly created_at: string;
           readonly updated_at: string;
           readonly closed_at: string | null;
+          readonly project_id: ProjectId | null;
         }
       >`SELECT * FROM builtin_issues ORDER BY prefix, number`;
       const links = byTicket(
@@ -218,6 +225,7 @@ export const exportTickets = Effect.gen(function* () {
           createdAt: issue.created_at,
           updatedAt: issue.updated_at,
           closedAt: issue.closed_at,
+          projectId: issue.project_id,
           labels: links(issue.prefix, issue.number).map((link) => link.label),
           comments: comments(issue.prefix, issue.number).map((comment) => ({
             body: comment.body,
@@ -295,15 +303,16 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
         }
         const imported: string[] = [];
         const skipped: string[] = [];
+        const unnamed: string[] = [];
         for (const issue of backup.issues) {
           const key = `${issue.prefix}-${issue.number}`;
           const inserted = yield* sql<{ readonly number: number }>`
             INSERT INTO builtin_issues
               (prefix, number, title, body, state, actor_kind, actor_name, actor_ref,
-               created_at, updated_at, closed_at)
+               created_at, updated_at, closed_at, project_id)
             VALUES (${issue.prefix}, ${issue.number}, ${issue.title}, ${issue.body}, ${issue.state},
               ${issue.createdBy.kind}, ${issue.createdBy.name}, ${issue.createdBy.ref},
-              ${issue.createdAt}, ${issue.updatedAt}, ${issue.closedAt})
+              ${issue.createdAt}, ${issue.updatedAt}, ${issue.closedAt}, ${issue.projectId ?? null})
             ON CONFLICT (prefix, number) DO NOTHING
             RETURNING number
           `;
@@ -312,6 +321,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
             continue;
           }
           imported.push(key);
+          if (issue.projectId === undefined) unnamed.push(key);
           for (const label of new Set(issue.labels)) {
             yield* sql`
               INSERT INTO builtin_issue_labels (prefix, name, color)
@@ -340,6 +350,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
             `;
           }
         }
+        if (unnamed.length > 0) yield* BuiltInIssueTracker.placeByPrefix(unnamed);
         // Past every key the file holds and every key here, and never lower than it was.
         for (const scope of backup.scopes) {
           yield* sql`

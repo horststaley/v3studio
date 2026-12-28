@@ -36,6 +36,7 @@ import {
 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
+import { useOpenProjectTickets, useProjectWithTickets } from "../issues/projectTicketsNavigation";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
@@ -246,6 +247,8 @@ export function CommandPalette(props: {
   readonly onCommand: (command: HardwareKeyboardCommand) => void;
 }) {
   const navigation = useNavigation();
+  const projectWithTickets = useProjectWithTickets();
+  const openProjectTickets = useOpenProjectTickets();
   const gt = useGT();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
@@ -331,6 +334,13 @@ export function CommandPalette(props: {
         ]),
       ),
     [search.matches],
+  );
+  const activeTickets = projectWithTickets(
+    projects.filter(
+      (project) =>
+        project.environmentId === activeThread?.environmentId &&
+        project.id === activeThread.projectId,
+    ),
   );
   const items = useMemo(() => {
     const actions: CommandPaletteItem[] = [
@@ -462,6 +472,16 @@ export function CommandPalette(props: {
           }),
       });
     }
+    if (activeTickets) {
+      actions.push({
+        key: "projectTickets",
+        kind: "action",
+        title: gt`Project tickets`,
+        detail: activeTickets.title,
+        searchTerms: ["project", "tickets", "issues", "backlog", "todo", "board"],
+        run: () => openProjectTickets(activeTickets),
+      });
+    }
     if (activeThreadRef) {
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
@@ -584,6 +604,8 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    activeTickets,
+    openProjectTickets,
     boringSidebarEnabled,
     savePreferences,
     environments.length,

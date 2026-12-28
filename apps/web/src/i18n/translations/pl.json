@@ -7427,6 +7427,7 @@
   "534ca1f3a56c84db": "Otwórz ustawienia",
   "61baf378ec5ec79b": "Odepnij projekt",
   "518bcedca1107e81": "Przypnij projekt",
+  "12923b301d9e1b94": "Zgłoszenia projektu",
   "48ac658eee08010e": "Ustawienia projektu",
   "7bb1f03cc97c271a": "Nie udało się dodać projektu",
   "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie.",
@@ -8609,6 +8610,7 @@
   "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "9d2f6279b9c6a099": "Zgłoszenia",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
@@ -23229,6 +23231,14 @@
     ]
   ],
   "5d951bbad16901a1": "Przypięty",
+  "7494d12cdcdf4897": ["Zgłoszenia w ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Zgłoszenia w ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -25717,6 +25727,32 @@
   "88a7ffa18e532970": "Oddzielone przecinkami",
   "3ac8ed47fe50bd34": "Tytuł",
   "bcaa70bc48e8bf93": "Utwórz zgłoszenie",
+  "c1c5ea489e7db61f": "Pokaż zgłoszenia",
+  "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
+  "4ac5118fae457a92": ["Zmień stan ", ["ticket"], ", teraz ", ["state"]],
+  "1ba0e13df4d86959": ["Uruchomienie workflowu: ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " w ", ["repository"]],
+  "e13121c85b52f04a": "Nieznany projekt",
+  "71fc8b1a873c6cb3": "Wczytywanie zgłoszeń",
+  "957cb6ef12a73c81": "Nie udało się wczytać zgłoszeń",
+  "9e05ee92475b547f": "Szukaj zgłoszeń",
+  "b0073270610de088": "Tracker",
+  "9f74e4475905fad7": "Odśwież zgłoszenia",
+  "49dac73ab55a007d": "Wszystkie projekty",
+  "d63d3b4492d14433": "Według projektu",
+  "58a56cb3f0905132": "Pokaż więcej",
+  "95010e0cd8638770": "Nowe zgłoszenie",
+  "d98c59235314043b": "Ten projekt nie ma trackera zgłoszeń",
+  "558b96d002916b69": "Wybierz V3 Studio lub inny tracker w ustawieniach projektu.",
+  "b374797616b493ea": "Nie ma jeszcze zgłoszeń",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Widać zgłoszenia, które się wczytały."
+  ],
+  "76c0f5e1dd4267a7": "Nie udało się przenieść zgłoszenia",
   "d94d200a5ffd6ed9": [
     [
       "count",

@@ -11,7 +11,7 @@ import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
-import { issueListFiltersAtom } from "./issueListFilters";
+import { issueListFiltersAtom, ticketFiltersFamily } from "./issueListFilters";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 ||
@@ -23,12 +23,16 @@ export function IssueFilterSearchScreen({
 }: StaticScreenProps<{
   readonly kind: "labels" | "assignee";
   readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
+  /** Narrows one project's Tickets page, by its `ticketFiltersKey`, instead of the issue list. */
+  readonly ticketsOf?: string;
 }>) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { kind, scopes } = route.params;
+  const { kind, scopes, ticketsOf } = route.params;
   const known = useIssueFilterCandidates(scopes);
-  const [filters, setFilters] = useAtom(issueListFiltersAtom);
+  const [filters, setFilters] = useAtom(
+    ticketsOf === undefined ? issueListFiltersAtom : ticketFiltersFamily(ticketsOf),
+  );
   const [query, setQuery] = useState("");
   const needle = foldSearchText(query.trim());
   const labels = kind === "labels";

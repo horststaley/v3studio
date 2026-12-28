@@ -203,7 +203,11 @@ const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   done: "text-success-foreground",
 };
 
-export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) {
+export function WorkflowStateWord({
+  node,
+}: {
+  readonly node: Parameters<typeof workflowRunState>[0];
+}) {
   const m = useMessages();
   const state = workflowRunState(node, m);
   return (

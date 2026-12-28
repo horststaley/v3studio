@@ -56,6 +56,8 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { ticketsProjectToOpen } from "@t3tools/client-runtime/state/project-tickets";
+import { readLastTicketsProject, useOpenProjectTickets } from "./projectTicketsNavigation";
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
@@ -254,6 +256,15 @@ export function IssuesScreen(
       selected: project,
     }),
   );
+  const ticketProjects = orderedProjects.filter(
+    ({ environmentId }) =>
+      configs.get(environmentId)?.environment.capabilities.projectTickets === true,
+  );
+  const openProjectTickets = useOpenProjectTickets();
+  const showByProject = () => {
+    const target = ticketsProjectToOpen(ticketProjects, project ?? readLastTicketsProject());
+    if (target) openProjectTickets({ environmentId: target.environmentId, id: target.projectId });
+  };
   const selectedProject =
     project === null
       ? undefined
@@ -473,6 +484,15 @@ export function IssuesScreen(
                   glass
                   colorScheme={themeAppearance}
                   onPress={() => navigation.navigate("IssueNew", { targets: creatable })}
+                />
+              ) : null}
+              {ticketProjects.length > 0 ? (
+                <Chip
+                  label={gt({ context: "issues of one project at a time" })`By project`}
+                  icon="folder"
+                  glass
+                  colorScheme={themeAppearance}
+                  onPress={showByProject}
                 />
               ) : null}
               <SavedViewsMenu<IssueSavedViewScope>

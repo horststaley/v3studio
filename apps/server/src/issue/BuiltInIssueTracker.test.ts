@@ -269,6 +269,7 @@ describe("BuiltInIssueTracker", () => {
               tracker
                 .listIssues({
                   ...at,
+                  projects: { notIn: [] },
                   involvement: "all",
                   state: "open",
                   limit: 50,

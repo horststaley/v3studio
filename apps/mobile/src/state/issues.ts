@@ -5,9 +5,14 @@ import {
   type IssueCandidatesTarget,
   type IssueListTarget,
 } from "@t3tools/client-runtime/state/issues";
+import {
+  createProjectTicketsAtoms,
+  type ProjectTicketsTarget,
+  type TicketGroupView,
+} from "@t3tools/client-runtime/state/project-tickets";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, IssueState } from "@t3tools/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
@@ -33,6 +38,27 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
 /** After a write the list cannot see, such as a new issue filed from a sheet. */
 export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
+  projectTicketsAtoms.refreshEnvironment(appAtomRegistry, environmentId);
+}
+
+const projectTicketsAtoms = createProjectTicketsAtoms(issueEnvironment);
+
+/** One project's tickets by state, with the pages opened below each. */
+export function useProjectTickets(target: ProjectTicketsTarget) {
+  const { failure, ...view } = useAtomValue(projectTicketsAtoms.view(target));
+  const m = useMessages();
+  return {
+    ...view,
+    error: failure === null ? null : formatEnvironmentQueryError(failure, m),
+    groupError: (group: TicketGroupView) =>
+      group.failure === null ? null : formatEnvironmentQueryError(group.failure, m),
+    setOpen: (state: IssueState, open: boolean) =>
+      projectTicketsAtoms.setOpen(appAtomRegistry, target, state, open),
+    showMore: (group: TicketGroupView) =>
+      projectTicketsAtoms.showMore(appAtomRegistry, target, group),
+    refresh: (mode: "manual" | "background") =>
+      projectTicketsAtoms.refreshEnvironment(appAtomRegistry, target.environmentId, mode),
+  };
 }
 
 const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);

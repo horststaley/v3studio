@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issuePlace } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { NO_PROJECT_ID } from "@t3tools/contracts";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -64,6 +65,7 @@ import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHe
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { IssueCommentComposer } from "./IssueCommentComposer";
+import { TicketProjectMenu } from "./TicketProjectMenu";
 import { issueIdentity, issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
 import {
   IssueLabelPill,
@@ -549,7 +551,8 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const postComment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
-  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
+  const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
+  const [busy, setBusy] = useState<"comment" | "state" | "project" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
@@ -612,6 +615,12 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   // A built-in ticket's address names it in the app; a browser can't open it, so it isn't offered.
   const address = issue?.url ?? params.url;
   const url = address !== undefined && isWebUrl(address) ? address : undefined;
+  const projectTitle = detail?.projectId === NO_PROJECT_ID ? gt`No project` : detail?.projectTitle;
+  const place = issuePlace(
+    issue?.displayKey ?? params.issueKey,
+    params.scope,
+    projectTitle ?? null,
+  );
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -625,7 +634,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       <View className="flex-1 bg-screen">
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt`${{ scope: params.scope }} · Offline`}
+          subtitle={connected ? place : gt`${{ scope: place ?? params.scope }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={[
             {
@@ -696,7 +705,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 onRefresh={() =>
                   void pager.refresh(registry, () =>
                     pullRefresh.onRefresh(async () =>
-                      issueEnvironment.oweDetailRefresh(registry, detailAtom),
+                      issueEnvironment.oweRefresh(registry, detailAtom),
                     ),
                   )
                 }
@@ -728,6 +737,18 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
                 />
+                {detail?.capabilities.projects === true ? (
+                  <TicketProjectMenu
+                    environmentId={target.environmentId}
+                    detail={detail}
+                    allowed={access?.edit === true && busy === null}
+                    onMove={(moveTo) =>
+                      void run("project", () =>
+                        update({ ...target, input: { ...target.input, moveTo } }),
+                      )
+                    }
+                  />
+                ) : null}
                 {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
                   <Text selectable className="text-sm text-danger-foreground">
                     {mutationError ?? olderCommentsError ?? detailQuery.error}

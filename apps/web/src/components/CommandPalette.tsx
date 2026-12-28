@@ -89,6 +89,7 @@ import {
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
+  TicketIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -308,6 +309,7 @@ import {
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
+import { useOpenProjectTickets, useProjectWithTickets } from "./issue/projectTicketsLink";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -490,6 +492,8 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const projectWithTickets = useProjectWithTickets();
+  const openProjectTickets = useOpenProjectTickets();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -2198,6 +2202,21 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
+  const contextualTickets =
+    contextualProjectGroup === null ? null : projectWithTickets(contextualProjectGroup);
+  if (contextualProjectGroup && contextualTickets) {
+    actionItems.push({
+      kind: "action",
+      value: "action:project-tickets",
+      searchTerms: ["project", "tickets", "issues", "backlog", "todo", "board"],
+      title: gt`Project tickets`,
+      description: contextualProjectGroup.displayName,
+      icon: <TicketIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await openProjectTickets(contextualTickets);
+      },
+    });
+  }
   if (contextualProjectGroup) {
     actionItems.push({
       kind: "action",
