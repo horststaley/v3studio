@@ -4,11 +4,13 @@
 // thread, naming its V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchesOf } from "./decide.ts";
+import { dispatcherClose } from "./dispatcherClose.ts";
 import { dispatcherExperiments } from "./dispatcherExperiments.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
+import { sameText } from "./sameText.ts";
 import { afterAnswer } from "./sites.ts";
 import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
@@ -78,12 +80,16 @@ interface Reads {
   readonly body: string;
 }
 
+/** Whether two texts of a ticket read the same, but for how its tracker keeps Markdown. */
+const reads = (one: Omit<Reads, "url">, other: Omit<Reads, "url">) =>
+  one.title === other.title && sameText(one.body, other.body);
+
 /**
- * Whether `now` is the ticket the owner approved, reading exactly as it did. A Yes covers the
- * ticket and text the owner saw, never what the ticket became after.
+ * Whether `now` is the ticket the owner approved, reading as it did. A Yes covers the ticket and
+ * text the owner saw, never what the ticket became after.
  */
 export const matches = (approval: typeof Approval.Type, now: Reads) =>
-  approval.url === now.url && approval.title === now.title && approval.body === now.body;
+  approval.url === now.url && reads(approval, now);
 
 export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
   store.entry(keys.dispatcherApproval(name, issue), Approval);
@@ -244,6 +250,17 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
 
   dispatcherQuestions(loop, acting, ownTicket);
   dispatcherExperiments(loop, acting, actingNow, OFF);
+  dispatcherClose(loop, {
+    actingNow,
+    ownTicket,
+    // By the ticket it is about, so also one started by hand, or under another entry's name.
+    isGoing: (issue) =>
+      Effect.map(
+        T3.runs({ workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 }),
+        (runs) => runs.length > 0,
+      ),
+    off: OFF,
+  });
 
   workflow(
     PROPOSALS,
@@ -399,10 +416,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             const refused = yield* unfit(now, filed.url, current);
             if (refused !== undefined) return { refused };
             // Exactly, so even a change of spacing counts. Already as proposed: this step changed
-            // it and was retried. A tracker that trimmed the text then refuses, which a new
-            // proposal answers, rather than take an edit to the same words for its own.
+            // it and was retried.
             const unedited = before?.title === current.title && before.body === current.body;
-            const asSent = current.title === text.title && current.body === text.body;
+            const asSent = reads(current, text);
             if (before?.title !== undefined && !unedited && !asSent) {
               return {
                 refused: `${current.displayKey} was edited while the card waited: propose it again`,
@@ -428,9 +444,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           text: `${changing === undefined ? "Filed, but not approved" : "Not changed"}: ${written.refused}`,
         };
       }
-      // Exactly as the owner saw it: a tracker that changed the text, even trimming it, holds text
-      // the Yes wasn't for, so a start then needs a permit or the owner's answer.
-      const asApproved = written.title === text.title && written.body === text.body;
+      // As the owner saw it: a tracker that changed more than how it keeps Markdown holds text the
+      // Yes wasn't for, so a start then needs a permit or the owner's answer.
+      const asApproved = reads(written, text);
       yield* step(
         "approved",
         { returns: Schema.Void, label: kept },
@@ -612,7 +628,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       // project's at a time, so two never both find a place under the owner's number. A start
       // that pauses gives its place back, so it holds up no later one, and checks again on resume.
       const done = yield* within(
-        `loop-dispatcher-start/${asked.projectId}`,
+        keys.dispatcherTurns(asked.projectId),
         { limit: 1 },
         step(
           "start",

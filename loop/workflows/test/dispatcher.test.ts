@@ -2,8 +2,10 @@
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { issueReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
+import { issue } from "./harness.ts";
 
 describe("a project's dispatcher", () => {
   it("is woken once for each event, in one message a batch, and never twice after a restart", async () => {
@@ -71,6 +73,99 @@ describe("a project's dispatcher", () => {
     expect(four?.match(/\[Open the run\]\(\/workflows\?run=/g)?.length).toBe(4);
     expect(one).toContain('The run "GEN-1211 Tidy the footer" ended.');
     expect(one).not.toContain("GEN-1204");
+  });
+
+  it("is told once, whole, what the builder of a run that ended was not done with", async () => {
+    const LONG = `Round once. ${"Then sum the lines. ".repeat(40)}`;
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const { runId } = yield* w.ticket("keep", "GEN-1212 Round the totals");
+            for (const text of [LONG, 'Say "done".']) {
+              expect(yield* workflows.keepMessage(runId, { text, beforeMerge: false })).toBe(
+                "kept",
+              );
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+            // Told, so nothing of it stays.
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns).filter((turn) => turn.prompt.includes("Round once."));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.prompt).toContain(
+      `The run "GEN-1212 Round the totals" was cancelled. It ended before its builder was done with a step that had these 2 messages of yours: ${JSON.stringify(`${LONG}\n\nSay "done".`)}.`,
+    );
+  });
+
+  it("is told what was left of its messages by a run it doesn't follow", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            // One started by hand, one of another entry of the project, and one told nothing.
+            const runs: Array<string> = [];
+            for (const [key, title] of [
+              ["client:by-hand", "GEN-1213 By hand"],
+              ["loop/ticket/other/linear.app/acme/GEN-1214", "GEN-1214 Another entry"],
+              ["client:untold", "GEN-1215 Told nothing"],
+            ] as const) {
+              const { runId } = yield* workflows.start(
+                "stand-in-ticket",
+                { how: "keep", title },
+                { idempotencyKey: key, subject: issueReference(issue) },
+              );
+              yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+              runs.push(runId);
+              if (key === "client:untold") continue;
+              const text = `Left for ${title}`;
+              expect(yield* workflows.keepMessage(runId, { text, beforeMerge: false })).toBe(
+                "kept",
+              );
+            }
+            // Going, they are no news.
+            yield* w.watch;
+            for (const runId of runs) {
+              yield* workflows.cancel(runId);
+              yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            for (const runId of runs.slice(0, 2)) {
+              expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+            }
+            yield* w.watch;
+          }),
+        );
+      }),
+    );
+    const prompts = wakes(w.turns).map((turn) => turn.prompt);
+    for (const title of ["GEN-1213 By hand", "GEN-1214 Another entry"]) {
+      const told = prompts.filter((prompt) => prompt.includes(title));
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain(
+        `The run "${title}" was cancelled. It ended before its builder was done with a step that had this message of yours: "Left for ${title}".`,
+      );
+    }
+    expect(prompts.some((prompt) => prompt.includes("GEN-1215"))).toBe(false);
   });
 
   it("holds a wake past the hourly cap, so a failing run can't wake it more", async () => {
@@ -258,14 +353,22 @@ describe("a project's dispatcher", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            // A first look in the new project, which tells nothing of what was before.
+            const { runId } = yield* w.ticket("keep", "GEN-1699 Ended before");
+            yield* workflows.keepMessage(runId, { text: "Left", beforeMerge: false });
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            // A first look in the new project, which tells nothing of what was before but
+            // messages left there.
             yield* w.watch;
             yield* w.ticket("end", "GEN-1700 Add a search box");
             yield* w.watch;
             // Woken, the run finds its entry moved and ends without sending.
             yield* workflows.waitFor(first?.runId ?? "", (now) => now.status === "completed");
+            // Kept until it is sent.
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
             yield* w.watch;
             yield* w.restsAt("events/2");
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
           }),
         );
       }),
@@ -283,7 +386,55 @@ describe("a project's dispatcher", () => {
       ["wake/1/0", "thread-2"],
     ]);
     expect(after?.[1]?.prompt).toContain('The run "GEN-1700 Add a search box" ended.');
+    expect(after?.[1]?.prompt).toContain('this message of yours: "Left".');
   });
+
+  it("keeps a run's messages not sent yet over a move, and tells them once its entry is back", async () => {
+    // One an hour, which the first brief uses up.
+    const w = world({ runs: 1, wakes: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        const runId = yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const { runId } = yield* w.ticket("keep", "GEN-1701 Sort the list");
+            yield* w.watch;
+            yield* w.restsAt("events/1");
+            yield* workflows.keepMessage(runId, { text: "Left", beforeMerge: false });
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            // Queued, but held by the cap.
+            yield* w.watch;
+            yield* w.restsAt("sleep held/1/cap");
+            return runId;
+          }),
+        );
+        w.write({ runs: 1, wakes: 1 }, "project-2");
+        yield* w.serve(w.watch);
+        w.write({ runs: 1, wakes: 6 });
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
+            yield* w.watch;
+          }),
+        );
+        // The hour is over.
+        yield* w.wakeSleepers;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.restsAt("events/2");
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+          }),
+        );
+      }),
+    );
+    const told = w.turns.filter((turn) => turn.prompt.includes('this message of yours: "Left".'));
+    expect(told).toHaveLength(1);
+  });
+
   it("doesn't send again a wake whose started turn failed, even with words a busy thread's have", async () => {
     const w = world(
       { runs: 1, wakes: 6 },

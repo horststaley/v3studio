@@ -3974,6 +3974,67 @@ it.effect("a line of advice shows under its asking of a question until that clos
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a run keeps messages only while it takes them, and none past its merge or its end", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("wanting", {}, { idempotencyKey: "m1" });
+        yield* workflows.waitFor(runId, (run) => run.detail === "wanted");
+        const key = `run-messages/${runId}/`;
+        const keep = (text: string, beforeMerge = false) =>
+          workflows.keepMessage(runId, { text, beforeMerge });
+        const waiting = Effect.map(workflows.stored(key), (rows) =>
+          rows.flatMap(({ value }) =>
+            (
+              value as unknown as {
+                readonly messages: ReadonlyArray<{
+                  readonly text: string;
+                  readonly given: unknown;
+                }>;
+              }
+            ).messages.map(({ text, given }) => [text, given]),
+          ),
+        );
+        // A run from before there were any never made its entry.
+        assert.equal(yield* keep("early"), "not_taken");
+        assert.deepStrictEqual(yield* workflows.stored(key), []);
+        yield* workflows.storeSet(key, { merging: false, messages: [] });
+        assert.equal(yield* keep("one"), "kept");
+        assert.equal(yield* keep("two", true), "kept");
+        assert.deepStrictEqual(yield* waiting, [
+          ["one", null],
+          ["two", null],
+        ]);
+        assert.equal(yield* keep("x".repeat(40_000)), "full");
+        for (let more = 3; more <= 20; more++) assert.equal(yield* keep(`${more}`), "kept");
+        assert.equal(yield* keep("21"), "full");
+        assert.equal((yield* waiting).length, 20);
+        // Those a builder step was given count until it is done with them.
+        const given = { step: "fix/1", at: "2026-12-27T00:00:00.000Z" };
+        const one = { id: "a", at: given.at, text: "x".repeat(39_999), beforeMerge: false, given };
+        yield* workflows.storeSet(key, { merging: false, messages: [one] });
+        assert.equal(yield* keep("ab"), "full");
+        assert.equal(yield* keep("a"), "kept");
+        // At its merge, only what need not be fixed first.
+        yield* workflows.storeSet(key, { merging: true, messages: [] });
+        assert.equal(yield* keep("late", true), "merging");
+        assert.equal(yield* keep("late"), "kept");
+        yield* workflows.cancel(runId);
+        yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+        assert.equal(yield* keep("too late"), "ended");
+        assert.deepStrictEqual(yield* waiting, [["late", null]]);
+        assert.equal(
+          (yield* Effect.flip(workflows.keepMessage("none", { text: "a", beforeMerge: false })))
+            ._tag,
+          "WorkflowRunNotFoundError",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a list by tag keeps the runs that did something apart from skipped ones", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();

@@ -36,6 +36,8 @@ export interface Ticket {
   title: string;
   body: string;
   closed: boolean;
+  /** The state it is in, by the tracker's name for it: Done or Todo by default. */
+  state?: string;
   labels: ReadonlyArray<string>;
   /** Another V3 Studio project's ticket, as its link resolves. */
   readonly projectId?: string;
@@ -63,6 +65,14 @@ export const permittingWarden = (more: Record<string, unknown> = {}) =>
 
 export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 
+/** The tracker's states, as Linear's: one it calls closed isn't always done or cancelled. */
+const STATES = [
+  { category: "open", name: "Todo" },
+  { category: "closed", name: "Duplicate" },
+  { category: "closed", name: "Canceled" },
+  { category: "closed", name: "Done" },
+];
+
 const detailOf = (ticket: Ticket) =>
   ({
     ...sample,
@@ -73,11 +83,11 @@ const detailOf = (ticket: Ticket) =>
     url: urlOf(ticket.key),
     body: ticket.body,
     state: ticket.closed
-      ? { category: "closed", name: "Done" }
-      : { category: "open", name: "Todo" },
+      ? { category: "closed", name: ticket.state ?? "Done" }
+      : { category: "open", name: ticket.state ?? "Todo" },
     labels: ticket.labels.map((name) => ({ name, color: null })),
     writable: true,
-    states: [],
+    states: STATES,
     comments: [],
   }) as unknown as IssueDetail;
 
@@ -242,6 +252,8 @@ export const world = (
   let unwritable = false;
   /** Set while the tracker answers no read, as when a server is about to go down: told of each. */
   let held: (() => void) | undefined;
+  /** What the tracker waits for before it moves a ticket, and what it calls once it waits. */
+  let moving: { readonly begun: () => void; readonly go: Promise<void> } | undefined;
   /** The test's tracker, by each ticket's web address. */
   const tracker = new Map<string, Ticket>();
   /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
@@ -297,6 +309,25 @@ export const world = (
           if (change.labels !== undefined) ticket.labels = change.labels;
           return Effect.void;
         }),
+      setState: (address, name) =>
+        Effect.flatMap(found(address), (ticket) => {
+          if (unwritable) return Effect.fail(new WorkflowForgeError({ reason: "Read only." }));
+          const hold = moving;
+          if (hold === undefined) return Effect.succeed(ticket);
+          hold.begun();
+          return Effect.as(
+            Effect.promise(() => hold.go),
+            ticket,
+          );
+        }).pipe(
+          Effect.flatMap((ticket) => {
+            ticket.state = name;
+            ticket.closed = STATES.some(
+              (state) => state.name === name && state.category === "closed",
+            );
+            return Effect.void;
+          }),
+        ),
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
@@ -389,7 +420,7 @@ export const world = (
     });
   let tickets = 0;
   /** Starts a stand-in ticket run and waits until it is where `how` leaves it. */
-  const ticket = (how: "end" | "fail" | "ask" | "unsettled", title: string) =>
+  const ticket = (how: "end" | "fail" | "ask" | "keep" | "unsettled", title: string) =>
     Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       const { runId } = yield* workflows.start(
@@ -420,6 +451,13 @@ export const world = (
     /** Makes the tracker refuse changes, or take them again. */
     readOnly: (now: boolean) => {
       unwritable = now;
+    },
+    /** Makes the tracker wait with every move of a ticket until `go`; `begun` once one waits. */
+    holdMoves: () => {
+      const begun = Promise.withResolvers<void>();
+      const go = Promise.withResolvers<void>();
+      moving = { begun: begun.resolve, go: go.promise };
+      return { begun: begun.promise, go: go.resolve };
     },
     /** Makes the tracker answer no read from now on; resolves once one waits. */
     hang: () =>

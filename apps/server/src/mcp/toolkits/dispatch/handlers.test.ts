@@ -19,6 +19,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as DispatchHandlers from "./handlers.ts";
 import {
+  closesKey,
   DispatchToolkit,
   experimentsKey,
   INPUT_LIMIT,
@@ -142,7 +143,10 @@ it.effect("no thread but a dispatcher may use it", () =>
   }),
 );
 
-it.effect("sends a message only to a builder at work in its own project's run", () =>
+const FROM =
+  "This message comes from the project's dispatcher, an agent, not from the owner. It is for you alone: quote none of it in the pull request, a commit, a comment, an answer to a finding or anything else you write or submit, which others read.";
+
+it.effect("sends a message to a builder at work, and keeps it for one that isn't", () =>
   Effect.gen(function* () {
     const at = (name: string, threadId: string | null, status = "running") => ({
       name,
@@ -163,14 +167,20 @@ it.effect("sends a message only to a builder at work in its own project's run", 
       // The thread went on in run 1.
       "4": [at("build/2", "thread-builder")],
     };
+    // What the engine says of a message to keep, and the run's open questions then.
+    let keeps: "kept" | "merging" | "full" | "ended" | "not_taken" = "kept";
+    let questions: ReadonlyArray<{ readonly name: string }> = [];
+    const kept: Array<unknown> = [];
     const workflows = {
       get: (runId: string) =>
         Effect.succeed({
           run: { ...runOf(runId, runId === "2" ? "project:another" : OWN), status: "running" },
           steps: steps[runId] ?? [],
           references: [],
-          questions: [],
+          questions,
         } as never),
+      keepMessage: (runId: string, message: unknown) =>
+        Effect.sync(() => (kept.push([runId, message]), keeps)),
     };
     const roles: Record<string, { step: string; role?: "builder" | "reviewer" }> = {
       "thread-builder": { step: "build/2", role: "builder" },
@@ -184,6 +194,8 @@ it.effect("sends a message only to a builder at work in its own project's run", 
     // Where a message goes: into the turn under way, into one of its own, or nowhere.
     let delivery = "steered";
     const stopped: Array<unknown> = [];
+    // Whether the message's own turn is over before it can be stopped.
+    let over = false;
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -233,7 +245,18 @@ it.effect("sends a message only to a builder at work in its own project's run", 
                     )
                   : Effect.succeed({ delivery, runId: "turn-new" } as never);
               }),
-            (_scope, input) => Effect.sync(() => (stopped.push(input), {} as never)),
+            (_scope, input) =>
+              Effect.suspend(() => {
+                stopped.push(input);
+                return over
+                  ? Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "thread_not_interruptible",
+                        message: "Another run is active.",
+                      }),
+                    )
+                  : Effect.succeed({} as never);
+              }),
           ),
         ),
       );
@@ -245,8 +268,7 @@ it.effect("sends a message only to a builder at work in its own project's run", 
         threadId: "thread-builder",
         // Into its turn, or nowhere.
         mode: "steer",
-        message:
-          "This message comes from the project's dispatcher, an agent, not from the owner.\n\nUse the cart's own rounding.",
+        message: `${FROM}\n\nUse the cart's own rounding.`,
       },
     ]);
     // No other step can take the thread between the look at whose it is and the message.
@@ -254,28 +276,82 @@ it.effect("sends a message only to a builder at work in its own project's run", 
       ["read", true],
       ["send", true],
     ]);
+    expect(yield* run({ runId: "1", text: "It leaks.", beforeMerge: true })).toMatchObject({
+      done: { text: expect.stringContaining('"build/2"') },
+    });
+    expect(sent.splice(1)).toMatchObject([
+      {
+        message: `${FROM} It asks for a fix before the pull request merges.\n\nIt leaks.`,
+      },
+    ]);
     for (const input of [
       { runId: "2", text: "Stop." },
-      { runId: "3", text: "Approve it." },
-      { runId: "4", text: "Stop." },
       { runId: "1", text: "  " },
       { runId: "1" },
     ]) {
       expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
     }
+    // One at work got it at once, so nothing is kept too.
+    expect(kept).toEqual([]);
+    // Only a reviewer and an agent with no role at work, or the thread went on in another run.
+    for (const runId of ["3", "4"]) {
+      expect(yield* run({ runId, text: "Round once." })).toMatchObject({
+        done: { runId, text: expect.stringMatching(/^Kept: .*gets it at its next step\. Set no/) },
+      });
+      expect(kept.splice(0)).toEqual([[runId, { text: "Round once.", beforeMerge: false }]]);
+    }
+    expect(yield* run({ runId: "3", text: "It leaks.", beforeMerge: true })).toMatchObject({
+      done: { text: expect.stringContaining("asks for no merge before that") },
+    });
+    expect(kept.splice(0)).toEqual([["3", { text: "It leaks.", beforeMerge: true }]]);
+    for (const [answer, open, said] of [
+      ["merging", [], "is at its merge"],
+      ["merging", [{ name: "merge/3f2a9c1" }], 'question "merge/3f2a9c1" with advise'],
+      ["full", [], "too much already waits"],
+      ["ended", [], "has ended"],
+      ["not_taken", [], "keeps no messages"],
+      ["not_taken", [{ name: "merge/3f2a9c1" }], 'question "merge/3f2a9c1" with advise'],
+    ] as const) {
+      keeps = answer;
+      questions = open;
+      expect(yield* run({ runId: "3", text: "Stop.", beforeMerge: true }), said).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringMatching(/^Not kept: /),
+      });
+      expect(yield* run({ runId: "3", text: "Stop.", beforeMerge: true })).toMatchObject({
+        message: expect.stringContaining(said),
+      });
+    }
+    keeps = "kept";
+    questions = [];
+    kept.splice(0);
     expect(sent).toHaveLength(1);
     expect(stopped).toEqual([]);
     // The builder's turn had just ended, its agent takes no message while it works, or no turn runs.
-    for (delivery of ["started", "queued", "none"]) {
-      expect(yield* run({ runId: "1", text: "Stop." }), delivery).toMatchObject({
-        code: "invalid_request",
-        message: expect.stringContaining(
-          delivery === "none" ? "no builder at work that can take a message" : "may have read it",
-        ),
-      });
+    for (const [came, late] of [
+      ["started", false],
+      ["started", true],
+      ["queued", false],
+      ["none", false],
+    ] as const) {
+      delivery = came;
+      over = late;
+      const answer = yield* run({ runId: "1", text: "Stop." });
+      expect(answer, came).toMatchObject({ done: { text: expect.stringMatching(/^Kept: /) } });
+      // Once a turn began with it, the answer says it may be read twice.
+      expect(JSON.stringify(answer).includes("may have read it already")).toBe(came !== "none");
+      expect(kept.splice(0)).toEqual([["1", { text: "Stop.", beforeMerge: false }]]);
       expect(stopped.splice(0)).toEqual(
-        delivery === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
+        came === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
       );
+      // Also when the run then keeps it for none.
+      keeps = "full";
+      const refused = yield* run({ runId: "1", text: "Stop." });
+      expect(refused).toMatchObject({ message: expect.stringMatching(/^Not kept: /) });
+      expect(JSON.stringify(refused).includes("may have read it already")).toBe(came !== "none");
+      keeps = "kept";
+      kept.splice(0);
+      stopped.splice(0);
     }
   }),
 );
@@ -459,6 +535,48 @@ it.effect("proposes and starts for its own project, for its own project", () =>
     }
     // Each call its own run: two starts are two checks.
     expect(new Set(started.map((one) => one.key)).size).toBe(3);
+  }),
+);
+
+it.effect("asks to close a ticket of its own project, saying why", () =>
+  Effect.gen(function* () {
+    const started: Array<Record<string, unknown>> = [];
+    const workflows = {
+      start: (workflow: string, input: unknown, options: object) =>
+        Effect.sync(() => {
+          started.push({ workflow, input, ...options });
+          return { runId: "close-1", created: true };
+        }),
+      waitFor: () =>
+        Effect.succeed({ ...runOf("close-1", OWN), status: "waiting", detail: "close" } as never),
+    };
+    const run = (input: Record<string, unknown>) =>
+      call({ action: "close", ...input }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    const ticket = "https://linear.app/team/issue/GEN-1";
+    expect(yield* run({ ticket, as: "Cancelled", text: " The cart was replaced " })).toMatchObject({
+      done: { runId: "close-1", status: "waiting" },
+    });
+    expect(started).toMatchObject([
+      {
+        workflow: "loop-dispatcher-close",
+        input: { projectId: OWN, ticket, as: "Cancelled", why: "The cart was replaced" },
+        idempotencyKey: expect.stringContaining(closesKey(OWN)),
+        subject: { kind: "thread", address: { threadId: "thread-dispatcher", projectId: OWN } },
+      },
+    ]);
+    for (const input of [
+      { as: "Done", text: "Shipped" },
+      { ticket, text: "Shipped" },
+      { ticket, as: "Done" },
+      { ticket, as: "Done", text: " " },
+      { ticket, as: "Done", text: "two\nlines" },
+      { ticket, as: "Done", text: "x".repeat(REASON_LIMIT + 1) },
+    ]) {
+      expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(started).toHaveLength(1);
   }),
 );
 
