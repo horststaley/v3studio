@@ -233,13 +233,13 @@ const addChat = (
     ["user", "Keep an eye on frost this week, please.", 95],
     [
       "assistant",
-      "I will. DEMO-21 warns before the first frost, so I started it before the others.",
+      "I will. DEMO-26 warns before the first frost, so I started it before the others.",
       94,
     ],
     ["user", "Which tickets need me today?", 13],
     [
       "assistant",
-      "Two. DEMO-12 is ready to merge, and DEMO-15 has a design for you to read. DEMO-21 and DEMO-22 go on without you.",
+      "Four. DEMO-12, DEMO-21 and DEMO-24 are ready to merge, and DEMO-15 has a design for you to read. DEMO-22 and DEMO-26 go on without you.",
       12,
     ],
   ] as const;
@@ -300,3 +300,30 @@ export const giveChat = (dbPath: string) =>
         new ScenarioError({ message: `The dispatcher has no chat: ${String(cause)}` }),
     }),
   ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
+
+/** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */
+export const adviseOn = Effect.fn("adviseOn")(function* (
+  dbPath: string,
+  name: string,
+  text: string,
+) {
+  const at = "2026-01-01T00:00:00.000Z";
+  const advice = yield* encodeJson({ text, at });
+  const { changes } = yield* Effect.acquireUseRelease(
+    Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 })),
+    (db) =>
+      Effect.sync(() =>
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO workflow_store (key, value_json, updated_at)
+             SELECT 'engine/question-advice/' || json_array(run_id, name, asking), ?, ?
+             FROM workflow_step_requests WHERE name = ? AND asking IS NOT NULL`,
+          )
+          .run(advice, at, name),
+      ),
+    (db) => Effect.sync(() => db.close()),
+  );
+  if (changes === 0) {
+    return yield* new ScenarioError({ message: `The demo asked no question ${name}.` });
+  }
+});

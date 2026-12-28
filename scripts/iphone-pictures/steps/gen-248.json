@@ -1,0 +1,22 @@
+[
+  {
+    "name": "send-back-card",
+    "press": ["control:Needs you", "Merge DEMO-21"],
+    "shows": "control:Send it back"
+  },
+  {
+    "name": "send-back-reason",
+    "press": ["control:Needs you", "Merge DEMO-21", "control:Send it back"],
+    "shows": "key:space"
+  },
+  {
+    "name": "send-back-advice",
+    "press": ["control:Needs you", "Merge DEMO-24"],
+    "shows": "control:Send it back with this advice"
+  },
+  {
+    "name": "sent-back-run",
+    "press": ["control:Workflows", "DEMO-21: Show the frost dates", "control:See the work"],
+    "shows": "for what you sent back"
+  }
+]

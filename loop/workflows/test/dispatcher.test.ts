@@ -47,6 +47,8 @@ describe("a project's dispatcher", () => {
     expect(thread?.step).toBe("thread");
     expect(thread?.prompt).toContain("You are the dispatcher of the project example");
     expect(thread?.prompt).toContain("Keep your project file");
+    // It can read a run's answers and logs, and what it writes on GitHub may be public.
+    expect(thread?.prompt).toContain("quote in none of them what the owner answered");
     expect(thread?.prompt).toContain("Ship the cart first.");
     // Every turn runs as the dispatcher, whose tools the server holds to its own project.
     expect(w.turns.every((turn) => turn.role === "dispatcher")).toBe(true);

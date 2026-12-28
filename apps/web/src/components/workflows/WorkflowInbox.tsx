@@ -98,7 +98,7 @@ import {
 } from "./workflowInbox.logic";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { RelativeLabel, WorkflowQuestionPictures } from "./WorkflowQuestionCard";
+import { RelativeLabel, WorkflowAdvice, WorkflowQuestionPictures } from "./WorkflowQuestionCard";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
@@ -629,10 +629,15 @@ export function WorkflowInbox({
     focusViewer();
   };
 
-  const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
+  /** Sends `choice` with `given` as its reason, or with what is typed in the reason's field. */
+  const submit = async (
+    row: WorkflowInboxRow,
+    choice: Pick<WorkflowQuestionChoice, "value" | "requireReason">,
+    given?: string,
+  ) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
-    const reason = reasonFor(question.key);
+    const reason = given ?? reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
@@ -1278,7 +1283,7 @@ export function WorkflowInbox({
                 setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
               }
               onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
-              onSubmit={(choice) => void submit(selected, choice)}
+              onSubmit={(choice, given) => void submit(selected, choice, given)}
               onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
               runOpen={runLayer}
               runDetail={
@@ -1502,7 +1507,10 @@ function InboxPreview({
   readonly onBack: () => void;
   readonly onReason: (value: string) => void;
   readonly onArm: (choice: string | null) => void;
-  readonly onSubmit: (choice: WorkflowQuestionChoice) => void;
+  readonly onSubmit: (
+    choice: Pick<WorkflowQuestionChoice, "value" | "requireReason">,
+    given?: string,
+  ) => void;
   readonly onOpenRun: (opener: HTMLButtonElement) => void;
   readonly runOpen: boolean;
   /** The question's run, shown in place of the question, under any linked item. */
@@ -1516,6 +1524,7 @@ function InboxPreview({
   const askedAt = steps.find((step) => step.name === ask.question.name);
   const stepTitle = askedAt === undefined ? null : workflowStepTitle(askedAt);
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
+  const { adviceChoice } = view;
   const locked = answered !== null || pending !== null || !canAnswer;
   if (locked && reasonFocused) setReasonFocused(false);
   return (
@@ -1633,6 +1642,20 @@ function InboxPreview({
           </p>
         ) : (
           <>
+            {ask.question.advice === undefined ? null : (
+              <div className="mb-2">
+                <WorkflowAdvice
+                  advice={ask.question.advice}
+                  choice={adviceChoice}
+                  disabled={locked}
+                  onSend={(advice) =>
+                    adviceChoice === null
+                      ? undefined
+                      : onSubmit({ value: adviceChoice, requireReason: true }, advice)
+                  }
+                />
+              </div>
+            )}
             <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
               {view.choices.map((choice, index) => {
                 const isArmed = choice.value === armed;

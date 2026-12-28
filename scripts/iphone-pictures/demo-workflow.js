@@ -28,6 +28,40 @@ const did = (name, label, value = null) =>
   step(name, { returns: Schema.Json, label }, Effect.succeed(value));
 const forever = (name, label) => wait(name, { returns: Schema.Json, label });
 
+/** A merge question as the loop asks it, whose third answer sends the version back. */
+const askMerge = (name, ticket, pull) =>
+  ask(name, {
+    kind: "merge",
+    title: `Merge ${ticket}?`,
+    choices: [
+      {
+        value: "Merge",
+        description: "CI passed and every reviewer approved. Merges exactly this version.",
+      },
+      { value: "Hold", description: "Don't merge it; the run stops." },
+      {
+        value: "Send it back",
+        description: "Type what to change. Then everything is checked again.",
+        requireReason: true,
+      },
+    ],
+    data: {
+      head: String(pull).repeat(20),
+      body: `Merge demo/garden#${pull} into main at ${String(pull).repeat(20)}`,
+      advice: { choice: "Send it back" },
+    },
+  });
+
+const said = (name, round, text, points = []) =>
+  step(
+    name,
+    {
+      returns: Schema.Void,
+      label: { title: text, group: `Round ${round}`, outcome: () => ({ text, points }) },
+    },
+    Effect.void,
+  );
+
 export const demo = workflow(
   "demo-ticket",
   {
@@ -71,7 +105,7 @@ export const demo = workflow(
         },
       });
     } else if (kind === "review") {
-      yield* ticket(project, "DEMO-21", "Warn before the first frost");
+      yield* ticket(project, "DEMO-26", "Warn before the first frost");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
       yield* did("build", {
         title: "The builder is working",
@@ -87,6 +121,19 @@ export const demo = workflow(
       yield* ticket(project, "DEMO-22", "Print the bed labels");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
       yield* forever("build", { title: "The builder is working" });
+    } else if (kind === "sent-back") {
+      yield* ticket(project, "DEMO-21", "Show the frost dates");
+      yield* said("ci/1", 1, "CI passed");
+      yield* said("review/1", 1, "Both reviewers approved");
+      yield* said("fix/1", 1, "Opus 5.6 pushed a fix for what you sent back", [
+        "You asked: “Name the month too, and say when a date is only a guess.”",
+      ]);
+      yield* said("ci/2", 2, "CI passed");
+      yield* said("review/2", 2, "Both reviewers approved");
+      yield* askMerge("frost", "DEMO-21, the frost dates", 21);
+    } else if (kind === "advised") {
+      yield* ticket(project, "DEMO-24", "Remind me to sow");
+      yield* askMerge("advised", "DEMO-24, the sowing reminders", 24);
     } else {
       yield* ticket(project, "GLASS-3", "Name the beds");
       yield* ask("naming", {
@@ -103,7 +150,7 @@ export const demo = workflow(
 const WAKES = [
   [
     '1. The run "DEMO-9 Count the seed packets" ended. It said: "Merged #41".',
-    "DEMO-9 is done. I started DEMO-21 next, since frost is due this week.",
+    "DEMO-9 is done. I started DEMO-26 next, since frost is due this week.",
   ],
   [
     "1. Fewer runs are going than you may have at once.",
@@ -115,7 +162,7 @@ const WAKES = [
   ],
   [
     '1. The owner answered your question "Which beds come first?" with "The herbs".',
-    "Thanks. I put the herbs first in DEMO-24.",
+    "Thanks. I put the herbs first in DEMO-27.",
   ],
   [
     '1. The run "DEMO-12 Show the week\'s rain on the garden page" asks a question.',

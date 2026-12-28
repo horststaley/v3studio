@@ -176,6 +176,54 @@ export const WorkflowAnswerDrafts = createContext<{
 } | null>(null);
 
 /**
+ * The dispatcher's advice under a question, with a button to answer `choice` with it as the
+ * reason. It stays as first shown until the person asks for a newer one, so what they send is
+ * always what they read.
+ */
+export function WorkflowAdvice(props: {
+  readonly advice: NonNullable<WorkflowQuestion["advice"]>;
+  /** Null when the question takes no advice as a reason. */
+  readonly choice: string | null;
+  readonly disabled: boolean;
+  readonly onSend: (advice: string) => void;
+}) {
+  const gt = useGT();
+  const { choice } = props;
+  const [shown, setShown] = useState(props.advice.text);
+  return (
+    <div className="mt-2 rounded-md border border-dashed border-border px-2 py-1.5 text-xs break-words text-muted-foreground">
+      <p>
+        <span className="font-medium text-foreground">
+          <T>The project's dispatcher advises:</T>
+        </span>{" "}
+        {shown}
+      </p>
+      {props.advice.text === shown ? null : (
+        <button
+          type="button"
+          className="mt-1 cursor-pointer font-medium text-foreground hover:underline"
+          onClick={() => setShown(props.advice.text)}
+        >
+          <T>Show its newer advice</T>
+        </button>
+      )}
+      {choice === null ? null : (
+        <div className="mt-1.5">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={props.disabled}
+            onClick={() => props.onSend(shown)}
+          >
+            {gt`${{ choice }} with this advice`}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * A question a run asked, drawn from its own request, with its choices to answer it right there.
  * The run's page, the Needs you list and a thread show this one card.
  */
@@ -231,10 +279,14 @@ export function WorkflowQuestionCard({
       if (reason === null) setReason("");
       return;
     }
+    await send(choice.value, given);
+  };
+  const send = async (choice: string, given: string) => {
+    if (busy) return;
     setBusy(true);
     const result = await answer({
       environmentId,
-      input: workflowAnswerInput(question, choice.value, given),
+      input: workflowAnswerInput(question, choice, given),
     });
     setBusy(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -294,12 +346,15 @@ export function WorkflowQuestionCard({
         </div>
       )}
       {question.advice === undefined ? null : (
-        <p className="mt-2 rounded-md border border-dashed border-border px-2 py-1.5 text-xs break-words text-muted-foreground">
-          <span className="font-medium text-foreground">
-            <T>The project's dispatcher advises:</T>
-          </span>{" "}
-          {question.advice.text}
-        </p>
+        <WorkflowAdvice
+          key={draftKey}
+          advice={question.advice}
+          choice={view.adviceChoice}
+          disabled={busy || !canAnswer}
+          onSend={(advice) =>
+            view.adviceChoice === null ? undefined : void send(view.adviceChoice, advice)
+          }
+        />
       )}
       <div className="mt-2.5 flex flex-wrap items-start gap-2">
         {view.choices.map((choice, index) => (

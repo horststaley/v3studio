@@ -27,7 +27,7 @@
   },
   {
     "name": "ticket-run",
-    "press": ["control:Workflows", "DEMO-21: Warn before the first frost"],
+    "press": ["control:Workflows", "DEMO-26: Warn before the first frost"],
     "shows": "Reviewer 1 is reviewing"
   },
   {

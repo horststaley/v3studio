@@ -382,6 +382,7 @@ describe("readWorkflowQuestion", () => {
       body: "Diff is small.",
       links: [],
       pictures: null,
+      adviceChoice: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
@@ -389,6 +390,7 @@ describe("readWorkflowQuestion", () => {
       body: null,
       links: [],
       pictures: null,
+      adviceChoice: null,
     });
   });
 
@@ -401,6 +403,28 @@ describe("readWorkflowQuestion", () => {
     expect(read({})).toEqual({ at: null });
     expect(read(["abc123"])).toBeNull();
     expect(read("abc123")).toBeNull();
+    expect(read(undefined)).toBeNull();
+  });
+
+  it("shows the commit a merge question is about by its first seven characters", () => {
+    const head = "0123456789abcdef0123456789abcdef01234567";
+    const read = (body: string) =>
+      readWorkflowQuestion(question("r", { choices: [], data: { body, head } })).body;
+    expect(read(`Merge demo/garden#21 into main at ${head}`)).toBe(
+      "Merge demo/garden#21 into main at 0123456",
+    );
+    expect(read(`See https://example.com/${head} first`)).toBe(
+      `See https://example.com/${head} first`,
+    );
+  });
+
+  it("reads the choice that takes the dispatcher's advice, when it is one of the question's", () => {
+    const read = (advice: unknown) =>
+      readWorkflowQuestion(question("r", { choices: ["Merge", "Send it back"], data: { advice } }))
+        .adviceChoice;
+    expect(read({ choice: "Send it back" })).toBe("Send it back");
+    expect(read({ choice: "Something else" })).toBeNull();
+    expect(read("Merge")).toBeNull();
     expect(read(undefined)).toBeNull();
   });
 
@@ -431,6 +455,7 @@ describe("readWorkflowQuestion", () => {
         body: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
         pictures: null,
+        adviceChoice: null,
       });
     } finally {
       URL.parse = parse;

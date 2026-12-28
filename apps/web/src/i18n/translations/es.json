@@ -13149,6 +13149,7 @@
   "0f05272be6e2e20e": "Editar una issue",
   "54c1dec35c84331a": "Tomada en un commit desconocido",
   "338400b91db413a5": ["Tomada en un commit anterior, ", ["commit"]],
+  "b281b33772cef2ab": [["choice"], " con este consejo"],
   "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
   "008e855a5df2d382": "Imágenes de la ejecución",
   "a03f4118d6378001": "Tomada mientras se construía",
@@ -13340,6 +13341,7 @@
   "d25bd9212e0711c1": ["El despachador de este proyecto está activado pero no se ejecuta: su ejecución se pausó ", { "i": 1, "v": "v" }, ". Reanuda la ejecución desde su página, o desactiva y activa el despachador en los ajustes del loop para iniciar una nueva."],
   "2d5d62ad8e224d1b": "Preguntas que te hacen las ejecuciones de este proyecto",
   "bc7fe2453e1828ba": "El despachador del proyecto aconseja:",
+  "ae7bbff1702ad419": "Mostrar su consejo más reciente",
   "bf50224c387c97bf": ["Según el servidor, ", { "i": 1, "v": "v" }, " no tiene la sesión iniciada. Los agentes del flujo de trabajo pueden iniciar sesión de otra forma."],
   "bb5ccefddbd77421": ["Este servidor no tiene ningún modelo que pueda ejecutarse en este rol (", { "i": 1, "v": "v" }, ")."],
   "d7cd3c0218d1de20": [{ "i": 1, "v": "v" }, " no puede ejecutarse en este rol en este servidor. Elige otro modelo."]

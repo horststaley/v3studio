@@ -8,7 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
-import { encodeJson, giveChat, placeLoop, serverSettings } from "./demo-loop.ts";
+import { adviseOn, encodeJson, giveChat, placeLoop, serverSettings } from "./demo-loop.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -22,7 +22,7 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and three
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and five
  * questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
@@ -110,7 +110,7 @@ export const startDemo = Effect.fn("startDemo")(
     yield* Effect.forEach(
       [
         [0, "Ask again about the frost dates"],
-        [25, "Look at DEMO-21's review"],
+        [25, "Look at DEMO-26's review"],
         [50, "See whether DEMO-12 was merged"],
         [80, "Read the weather for the week"],
         [120, "Look at DEMO-22's build"],
@@ -123,8 +123,16 @@ export const startDemo = Effect.fn("startDemo")(
       ([minutes, text]) => start("demo-wake-up", { minutes, text }, `wake-up-${minutes}`),
       { concurrency: 4 },
     );
-    for (const kind of ["build", "review", "merge", "design", "naming"]) yield* ask(kind, kind);
+    for (const kind of ["build", "review", "merge", "design", "naming", "sent-back", "advised"]) {
+      yield* ask(kind, kind);
+    }
     yield* giveChat(dbPath);
+    // A command returns once its run is there, which may be before its question.
+    yield* adviseOn(
+      dbPath,
+      "advised",
+      "The reminder names no plant, so a bed with three kinds gets the same line three times.",
+    ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
     return {
       address: `127.0.0.1:${port}`,

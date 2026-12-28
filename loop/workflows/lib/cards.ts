@@ -50,6 +50,23 @@ export const permitBody = (policy: string) =>
 export const pickupPolicy = (workflow: string, repo: string) =>
   `permit (\n  principal == Loop::Agent::"${workflow}",\n  action == Loop::Action::"run_workflow",\n  resource == Loop::Repo::"${repo.toLowerCase()}"\n);`;
 
+type Given = Option.Option<{
+  readonly choice: string;
+  readonly reason?: string;
+  readonly asking?: string;
+  readonly answeredBySession?: string;
+}>;
+
+/**
+ * What the owner typed with an answer, or undefined when no app they signed in to sent it: the
+ * CLI, an MCP client or a thread records no session, so what they typed is no one's instruction.
+ */
+const ownWords = (answer: Given) => {
+  if (Option.isNone(answer)) return undefined;
+  const { reason, answeredBySession: session } = answer.value;
+  return typeof session === "string" && session !== "" ? reason?.trim() : undefined;
+};
+
 /** The answer's choice, or undefined when no one answered or the answer names no asking. */
 const chosen = <C extends string>(
   answer: Option.Option<{ readonly choice: C; readonly asking?: string }>,
@@ -158,7 +175,7 @@ export const mergeWords = (asked: {
   return {
     title,
     approves: [
-      "CI passed and every reviewer approved this head. Merge it once the gate passes.",
+      "CI passed and every reviewer approved. Merges exactly this version.",
       asked.note ?? "",
       title === whole ? "" : why,
     ]
@@ -167,10 +184,23 @@ export const mergeWords = (asked: {
   };
 };
 
+const SEND_BACK = "Send it back";
+
+/** What the owner said to a merge question. */
+export type MergeSaid =
+  | "merge"
+  | "hold"
+  /** Sent back, but from no app the owner signed in to: it doesn't count. */
+  | "unsigned"
+  /** No body the warden takes can name the PR, so nothing was asked. */
+  | "unaskable"
+  /** `sentBack` is what to change, in the owner's own words. */
+  | { readonly sentBack: string };
+
 /**
- * The merge question for one head, under the name the warden reads. `merge` for the owner's
- * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR. The apps
- * show the run's pictures on it, each marked when taken at a commit other than `head`.
+ * The merge question for one head, under the name the warden reads, which takes no answer but
+ * `Merge` as a yes to that head. The apps show the run's pictures on it, each marked when taken
+ * at a commit other than `head`, and let the dispatcher's advice go as the reason to send it back.
  */
 export const merge = (
   asked: {
@@ -188,7 +218,7 @@ export const merge = (
   label?: AskLabel,
 ) => {
   const body = mergeBody(asked.pr, asked.base, asked.head);
-  if (body === undefined) return Effect.succeed("unaskable" as const);
+  if (body === undefined) return Effect.succeed<MergeSaid>("unaskable");
   const words = mergeWords(asked);
   return Effect.map(
     T3.ask(mergeQuestion(asked.head), {
@@ -198,6 +228,11 @@ export const merge = (
       choices: [
         { value: "Merge", description: words.approves },
         { value: "Hold", description: "Don't merge it; the run stops." },
+        {
+          value: SEND_BACK,
+          description: "Type what to change. Then everything is checked again.",
+          requireReason: true,
+        },
       ],
       data: {
         pr: asked.pr,
@@ -205,11 +240,18 @@ export const merge = (
         head: asked.head,
         body,
         pictures: { at: asked.head },
+        advice: { choice: SEND_BACK },
       },
       links: asked.links ?? [],
       timeout: asked.timeout,
     }),
-    (answer) => (chosen(answer) === "Merge" ? ("merge" as const) : ("hold" as const)),
+    (answer): MergeSaid => {
+      const choice = chosen(answer);
+      if (choice === "Merge") return "merge";
+      if (choice !== SEND_BACK) return "hold";
+      const sentBack = ownWords(answer);
+      return sentBack === undefined ? "unsigned" : { sentBack };
+    },
   );
 };
 
@@ -222,24 +264,13 @@ export type GoOn =
 
 const INSTRUCT = "Go on with an instruction";
 
-const goOn = (
-  answer: Option.Option<{
-    readonly choice: string;
-    readonly reason?: string;
-    readonly asking?: string;
-    readonly answeredBySession?: string;
-  }>,
-): GoOn => {
+const goOn = (answer: Given): GoOn => {
   const choice = chosen(answer);
-  if (choice === undefined || Option.isNone(answer)) return { kind: "stop", unanswered: true };
+  if (choice === undefined) return { kind: "stop", unanswered: true };
   if (choice === "Stop") return { kind: "stop" };
   if (choice !== INSTRUCT) return { kind: "go" };
-  const { reason, answeredBySession: session } = answer.value;
-  // Only an app the owner signed in to records a session: the CLI, an MCP client or a thread
-  // records none, so what they typed is no one's instruction.
-  return typeof session === "string" && session !== "" && reason !== undefined
-    ? { kind: "go", instruction: reason.trim() }
-    : { kind: "go", dropped: true };
+  const instruction = ownWords(answer);
+  return instruction === undefined ? { kind: "go", dropped: true } : { kind: "go", instruction };
 };
 
 /**
