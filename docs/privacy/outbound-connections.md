@@ -1016,10 +1016,10 @@ its destination; entries don't repeat that.
   Two more calls came with that sync. With a Cursor API key set and no custom endpoint, each Cursor
   status check asks `api2.cursor.sh` which of the account's plugins are on
   (`GetEffectiveUserPlugins`, `packages/provider-cursor/src/server/enabledPlugins.ts:66`), at most
-  every 30 seconds, sending only the sign-in made from that key. When Codex makes a sound, the
-  server downloads the WAV once from the link Codex's result carries, which must be on an
-  `sdmnt….oaiusercontent.com` host (OpenAI's file storage), with no sign-in and no redirects
-  (`apps/server/src/provider/CodexSound.ts:95`).
+  every 30 seconds (3 seconds after a lookup that failed), sending only the sign-in made from that
+  key. When Codex makes a sound, the server downloads the WAV once from the link Codex's result
+  carries, which must be on an `sdmnt….oaiusercontent.com` host (OpenAI's file storage), with no
+  sign-in and no redirects (`apps/server/src/provider/CodexSound.ts:95`).
 - **Data sent:** prompts, conversation and file content the agent reads, and the user's
   credentials for that provider.
 - **User's control:** which providers are enabled and configured; the health refresh interval;
