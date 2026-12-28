@@ -68,13 +68,22 @@ setup_mac() {
   save mac mac_home --retail --model "MacBook Air (M1) (retail)"
 }
 
-# Unpacks the commit from stdin, with this folder in place of its own, and prints its fingerprint.
-prepare() {
-  rm -rf /sim/tree /sim/app /sim/out
+# Unpacks the commit from stdin, with this folder in place of its own but for the named demo files, and
+# prints its fingerprint.
+prepare() { # [DEMO-FILE...]
+  local own=/sim/tree/scripts/iphone-pictures file
+  rm -rf /sim/tree /sim/app /sim/out /sim/pictures
   mkdir -p /sim/tree /sim/out
   tar x -C /sim/tree
-  rm -rf /sim/tree/scripts/iphone-pictures
-  cp -r /opt/pictures /sim/tree/scripts/iphone-pictures
+  cp -r /opt/pictures /sim/pictures
+  for file in "$@"; do
+    rm -f "/sim/pictures/$file"
+    # One that the commit removed stays away.
+    [ ! -e "$own/$file" ] || mv "$own/$file" /sim/pictures/
+  done
+  rm -rf "$own"
+  mkdir -p /sim/tree/scripts
+  mv /sim/pictures "$own"
   # What the check runs its commands with: a commit under check doesn't bring its own.
   mkdir -p /sim/tree/scripts/scenarios
   cp --remove-destination /opt/shell.ts /sim/tree/scripts/scenarios/shell.ts
@@ -219,8 +228,7 @@ mac() {
 case ${1:-} in
   setup-phones) setup_phones ;;
   setup-mac) setup_mac ;;
-  prepare) prepare ;;
-  check | again) "$@" ;;
+  prepare | check | again) "$@" ;;
   mac) mac ;;
   *) echo "job.sh: no job ${1:-}" >&2; exit 2 ;;
 esac
