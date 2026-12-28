@@ -413,7 +413,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   message kept, in order, in a step named `<builder step>/messages` ("Messages from the
   dispatcher"). The answer says which it was, so the dispatcher needs no wake-up to try again. The
   brief quotes each and says it comes from the dispatcher, an agent, not the owner. Only a builder
-  gets one: a reviewer judges without the dispatcher's word, and no card shows it.
+  gets one: a reviewer judges without the dispatcher's word, and no card shows it. A builder step
+  that starts its job again, as once you resume a run that paused at it, starts with what came
+  since too; the run's page shows only what the step was first given.
   - `beforeMerge` marks a message whose point must be fixed before the merge: the run then does a
     fix round instead of asking to merge (step 6). Once the run is at its merge it keeps no such
     message, and the answer says to put advice on the merge card instead.

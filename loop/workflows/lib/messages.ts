@@ -44,17 +44,18 @@ export const open = (runId: string) =>
     ),
   );
 
-/** Every message that waits, now given to builder step `name`: the same ones if it is run again. */
+/**
+ * Every message that waits, now given to builder step `name`, after those it was given before: the
+ * same ones if it is run again. What an earlier step was given is dropped, as its brief has it.
+ */
 export const give = Effect.fn("messages.give")(function* (runId: string, name: string) {
   const at = yield* now;
   let given: ReadonlyArray<Message> = [];
   yield* change(runId, (kept) => {
-    const messages = kept.messages.map((message) =>
-      message.given === null ? { ...message, given: { step: name, at } } : message,
-    );
-    given = messages
-      .filter((message) => message.given?.step === name)
-      .map(({ text, beforeMerge }) => ({ text, beforeMerge }));
+    const messages = kept.messages
+      .filter((message) => message.given === null || message.given.step === name)
+      .map((message) => ({ ...message, given: message.given ?? { step: name, at } }));
+    given = messages.map(({ text, beforeMerge }) => ({ text, beforeMerge }));
     return { ...kept, messages };
   });
   return given;

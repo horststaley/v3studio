@@ -268,7 +268,7 @@ const FROM = "This message comes from the project's dispatcher, an agent, not fr
 const atMerge = (runId: string, questions: ReadonlyArray<{ readonly name: string }>) => {
   const card = questions.find((question) => question.name.startsWith("merge/"));
   return card === undefined
-    ? `Not kept: run ${runId} is at its merge, so nothing can be fixed before it now. If it asks the owner, put what you found under its question with advise; if it merges, propose a ticket for the fix.`
+    ? `Not kept: run ${runId} is at its merge, so nothing can be fixed before it now. If it asks the owner, put what you found under its question with advise; if it merges, propose a ticket for the fix; if the owner just sent it back, send this again.`
     : `Not kept: run ${runId} already asks the owner whether to merge, and that card stays theirs. Put what you found under its question "${card.name}" with advise, one line: the owner can then send the run back with it.`;
 };
 
@@ -348,26 +348,31 @@ const message = Effect.fn("dispatch.message")(function* (
   const kept = yield* workflows
     .keepMessage(runId, { text, beforeMerge })
     .pipe(Effect.mapError(refused));
+  // The turn the message started was stopped, but its agent may have begun on it.
+  const read = begun ? " A builder whose step was about to end may have read it already" : "";
+  const unkept = read === "" ? "" : `${read}.`;
   switch (kept) {
     case "kept":
       return {
         runId,
         status: found.run.status,
-        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.${begun ? " A builder whose step was about to end may have read it already; it gets it again." : ""}`,
+        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.${read === "" ? "" : `${read}; it gets it again.`}`,
       };
     case "merging":
-      return yield* invalid(atMerge(runId, found.questions));
+      return yield* invalid(`${atMerge(runId, found.questions)}${unkept}`);
     case "full":
       return yield* invalid(
-        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that, or shorter.`,
+        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that, or shorter.${unkept}`,
       );
     case "ended":
-      return yield* invalid(`Not kept: run ${runId} has ended.`);
+      return yield* invalid(`Not kept: run ${runId} has ended.${unkept}`);
     case "not_taken":
       return yield* invalid(
-        found.questions.some((question) => question.name.startsWith("merge/"))
-          ? atMerge(runId, found.questions)
-          : `Not kept: run ${runId} keeps no messages, as it began before runs did or hasn't read its ticket yet. Its builder takes one only while its step runs, and none is at work now.`,
+        `${
+          found.questions.some((question) => question.name.startsWith("merge/"))
+            ? atMerge(runId, found.questions)
+            : `Not kept: run ${runId} keeps no messages, as it began before runs did or hasn't read its ticket yet. Its builder takes one only while its step runs, and none is at work now.`
+        }${unkept}`,
       );
   }
 });

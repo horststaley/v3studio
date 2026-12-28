@@ -496,28 +496,41 @@ export const ticket = workflow(
         }),
       );
     }
-    /** What the project's dispatcher told the builder since its last step, for step `name`. */
-    const told = (name: string, group?: string) =>
-      facts.messages !== true
-        ? Effect.succeed([])
-        : step(
-            `${name}/messages`,
-            {
-              returns: Schema.Array(messages.Message),
-              label: {
-                title: "Messages from the dispatcher",
-                ...(group === undefined ? {} : { group }),
-                outcome: words.messagesOutcome,
-                bookkeeping: (given) => given.length === 0,
-              },
-            },
-            messages.give(run.id, name),
-          );
+    /**
+     * The brief of builder step `name`, with what the project's dispatcher told the builder since
+     * its last step; once the step starts its job again, also with what came in between.
+     */
+    const briefed = Effect.fn("briefed")(function* (
+      name: string,
+      brief: (told: ReadonlyArray<messages.Message>) => string,
+      group?: string,
+    ) {
+      if (facts.messages !== true) return { brief: brief([]) };
+      const told = yield* step(
+        `${name}/messages`,
+        {
+          returns: Schema.Array(messages.Message),
+          label: {
+            title: "Messages from the dispatcher",
+            ...(group === undefined ? {} : { group }),
+            outcome: words.messagesOutcome,
+            bookkeeping: (given) => given.length === 0,
+          },
+        },
+        messages.give(run.id, name),
+      );
+      return {
+        brief: brief(told),
+        rebrief: Effect.orDie(Effect.map(messages.give(run.id, name), brief)),
+      };
+    });
     const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
-      brief: builderBrief(p.templates, ticketText, build, [], yield* told("build")),
+      ...(yield* briefed("build", (told) =>
+        builderBrief(p.templates, ticketText, build, [], told),
+      )),
       returns: Built,
       label: {
         title: `${builder} is building it`,
@@ -586,14 +599,12 @@ export const ticket = workflow(
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-        brief: fixBrief(
-          p.templates,
-          ticketText,
-          { ...build, pr: number },
-          why,
-          instructions,
-          yield* told(name, group),
-        ),
+        ...(yield* briefed(
+          name,
+          (told) =>
+            fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions, told),
+          group,
+        )),
         returns: Fixed,
         label: {
           title: words.fixTitle(builder, why),

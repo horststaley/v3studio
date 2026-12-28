@@ -346,6 +346,14 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
       expect(stopped.splice(0)).toEqual(
         came === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
       );
+      // Also when the run then keeps it for none.
+      keeps = "full";
+      const refused = yield* run({ runId: "1", text: "Stop." });
+      expect(refused).toMatchObject({ message: expect.stringMatching(/^Not kept: /) });
+      expect(JSON.stringify(refused).includes("may have read it already")).toBe(came !== "none");
+      keeps = "kept";
+      kept.splice(0);
+      stopped.splice(0);
     }
   }),
 );
