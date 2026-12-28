@@ -4,7 +4,8 @@ import * as NodeHttp2 from "node:http2";
 import type * as NodeNet from "node:net";
 
 import { it } from "@effect/vitest";
-import { AuthSessionId, type WorkflowQuestion } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";

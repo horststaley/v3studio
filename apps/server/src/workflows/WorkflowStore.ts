@@ -1,18 +1,15 @@
+import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
 import {
-  type MilestoneEvent,
-  MilestoneId,
   type WorkflowCounts,
   type WorkflowRunProgress,
+  type WorkflowRunReference,
+  type WorkflowRunSubject,
   WorkflowReferenceKind,
   WorkflowRun,
-  type WorkflowRunReference,
   WorkflowRunStatus,
-  type WorkflowRunSubject,
   WorkflowStep,
   workflowPausedBy,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { plainLine } from "@t3tools/shared/String";
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -23,9 +20,9 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { plainLine } from "@t3tools/shared/String";
 import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -159,13 +156,6 @@ interface ReferenceRow {
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
 
-const cutGraphemes = (text: string, maxLength: number): string => {
-  const prefix = graphemePrefix(text, maxLength);
-  if (prefix || maxLength <= 0 || !text) return prefix;
-  // Keep some text even when the first cluster exceeds the whole budget.
-  return text.slice(0, splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength);
-};
-
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
 const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
@@ -176,7 +166,7 @@ const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
     .trim();
   if (line.length <= kept) return line;
   // One short of `kept`, so the ellipsis keeps it within.
-  return `${cutGraphemes(line, kept - 1)}…`;
+  return `${graphemePrefix(line, kept - 1)}…`;
 };
 const shortenResult = (result: Schema.Json): Schema.Json => {
   if (typeof result === "string") return listedLine(result);
@@ -229,11 +219,11 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
-const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
+const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
-export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
+export const detailCut = (text: string) => graphemePrefix(text, DETAIL_KEPT);
 /**
  * A step's failure as it is kept: cut as its run's detail "<name>: <reason>" is when the failure
  * pauses the run, so the two read as the same text and the run's names the step.
@@ -261,7 +251,7 @@ const labelPoints = (points: ReadonlyArray<string>) => {
     .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
   return kept.length === 0 ? null : jsonText(kept);
 };
-const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
+const subjectTitle = (title: string) => graphemePrefix(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
 );
@@ -382,7 +372,8 @@ export class WorkflowStore extends Context.Service<
     /**
      * Marks the step running and returns how many times it has now been started. A thread the
      * step named before a turn there began is dropped: the thread may be another run's now, and
-     * stopping the step would stop that run's turn.
+     * stopping the step would stop that run's turn. `messageId` is the message an agent step is
+     * about to send.
      */
     readonly stepStarted: (
       runId: string,
@@ -390,11 +381,16 @@ export class WorkflowStore extends Context.Service<
       kind: WorkflowStep["kind"],
       /** How it reads to a person, in place of what it read as before; none drops that. */
       label?: LabelStart,
+      messageId?: string,
     ) => Effect.Effect<number>;
     /** What a labelled step came to, once it completed. */
     readonly stepOutcome: (runId: string, name: string, end: LabelEnd) => Effect.Effect<void>;
+    /** The running agent step is about to send another message. */
+    readonly stepMessage: (runId: string, name: string, messageId: string) => Effect.Effect<void>;
     /** Takes back the start of a step that something outside it cut off: it was no try. */
     readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
+    /** Forgets the step's earlier tries, so its next start counts as its first. */
+    readonly stepTriesReset: (runId: string, name: string) => Effect.Effect<void>;
     readonly stepEnded: (
       runId: string,
       name: string,
@@ -673,6 +669,28 @@ export interface PlaceRow {
   readonly name: string;
   readonly state: "queued" | "returning";
 }
+
+/**
+ * Gives the turn a message started to the step that sent it, and says whether there is one: a
+ * running step of a run that has not ended. A step cut off while it launched never recorded its
+ * turn, and cancelling its run can only stop a turn that is recorded.
+ */
+export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* (turn: {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly turnId: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`
+    UPDATE workflow_steps
+    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId}
+    WHERE status = 'running' AND message_id = ${turn.messageId} AND EXISTS (
+      SELECT 1 FROM workflow_runs r WHERE r.run_id = workflow_steps.run_id AND r.ended_at IS NULL
+    )
+    RETURNING name
+  `;
+  return rows.length > 0;
+});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -1293,7 +1311,7 @@ export const make = Effect.gen(function* () {
       return true;
     }),
     runTitle: Effect.fn("WorkflowStore.runTitle")(function* (runId, title) {
-      const kept = cutGraphemes(title, 200);
+      const kept = graphemePrefix(title, 200);
       yield* write(runId, sql`UPDATE workflow_runs SET title = ${kept} WHERE run_id = ${runId}`);
     }),
     runTags: Effect.fn("WorkflowStore.runTags")(function* (runId, tags) {
@@ -1326,14 +1344,15 @@ export const make = Effect.gen(function* () {
       );
     }),
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, label) {
-      const at = yield* now;
-      const started = sql<{ attempts: number | bigint }>`
-        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
-        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(
+      function* (runId, name, kind, label, messageId) {
+        const at = yield* now;
+        const started = sql<{ attempts: number | bigint }>`
+        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at, message_id)
+        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${messageId ?? null})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at,
+            started_at = excluded.started_at, message_id = excluded.message_id,
             -- What runs under the name now: a name asked before and run again as another kind
             -- must not keep reading as a question.
             kind = excluded.kind,
@@ -1344,12 +1363,12 @@ export const make = Effect.gen(function* () {
             environment_id = CASE WHEN turn_id IS NULL THEN NULL ELSE environment_id END
         RETURNING attempts
       `;
-      // A step run again says what it does now: an earlier attempt's outcome is not this one's.
-      const taskPoints = label === undefined ? null : labelPoints(label.taskPoints);
-      const labelled =
-        label === undefined
-          ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
-          : sql`
+        // A step run again says what it does now: an earlier attempt's outcome is not this one's.
+        const taskPoints = label === undefined ? null : labelPoints(label.taskPoints);
+        const labelled =
+          label === undefined
+            ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
+            : sql`
               INSERT INTO workflow_step_labels (
                 run_id, name, title, group_name, task, task_points_json, together, section,
                 section_stopped, bookkeeping
@@ -1370,29 +1389,30 @@ export const make = Effect.gen(function* () {
                   bookkeeping = excluded.bookkeeping,
                   outcome = NULL, points_json = NULL
             `;
-      // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
-      // opens; anything else run under the name drops it, so its output never reads as an answer
-      // to what was asked there before.
-      const rows = yield* sql
-        .withTransaction(
-          Effect.tap(started, () =>
-            kind === "ask" || kind === "wait"
-              ? labelled
-              : Effect.andThen(
-                  sql`
+        // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
+        // opens; anything else run under the name drops it, so its output never reads as an answer
+        // to what was asked there before.
+        const rows = yield* sql
+          .withTransaction(
+            Effect.tap(started, () =>
+              kind === "ask" || kind === "wait"
+                ? labelled
+                : Effect.andThen(
+                    sql`
                     DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
                   `,
-                  labelled,
-                ),
-          ),
-        )
-        .pipe(
-          Effect.orDie,
-          Effect.tap(() => PubSub.publish(changes, runId)),
-          Effect.uninterruptible,
-        );
-      return Number(rows[0]?.attempts ?? 1);
-    }),
+                    labelled,
+                  ),
+            ),
+          )
+          .pipe(
+            Effect.orDie,
+            Effect.tap(() => PubSub.publish(changes, runId)),
+            Effect.uninterruptible,
+          );
+        return Number(rows[0]?.attempts ?? 1);
+      },
+    ),
     stepOutcome: Effect.fn("WorkflowStore.stepOutcome")(function* (runId, name, end) {
       yield* write(
         runId,
@@ -1405,6 +1425,11 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
+    stepMessage: Effect.fn("WorkflowStore.stepMessage")(function* (runId, name, messageId) {
+      yield* sql`
+        UPDATE workflow_steps SET message_id = ${messageId} WHERE run_id = ${runId} AND name = ${name}
+      `.pipe(Effect.orDie);
+    }),
     stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
       yield* write(
         runId,
@@ -1412,6 +1437,12 @@ export const make = Effect.gen(function* () {
           UPDATE workflow_steps SET attempts = attempts - 1
           WHERE run_id = ${runId} AND name = ${name} AND status = 'running' AND attempts > 0
         `,
+      );
+    }),
+    stepTriesReset: Effect.fn("WorkflowStore.stepTriesReset")(function* (runId, name) {
+      yield* write(
+        runId,
+        sql`UPDATE workflow_steps SET attempts = 0 WHERE run_id = ${runId} AND name = ${name}`,
       );
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
@@ -2334,7 +2365,7 @@ export const make = Effect.gen(function* () {
     referenceNoted: Effect.fn("WorkflowStore.referenceNoted")(function* (runId, step, reference) {
       const at = yield* now;
       const addressJson = jsonText(reference.address);
-      const title = cutGraphemes(reference.title, REFERENCE_TITLE_KEPT);
+      const title = graphemePrefix(reference.title, REFERENCE_TITLE_KEPT);
       const changed = yield* sql
         .withTransaction(
           Effect.gen(function* () {

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -32,6 +33,10 @@ const connectSettings = ConfigProvider.layer(
   }),
 );
 
+const managedPolicy = ManagedPolicy.layer.pipe(
+  Layer.provide([NodeServices.layer, NodeCrypto.layer]),
+);
+
 it.effect("reads no relay URL or Clerk sign-in, even with T3 Connect's settings set", () =>
   Effect.gen(function* () {
     assert.isFalse(hasCloudPublicConfig);
@@ -46,7 +51,7 @@ it.effect("refuses T3 Connect in the running server's policy", () =>
   Effect.gen(function* () {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     assert.isFalse(ManagedLimits.allowsConnect(policy));
-  }).pipe(Effect.provide(ManagedPolicy.layer.pipe(Layer.provide(NodeServices.layer)))),
+  }).pipe(Effect.provide(managedPolicy)),
 );
 
 it.effect("has no connect command", () =>
@@ -101,10 +106,7 @@ it.effect("hides a stored relay link from the services that would use it", () =>
     assert.isTrue(Option.isSome(read.other));
   }).pipe(
     Effect.provide(
-      SecretsWithoutConnect.layer.pipe(
-        Layer.provide(linkedSecrets),
-        Layer.provide(ManagedPolicy.layer.pipe(Layer.provide(NodeServices.layer))),
-      ),
+      SecretsWithoutConnect.layer.pipe(Layer.provide(linkedSecrets), Layer.provide(managedPolicy)),
     ),
   ),
 );

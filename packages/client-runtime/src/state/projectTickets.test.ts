@@ -1,16 +1,16 @@
-import {
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  type IssueState,
-  type ProjectTicket,
-  type ProjectTicketGroup,
-  type ProjectTicketsInput,
-  type ProjectTicketsResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, type IssueState } from "@t3tools/contracts/issue";
+import type {
+  ProjectTicket,
+  ProjectTicketGroup,
+  ProjectTicketsInput,
+  ProjectTicketsResult,
+} from "@t3tools/contracts/projectTickets";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

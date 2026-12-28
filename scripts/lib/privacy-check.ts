@@ -416,7 +416,7 @@ const MOBILE_IMAGE_GATE_USES =
 const MOBILE_IMAGE_GATE_USE_COUNT = 20;
 // Where the mobile app hands the gate's answer, `mayLoad`, to a helper that decides with it.
 const MOBILE_IMAGE_GATE_HANDOFFS =
-  /\b(?:modelChipIcon|modelChipIconUri)\(model, mayLoad\)|\bresolvePreviewUri\(item, controller\.signal, mayLoad\)|\bpresentation\(url, \{[^}]*\}, mayLoad\)|\bmarkdownWithHeldBackVideoText\(markdown, mayLoad\)|\bmessageImageGallery\(\s*entry\.message,\s*\{[^}]*\},\s*mayLoad,?\s*\)/g;
+  /\b(?:modelChipIcon|modelChipIconUri)\(model, mayLoad\)|\bresolvePreviewUri\(item, controller\.signal, mayLoad\)|\bpresentation\(\s*url,\s*\{[^}]*\},\s*mayLoad,?\s*\)|\bmarkdownWithHeldBackVideoText\(markdown, mayLoad\)|\bmessageImageGallery\(\s*entry\.message,\s*\{[^}]*\},\s*mayLoad,?\s*\)/g;
 const MOBILE_IMAGE_GATE_HANDOFF_COUNT = 12;
 
 const SERVER_PUBLIC_CONFIG = "apps/server/src/cloud/publicConfig.ts";
@@ -633,7 +633,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     audit: "C2",
     what: "the desktop bundles resolving the Clerk SDK to its stand-in",
     in: "apps/desktop/vite.config.ts",
-    pattern: /^ {6}plugins: \[clerkRemoved\(\)(, rebrandPlugin\(\))?\],$/gm,
+    pattern: /^ {6}plugins: \[(rawAssets, )?clerkRemoved\(\)(, rebrandPlugin\(\))?\],$/gm,
     count: 2,
   },
   {
@@ -664,7 +664,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C2",
     what: "the mobile app resolving @clerk/expo to its stand-in",
-    in: "apps/mobile/metro.config.js",
+    in: "apps/mobile/metro.base.js",
     pattern:
       /matches: \(moduleName\) => \/\^@clerk\\\/expo\(\\\/\|\$\)\/\.test\(moduleName\),\s*filePath: path\.join\(__dirname, "src", "features", "cloud", "clerkRemoved\.tsx"\),/,
   },
@@ -672,7 +672,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C3",
     what: "the Android app resolving expo-notifications to its stand-in",
-    in: "apps/mobile/metro.config.js",
+    in: "apps/mobile/metro.base.js",
     pattern:
       /matches: \(moduleName, platform\) =>\s*platform === "android" && moduleName === "expo-notifications",\s*filePath: path\.join\(\s*__dirname,\s*"src",\s*"features",\s*"agent-awareness",\s*"expoNotificationsRemoved\.ts",?\s*\),/,
   },
@@ -680,7 +680,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C2",
     what: "Metro taking the stand-ins before any other resolver",
-    in: "apps/mobile/metro.config.js",
+    in: "apps/mobile/metro.base.js",
     pattern:
       /resolveRequest: \(context, moduleName, platform\) => \{\s*const removed = removedModules\.find\(\(module\) => module\.matches\(moduleName, platform\)\);\s*if \(removed !== undefined\) return \{ type: "sourceFile", filePath: removed\.filePath \};/,
   },
@@ -774,9 +774,9 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C1",
     what: "the hosted MCP wizard opened from Settings only in builds with T3 Connect",
-    in: "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
+    in: "apps/web/src/components/settings/AccessClientsSettings.tsx",
     pattern:
-      /\{hasCloudBuildConfig\(\) && \(\s*<Button\b[^>]*?\sonClick=\{\(\) => openUseInAnotherApp\(environmentId\)\}\s*>/,
+      /\{single === null \|\| !hasCloudBuildConfig\(\) \? null : \(\s*<Button\b[^>]*?\sonClick=\{\(\) => openUseInAnotherApp\(single\)\}\s*>/,
   },
   {
     kind: "absent",
@@ -975,7 +975,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
 
   // The CLIs t3-lite starts: their own telemetry (#2, #6) and update checks (#5, #7). Set only where unset.
   ...[
-    // Forge CLIs (C7), Homebrew in provider version checks (U3), Claude Code and Kiro (C4).
+    // Forge CLIs (C7), Homebrew in provider version checks (U3), Claude Code, Kiro and Copilot (C4).
     ["AZURE_CORE_COLLECT_TELEMETRY", "no", "C7"],
     ["GLAB_SEND_TELEMETRY", "0", "C7"],
     ["GH_TELEMETRY", "0", "C7"],
@@ -986,6 +986,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     ["ORIGIN_NO_TELEMETRY", "1", "C7"],
     ["GRAPHITE_DISABLE_TELEMETRY", "1", "C7"],
     ["KIRO_DISABLE_TELEMETRY", "1", "C4"],
+    ["COPILOT_TELEMETRY_DISABLED", "true", "C4"],
   ].map(([name, value, audit]) => optOut(audit!, CLI_TELEMETRY, name!, value!)),
   {
     kind: "present",
@@ -1021,7 +1022,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "C4",
     what: "the Cursor SDK's analytics events dropped (its require and import builds)",
     in: { patchOf: "@cursor/sdk" },
-    pattern: /^\+.*\bfunction tt\(t,r,e\)\{\}async function rt\(/gm,
+    pattern: /^\+.*\bfunction Z\(t,r,e\)\{\}async function tt\(/gm,
     count: 2,
   },
   {
@@ -1029,7 +1030,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "C4",
     what: "the Cursor SDK's analytics events dropped (its Bun build)",
     in: { patchOf: "@cursor/sdk" },
-    pattern: /^\+.*\bfunction w0e\(e,t,r\)\{\}async function kqe\(/m,
+    pattern: /^\+.*\bfunction OA\(e,t,r\)\{\}async function DA\(/m,
   },
   ...["apps/server/src/textGeneration/CodexTextGeneration.ts", "apps/server/src/cli/triage.ts"].map(
     (file): Guard => ({
@@ -2547,21 +2548,21 @@ export const GUARDS: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C3",
     what: "the onboarding's Publish agent activity choice passed on as the preferences it saves",
-    in: /^apps\/web\/src\//,
+    in: "packages/client-runtime/src/cloudLink.ts",
     pattern: /\bpublishAgentActivity: desired\.publish,/,
   },
   {
     kind: "present",
     audit: "C3",
     what: "the web's preferences command sending its input as it is",
-    in: /^apps\/web\/src\//,
-    pattern: /\}\) => updateCloudPreferences\(input\),/,
+    in: "packages/client-runtime/src/cloudLink.ts",
+    pattern: /typeof updateCloudPreferences>\[0\]\) =>\s*updateCloudPreferences\(input\),/,
   },
   {
     kind: "present",
     audit: "C3",
     what: "the web's preferences request carrying the caller's Publish agent activity choice",
-    in: /^apps\/web\/src\//,
+    in: "packages/client-runtime/src/cloudLink.ts",
     pattern:
       /\bconst { target, \.\.\.payload } = input;\s*return yield\* connectRequest\([\s\S]*?request: \({ client, headers }\) => client\.preferences\({ headers, payload }\),/,
   },

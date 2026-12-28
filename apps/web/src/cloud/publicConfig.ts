@@ -4,7 +4,6 @@ import {
 } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
-
 import { isHostedStaticApp } from "../hostedPairing";
 import { isT3ConnectStarted } from "./connectStart";
 

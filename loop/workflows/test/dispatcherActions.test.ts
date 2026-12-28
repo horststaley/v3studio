@@ -3,9 +3,11 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
+import { issueReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as keys from "../lib/keys.ts";
 import { urlOf, wakes, world } from "./dispatcher-harness.ts";
+import { issue as sample } from "./harness.ts";
 
 type Service = Workflows.Workflows["Service"];
 const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused"];
@@ -277,6 +279,22 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push((yield* answer(workflows, asked.runId, "Yes", false, "close")).detail);
             told.push((yield* ask).detail);
             expect(w.tickets.get(ticket)?.closed).toBe(false);
+            // Started by hand, under a key of its own.
+            const other = w.file({ key: "GEN-1777", title: "Sort the list", body: "By name." });
+            const issue = { ...sample, key: "GEN-1777", displayKey: "GEN-1777", url: other };
+            yield* workflows.start(
+              "stand-in-picked",
+              { project: "example", issue },
+              { idempotencyKey: "by hand", subject: issueReference(issue) },
+            );
+            told.push(
+              (yield* act(workflows, CLOSES, {
+                ...mine,
+                ticket: other,
+                as: "Done",
+                why: "Shipped",
+              })).detail,
+            );
           }),
         );
       }),
@@ -284,6 +302,7 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(told).toEqual([
       "GEN-1901 isn't closed: GEN-1901's run is still going: end the run first",
       "GEN-1901's run is still going: end the run first",
+      "GEN-1777's run is still going: end the run first",
     ]);
   });
 

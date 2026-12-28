@@ -1,4 +1,4 @@
-import type { WorkflowSettingsField } from "@t3tools/contracts";
+import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import { lostBlanks } from "@t3tools/client-runtime/workflow-settings";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { ArrowLeftIcon, PencilIcon } from "lucide-react";

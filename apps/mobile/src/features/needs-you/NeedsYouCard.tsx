@@ -21,7 +21,7 @@ import {
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useRef, useState } from "react";

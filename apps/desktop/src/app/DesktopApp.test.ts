@@ -1,5 +1,5 @@
-import * as NodeURL from "node:url";
-
+import * as NodeSqlite from "node:sqlite";
+import type * as Electron from "electron";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,26 +10,14 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NetService from "@t3tools/shared/Net";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
-
-vi.mock("electron", () => ({}));
-vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
-vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
-vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
-  installDesktopIpcHandlers: () => Effect.void,
-}));
-vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
-vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
-  make: () => ({ recover: async () => undefined }),
-}));
-vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
-
 import * as DesktopApp from "./DesktopApp.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
@@ -51,14 +39,13 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
-import * as BrowserSession from "../preview/BrowserSession.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
+import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
-
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
@@ -83,6 +70,20 @@ import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
+import * as NodeURL from "node:url";
+import * as BrowserSession from "../preview/BrowserSession.ts";
+
+vi.mock("electron", () => ({}));
+vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
+vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
+vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
+  installDesktopIpcHandlers: () => Effect.void,
+}));
+vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
+vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({ recover: async () => undefined }),
+}));
+vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 interface StubbedDesktop {
   readonly localEnvironmentEnabled: boolean;
@@ -99,6 +100,7 @@ interface StubbedDesktop {
   readonly onAppEvent?: (eventName: string, listener: (...args: Array<never>) => void) => void;
   readonly userDataPath?: string;
   readonly preferredSystemLanguages?: ReadonlyArray<string>;
+  readonly answerDialog?: (options: Electron.MessageBoxOptions) => number;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -117,9 +119,14 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             Effect.sync(() => stub.onAppEvent?.(eventName, listener)),
           whenReady: stub.record("ready"),
           preferredSystemLanguages: Effect.succeed(stub.preferredSystemLanguages ?? []),
+          quit: stub.record("quit"),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
+          showMessageBox: (options: Electron.MessageBoxOptions) =>
+            stub.answerDialog
+              ? Effect.succeed({ response: stub.answerDialog(options), checkboxChecked: false })
+              : Effect.die("unexpected message box"),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           platform: "linux",
@@ -142,13 +149,12 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           discoveryFinished: Effect.succeed(true),
           updates: Stream.empty,
         }),
-        Effect.provideService(DesktopAppSettings.DesktopAppSettings, {
-          load: Effect.void,
-          get: Effect.succeed({
+        Effect.provide(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
             localEnvironmentEnabled: stub.localEnvironmentEnabled,
-            serverExposureMode: "local-only",
           }),
-        } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
+        ),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
           register: () => Effect.void,
           relaunch: () => Effect.void,
@@ -163,6 +169,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           configure: Effect.void,
         } as PreviewPasskeys.PreviewPasskeys["Service"]),
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
+          applySavedLanguage: Effect.void,
           configure: stub.record("menu"),
         }),
         Effect.provideService(DesktopUpdates.DesktopUpdates, {
@@ -182,6 +189,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
           initialize: stub.initializeSnapShot ?? Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
+        Effect.provideService(DesktopTray.DesktopTray, {
+          initialize: stub.record("tray"),
+          configure: () => Effect.void,
+        }),
         Effect.provideService(DesktopState.DesktopState, {
           quitting,
         } as DesktopState.DesktopState["Service"]),
@@ -335,7 +346,7 @@ it.effect.each([false])(
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(
         events.filter((event) => event !== "token"),
-        ["identity", "ready", "identity", "backend", "menu", "window"],
+        ["identity", "ready", "identity", "backend", "menu", "tray", "window"],
       );
       assert.isAbove(events.indexOf("token"), events.indexOf("backend"));
       assert.isFalse(yield* Deferred.isDone(registrationStopped));
@@ -480,5 +491,51 @@ it.effect.each(["linux", "win32", "darwin"] as const)(
       const dictionaries = path.join(userDataPath, "Dictionaries");
       assert.equal(yield* fs.readFileString(path.join(dictionaries, "pl-PL-3-0.bdic")), "pl");
       assert.isFalse(yield* fs.exists(path.join(dictionaries, "en-US-10-1.bdic")));
+    }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect.each(["Turn off and open", "Quit"])(
+  "never starts a second server while the background service owns the home: %s",
+  (choice) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-service-" });
+      const stateDir = path.join(baseDir, "userdata");
+      yield* fs.makeDirectory(stateDir);
+      yield* fs.writeFileString(
+        path.join(stateDir, "server-runtime.json"),
+        JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
+      );
+      const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+      lock.exec("BEGIN EXCLUSIVE;");
+
+      const events: string[] = [];
+      const ready = yield* Deferred.make<void>();
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        answerDialog: ({ buttons = [] }) => {
+          assert.include(buttons, choice);
+          return buttons.indexOf(choice);
+        },
+        environment: { platform: "win32", isPackaged: false, path, baseDir, stateDir },
+        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+        record: (event) =>
+          Effect.suspend(() => {
+            events.push(event);
+            return event === "ready" ? Deferred.succeed(ready, undefined) : Effect.void;
+          }),
+        windowStarted: yield* Deferred.make<void>(),
+        registerLinuxUrlHandler: Effect.void,
+      });
+      yield* Deferred.await(ready);
+      yield* TestClock.adjust("1 minute");
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      assert.notInclude(events, "backend");
+      assert.equal(events.includes("window"), choice === "Turn off and open");
+      assert.equal(events.includes("quit"), choice === "Quit");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

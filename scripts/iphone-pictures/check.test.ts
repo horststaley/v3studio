@@ -6,7 +6,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { PAGES, type Phone, photograph, statusLine, stepsOf, TOO_BUSY } from "./check.ts";
 import { readOwnPages } from "./own-pages.ts";

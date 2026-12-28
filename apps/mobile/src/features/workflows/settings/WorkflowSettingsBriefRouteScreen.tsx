@@ -9,12 +9,12 @@ import {
   savedAlone,
   withField,
 } from "@t3tools/client-runtime/workflow-settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
   WorkflowSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, Var } from "gt-react-native";
