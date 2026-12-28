@@ -3,6 +3,7 @@ import { View, type ScrollViewInstance, type ViewInstance } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { ScreenScrollView } from "./ScreenScrollView";
+import { useBarInset } from "./useBarInset";
 
 const ROOM_BELOW_TARGET = 8;
 
@@ -10,6 +11,7 @@ const ROOM_BELOW_TARGET = 8;
 function createKeyboardReveal() {
   let scrollView: ScrollViewInstance | null = null;
   let target: ViewInstance | null = null;
+  let barInset = 0;
   const reveal = () => {
     const frame = scrollView?.getNativeScrollRef();
     const content = scrollView?.getInnerViewRef();
@@ -17,10 +19,11 @@ function createKeyboardReveal() {
     const shown = target;
     frame.measureInWindow((_frameX, frameY, _frameWidth, frameHeight) =>
       shown.measureInWindow((_x, y, _width, height) => {
-        if (y + height + ROOM_BELOW_TARGET <= frameY + frameHeight) return;
+        const fromTop = y - frameY;
+        if (fromTop >= barInset && fromTop + height + ROOM_BELOW_TARGET <= frameHeight) return;
         shown.measureLayout(content, (_left, contentY) =>
           scrollView?.scrollTo({
-            y: contentY + height + ROOM_BELOW_TARGET - frameHeight,
+            y: Math.max(-barInset, contentY + height + ROOM_BELOW_TARGET - frameHeight),
             animated: true,
           }),
         );
@@ -28,7 +31,6 @@ function createKeyboardReveal() {
     );
   };
   return {
-    reveal,
     attach: (next: ScrollViewInstance | null) => {
       scrollView = next;
     },
@@ -38,6 +40,11 @@ function createKeyboardReveal() {
     },
     blur: (from: ViewInstance | null) => {
       if (target === from) target = null;
+    },
+    /** The page has a new size, or its bar covers more or less of it. */
+    layout: (nextBarInset: number) => {
+      barInset = nextBarInset;
+      reveal();
     },
     resize: (from: ViewInstance | null) => {
       if (target === from) reveal();
@@ -56,13 +63,14 @@ export function KeyboardScrollView(
   props: Omit<ComponentProps<typeof ScreenScrollView>, "ref" | "onLayout">,
 ) {
   const [keyboardReveal] = useState(createKeyboardReveal);
+  const barInset = useBarInset();
   return (
     <KeyboardRevealContext value={keyboardReveal}>
       <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
         <ScreenScrollView
           {...props}
           ref={(scrollView) => keyboardReveal.attach(scrollView)}
-          onLayout={() => keyboardReveal.reveal()}
+          onLayout={() => keyboardReveal.layout(barInset)}
           // A page at rest under a glass bar has a negative offset, which scrollTo else rounds up to 0.
           scrollToOverflowEnabled
         />
