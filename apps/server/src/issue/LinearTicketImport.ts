@@ -81,6 +81,9 @@ interface JobRow {
 /** The account that last read each workspace, null for the one connected first. */
 type Readers = Readonly<Record<string, IssueTrackerAccountId | null>>;
 
+/** What stands here as Linear has it, once brought over. */
+const IS_HERE: ReadonlySet<Standing> = new Set(["fresh", "changed", "unchanged"]);
+
 /** A ticket as it was read, without its text, and how its key and its Linear id stand here. */
 interface ReadRow {
   readonly source_id: string;
@@ -326,6 +329,12 @@ const make = Effect.gen(function* () {
   });
 
   const look = Effect.fn("LinearTicketImport.look")(function* (job: JobRow, linear: LinearImport) {
+    // Another workspace's key finds nothing, which would read as the end of the project.
+    if ((yield* linear.workspace) !== job.workspace) {
+      return yield* refused(
+        `The Linear workspace ${job.workspace} isn't connected any more. Connect it, then go on.`,
+      );
+    }
     let cursor = job.cursor;
     for (let more = job.read_all === 0; more; more = cursor !== null) {
       const page = yield* linear.page(job.source_id, cursor);
@@ -673,7 +682,10 @@ const make = Effect.gen(function* () {
                   ...file,
                 })),
               ),
-              cutShort: coming.filter((row) => row.cut_short === 1).map(named),
+              // One with nothing new too: what Linear holds beyond its limit shows no change.
+              cutShort: rows
+                .filter((row, at) => row.cut_short === 1 && IS_HERE.has(standings[at]!))
+                .map(named),
             },
       runsGoing: yield* goingRuns(projectId),
       moved,
@@ -704,7 +716,9 @@ const make = Effect.gen(function* () {
         const error = Cause.squash(cause);
         const problem = isTrackerError(error)
           ? trackerDetail(error)
-          : "Something went wrong on the server.";
+          : isImportError(error)
+            ? error.detail
+            : "Something went wrong on the server.";
         return Effect.logWarning("Bringing tickets over from Linear stopped", { cause }).pipe(
           Effect.andThen(
             sql`UPDATE ticket_imports SET problem = ${problem} WHERE project_id = ${job.project_id}`,
@@ -799,16 +813,21 @@ const make = Effect.gen(function* () {
     const used = [...new Set(from.map(({ prefix }) => prefix))];
     // Linear may have given out many numbers since each was read, in an earlier look's team too.
     const readers = fromJson<Readers>(job.readers);
+    const unread = (workspace: string) =>
+      refused(
+        `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
+      );
     const firstNumbers: Record<string, number> = {};
     for (const { prefix, workspace } of from) {
       const accountId = readers[workspace];
       if (accountId === undefined || !(yield* isConnected(accountId))) {
-        return yield* refused(
-          `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
-        );
+        return yield* unread(workspace);
       }
       const linear = yield* reader(accountId);
-      const first = yield* linear.firstFreeNumber(prefix).pipe(
+      const first = yield* Effect.gen(function* () {
+        if ((yield* linear.workspace) !== workspace) return yield* unread(workspace);
+        return yield* linear.firstFreeNumber(prefix);
+      }).pipe(
         as(accountId),
         Effect.timeoutOrElse({
           duration: MOVE_TIMEOUT,

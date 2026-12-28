@@ -649,6 +649,11 @@ describe("LinearTicketImport", () => {
       expect(yield* Effect.flip(act({ _tag: "move" }))).toMatchObject({
         detail: expect.stringContaining("The Linear workspace demo isn't connected"),
       });
+      // The first account's key is another workspace's now, which knows nothing of these numbers.
+      keys.set(null, "lin_api_second");
+      expect(yield* Effect.flip(act({ _tag: "move" }))).toMatchObject({
+        detail: expect.stringContaining("The Linear workspace demo isn't connected"),
+      });
       expect((yield* status)?.moved).toBe(false);
       keys.set(null, KEY);
       expect((yield* act({ _tag: "move" }))?.moved).toBe(true);
@@ -656,6 +661,63 @@ describe("LinearTicketImport", () => {
         { next_number: 2000 },
       ]);
     }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null)));
+  });
+
+  it.effect("goes on with a look only in the workspace it began in", () => {
+    let key = KEY;
+    let out = true;
+    const ours = linearStandIn(world(many(15)), ({ operation }) =>
+      out && operation === "query T3ImportIssues"
+        ? Response.json({ errors: [{ message: "Out for a moment." }] })
+        : undefined,
+    );
+    const theirs = linearStandIn({ ...world([]), workspace: "other" });
+    const linear = {
+      answer: (request: Request) =>
+        (request.headers.get("authorization") === KEY ? ours : theirs).answer(request),
+    };
+    return Effect.gen(function* () {
+      expect((yield* look).problem).toContain("Out for a moment.");
+      out = false;
+      key = "lin_api_other";
+      yield* act({ _tag: "go-on" });
+      const stopped = yield* settled;
+      expect(stopped).toMatchObject({ step: "looking", read: 0 });
+      expect(stopped.problem).toContain("The Linear workspace demo isn't connected any more.");
+      key = KEY;
+      yield* act({ _tag: "go-on" });
+      expect(yield* settled).toMatchObject({ step: "looked", problem: null, read: 15 });
+    }).pipe(Effect.provide(freshServer(linear, () => key)));
+  });
+
+  it.effect("names a ticket Linear holds more of, also when nothing else is new", () => {
+    let more = false;
+    const garden = world([linearIssue("DEMO-1")]);
+    const page = () => ({ nodes: [], pageInfo: { hasNextPage: more, endCursor: null } });
+    const linear = linearStandIn(garden, ({ operation }) =>
+      operation === "query T3ImportBeside"
+        ? Response.json({
+            data: {
+              issue: {
+                labels: page(),
+                attachments: page(),
+                relations: page(),
+                inverseRelations: page(),
+                children: page(),
+              },
+            },
+          })
+        : undefined,
+    );
+    return Effect.gen(function* () {
+      expect((yield* lookAndBring).result?.cutShort).toEqual([]);
+      more = true;
+      garden.projects[0]!.issues = [linearIssue("DEMO-1", { attachments: page() })];
+      expect((yield* lookAndBring).result).toMatchObject({
+        unchanged: 1,
+        cutShort: [{ key: "DEMO-1" }],
+      });
+    }).pipe(Effect.provide(freshServer(linear)));
   });
 
   it.effect("finds a name for a state that is open here under every name tried before", () =>

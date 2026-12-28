@@ -567,6 +567,25 @@ export declare namespace T3ImportBeside {
   export type Result = typeof T3ImportBeside.result.Type
 }
 
+/** `query T3ImportWorkspace` */
+export const T3ImportWorkspace = GraphQL.query("T3ImportWorkspace", {
+  document: {
+    variables: [],
+    selections: [
+      { name: "organization", body: ["{urlKey}"] }
+    ],
+    fragments: []
+  },
+  result: Schema.Struct({
+    /** The authenticated user's workspace. */
+    organization: Organization
+  })
+})
+export declare namespace T3ImportWorkspace {
+  export type Variables = typeof T3ImportWorkspace.variables.Type
+  export type Result = typeof T3ImportWorkspace.result.Type
+}
+
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3ImportNumberedIssuesNodesIssue = Schema.Struct({
   /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
@@ -604,4 +623,4 @@ export declare namespace T3ImportNumbered {
 }
 
 /** Every operation in LinearImport.graphql. */
-export const LinearImportGraphQLGroup = GraphQLGroup.make(T3ImportProjects, T3ImportIssues, T3ImportComments, T3ImportHistory, T3ImportBeside, T3ImportNumbered)
+export const LinearImportGraphQLGroup = GraphQLGroup.make(T3ImportProjects, T3ImportIssues, T3ImportComments, T3ImportHistory, T3ImportBeside, T3ImportWorkspace, T3ImportNumbered)

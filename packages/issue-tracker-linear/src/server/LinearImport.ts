@@ -490,6 +490,12 @@ export const make = Effect.fn("LinearImport.make")(function* (options: {
       };
     }),
 
+    /** The workspace the key reaches now, as Linear's links name it. */
+    workspace: Effect.map(
+      read("importWorkspace", (linear) => linear.T3ImportWorkspace({})),
+      (data) => data.organization.urlKey,
+    ),
+
     /** The first thousand safely past every number Linear has given out under `prefix`. */
     firstFreeNumber: Effect.fn("LinearImport.firstFreeNumber")(function* (prefix: string) {
       const free = (thousands: number) =>

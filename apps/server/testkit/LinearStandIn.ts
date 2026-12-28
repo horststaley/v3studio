@@ -126,6 +126,8 @@ export function linearStandIn(world: LinearWorld, before?: (asked: Asked) => Res
             ),
           },
         });
+      case "query T3ImportWorkspace":
+        return Response.json({ data: { organization: { urlKey: world.workspace ?? "demo" } } });
       case "query T3ImportIssues": {
         const wanted = variables.project.project.id.eq;
         const all = world.projects.find((project) => project.id === wanted)?.issues ?? [];

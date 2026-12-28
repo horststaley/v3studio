@@ -300,6 +300,12 @@ query T3ImportBeside($id: String!) {
   }
 }
 
+query T3ImportWorkspace {
+  organization {
+    urlKey
+  }
+}
+
 query T3ImportNumbered($filter: IssueFilter!) {
   issues(first: 1, filter: $filter, includeArchived: true) {
     nodes {
