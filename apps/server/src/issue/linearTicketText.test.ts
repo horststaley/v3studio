@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { filesOf, withAddresses } from "./linearTicketText.ts";
+import { ticketFileUrl } from "@t3tools/shared/ticketFiles";
+
+import { filesOf, withFiles } from "./linearTicketText.ts";
 
 const AT = "https://uploads.linear.app/w/f";
+const FILE = { attachmentId: "ticket-files-1", fileName: "plan.png" };
 
 describe("the addresses in a ticket's text", () => {
   it.each([
@@ -40,23 +43,28 @@ describe("the addresses in a ticket's text", () => {
       `(see ${AT}/plan(2).png).`,
       `${AT}/plan(2).png`,
       "plan(2).png",
-      "(see HERE).",
+      "(see [plan.png](HERE)).",
     ],
     [
       "the end of a sentence",
       `See **${AT}/plan**, or not.`,
       `${AT}/plan`,
       "plan",
-      "See **HERE**, or not.",
+      "See **[plan.png](HERE)**, or not.",
     ],
     ["an autolink", `<${AT}/plan>`, `${AT}/plan`, "plan", "<HERE>"],
+    ["one in code", `\`${AT}/plan\``, `${AT}/plan`, "plan", "`HERE`"],
+    ["one in a tag", `<img src="${AT}/plan">`, `${AT}/plan`, "plan", '<img src="HERE">'],
+    ["a definition", `[1]: ${AT}/plan`, `${AT}/plan`, "plan", "[1]: HERE"],
   ])("reads and replaces %s", (_, text, address, name, replaced) => {
     expect([...filesOf([text], () => true)]).toEqual([[address, name]]);
-    expect(withAddresses(text, new Map([[address, "HERE"]]))).toBe(replaced);
+    expect(withFiles(text, new Map([[address, FILE]]))).toBe(
+      replaced.replace("HERE", ticketFileUrl(FILE)),
+    );
   });
 
   it("leaves an address it has no other for as it was", () => {
     const text = String.raw`[a](https://a.example/x\(1\)) and https://b.example/y.`;
-    expect(withAddresses(text, new Map([[`${AT}/plan`, "HERE"]]))).toBe(text);
+    expect(withFiles(text, new Map([[`${AT}/plan`, FILE]]))).toBe(text);
   });
 });

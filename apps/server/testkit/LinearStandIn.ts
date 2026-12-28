@@ -19,6 +19,7 @@ export const said = (id: string, name: string, body: string, createdAt: string) 
   user: person(name),
   externalUser: null,
   botActor: null,
+  reactions: [] as ReadonlyArray<{ readonly id: string }>,
 });
 
 /** One ticket as Linear answers with it. */

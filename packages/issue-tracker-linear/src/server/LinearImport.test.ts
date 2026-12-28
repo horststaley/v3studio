@@ -56,6 +56,7 @@ const comment = (id: string, createdAt: string, overrides: Record<string, unknow
   user: ADA,
   externalUser: null,
   botActor: null,
+  reactions: [],
   ...overrides,
 });
 
@@ -212,7 +213,7 @@ describe("LinearImport", () => {
                     user: null,
                     externalUser: { id: "x1", name: "Bo Outside", displayName: "bo" },
                   }),
-                  comment("c1", "2026-01-03T00:00:00.000Z"),
+                  comment("c1", "2026-01-03T00:00:00.000Z", { reactions: [{ id: "r3" }] }),
                 ],
                 pageInfo: done,
               },
@@ -246,7 +247,7 @@ describe("LinearImport", () => {
           { kind: "blocks", key: "DEMO-9" },
           { kind: "partOf", key: "DEMO-1" },
         ],
-        lost: { assignee: true, dueDate: false, reactions: 2 },
+        lost: { assignee: true, dueDate: false, reactions: 3 },
         cutShort: false,
       });
     }),

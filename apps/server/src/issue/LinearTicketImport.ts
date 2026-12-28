@@ -44,7 +44,7 @@ import type {
 } from "@t3tools/issue-tracker-linear/server/import";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
-import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
+import type { TicketFile } from "@t3tools/shared/ticketFiles";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -54,7 +54,7 @@ import { type BackupTicket, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
-import { besideOf, contentOf, filesOf, withAddresses } from "./linearTicketText.ts";
+import { besideOf, contentOf, filesOf, withFiles } from "./linearTicketText.ts";
 import { MAX_TICKET_FILE_BYTES, storeTicketFile } from "./ticketFiles.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -78,6 +78,7 @@ interface JobRow {
   readonly readers: string;
   readonly problem: string | null;
   readonly moved_from: string | null;
+  readonly moved_workspace: string | null;
 }
 
 /** The account that last read each workspace, null for the one connected first. */
@@ -203,7 +204,9 @@ const make = Effect.gen(function* () {
       problem TEXT,
       started_at TEXT NOT NULL,
       -- The binding the project had before it moved to V3 Studio, "null" for none; NULL unmoved.
-      moved_from TEXT
+      moved_from TEXT,
+      -- The Linear workspace that binding's account reached then.
+      moved_workspace TEXT
     )
   `.pipe(Effect.orDie);
   yield* sql`
@@ -523,14 +526,14 @@ const make = Effect.gen(function* () {
       [ticket.body, ...ticket.comments.map((comment) => comment.body)],
       linear.isLinearFile,
     );
-    const kept = new Map<string, string>();
+    const kept = new Map<string, TicketFile>();
     const unread: UnreadFile[] = [];
     for (const [address, name] of wanted) {
       const answer = yield* keepFile(linear, address, name);
-      if ("file" in answer) kept.set(address, ticketFileUrl(answer.file));
+      if ("file" in answer) kept.set(address, answer.file);
       else unread.push({ name, reason: answer.reason });
     }
-    const text = (body: string) => withAddresses(body, kept);
+    const text = (body: string) => withFiles(body, kept);
     yield* sql.withTransaction(
       Effect.gen(function* () {
         // Someone may have worked on it, or taken its key, while its files were read.
@@ -544,7 +547,7 @@ const make = Effect.gen(function* () {
           yield* sql`
             INSERT INTO builtin_issue_labels (prefix, name, color)
             VALUES (${prefix}, ${label.name}, ${label.color})
-            ON CONFLICT (prefix, name) DO NOTHING
+            ON CONFLICT (prefix, name) DO UPDATE SET color = excluded.color
           `;
         }
         yield* writeTicket(
@@ -855,6 +858,21 @@ const make = Effect.gen(function* () {
     yield* start(yield* requireJob(projectId, "looking"));
   });
 
+  /** The workspace an account's key reaches now, or null when it has none. */
+  const workspaceOf = Effect.fn("LinearTicketImport.workspaceOf")(function* (
+    accountId: IssueTrackerAccountId | null,
+  ) {
+    if (!(yield* isConnected(accountId))) return null;
+    return yield* reader(accountId).pipe(
+      Effect.flatMap((linear) => linear.workspace),
+      as(accountId),
+      Effect.timeoutOrElse({
+        duration: MOVE_TIMEOUT,
+        orElse: () => Effect.fail(refused("Linear took too long to answer. Try again later.")),
+      }),
+    );
+  });
+
   const move = Effect.fn("LinearTicketImport.move")(function* (projectId: ProjectId) {
     const job = yield* requireJob(projectId, "brought");
     const before = (yield* bindingOf(projectId)) ?? null;
@@ -911,7 +929,14 @@ const make = Effect.gen(function* () {
     ];
     if (first === undefined) return yield* refused("None of this project's tickets came over.");
     const movedFrom = yield* encodeBinding(before);
-    yield* sql`UPDATE ticket_imports SET moved_from = ${movedFrom} WHERE project_id = ${projectId}`;
+    const workspace =
+      before?.tracker === LINEAR
+        ? yield* workspaceOf(before.accountId ?? null).pipe(Effect.orElseSucceed(() => null))
+        : null;
+    yield* sql`
+      UPDATE ticket_imports SET moved_from = ${movedFrom}, moved_workspace = ${workspace}
+      WHERE project_id = ${projectId}
+    `;
     yield* connections.bindProject({
       projectId,
       binding: {
@@ -944,6 +969,16 @@ const make = Effect.gen(function* () {
       const name = trackerName(before);
       return yield* refused(
         `The ${name} account this project used was disconnected since. Connect ${name}, then pick it for the project in its tracker settings.`,
+      );
+    }
+    // The account's key may have been replaced by one of another workspace.
+    if (
+      before?.tracker === LINEAR &&
+      job.moved_workspace !== null &&
+      (yield* workspaceOf(before.accountId ?? null)) !== job.moved_workspace
+    ) {
+      return yield* refused(
+        `The Linear account this project used reaches another workspace than ${job.moved_workspace} now. Connect ${job.moved_workspace}, then pick it for the project in its tracker settings.`,
       );
     }
     yield* connections.bindProject({ projectId, binding: before });

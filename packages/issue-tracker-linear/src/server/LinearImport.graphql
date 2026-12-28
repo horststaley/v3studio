@@ -47,6 +47,9 @@ fragment ImportComment on Comment {
   botActor {
     ...ImportBot
   }
+  reactions {
+    id
+  }
 }
 
 fragment ImportHistory on IssueHistory {

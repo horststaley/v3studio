@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain functions over one ticket's text, with a hash
 import * as NodeCrypto from "node:crypto";
+import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
 /**
@@ -19,16 +20,26 @@ const addressesIn = (text: string) =>
     address: addressOf(linked, bare),
   }));
 
-/** The text with each address that `to` has another for replaced by it. */
-export const withAddresses = (text: string, to: ReadonlyMap<string, string>) =>
-  text.replace(ADDRESS, (whole, _label, linked: string | undefined, bare: string | undefined) => {
-    const address = addressOf(linked, bare);
-    const other = to.get(address);
-    if (other === undefined) return whole;
-    return linked === undefined
-      ? `${other}${bare!.slice(address.length)}`
-      : `${whole.slice(0, -linked.length)}${other}`;
-  });
+/** What stands before a bare address that is part of code, a tag, an autolink or a definition. */
+const HELD = /(?:["'`=<]|\]:[ \t]*)$/;
+
+/** The text with each address of a file that was copied leading to the copy. */
+export const withFiles = (text: string, files: ReadonlyMap<string, TicketFile>) =>
+  text.replace(
+    ADDRESS,
+    (whole, _label, linked: string | undefined, bare: string | undefined, at: number) => {
+      const address = addressOf(linked, bare);
+      const file = files.get(address);
+      if (file === undefined) return whole;
+      const url = ticketFileUrl(file);
+      if (linked !== undefined) return `${whole.slice(0, -linked.length)}${url}`;
+      // The apps make a link of a bare web address, but not of the server's own.
+      const link = HELD.test(text.slice(Math.max(0, at - 20), at))
+        ? url
+        : `[${file.fileName.replace(/[&*<[\\\]_`~]/g, "\\$&")}](${url})`;
+      return `${link}${bare!.slice(address.length)}`;
+    },
+  );
 
 const SAID: Record<LinearRelationKind, string> = {
   blockedBy: "Blocked by",

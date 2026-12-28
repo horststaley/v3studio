@@ -304,7 +304,8 @@ export interface TicketImport {
 
 /**
  * Writes one ticket whole: its row, labels, comments and history. Answers false and writes nothing
- * when its key is in use, unless it is to `replace` that ticket. For use within a transaction.
+ * when its key is in use, unless it is to `replace` that ticket, or when it is here under another
+ * key it had in Linear. For use within a transaction.
  */
 export const writeTicket = Effect.fn("BuiltInIssueBackup.writeTicket")(function* (
   issue: BackupTicket,
@@ -318,6 +319,12 @@ export const writeTicket = Effect.fn("BuiltInIssueBackup.writeTicket")(function*
     yield* sql`DELETE FROM builtin_issue_comments WHERE ${ticket}`;
     yield* sql`DELETE FROM builtin_issue_history WHERE ${ticket}`;
     yield* sql`DELETE FROM builtin_issue_sources WHERE ${ticket}`;
+  }
+  if (issue.source !== undefined) {
+    const here = yield* sql`
+      SELECT 1 FROM builtin_issue_sources WHERE source_id = ${issue.source.id}
+    `;
+    if (here.length > 0) return false;
   }
   const inserted = yield* sql<{ readonly number: number }>`
     INSERT INTO builtin_issues
@@ -358,12 +365,10 @@ export const writeTicket = Effect.fn("BuiltInIssueBackup.writeTicket")(function*
     `;
   }
   if (issue.source !== undefined) {
-    // One already here under another key keeps its place: it is the same ticket.
     yield* sql`
       INSERT INTO builtin_issue_sources (prefix, number, source_id, workspace, keys_json, content)
       VALUES (${issue.prefix}, ${issue.number}, ${issue.source.id}, ${issue.source.workspace},
         ${BuiltInIssueTracker.jsonList(issue.source.keys)}, ${issue.source.content})
-      ON CONFLICT DO NOTHING
     `;
   }
   return true;

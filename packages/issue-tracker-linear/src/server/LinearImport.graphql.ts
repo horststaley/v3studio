@@ -81,6 +81,13 @@ export const ImportLabel = Schema.Struct({
 })
 export interface ImportLabel extends Schema.Struct.Type<typeof ImportLabel.fields> {}
 
+/** An emoji reaction on a comment, issue, project update, initiative update, post, pull request, or pull request comment. Each reaction is associated with exactly one parent entity and is created by either a workspace user or an external user. Reactions are persisted individually but surfaced on their parent entities as aggregated reactionData. */
+export const Reaction = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID
+})
+export interface Reaction extends Schema.Struct.Type<typeof Reaction.fields> {}
+
 /**
  * `fragment ImportComment on Comment`
  *
@@ -98,7 +105,9 @@ export const ImportComment = Schema.Struct({
   /** The external user who wrote the comment, when the comment was created through an integration such as Slack or Intercom. Null for comments created by workspace users. */
   externalUser: Schema.NullOr(ImportExternalUser),
   /** The bot that created the comment. */
-  botActor: Schema.NullOr(ImportBot)
+  botActor: Schema.NullOr(ImportBot),
+  /** Reactions associated with the comment. */
+  reactions: Schema.Array(Reaction)
 })
 export interface ImportComment extends Schema.Struct.Type<typeof ImportComment.fields> {}
 
@@ -197,13 +206,6 @@ export const Cycle = Schema.Struct({
   id: Shared.ID
 })
 export interface Cycle extends Schema.Struct.Type<typeof Cycle.fields> {}
-
-/** An emoji reaction on a comment, issue, project update, initiative update, post, pull request, or pull request comment. Each reaction is associated with exactly one parent entity and is created by either a workspace user or an external user. Reactions are persisted individually but surfaced on their parent entities as aggregated reactionData. */
-export const Reaction = Schema.Struct({
-  /** The unique identifier of the entity. */
-  id: Shared.ID
-})
-export interface Reaction extends Schema.Struct.Type<typeof Reaction.fields> {}
 
 /**
  * `fragment ImportIssue on Issue`
@@ -418,7 +420,7 @@ export const T3ImportIssues = GraphQL.query("T3ImportIssues", {
     fragments: [
       { name: "ImportIssue", body: ["on Issue{id identifier previousIdentifiers title description url createdAt updatedAt completedAt canceledAt trashed priority estimate dueDate state{...ImportState}creator{...ImportUser}externalUserCreator{...ImportExternalUser}botActor{...ImportBot}assignee{id}cycle{id}parent{identifier}reactions{id}}"] },
       { name: "ImportLabel", body: ["on IssueLabel{name color}"] },
-      { name: "ImportComment", body: ["on Comment{id body createdAt user{...ImportUser}externalUser{...ImportExternalUser}botActor{...ImportBot}}"] },
+      { name: "ImportComment", body: ["on Comment{id body createdAt user{...ImportUser}externalUser{...ImportExternalUser}botActor{...ImportBot}reactions{id}}"] },
       { name: "ImportPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "ImportHistory", body: ["on IssueHistory{id createdAt actor{...ImportUser}botActor{...ImportBot}fromState{...ImportState}toState{...ImportState}addedLabels{name}removedLabels{name}fromTitle toTitle}"] },
       { name: "ImportAttachment", body: ["on Attachment{url title}"] },
@@ -463,7 +465,7 @@ export const T3ImportComments = GraphQL.query("T3ImportComments", {
       { name: "issue", body: ["(id:$", "id", "){comments(first:100 after:$", "after", " orderBy:createdAt){nodes{...ImportComment}pageInfo{...ImportPageInfo}}}"] }
     ],
     fragments: [
-      { name: "ImportComment", body: ["on Comment{id body createdAt user{...ImportUser}externalUser{...ImportExternalUser}botActor{...ImportBot}}"] },
+      { name: "ImportComment", body: ["on Comment{id body createdAt user{...ImportUser}externalUser{...ImportExternalUser}botActor{...ImportBot}reactions{id}}"] },
       { name: "ImportPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "ImportUser", body: ["on User{id name displayName}"] },
       { name: "ImportExternalUser", body: ["on ExternalUser{id name displayName}"] },

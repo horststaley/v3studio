@@ -137,7 +137,7 @@ const importCommand = Command.make("import", {
         }
         if (skipped.length > 0) {
           yield* Console.log(
-            `Left ${skipped.length} as they are, because their keys are in use here: ${skipped.join(", ")}.`,
+            `Left ${skipped.length} as they are, because their keys are in use here or they are here under another key: ${skipped.join(", ")}.`,
           );
         }
       }),

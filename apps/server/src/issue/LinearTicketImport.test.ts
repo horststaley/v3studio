@@ -390,7 +390,10 @@ describe("LinearTicketImport", () => {
           reactions: [{ id: "r1" }, { id: "r2" }],
           comments: list([
             said("c1", "Bo Example", "Looks right.", "2026-01-05T00:00:00.000Z"),
-            said("c2", "Ada Example", "Thanks.", "2026-01-06T00:00:00.000Z"),
+            {
+              ...said("c2", "Ada Example", "Thanks.", "2026-01-06T00:00:00.000Z"),
+              reactions: [{ id: "r3" }],
+            },
           ]),
           attachments: list([
             { url: "https://github.com/demo/garden/pull/4", title: "Add [beds]" },
@@ -407,7 +410,7 @@ describe("LinearTicketImport", () => {
       expect(preview).toMatchObject({
         fresh: 2,
         comments: 2,
-        lost: { trash: 1, assignees: 1, priorities: 0, reactions: 2 },
+        lost: { trash: 1, assignees: 1, priorities: 0, reactions: 3 },
       });
       expect(yield* bring).toMatchObject({ result: { fresh: 2, trash: 1, left: [] } });
       const seven = yield* ticket("DEMO-7");
@@ -444,14 +447,18 @@ describe("LinearTicketImport", () => {
   });
 
   it.effect("a second time takes what is new or changed, and leaves what was changed here", () => {
-    const garden = world([1, 2, 3, 4].map((number) => linearIssue(`DEMO-${number}`)));
+    const beds = (color: string) => ({ labels: list([{ name: "beds", color }]) });
+    const garden = world([
+      linearIssue("DEMO-1", beds("#ff0000")),
+      ...[2, 3, 4].map((number) => linearIssue(`DEMO-${number}`)),
+    ]);
     const linear = linearStandIn(garden);
     return Effect.gen(function* () {
       yield* lookAndBring;
       yield* comment("DEMO-3", "Changed here.");
       yield* comment("DEMO-4", "Changed here too.");
       garden.projects[0]!.issues = [
-        linearIssue("DEMO-1"),
+        linearIssue("DEMO-1", beds("#ff0000")),
         linearIssue("DEMO-2", { title: "Renamed in Linear" }),
         linearIssue("DEMO-3", { title: "Never seen here" }),
         linearIssue("DEMO-4"),
@@ -480,6 +487,7 @@ describe("LinearTicketImport", () => {
 
       garden.projects[0]!.issues = [
         linearIssue("DEMO-1", {
+          ...beds("#0000ff"),
           title: "Renamed since",
           comments: list([said("c9", "Bo Example", "New.", "2026-03-01T00:00:00.000Z")]),
         }),
@@ -488,6 +496,7 @@ describe("LinearTicketImport", () => {
       expect((yield* bring).result).toMatchObject({ fresh: 0, changed: 1, left: [] });
       expect(yield* ticket("DEMO-1")).toMatchObject({
         title: "Renamed since",
+        labels: [{ name: "beds", color: "#0000ff" }],
         comments: [{ body: "New." }],
       });
     }).pipe(Effect.provide(freshServer(linear)));
@@ -958,7 +967,8 @@ describe("LinearTicketImport", () => {
       expect(again?.attachmentId).toBe(plan!.attachmentId);
       expect(first.body).not.toContain("uploads.linear.app");
       const address = ticketFileUrl(plan!);
-      expect(first.body.endsWith(`). See **${address}**, or ${address}.`)).toBe(true);
+      const link = `[The plan.png](${address})`;
+      expect(first.body.endsWith(`). See **${link}**, or ${link}.`)).toBe(true);
       expect(first.comments[0]!.body).toContain("https://uploads.linear.app/w/f/costs");
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
@@ -980,9 +990,13 @@ describe("LinearTicketImport", () => {
   });
 
   it.effect("moves the project on its own word, takes old links along, and can go back", () => {
-    const linear = linearStandIn(
-      world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
-    );
+    let workspace = "demo";
+    const linear = linearStandIn({
+      ...world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
+      get workspace() {
+        return workspace;
+      },
+    });
     const oldLink = "https://linear.app/demo/issue/DEMO-1/some-title";
     return Effect.gen(function* () {
       const issues = yield* IssueService.IssueService;
@@ -1050,8 +1064,13 @@ describe("LinearTicketImport", () => {
         detail: "There is no other tracker to go back to.",
       });
 
-      // The account connected in place of the one it used may be another workspace's.
+      // The account's key may be another workspace's by then, or the account another one.
       yield* act({ _tag: "move" });
+      workspace = "other";
+      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
+        detail: expect.stringContaining("reaches another workspace than demo now"),
+      });
+      workspace = "demo";
       yield* connections.connect({ tracker: LINEAR, token: null });
       expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
         detail: expect.stringContaining("The Linear account this project used was disconnected"),
@@ -1094,6 +1113,11 @@ describe("LinearTicketImport", () => {
               missing: [],
             });
             expect((yield* look).preview).toMatchObject({ fresh: 0, unchanged: 1, changedHere: 1 });
+            // The same ticket is left as it is, also under a key it got since.
+            const moved = backup.issues.map((one) => ({ ...one, number: one.number + 500 }));
+            expect(
+              yield* BuiltInIssueBackup.importTickets({ ...backup, issues: moved }),
+            ).toMatchObject({ imported: [], skipped: ["DEMO-501", "DEMO-502"] });
           }),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));

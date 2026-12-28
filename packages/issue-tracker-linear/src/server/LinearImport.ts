@@ -236,7 +236,10 @@ function toTicket(
       priority: issue.priority > 0,
       estimate: issue.estimate !== null,
       cycle: issue.cycle !== null,
-      reactions: issue.reactions.length,
+      reactions: comments.reduce(
+        (sum, comment) => sum + comment.reactions.length,
+        issue.reactions.length,
+      ),
     },
     trashed: issue.trashed === true,
     cutShort: isCutShort(beside),
