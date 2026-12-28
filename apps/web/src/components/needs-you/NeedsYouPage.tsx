@@ -63,7 +63,7 @@ function QuestionPane({
       stepTitle={askedAt === undefined ? null : workflowStepTitle(askedAt)}
       pictured={workflowPicturedSteps(steps)}
       context={
-        <div className="mb-3 space-y-2">
+        <div className="mb-3">
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {projectTitle === null ? null : (
               <span className="font-medium text-foreground">{projectTitle}</span>
@@ -75,10 +75,14 @@ function QuestionPane({
             )}
             {item.run === null ? null : <span className="min-w-0 truncate">{item.run.title}</span>}
           </p>
-          <div className="flex flex-wrap gap-2">
+        </div>
+      }
+      evidence={
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="xs" variant="outline" onClick={onOpenRun}>
               <PanelsTopLeftIcon aria-hidden />
-              <T>Open run</T>
+              <T>See the work</T>
             </Button>
             {item.subject?.url == null ? null : (
               <Button
@@ -91,9 +95,9 @@ function QuestionPane({
               </Button>
             )}
           </div>
-        </div>
+          {steps === null ? null : <Evidence steps={steps} run={detail.data?.run ?? null} />}
+        </>
       }
-      evidence={steps === null ? null : <Evidence steps={steps} run={detail.data?.run ?? null} />}
       onOpenThread={(thread) =>
         onOpenThread((thread.environmentId ?? item.environmentId) as EnvironmentId, thread.threadId)
       }
@@ -194,7 +198,11 @@ export function NeedsYouPage() {
                       onOpenRun={() =>
                         void navigate({
                           to: "/workflows",
-                          search: { env: open.environmentId, run: open.question.runId },
+                          search: {
+                            env: open.environmentId,
+                            run: open.question.runId,
+                            detail: "run",
+                          },
                         })
                       }
                     />

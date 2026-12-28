@@ -1,9 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
+import type { WorkflowListTab } from "@t3tools/client-runtime/workflow-list";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { EllipsisIcon, FileCode2Icon, SlidersHorizontalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -21,7 +22,6 @@ import {
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -59,8 +59,8 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly entry?: string | undefined;
   /** One of the settings' long texts, open on a page of its own. */
   readonly brief?: string | undefined;
-  /** Only what needs you, worked through as a queue, instead of every run. */
-  readonly view?: "queue";
+  /** Only the work under way, instead of every run. */
+  readonly view?: "running";
   /** The picked question's run shows in place of the question. */
   readonly detail?: "run";
 }
@@ -110,15 +110,14 @@ export function WorkflowsPage() {
   const run = search.run === undefined || allServers ? {} : { run: search.run };
   const settingsOpen = search.settings === true && !search.definitions;
   const editing = Boolean(search.definitions) || search.file !== undefined || settingsOpen;
-  const queue = search.view === "queue" && !editing;
-  const scopeView = queue ? { view: "queue" as const } : {};
+  const scope = search.view ?? "all";
+  const scopeView = search.view === undefined ? {} : { view: search.view };
   const runOpen = search.detail === "run";
   // Opening or closing what is in place of a question keeps the list, with its place, under it.
   const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
   // The two views are one list in two scopes; the list keeps its own pick across the switch.
-  const switchView = (next: "all" | "queue") => {
-    if ((next === "queue") === queue) return;
-    go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) });
+  const switchView = (next: WorkflowListTab) => {
+    if (next !== scope) go({ ...env, ...(next === "running" ? { view: next } : {}) });
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();
@@ -370,25 +369,27 @@ export function WorkflowsPage() {
               <ToggleGroup
                 aria-label={gt`How to show workflows`}
                 size="sm"
-                value={[queue ? "queue" : "all"]}
+                value={[scope]}
                 onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
+                  if (next[0] === "running" || next[0] === "all") switchView(next[0]);
                 }}
               >
-                <Toggle value="queue">
-                  <T context="workflow runs that wait on the user, worked through one by one">
-                    Needs you
-                  </T>
+                <Toggle value="running">
+                  <T context="tab, workflow runs under way">Running</T>
                 </Toggle>
                 <Toggle value="all">
-                  <T context="every workflow run">All runs</T>
+                  <T context="tab, all workflow runs">All</T>
                 </Toggle>
               </ToggleGroup>
             )}
-            {environmentId === null || editing ? null : (
+            {environmentId === null ||
+            allServers ||
+            settingsOpen ||
+            search.file !== undefined ? null : (
               <WorkflowStartMenu
                 key={environmentId}
                 environmentId={environmentId}
+                every={editing}
                 onStarted={(runId) => go({ ...env, run: runId })}
               />
             )}
@@ -396,52 +397,14 @@ export function WorkflowsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                className="max-sm:hidden"
                 aria-label={gt({ context: "a workflow's settings" })`Settings`}
                 onClick={() => openSettings(null)}
               >
                 <SlidersHorizontalIcon />
-                <T context="a workflow's settings">Settings</T>
+                <span className="hidden sm:inline">
+                  <T context="a workflow's settings">Settings</T>
+                </span>
               </Button>
-            )}
-            {environmentId === null || editing ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                className="max-sm:hidden"
-                aria-label={gt({ context: "workflow definition files" })`Definitions`}
-                onClick={() => openDefinitions(null)}
-              >
-                <FileCode2Icon />
-                <T context="workflow definition files">Definitions</T>
-              </Button>
-            )}
-            {/* A phone-wide header has no room for both, so they share one menu there. */}
-            {environmentId === null || editing ? null : (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="sm:hidden"
-                      aria-label={gt`More`}
-                    />
-                  }
-                >
-                  <EllipsisIcon />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuItem onClick={() => openSettings(null)}>
-                    <SlidersHorizontalIcon />
-                    <T context="a workflow's settings">Settings</T>
-                  </MenuItem>
-                  <MenuItem onClick={() => openDefinitions(null)}>
-                    <FileCode2Icon />
-                    <T context="workflow definition files">Definitions</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
             )}
           </WorkspacePageHeader>
           {settingsOpen && settingsEnvironmentId !== null ? (
@@ -523,12 +486,12 @@ export function WorkflowsPage() {
             <WorkflowInbox
               key={environmentId}
               environmentId={environmentId}
-              scope={queue ? "needs-you" : "all"}
+              scope={scope}
               selectedRunId={search.run ?? null}
               runOpen={runOpen}
               onOpenRunDetail={openRunDetail}
               onCloseRunDetail={closeRunDetail}
-              onOpenRun={(runId) => go({ ...env, run: runId })}
+              onOpenRun={(runId) => go({ ...env, ...scopeView, run: runId })}
               shownTab={shownTab}
               onOpenReference={openReference}
               onCloseLinked={() => select({ ...env, ...stay, ...run })}

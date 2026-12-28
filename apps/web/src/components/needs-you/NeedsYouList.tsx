@@ -5,26 +5,6 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { RelativeLabel } from "../workflows/WorkflowQuestionCard";
 
-function KindLabel({ item }: { readonly item: NeedsYouItem }) {
-  const tone =
-    item.kind === "question"
-      ? "bg-primary/10 text-primary"
-      : item.request === "approval"
-        ? "bg-warning/12 text-warning-foreground"
-        : "bg-info/12 text-info-foreground";
-  return (
-    <span className={cn("shrink-0 rounded px-1.5 text-2xs leading-4.5 font-medium", tone)}>
-      {item.kind === "question" ? (
-        <T context="a workflow's question, in the Needs you list">Workflow</T>
-      ) : item.request === "approval" ? (
-        <T context="a thread waiting for approval, in the Needs you list">Approval</T>
-      ) : (
-        <T context="a thread waiting for the user's answer, in the Needs you list">Input</T>
-      )}
-    </span>
-  );
-}
-
 function ItemRow({
   item,
   selected,
@@ -52,7 +32,6 @@ function ItemRow({
         )}
       >
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <KindLabel item={item} />
           <span className="min-w-0 truncate font-medium text-foreground/80 empty:hidden">
             {project}
           </span>

@@ -30,6 +30,7 @@ import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
@@ -426,6 +427,7 @@ export function WorkflowTimeline(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs(props.node.run.endedAt === null);
   const palette = usePalette();
   const asks = (beat: WorkflowBeat) =>
     beat.status === "running" && (beat.kind === "ask" || props.question(beat) !== null);
@@ -496,7 +498,7 @@ export function WorkflowTimeline(props: {
         const child = node.children.find(
           (candidate) => candidate.run.runId === beat.childRun?.runId,
         );
-        return child === undefined ? null : workflowRunNow(child, m);
+        return child === undefined ? null : workflowRunNow(child, m, { locale, nowMs });
       }
       default:
         return null;

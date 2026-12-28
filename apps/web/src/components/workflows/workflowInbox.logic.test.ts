@@ -1,14 +1,25 @@
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import { workflowList } from "@t3tools/client-runtime/workflow-list";
+import {
+  EnvironmentId,
+  type WorkflowRun,
+  type WorkflowRunSubject,
+  type WorkflowRunsSnapshot,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";
+import {
+  workflowInboxChat,
+  workflowInboxItems,
+  workflowInboxStep,
+  type WorkflowInboxItem,
+} from "./workflowInbox.logic";
 
-const run = (runId: string, title: string, url: string) => ({
+const run = (runId: string, workflow: string, fields: Partial<WorkflowRun> = {}): WorkflowRun => ({
   runId,
-  workflow: url.includes("/pull/") ? "pr-review" : "issue-triage",
+  workflow,
   version: 1,
-  title,
-  status: "waiting" as const,
+  title: runId,
+  status: "waiting",
   detail: null,
   result: null,
   pauses: 0,
@@ -16,68 +27,84 @@ const run = (runId: string, title: string, url: string) => ({
   resumesAt: null,
   parentRunId: null,
   parentStep: null,
-  subject: { kind: "url", key: url, address: url, title: "", url },
   startedAt: "2026-12-01T10:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
   endedAt: null,
+  ...fields,
 });
-const question = (runId: string, askedAt: string, kind: string) => ({
-  runId,
-  name: "ask",
-  request: { title: `${runId}?`, choices: ["Yes", "No"] },
-  kind,
-  askedAt,
-  thread: null,
+const inProject = (projectId: string) => ({
+  subject: {
+    kind: "issue",
+    key: projectId,
+    title: "",
+    url: null,
+    address: { projectId },
+  } as unknown as WorkflowRunSubject,
 });
+const chat = { threadId: "chat", environmentId: null };
 const snapshot: WorkflowRunsSnapshot = {
-  workflows: [],
+  workflows: [
+    { name: "keeper", version: 1, triggers: [], listed: "dispatcher" },
+    { name: "wake", version: 1, triggers: [], listed: "background" },
+  ],
   runs: [
-    run("a", "#1 Crash on start", "https://example.com/o/r/issues/1"),
-    run("b", "PR #2 Fix crash", "https://example.com/o/r/pull/2"),
-    run("c", "#3 Slow diff", "https://example.com/o/r/issues/3"),
+    run("The gardener", "keeper", { ...inProject("garden"), thread: chat }),
+    run("Water the beans", "ticket", inProject("garden")),
+    run("Mend the roof", "ticket", inProject("museum")),
+    run("Wake at noon", "wake", inProject("garden")),
+    run("Wake at dusk", "wake"),
   ],
-  questions: [
-    question("a", "2026-12-01T10:00:00.000Z", "bug"),
-    question("b", "2026-12-01T11:00:00.000Z", "merge"),
-    question("c", "2026-12-01T12:00:00.000Z", "bug"),
-  ],
+  questions: [],
 };
-const rows = workflowInboxRows(snapshot);
-const keys = (list: ReadonlyArray<{ readonly key: string }>) => list.map((row) => row.key);
+const itemsOf = (text = "", showBackground = false, from = snapshot) =>
+  workflowInboxItems(
+    workflowList(from, "all", {
+      environmentId: EnvironmentId.make("laptop"),
+      threadOf: () => undefined,
+      projectTitle: (_, projectId) => projectId,
+    }),
+    { text, showBackground, titleOf: ({ title }) => title },
+  );
+const told = (items: ReadonlyArray<WorkflowInboxItem>) =>
+  items.map((item) =>
+    item.kind === "heading"
+      ? `# ${item.title}`
+      : item.kind === "background"
+        ? `${item.shown ? "Hide" : "Show"} ${item.count}`
+        : [item.row.run.title, item.project].filter(Boolean).join(" in "),
+  );
+const rowsOf = (items: ReadonlyArray<WorkflowInboxItem>) =>
+  items.flatMap((item) => (item.kind === "row" ? [item.row] : []));
 
-describe("workflow inbox queue", () => {
-  it("reads a subject's kind before its address, and only the address's path, even where URL.parse is missing", () => {
-    const issueUrl = "https://github.com/acme/app/issues/7?next=/pull/8";
-    const pageUrl = "https://example.com/report?next=/pull/8#/issues/9";
-    const parse = URL.parse;
-    Reflect.deleteProperty(URL, "parse");
-    try {
-      const typed = workflowInboxRows({
-        workflows: [],
-        runs: [
-          {
-            ...run("a", "Issue", issueUrl),
-            subject: { ...run("a", "", issueUrl).subject, kind: "issue" },
-          },
-          run("b", "Page", pageUrl),
-          run("c", "PR", "https://github.com/acme/app/pull/8"),
-          run("d", "Broken", "not a url /pull/8"),
-        ],
-        questions: ["a", "b", "c", "d"].map((id) =>
-          question(id, "2026-12-01T10:00:00.000Z", "bug"),
-        ),
-      });
-      expect(typed.map((row) => row.item)).toEqual(["issue", "other", "pr", "other"]);
-    } finally {
-      URL.parse = parse;
-    }
+describe("the workflow list's rows", () => {
+  it("stand under their project, with the background runs behind a line at the end", () => {
+    const work = ["# garden", "The gardener", "Water the beans", "# museum", "Mend the roof"];
+    expect(told(itemsOf())).toEqual([...work, "Show 2"]);
+    expect(told(itemsOf("", true))).toEqual([
+      ...work,
+      "Hide 2",
+      "Wake at noon in garden",
+      "Wake at dusk",
+    ]);
   });
 
-  it("advances to the next open row, then back, then to nothing at the end", () => {
-    const [a, b, c] = keys(rows) as [string, string, string];
-    expect(workflowInboxNext(rows, a, (key) => key !== a)).toBe(b);
-    // The last row resolved: the nearest open one before it.
-    expect(workflowInboxNext(rows, c, (key) => key === a)).toBe(a);
-    expect(workflowInboxNext(rows, c, () => false)).toBeNull();
+  it("are narrowed by the filter's words, which find a project's and the background runs too", () => {
+    expect(told(itemsOf("museum"))).toEqual(["# museum", "Mend the roof"]);
+    expect(told(itemsOf("noon"))).toEqual(["Hide 1", "Wake at noon in garden"]);
+  });
+
+  it("open a dispatcher's chat, and any other's or a paused dispatcher's run", () => {
+    expect(rowsOf(itemsOf()).map(workflowInboxChat)).toEqual([chat, null, null]);
+    const paused = { ...snapshot, runs: [{ ...snapshot.runs[0]!, status: "paused" as const }] };
+    expect(rowsOf(itemsOf("", false, paused)).map(workflowInboxChat)).toEqual([null]);
+  });
+
+  it("are stepped through past the headings, staying put at either end", () => {
+    const rows = rowsOf(itemsOf());
+    const [first, second, last] = rows.map(({ key }) => key);
+    expect(workflowInboxStep(rows, null, 1)).toBe(first);
+    expect(workflowInboxStep(rows, second!, 1)).toBe(last);
+    expect(workflowInboxStep(rows, last!, 1)).toBe(last);
+    expect(workflowInboxStep([], null, 1)).toBeNull();
   });
 });

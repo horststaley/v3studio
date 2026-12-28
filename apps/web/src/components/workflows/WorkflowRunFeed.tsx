@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { workflowChatOf } from "@t3tools/client-runtime/workflow-list";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -40,6 +41,7 @@ import {
   HourglassIcon,
   MoonIcon,
   SquareIcon,
+  MessageSquareIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -70,7 +72,6 @@ import {
   workflowAgentSummary,
   isOwnWorkflowAnswer,
   workflowAnswer,
-  workflowChip,
   workflowFlowFocus,
   workflowPauseAction,
   workflowPauseDetail,
@@ -115,6 +116,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
+import { WorkflowWakeLog } from "./WorkflowWakeLog";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 import {
   RelativeLabel,
@@ -168,30 +170,6 @@ function useRunNowMs(live: boolean): number {
     live ? secondTick.getSnapshot : noTick,
   );
   return live ? second : minute;
-}
-
-const CHIP_TONES = [
-  "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-  "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-] as const;
-
-/** Which workflow a run is of, at a glance: the same letters and colour wherever it shows. */
-export function WorkflowChip({ name }: { readonly name: string }) {
-  const chip = workflowChip(name);
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-4 shrink-0 place-items-center rounded-sm text-4xs leading-none font-bold",
-        CHIP_TONES[chip.tone],
-      )}
-    >
-      {chip.letters}
-    </span>
-  );
 }
 
 // The thread list's own colours for the same states, so a run reads like a thread does.
@@ -297,6 +275,8 @@ export function WorkflowRunFeed({
     serverEnvironment.workflowsLive({ environmentId, input: {} }),
   ).data?.workflows;
   const runTitle = workflowRunTitle(run, workflows, locale);
+  const dispatcher =
+    workflows?.find((workflow) => workflow.name === run.workflow)?.listed === "dispatcher";
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
@@ -355,6 +335,9 @@ export function WorkflowRunFeed({
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
+  const chat = dispatcher ? workflowChatOf(run, steps) : null;
+  /** A dispatcher reads as the times it was woken; all steps are its timeline, as any run's. */
+  const log = dispatcher && !all;
   const references = detail.data?.references ?? [];
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
@@ -562,6 +545,7 @@ export function WorkflowRunFeed({
   const withoutSteps =
     Boolean(detail.error) ||
     feed === null ||
+    log ||
     (feed.length === 0 && run.status === "paused" && loose.length === 0);
 
   return (
@@ -609,7 +593,6 @@ export function WorkflowRunFeed({
             )}
           </div>
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-            <WorkflowChip name={run.workflow} />
             <span>{workflowNameLabel(run.workflow, workflows)}</span>
             <span aria-hidden>·</span>
             <span>
@@ -639,7 +622,13 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
-          {references.length === 0 && referencesAfter === undefined ? null : (
+          {chat === null ? null : (
+            <Button size="sm" className="mt-2" onClick={() => onOpenThread(chat)}>
+              <MessageSquareIcon aria-hidden />
+              <T>Open its chat</T>
+            </Button>
+          )}
+          {log || (references.length === 0 && referencesAfter === undefined) ? null : (
             <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
               {references.length === 0 ? null : (
                 <ul aria-label={gt`What the run touched`} className="flex flex-wrap gap-1.5">
@@ -674,7 +663,7 @@ export function WorkflowRunFeed({
                   {pause(workflowPausedStepLabel(run), run.pauses, workflowPauseDetail(run))}
                 </div>
                 {/* Every step it has is bookkeeping, so all steps is the only way to them. */}
-                {feed !== null && (steps?.length ?? 0) > 0 ? (
+                {!log && feed !== null && (steps?.length ?? 0) > 0 ? (
                   <button
                     type="button"
                     aria-pressed={all}
@@ -711,6 +700,19 @@ export function WorkflowRunFeed({
             )}
           </div>
         ))}
+        {log && steps !== undefined ? (
+          <>
+            <WorkflowWakeLog steps={steps} />
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="mt-4 self-start"
+              onClick={() => setAll(true)}
+            >
+              {gt`Show all steps`}
+            </Button>
+          </>
+        ) : null}
         {withoutSteps ? null : (
           <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
             <WorkflowTimeline
@@ -1657,7 +1659,7 @@ function WorkflowBeatRow({
       case "queue":
         return queuedText(beat, m);
       case "run":
-        return child === null ? gt`running` : workflowRunNow(child, m);
+        return child === null ? gt`running` : workflowRunNow(child, m, { locale, nowMs });
       case "step":
         return gt`running`;
     }
@@ -1685,7 +1687,7 @@ function WorkflowBeatRow({
       case "queue":
         return null;
       case "run":
-        return child === null ? null : workflowRunNow(child, m);
+        return child === null ? null : workflowRunNow(child, m, { locale, nowMs });
       case "step":
         // A result's fields are the workflow's own: only "Show details" lays them out.
         return null;
@@ -1715,8 +1717,6 @@ function WorkflowBeatRow({
             accentColor={provider.accentColor}
             size="compact"
           />
-        ) : beat.kind === "run" ? (
-          <WorkflowChip name={beat.childRun?.workflow ?? beat.name} />
         ) : undefined
       }
       name={workflowBeatText(beat)}
@@ -2030,6 +2030,7 @@ function WorkflowStepCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const sessionId = useEnvironmentSessionId(environmentId);
   const under = beat.status === "running";
   const length = formatDuration(elapsedOf(beat), m);
@@ -2172,12 +2173,12 @@ function WorkflowStepCard({
       return (
         <FeedCard label={title}>
           <CardHead
-            mark={<WorkflowChip name={beat.childRun?.workflow ?? beat.name} />}
+            mark={null}
             name={title}
             sub={
               child === null
                 ? `${beat.childRun === null ? "" : workflowNameLabel(beat.childRun.workflow, workflows)} · ${length}`
-                : `${workflowNameLabel(child.run.workflow, workflows)} · ${workflowRunNow(child, m)}`
+                : `${workflowNameLabel(child.run.workflow, workflows)} · ${workflowRunNow(child, m, { locale, nowMs })}`
             }
             action={
               <>

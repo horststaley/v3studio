@@ -201,7 +201,25 @@ function setup() {
 }
 
 describe("WorkflowInbox", () => {
-  it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
+  const inbox = (props: Partial<Parameters<typeof WorkflowInbox>[0]> = {}) => (
+    <WorkflowInbox
+      environmentId={environmentId}
+      scope="all"
+      selectedRunId={null}
+      runOpen={false}
+      onOpenRunDetail={vi.fn()}
+      onCloseRunDetail={vi.fn()}
+      onOpenRun={vi.fn()}
+      shownTab={null}
+      onOpenReference={vi.fn()}
+      onCloseLinked={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenDefinitions={vi.fn()}
+      {...props}
+    />
+  );
+
+  it("answers only on confirm, stays put on failure, and stays on the run once answered", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = {
@@ -209,25 +227,11 @@ describe("WorkflowInbox", () => {
       runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
       questions: [question("a", 1), question("b", 2)],
     };
-    state.commands = [];
     state.fail = "This question is no longer open";
-    await using screen = await render(
-      <WorkflowInbox
-        environmentId={environmentId}
-        scope="needs-you"
-        selectedRunId={null}
-        runOpen={false}
-        onOpenRunDetail={vi.fn()}
-        onCloseRunDetail={vi.fn()}
-        onOpenRun={vi.fn()}
-        shownTab={null}
-        onOpenReference={vi.fn()}
-        onCloseLinked={vi.fn()}
-        onOpenThread={vi.fn()}
-        onOpenDefinitions={vi.fn()}
-      />,
-    );
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await using screen = await render(inbox());
+    await expect
+      .element(screen.getByRole("heading", { name: "a: bug or intended?" }))
+      .toBeVisible();
 
     // A number arms the choice; nothing is sent until Enter.
     await userEvent.keyboard("1");
@@ -243,16 +247,44 @@ describe("WorkflowInbox", () => {
     state.fail = null;
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
-    // The answered row keeps its place, showing what was said.
-    expect(document.querySelector("[role=option]")?.textContent).toContain("Bug");
-
-    await screen.getByRole("button", { name: /Intended/ }).click();
-    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
+    await expect
+      .element(screen.getByText("The run goes on without you.", { exact: false }))
+      .toBeVisible();
+    expect(selectedRow()).toContain("#1 Crash");
+    expect(selectedRow()).toContain("Bug");
     expect(state.commands).toEqual([
       { runId: "a", name: "triage", asking: "asking-a", choice: "Bug" },
       { runId: "a", name: "triage", asking: "asking-a", choice: "Bug" },
-      { runId: "b", name: "triage", asking: "asking-b", choice: "Intended" },
     ]);
+  });
+
+  it("opens a dispatcher's chat from its row, and a background run once those are shown", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [
+        { name: "keeper", version: 1, triggers: [], listed: "dispatcher" },
+        { name: "wake", version: 1, triggers: [], listed: "background" },
+      ],
+      runs: [
+        run("a", "Water the beans"),
+        {
+          ...run("k", "The garden's dispatcher"),
+          workflow: "keeper",
+          thread: { threadId: "chat", environmentId: null },
+        },
+        { ...run("w", "Wake at noon"), workflow: "wake" },
+      ],
+      questions: [],
+    };
+    const onOpenThread = vi.fn();
+    await using screen = await render(inbox({ onOpenThread }));
+    await screen.getByRole("option", { name: /The garden's dispatcher/ }).click();
+    expect(onOpenThread).toHaveBeenCalledWith("k", { threadId: "chat", environmentId: null });
+
+    expect(document.body.textContent).not.toContain("Wake at noon");
+    await screen.getByRole("button", { name: "Show 1 background run" }).click();
+    await screen.getByRole("option", { name: /Wake at noon/ }).click();
+    await expect.element(screen.getByText("Run detail Wake at noon")).toBeVisible();
   });
 });
