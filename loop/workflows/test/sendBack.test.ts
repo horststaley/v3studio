@@ -71,6 +71,42 @@ const heads = (world: World) => world.github.merges.map((merge) => merge.sha);
 const stopped = (world: World) => world.github.comments.get(7)?.map(({ body }) => body) ?? [];
 
 describe("a version the owner sends back", () => {
+  it("is asked for by its own reason, also after a later instruction", async () => {
+    const base = scenario({});
+    const ended = await runTicket({
+      ...base,
+      project: { rounds: 1 },
+      agent: (turn, world) => {
+        // The builder pushes nothing for it, and its checks fail once more in the next round.
+        if (turn.step === "fix/1") {
+          world.github.checks.set(H1, [
+            { name: "Test", status: "completed", conclusion: "failure" },
+          ]);
+          return { pr: 7, head: H1 };
+        }
+        if (turn.step === "fix/2") {
+          world.github.checks.delete(H1);
+          return { pr: 7, head: H1 };
+        }
+        return base.agent(turn, world);
+      },
+      answer: (name) =>
+        name === `merge/${H1}`
+          ? back("Name the button Save.")
+          : name === "stuck/3"
+            ? { choice: "Go on with an instruction", reason: "Rename the helper." }
+            : name === "unchanged/3"
+              ? "Try again"
+              : "Merge",
+    });
+    expect(ended.run.status).toBe("completed");
+    const brief = prompt(ended.world, "fix/3");
+    expect(brief).toContain("After round 2:\n\n```text\nRename the helper.\n```");
+    expect(brief).toContain(
+      "What to change, in the owner's own words:\n\n```text\nName the button Save.\n```",
+    );
+  });
+
   it("asks about the new version also when a permit would let it merge", async () => {
     let permitted = false;
     const ended = await runTicket(
@@ -129,7 +165,9 @@ describe("a version the owner sends back", () => {
     const first = "After round 1:\n\n```text\nName the button Save.\n```";
     const second = "After round 2:\n\n```text\nNow make it blue.\n```";
     expect(prompt(world, "fix/1")).toContain(first);
-    expect(prompt(world, "fix/1")).toContain("sent it back. What to change is the last of");
+    expect(prompt(world, "fix/1")).toContain(
+      "sent it back. What to change, in the owner's own words:\n\n```text\nName the button Save.\n```",
+    );
     // Every later agent gets each reason, as the owner's own words.
     for (const step of ["fix/2", "review/3/reviewer-1", "review/3/reviewer-2"]) {
       const text = prompt(world, step);

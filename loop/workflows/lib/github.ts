@@ -359,7 +359,7 @@ const logsOf = Effect.fn("logsOf")(function* (
       if (token === undefined || Option.isNone(token)) {
         return Effect.succeed({
           name,
-          why: "GitHub gave the loop's App no token to read it, which “Actions: read-only” would allow",
+          why: "GitHub gave the loop's App no token to read it: it may lack “Actions: read-only”",
         });
       }
       return attempt(() => jobLog(config, token.value, repo, job, logShare(jobs), signal)).pipe(

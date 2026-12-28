@@ -199,7 +199,7 @@ export type SendBack =
       readonly logs?: ReadonlyArray<JobLog> | undefined;
     }
   | { readonly kind: "conflict"; readonly base: string }
-  /** The owner sent back an approved version for `reason`, the last of their instructions. */
+  /** The owner sent back an approved version for `reason`, one of their instructions. */
   | { readonly kind: "owner"; readonly reason: string }
   | {
       readonly kind: "review";
@@ -224,7 +224,7 @@ const sentBack = (why: SendBack) =>
     : why.kind === "conflict"
       ? `The pull request no longer merges cleanly into \`${why.base}\`: fetch it (\`git fetch origin ${why.base}\`), merge \`origin/${why.base}\` into the branch and resolve the conflicts.\n`
       : why.kind === "owner"
-        ? `The owner was asked to merge this version, and sent it back. What to change is the last of the owner's instructions above.\n`
+        ? `The owner was asked to merge this version, and sent it back. What to change, in the owner's own words:\n\n${quoted(why.reason)}`
         : `The reviewers asked for changes:\n\n${why.findings
             .map(
               (finding, index) =>
@@ -239,10 +239,14 @@ export const fixBrief = (
   build: Build & { readonly pr: number },
   why: SendBack,
   instructions: ReadonlyArray<Instruction> = [],
-) =>
-  `${builderBrief(templates, ticket, build, instructions)}\n` +
-  sentBack(why) +
-  section(
+) => {
+  const unquoted =
+    instructions.length === 0
+      ? []
+      : [
+          "Copy none of the owner's instructions into the pull request, a commit or a comment: they may be public.",
+        ];
+  return `${builderBrief(templates, ticket, build, instructions)}\n${sentBack(why)}${section(
     why.kind === "review"
       ? [
           `Fix each real finding on \`${build.branch}\` and push to \`origin\`, to the same pull request, #${build.pr}.`,
@@ -250,6 +254,7 @@ export const fixBrief = (
           "Never merge it, mark it ready, or force-push.",
           "Answer every finding by its number in `answers`: `fixed` once you fixed it, or `rejected` when it isn't a real problem, each with `reason`, why, in a sentence. The next round's reviewers read your answers, and one who still disagrees asks again.",
           "If you fix nothing, push nothing.",
+          ...unquoted,
           "Then submit `pr`, `head` (the commit you pushed, or the pull request's head as you found it if you pushed nothing) and `answers`.",
         ]
       : [
@@ -264,12 +269,13 @@ export const fixBrief = (
           ...(why.kind === "owner"
             ? [
                 "Push a new commit for it: the version the owner sent back is never merged as it is.",
-                "Copy none of the owner's words into the pull request, a commit or a comment: they may be public.",
               ]
             : []),
+          ...unquoted,
           "Then submit `pr` and `head` (the commit you pushed).",
         ],
-  );
+  )}`;
+};
 
 export interface Review {
   readonly repo: string;
