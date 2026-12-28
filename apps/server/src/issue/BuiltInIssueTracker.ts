@@ -463,6 +463,8 @@ export const setup = Effect.gen(function* () {
       workspace TEXT NOT NULL,
       keys_json TEXT NOT NULL,
       content TEXT NOT NULL,
+      -- The files of it that couldn't be copied, each with its name and why.
+      unread_json TEXT NOT NULL,
       PRIMARY KEY (prefix, number)
     )
   `.pipe(Effect.orDie);

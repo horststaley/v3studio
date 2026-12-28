@@ -669,7 +669,13 @@ describe("LinearTicketImport", () => {
         scopes: backup.scopes.filter(({ prefix }) => prefix === "DEMO"),
         issues: backup.issues.map((issue) => ({
           ...issue,
-          source: { id: "another", workspace: "demo", keys: ["DEMO-12", "OLD-3600"], content: "" },
+          source: {
+            id: "another",
+            workspace: "demo",
+            keys: ["DEMO-12", "OLD-3600"],
+            content: "",
+            unread: [],
+          },
         })),
       });
       expect({ imported, skipped }).toEqual({ imported: [], skipped: ["DEMO-12"] });
@@ -1138,7 +1144,7 @@ describe("LinearTicketImport", () => {
           ...issue,
           number: 900,
           state: "Done",
-          source: { id: "another", workspace: "demo", keys: ["DEMO-900"], content: "" },
+          source: { id: "another", workspace: "demo", keys: ["DEMO-900"], content: "", unread: [] },
         })),
       });
       expect(yield* stateOf("DEMO-900")).toMatchObject({ closeReason: "canceled" });
@@ -1394,6 +1400,43 @@ describe("LinearTicketImport", () => {
         expect(["api.linear.app", "uploads.linear.app"]).toContain(new URL(url).hostname);
         expect(authorization).toBe(KEY);
       }
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect("goes on naming what a ticket came over without once it is changed here", () => {
+    const files: LinearWorld["files"] = {
+      "/w/f/plan": () => new Response(null, { status: 403 }),
+    };
+    const page = { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } };
+    const issue = linearIssue("DEMO-1", { description: `![Plan](${PLAN})`, attachments: page });
+    const linear = linearStandIn(world([issue], files), ({ operation }) =>
+      operation === "query T3ImportBeside"
+        ? Response.json({
+            data: {
+              issue: {
+                labels: page,
+                attachments: page,
+                relations: page,
+                inverseRelations: page,
+                children: page,
+              },
+            },
+          })
+        : undefined,
+    );
+    const missing = {
+      files: [{ key: "DEMO-1", name: "Plan", reason: "refused" }],
+      cutShort: [{ key: "DEMO-1" }],
+    };
+    return Effect.gen(function* () {
+      expect((yield* lookAndBring).result).toMatchObject({ fresh: 1, ...missing });
+      yield* comment("DEMO-1", "Changed here.");
+      files["/w/f/plan"] = png;
+      expect((yield* lookAndBring).result).toMatchObject({
+        left: [{ key: "DEMO-1", reason: "changed-here" }],
+        ...missing,
+      });
+      expect((yield* ticket("DEMO-1")).body).toContain(PLAN);
     }).pipe(Effect.provide(freshServer(linear)));
   });
 

@@ -49,7 +49,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { type BackupTicket, stateIn, writeTicket } from "./BuiltInIssueBackup.ts";
+import { type BackupTicket, stateIn, type UnreadFile, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
 import { LINEAR_KEY, noteFirstFree, noteGivenOut, raiseCounters } from "./givenOutKeys.ts";
@@ -82,8 +82,11 @@ interface JobRow {
 /** The account that last read each workspace, null for the one connected first. */
 type Readers = Readonly<Record<string, IssueTrackerAccountId | null>>;
 
-/** What stands here as Linear has it, once brought over. */
-const IS_HERE: ReadonlySet<Standing> = new Set(["fresh", "changed", "unchanged"]);
+/** What stands in the project here once brought over, now or before. */
+const IS_HERE: ReadonlySet<Standing> = new Set([
+  ...(["fresh", "changed", "unchanged"] as const),
+  ...(["changed-here", "changed-in-both"] as const),
+]);
 
 /** A ticket as it was read, without its text, and how its key and its Linear id stand here. */
 interface ReadRow {
@@ -104,15 +107,12 @@ interface ReadRow {
   readonly own_prefix: string | null;
   readonly own_number: number | null;
   readonly own_content: string | null;
+  /** The files it came over without. */
+  readonly own_unread: string | null;
   /** The project here it is in: this one, another, or none that is still there. */
   readonly own_place: "here" | "another" | "none";
   readonly touched: number;
   readonly taken: number;
-}
-
-interface UnreadFile {
-  readonly name: string;
-  readonly reason: TicketImportFileReason;
 }
 
 const encodeBinding = Schema.encodeEffect(
@@ -149,7 +149,9 @@ function standingOf(row: ReadRow): Standing {
     if (row.touched === 1)
       return row.own_content === row.content ? "changed-here" : "changed-in-both";
     if (row.own_place === "another") return "in-another-project";
-    return row.own_place === "here" && row.own_content === row.content ? "unchanged" : "changed";
+    // Files that couldn't be copied are tried again.
+    const whole = row.own_content === row.content && row.own_unread === "[]";
+    return row.own_place === "here" && whole ? "unchanged" : "changed";
   }
   if (row.prefix === null) return "unusable-key";
   return row.taken === 1 ? "number-taken" : "fresh";
@@ -274,6 +276,7 @@ const make = Effect.gen(function* () {
       SELECT t.source_id, t.key, t.prefix, t.number, t.title, t.state, t.content, t.trashed,
         t.cut_short, t.comments, t.files, t.lost_json, t.outcome, t.unread_json,
         o.prefix AS own_prefix, o.number AS own_number, o.content AS own_content,
+        o.unread_json AS own_unread,
         CASE
           WHEN own.project_id = t.project_id THEN 'here'
           WHEN own.project_id IN (
@@ -453,11 +456,12 @@ const make = Effect.gen(function* () {
     return fetched;
   });
 
-  const settle = (job: JobRow, sourceId: string, outcome: Standing, unread: UnreadFile[] = []) =>
+  /** One left as it is may lack files from when it came over, which are named again. */
+  const settle = (job: JobRow, row: ReadRow, outcome: Standing, unread = row.own_unread ?? "[]") =>
     sql`
       UPDATE ticket_import_tickets
-      SET outcome = ${outcome}, unread_json = ${toJson(unread)}, ticket_json = ''
-      WHERE project_id = ${job.project_id} AND source_id = ${sourceId}
+      SET outcome = ${outcome}, unread_json = ${unread}, ticket_json = ''
+      WHERE project_id = ${job.project_id} AND source_id = ${row.source_id}
     `;
 
   const bringOne = Effect.fn("LinearTicketImport.bringOne")(function* (
@@ -467,7 +471,7 @@ const make = Effect.gen(function* () {
   ) {
     const standing = standingOf(row);
     if (standing !== "fresh" && standing !== "changed") {
-      return yield* settle(job, row.source_id, standing);
+      return yield* settle(job, row, standing);
     }
     const [stored] = yield* sql<{ readonly ticket_json: string }>`
       SELECT ticket_json FROM ticket_import_tickets
@@ -491,7 +495,7 @@ const make = Effect.gen(function* () {
         // Someone may have worked on it, or taken its key, while its files were read.
         const [now] = yield* readRows(job.project_id, sql`AND t.source_id = ${row.source_id}`);
         const at = standingOf(now!);
-        if (at !== "fresh" && at !== "changed") return yield* settle(job, row.source_id, at);
+        if (at !== "fresh" && at !== "changed") return yield* settle(job, now!, at);
         // One that changed teams in Linear since keeps the key it came over with.
         const prefix = now!.own_prefix ?? now!.prefix!;
         const number = now!.own_number ?? now!.number!;
@@ -521,13 +525,13 @@ const make = Effect.gen(function* () {
               id: ticket.id,
               workspace: job.workspace,
               keys: [...new Set([`${prefix}-${number}`, ticket.key, ...ticket.formerKeys])],
-              // Without all its files it isn't whole, so the next time counts it as changed.
-              content: unread.length === 0 ? row.content : "",
+              content: row.content,
+              unread,
             },
           } satisfies BackupTicket,
           at === "changed",
         );
-        yield* settle(job, row.source_id, at, unread);
+        yield* settle(job, row, at, toJson(unread));
       }),
     );
   });

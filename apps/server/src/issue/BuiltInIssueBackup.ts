@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TicketImportFileReason } from "@t3tools/contracts/ticketImport";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
@@ -85,6 +86,8 @@ export const TicketBackup = Schema.Struct({
           keys: Schema.Array(Text),
           /** What it held there, as a hash. */
           content: Text,
+          /** Its files that couldn't be copied: the text still shows where they were. */
+          unread: Schema.Array(Schema.Struct({ name: Text, reason: TicketImportFileReason })),
         }),
       ),
     }),
@@ -92,6 +95,8 @@ export const TicketBackup = Schema.Struct({
 });
 export type TicketBackup = typeof TicketBackup.Type;
 export type BackupTicket = TicketBackup["issues"][number];
+/** A file of a ticket's text that couldn't be copied. */
+export type UnreadFile = NonNullable<BackupTicket["source"]>["unread"][number];
 
 export class TicketBackupError extends Schema.TaggedError<TicketBackupError>()(
   "TicketBackupError",
@@ -218,6 +223,7 @@ export const exportTickets = Effect.gen(function* () {
           readonly workspace: string;
           readonly keys_json: string;
           readonly content: string;
+          readonly unread_json: string;
         }>`SELECT * FROM builtin_issue_sources`,
       );
       const statesOf = Map.groupBy(states, (state) => state.prefix);
@@ -271,6 +277,7 @@ export const exportTickets = Effect.gen(function* () {
                 workspace: source.workspace,
                 keys: JSON.parse(source.keys_json) as ReadonlyArray<string>,
                 content: source.content,
+                unread: JSON.parse(source.unread_json) as ReadonlyArray<UnreadFile>,
               },
             ]),
           ),
@@ -396,9 +403,11 @@ export const writeTicket = Effect.fn("BuiltInIssueBackup.writeTicket")(function*
   }
   if (issue.source !== undefined) {
     yield* sql`
-      INSERT INTO builtin_issue_sources (prefix, number, source_id, workspace, keys_json, content)
+      INSERT INTO builtin_issue_sources
+        (prefix, number, source_id, workspace, keys_json, content, unread_json)
       VALUES (${issue.prefix}, ${issue.number}, ${issue.source.id}, ${issue.source.workspace},
-        ${BuiltInIssueTracker.jsonList(issue.source.keys)}, ${issue.source.content})
+        ${BuiltInIssueTracker.jsonList(issue.source.keys)}, ${issue.source.content},
+        ${BuiltInIssueTracker.jsonList(issue.source.unread)})
     `;
   }
   return true;
