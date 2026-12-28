@@ -17,7 +17,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const PODMAN = `#!/bin/bash
 echo "$*" >> "$FAKES/podman.log"
 case "$*" in
-  *enter.sh*" prepare") cat > /dev/null; echo ${FINGERPRINT} ;;
+  *enter.sh*" prepare"*) cat > /dev/null; echo ${FINGERPRINT} ;;
   *enter.sh*" check "*)
     for option in "$@"; do
       case $option in *:/in/steps:ro) cp -r "\${option%%:*}" "$FAKES/steps" ;; esac
@@ -60,7 +60,7 @@ const artifact = (id: number, branch: string, more: object = {}) => ({
 
 /** Runs pictures.sh from a small repository of its own, with stand-ins for podman and gh. */
 const pictures = Effect.fnUntraced(function* (
-  args: (commit: string) => ReadonlyArray<string>,
+  args: (commit: string, head: string) => ReadonlyArray<string>,
   {
     artifacts = [artifact(7, "main")],
     checkExit = 0,
@@ -106,6 +106,7 @@ const pictures = Effect.fnUntraced(function* (
   yield* fs.writeFileString(at("proc", "meminfo"), `${memory}\n`);
   yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
   yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
+  yield* fs.writeFileString(path.join(scripts, "demo-loop.ts"), "as it was");
   for (const link of ["log.txt", "link.png"]) {
     yield* fs.symlink(at("artifacts.json"), at("out", link));
   }
@@ -149,7 +150,7 @@ const pictures = Effect.fnUntraced(function* (
   );
 
   // setsid: with no terminal, so nobody can be asked.
-  const command = ["--wait", "bash", path.join(scripts, "run.sh"), ...args(commit)];
+  const command = ["--wait", "bash", path.join(scripts, "run.sh"), ...args(commit, head)];
   const { stderr, exitCode } = yield* run("setsid", command, {
     env: {
       PATH: `${at("bin")}:/usr/local/bin:/usr/bin:/bin`,
@@ -168,6 +169,9 @@ const pictures = Effect.fnUntraced(function* (
       Effect.map((text) => text.trim().split("\n")),
       Effect.orElseSucceed((): string[] => []),
     );
+  const folders = yield* fs
+    .readDirectory(at("home", "pictures"))
+    .pipe(Effect.orElseSucceed((): string[] => []));
   const saved = yield* fs
     .readDirectory(at("home", "pictures"), { recursive: true })
     .pipe(Effect.orElseSucceed((): string[] => []));
@@ -179,7 +183,8 @@ const pictures = Effect.fnUntraced(function* (
     commit,
     head,
     steps,
-    folders: saved.filter((file) => !file.includes("/")),
+    folders,
+    report: yield* lines(path.join("home", "pictures", folders[0] ?? "", "report.txt")),
     /** What was posted, oldest first; a status on another commit is a failure. */
     statuses: gh
       .filter((call) => call.includes("/statuses/"))
@@ -265,7 +270,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.include(ran.stderr, "No simulator build of main");
       assert.lengthOf(inside(ran.podman), 1);
       assert.deepEqual(ran.saved, []);
-      assert.include(ran.gh[0], `name=simulator-${FINGERPRINT}`);
+      assert.include(ran.gh.join(), `name=simulator-${FINGERPRINT}`);
     }).pipe(Effect.scoped),
   );
 
@@ -364,6 +369,11 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
     ],
     ["no phones on the machine", { noDevices: 1 }, "The check stopped before its end"],
     [
+      "a demo file with an odd name",
+      { changes: { "scripts/iphone-pictures/demo-more/a.ts": "a" } },
+      "A demo file needs a plain name, such as demo-tickets.ts",
+    ],
+    [
       "a file of steps with an odd name",
       { changes: { "scripts/iphone-pictures/steps/more/a.json": "[]" } },
       "A file of steps needs a plain name, such as steps/gen-1.json",
@@ -403,6 +413,87 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 0, ran.stderr);
       assert.deepEqual(ran.podman, []);
       assert.deepEqual(ran.statuses, ["success: Nothing to run: no file here can change the apps"]);
+    }).pipe(Effect.scoped),
+  );
+
+  linux(
+    "gate and check take the demo files that the commit changed, and the report names them",
+    () =>
+      Effect.gen(function* () {
+        const demo = "scripts/iphone-pictures/demo-";
+        const changes = {
+          [`${demo}tickets.ts`]: "added",
+          [`${demo}loop.ts`]: null,
+          "scripts/iphone-pictures/check.ts": "the pull request's",
+        };
+        const names = "demo-loop.ts demo-tickets.ts";
+        const gated = yield* gate({ changes });
+        assert.equal(gated.exitCode, 0, gated.stderr);
+        const checked = yield* pictures((_, head) => ["check", head], { changes });
+        for (const ran of [gated, checked]) {
+          assert.isTrue(
+            inside(ran.podman)[0]?.endsWith(` prepare ${names}`),
+            ran.podman.join("\n"),
+          );
+          assert.deepEqual(ran.report, [`Demo files of the commit's own: ${names}`]);
+        }
+        const none = yield* gate();
+        assert.isTrue(inside(none.podman)[0]?.endsWith(" prepare"));
+        assert.deepEqual(none.report, []);
+      }).pipe(Effect.scoped),
+  );
+
+  linux("the container's job puts only the named demo files in place of the checkout's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
+      const at = (...parts: ReadonlyArray<string>) => path.join(root, ...parts);
+      const write = (folder: string, files: Readonly<Record<string, string>>) =>
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(at(folder), { recursive: true });
+          for (const [name, text] of Object.entries(files)) {
+            yield* fs.writeFileString(at(folder, name), text, { mode: 0o755 });
+          }
+        });
+      const main = { "check.ts": "main", "demo-loop.ts": "main", "demo-old.ts": "main" };
+      yield* write("pictures", {
+        ...main,
+        "demo-server.ts": "main",
+        "fingerprint.sh": "#!/bin/sh",
+      });
+      yield* write("commit/scripts/iphone-pictures", {
+        "check.ts": "commit",
+        "demo-loop.ts": "commit",
+        "demo-server.ts": "commit",
+        "demo-tickets.ts": "commit",
+      });
+      yield* write("bin", { pnpm: "#!/bin/sh" });
+      yield* write("sim", {});
+      yield* write(".", { "shell.ts": "main" });
+      const job = yield* fs.readFileString(path.join(import.meta.dirname, "job.sh"));
+      yield* fs.writeFileString(
+        at("job.sh"),
+        job
+          .replace(/^.*CapBnd.*$/m, "")
+          .replaceAll("/sim/", `${at("sim")}/`)
+          .replaceAll("/opt/", `${root}/`),
+      );
+      const start =
+        'tar c -C "$1/commit" . | PATH="$1/bin:$PATH" bash "$1/job.sh" prepare demo-loop.ts demo-old.ts demo-tickets.ts';
+      yield* run("bash", ["-c", start, "bash", root]);
+      const placed = at("sim", "tree", "scripts", "iphone-pictures");
+      const files: Record<string, string> = {};
+      for (const name of (yield* fs.readDirectory(placed)).toSorted()) {
+        files[name] = yield* fs.readFileString(path.join(placed, name));
+      }
+      assert.deepEqual(files, {
+        "check.ts": "main",
+        "demo-loop.ts": "commit",
+        "demo-server.ts": "main",
+        "demo-tickets.ts": "commit",
+        "fingerprint.sh": "#!/bin/sh",
+      });
     }).pipe(Effect.scoped),
   );
 

@@ -61,9 +61,9 @@ scripts/iphone-pictures/pictures.sh gate <pull request's number>
 
 Run it from a checkout of main: the script, the container and the walk come from the checkout it is
 started from, with the garden project and its questions on the demo server. The pull request's are
-the app, the server, steps of its own, and what has to fit its server: the demo threads
-(`scripts/mobile-showcase-environment.ts`), the helpers that fill the server and pair with it
-(`scripts/mobile-showcase.ts`), and the loop's workflows. It takes the pull request's head as it is
+the app, the server, [steps and demo data of its own](#steps-of-its-own), and what has to fit its
+server: the demo threads (`scripts/mobile-showcase-environment.ts`), the helpers that fill the server
+and pair with it (`scripts/mobile-showcase.ts`), and the loop's workflows. It takes the pull request's head as it is
 on GitHub, walks the same pages as `check`, and posts the commit status `iPhone check` on that head:
 pending while it runs, then success only if every step passed, or failure with what was missed. A
 later push has no status until `gate` runs again. The status says that the steps passed, not that a
@@ -118,9 +118,15 @@ changes, after the standing pages, on every phone in light and dark:
 
 Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a
 longer one will do. It can't start with `-` or `@`, or be two numbers, which the simulator takes for
-a place. The demo server's data is all there is to press. After the merge nothing reads the file,
-and any later pull request may delete it. A page worth walking every time belongs in `PAGES` in
-`check.ts`.
+a place. After the merge nothing reads the file, and any later pull request may delete it. A page
+worth walking every time belongs in `PAGES` in `check.ts`.
+
+The demo server's data is all there is to press. A pull request that needs more, such as another
+question or ticket, changes or adds `scripts/iphone-pictures/demo-*` files, again with plain names.
+`gate` and `check` take those that the commit has changed, added or removed since it left main, whole,
+and the rest from the checkout; `report.txt` names them. They are code that runs in the walk itself, so
+a reviewer reads them as such. The walk stays the checkout's: data that breaks a standing page misses
+that step.
 
 ### Requiring it
 
@@ -194,6 +200,8 @@ stay until you delete `~/.local/share/iphone-pictures`.
   `scripts/iphone-pictures`, then run `gate` from a checkout of that pull request.
 - A dark picture is taken once most of the screen is dark and stands still. A small part that turns
   later, such as a bar at the bottom, can still be light in it.
+- A demo file that both main and a pull request changed is the pull request's alone, until it has
+  main's.
 - Once a fault is off `KNOWN_FAULTS`, a branch without its fix misses that step until it has main's.
 - Anyone who may push to this repository can also post a status by that name.
 - Parts are pressed the way VoiceOver presses them, so a picture doesn't show that a finger would hit
