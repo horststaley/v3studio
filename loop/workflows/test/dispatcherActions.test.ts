@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
@@ -282,6 +284,60 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(told).toEqual([
       "GEN-1901 isn't closed: GEN-1901's run is still going: end the run first",
       "GEN-1901's run is still going: end the run first",
+    ]);
+  });
+
+  it("starts no run of a ticket while it is being closed", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const proposed = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+            });
+            yield* answer(workflows, proposed.runId, "Yes");
+            const ticket = [...w.tickets.keys()][0]!;
+            const asked = yield* act(workflows, CLOSES, {
+              ...mine,
+              ticket,
+              as: "Done",
+              why: "Shipped",
+            });
+            const moves = w.holdMoves();
+            const closing = yield* Effect.forkChild(
+              answer(workflows, asked.runId, "Yes", false, "close"),
+            );
+            yield* Effect.promise(() => moves.begun);
+            // Asked for between the close's look and its move, the start waits its turn.
+            const start = yield* workflows.start(
+              "loop-dispatcher-start",
+              { ...mine, ticket },
+              { idempotencyKey: `action/${++runs}/` },
+            );
+            const ended = workflows.waitFor(start.runId, (run) => ENDED.includes(run.status));
+            expect(yield* Effect.timeoutOption(ended, "3 seconds")).toEqual(Option.none());
+            const picked = Effect.map(workflows.list({ limit: 100 }), (all) =>
+              all.filter((run) => run.workflow === "stand-in-picked"),
+            );
+            expect(yield* picked).toEqual([]);
+            moves.go();
+            told.push((yield* Fiber.join(closing)).detail);
+            told.push((yield* Effect.timeout(ended, "30 seconds")).detail);
+            expect(yield* picked).toEqual([]);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "The owner said yes: GEN-1901 is Done now",
+      "Not started: GEN-1901 is closed",
     ]);
   });
 

@@ -6,6 +6,13 @@ describe("whether a ticket reads as the owner saw it", () => {
   it.each([
     ["a list's mark", "Do:\n\n- one\n- two", "Do:\n\n* one\n* two"],
     ["a nested list's mark", "- one\n    - in it", "* one\n    + in it"],
+    ["the mark of an item with no text", "-\n- two", "*\n* two"],
+    [
+      "a list's mark after an item's code block",
+      "- ```\n  x\n  ```\n- a",
+      "- ```\n  x\n  ```\n* a",
+    ],
+    ["blank lines after indented code", "Run:\n\n    a\n\n\nThen.", "Run:\n\n    a\nThen."],
     ["blank lines", "One.\n\nTwo.", "One.\nTwo.\n\n"],
     ["spaces at a line's end", "One.  \nTwo.", "One.\nTwo.\t"],
     ["line endings", "One.\r\nTwo.", "One.\nTwo."],
@@ -29,6 +36,18 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["a sign in a code block", "```diff\n- keep\n```", "```diff\n+ keep\n```"],
     ["a blank line in a code block", "```\na\n\nb\n```", "```\na\nb\n```"],
     ["a sign in indented code", "Run:\n\n    - keep", "Run:\n\n    + keep"],
+    ["a sign in a list item's indented code", "- a\n\n        - keep", "- a\n\n        + keep"],
+    [
+      "a sign in a block a list item starts with",
+      "- ```\n  - keep\n  ```",
+      "- ```\n  + keep\n  ```",
+    ],
+    ["a sign in the block after a list's", "- ```\n  x\n```\n- keep", "- ```\n  x\n```\n+ keep"],
+    ["the mark under a heading", "Title\n-", "Title\n+"],
+    ["a blank line in indented code", "Run:\n\n    a\n\n    b", "Run:\n\n    a\n    b"],
+    ["spaces at the end of indented code", "Run:\n\n    a  ", "Run:\n\n    a"],
+    ["a character no app draws for a mark", "- a", "\u0000 a"],
+    ["a sign in HTML", "<pre>\n- keep\n</pre>", "<pre>\n+ keep\n</pre>"],
     ["a sign after a shorter fence", "````\n```\n- a\n````", "````\n```\n+ a\n````"],
     ["a sign in a block never closed", "~~~\n- a", "~~~\n+ a"],
   ])("refuses a difference in %s", (_, seen, kept) => {

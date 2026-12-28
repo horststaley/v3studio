@@ -252,6 +252,8 @@ export const world = (
   let unwritable = false;
   /** Set while the tracker answers no read, as when a server is about to go down: told of each. */
   let held: (() => void) | undefined;
+  /** What the tracker waits for before it moves a ticket, and what it calls once it waits. */
+  let moving: { readonly begun: () => void; readonly go: Promise<void> } | undefined;
   /** The test's tracker, by each ticket's web address. */
   const tracker = new Map<string, Ticket>();
   /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
@@ -310,12 +312,22 @@ export const world = (
       setState: (address, name) =>
         Effect.flatMap(found(address), (ticket) => {
           if (unwritable) return Effect.fail(new WorkflowForgeError({ reason: "Read only." }));
-          ticket.state = name;
-          ticket.closed = STATES.some(
-            (state) => state.name === name && state.category === "closed",
+          const hold = moving;
+          if (hold === undefined) return Effect.succeed(ticket);
+          hold.begun();
+          return Effect.as(
+            Effect.promise(() => hold.go),
+            ticket,
           );
-          return Effect.void;
-        }),
+        }).pipe(
+          Effect.flatMap((ticket) => {
+            ticket.state = name;
+            ticket.closed = STATES.some(
+              (state) => state.name === name && state.category === "closed",
+            );
+            return Effect.void;
+          }),
+        ),
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
@@ -439,6 +451,13 @@ export const world = (
     /** Makes the tracker refuse changes, or take them again. */
     readOnly: (now: boolean) => {
       unwritable = now;
+    },
+    /** Makes the tracker wait with every move of a ticket until `go`; `begun` once one waits. */
+    holdMoves: () => {
+      const begun = Promise.withResolvers<void>();
+      const go = Promise.withResolvers<void>();
+      moving = { begun: begun.resolve, go: go.promise };
+      return { begun: begun.promise, go: go.resolve };
     },
     /** Makes the tracker answer no read from now on; resolves once one waits. */
     hang: () =>

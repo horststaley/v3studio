@@ -361,7 +361,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
   that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
-  Inside a code block those count too, and any other difference is refused.
+  Inside a code block those count too, and any other difference is refused, as is a text with HTML
+  or where it can't be told what is code.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -405,8 +406,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - asks the owner to close one of the project's tickets, as Done or Cancelled, as a
   `loop-dispatcher-close` run whose card says why. Only a Yes from an app the owner signed in to
   moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
-  closed already, one whose run is going (end the run first), and a tracker with no such state,
-  and all of that is read again after the Yes. The watcher tells the dispatcher how each ended.
+  closed already, one whose run is going (end the run first), and a tracker that names no such state,
+  and all of that is read again after the Yes, in turn with the project's starts. The watcher tells the dispatcher how each ended.
 - sends a message to a run's builder. One at work gets it in the turn it is working on. Otherwise
   the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
   message kept, in order, in a step named `<builder step>/messages` ("Messages from the
@@ -418,7 +419,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
     message, and the answer says to put advice on the merge card instead.
   - A run keeps at most 20 messages at once, 40,000 characters in all. If it ends with some never
     given, the watcher says so, with their text, when it tells the dispatcher of the end.
-  - A run started before runs kept messages keeps none, and says so.
+  - A run that had read its ticket before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
   entry in `projects.json` lists in `experiments` (none without it) and that says what its input is

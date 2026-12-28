@@ -84,6 +84,9 @@ export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${p
 /** The cards a dispatcher asked to close a ticket on: the watcher tells it how each ends. */
 export const dispatcherCloses = (projectId: string) => `loop/dispatcher-closes/${projectId}/`;
 
+/** The pool a project's starts and closes take turns in, so no run starts of a ticket being closed. */
+export const dispatcherTurns = (projectId: string) => `loop-dispatcher-start/${projectId}`;
+
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
 

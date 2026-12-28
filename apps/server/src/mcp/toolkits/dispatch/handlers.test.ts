@@ -194,6 +194,8 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
     // Where a message goes: into the turn under way, into one of its own, or nowhere.
     let delivery = "steered";
     const stopped: Array<unknown> = [];
+    // Whether the message's own turn is over before it can be stopped.
+    let over = false;
     const run = (input: Record<string, unknown>) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -243,7 +245,18 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
                     )
                   : Effect.succeed({ delivery, runId: "turn-new" } as never);
               }),
-            (_scope, input) => Effect.sync(() => (stopped.push(input), {} as never)),
+            (_scope, input) =>
+              Effect.suspend(() => {
+                stopped.push(input);
+                return over
+                  ? Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "thread_not_interruptible",
+                        message: "Another run is active.",
+                      }),
+                    )
+                  : Effect.succeed({} as never);
+              }),
           ),
         ),
       );
@@ -317,13 +330,21 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
     expect(sent).toHaveLength(1);
     expect(stopped).toEqual([]);
     // The builder's turn had just ended, its agent takes no message while it works, or no turn runs.
-    for (delivery of ["started", "queued", "none"]) {
-      expect(yield* run({ runId: "1", text: "Stop." }), delivery).toMatchObject({
-        done: { text: expect.stringMatching(/^Kept: /) },
-      });
+    for (const [came, late] of [
+      ["started", false],
+      ["started", true],
+      ["queued", false],
+      ["none", false],
+    ] as const) {
+      delivery = came;
+      over = late;
+      const answer = yield* run({ runId: "1", text: "Stop." });
+      expect(answer, came).toMatchObject({ done: { text: expect.stringMatching(/^Kept: /) } });
+      // Once a turn began with it, the answer says it may be read twice.
+      expect(JSON.stringify(answer).includes("may have read it already")).toBe(came !== "none");
       expect(kept.splice(0)).toEqual([["1", { text: "Stop.", beforeMerge: false }]]);
       expect(stopped.splice(0)).toEqual(
-        delivery === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
+        came === "none" ? [] : [{ threadId: "thread-builder", runId: "turn-new" }],
       );
     }
   }),

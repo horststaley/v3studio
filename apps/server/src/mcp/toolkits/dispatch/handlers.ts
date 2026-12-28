@@ -295,6 +295,7 @@ const message = Effect.fn("dispatch.message")(function* (
     return yield* invalid(`Run ${runId} is not about a ticket of your project.`);
   }
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  let begun = false;
   for (const step of found.steps) {
     if (step.status !== "running" || step.threadId === null || step.environmentId !== null) {
       continue;
@@ -326,7 +327,14 @@ const message = Effect.fn("dispatch.message")(function* (
           );
         if (reply === null) return false;
         if (reply.delivery === "steered") return true;
-        yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId });
+        begun = true;
+        yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId }).pipe(
+          // Another turn is the thread's by now, so this one is over.
+          Effect.catchIf(
+            (error) => error.code === "thread_not_interruptible",
+            () => Effect.void,
+          ),
+        );
         return false;
       }),
     );
@@ -345,7 +353,7 @@ const message = Effect.fn("dispatch.message")(function* (
       return {
         runId,
         status: found.run.status,
-        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.`,
+        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.${begun ? " A builder whose step was about to end may have read it already; it gets it again." : ""}`,
       };
     case "merging":
       return yield* invalid(atMerge(runId, found.questions));

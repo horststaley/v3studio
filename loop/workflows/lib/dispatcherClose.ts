@@ -2,9 +2,10 @@
 // server's `t3_dispatch` starts one of these runs for the dispatcher's thread; its card asks the
 // owner, and only their Yes moves the ticket.
 import { inline, spelled } from "./briefs.ts";
+import * as keys from "./keys.ts";
 import { type Loop, readProject } from "./projects.ts";
 
-const { workflow, step, ask, stop, issues } = T3;
+const { workflow, step, ask, stop, issues, within } = T3;
 type IssueDetail = typeof T3.IssueDetail.Type;
 /** What a workflow's body runs with. */
 type InRun = ReturnType<typeof T3.sleep> extends Effect.Effect<void, never, infer R> ? R : never;
@@ -17,21 +18,31 @@ type Acting = { readonly name: string; readonly project: string };
 export const CLOSES = "loop-dispatcher-close";
 const WAITS = "7 days";
 
-/** What the trackers call the state of a ticket that won't be done. */
-const CANCELLED = /^(cancell?ed|not planned)$/i;
+/** What the trackers call the state of a ticket that won't be done, and why it closed. */
+const CANCELLED = /^(cancell?ed|not[ -]planned)$/i;
 
 /** The tracker's own state for `as`, or undefined when it has none. */
 export const closedState = (
-  states: ReadonlyArray<{ readonly category: string; readonly name: string }>,
+  states: ReadonlyArray<{
+    readonly category: string;
+    readonly name: string;
+    readonly closeReason?: string | undefined;
+  }>,
   as: "Done" | "Cancelled",
   /** The state the project's settings call done. */
   done: string,
-) =>
-  states.find(
-    (state) =>
-      state.category === "closed" &&
-      (as === "Done" ? state.name === done : CANCELLED.test(state.name)),
-  )?.name;
+) => {
+  const closed = states.filter((state) => state.category === "closed" && state.name !== done);
+  return as === "Done"
+    ? states.find((state) => state.category === "closed" && state.name === done)?.name
+    : (
+        closed.find((state) => CANCELLED.test(state.name)) ??
+        // A team may name it in its own words. Linear counts its duplicates as cancelled too.
+        closed.find(
+          (state) => CANCELLED.test(state.closeReason ?? "") && !/^duplicate$/i.test(state.name),
+        )
+      )?.name;
+};
 
 export const dispatcherClose = (
   loop: Loop,
@@ -158,33 +169,38 @@ export const dispatcherClose = (
           text: `${displayKey} stays open: the Yes came from no app the owner signed in to`,
         };
       }
-      const closed = yield* step.try(
-        "move",
-        {
-          returns: Schema.Union([
-            Schema.Struct({ refused: Schema.String }),
-            Schema.Struct({ state: Schema.String }),
-          ]),
-          retry: { times: 3, schedule: Schedule.exponential("1 second") },
-          label: { title: `Moving ${displayKey} to ${state}` },
-        },
-        Effect.gen(function* () {
-          // The card may have waited days: moved for the dispatcher and ticket as they are now,
-          // and only to the state the owner read.
-          const now = yield* the.actingNow(projectId);
-          if (now === null) return { refused: the.off };
-          const found = yield* closable(now, ticket, as, true);
-          if (found.refused !== undefined) return { refused: found.refused };
-          if (found.state !== state) {
-            return {
-              refused: `its state for ${as} is ${found.state} now, not ${state}: ask again`,
-            };
-          }
-          if (found.detail.state.name !== state) {
-            yield* issues.setState({ project: now.project, url: ticket }, state);
-          }
-          return { state };
-        }),
+      // In turn with the project's starts: none starts the ticket's run between the look and the move.
+      const closed = yield* within(
+        keys.dispatcherTurns(projectId),
+        { limit: 1 },
+        step.try(
+          "move",
+          {
+            returns: Schema.Union([
+              Schema.Struct({ refused: Schema.String }),
+              Schema.Struct({ state: Schema.String }),
+            ]),
+            retry: { times: 3, schedule: Schedule.exponential("1 second") },
+            label: { title: `Moving ${displayKey} to ${state}` },
+          },
+          Effect.gen(function* () {
+            // The card may have waited days: moved for the dispatcher and ticket as they are now,
+            // and only to the state the owner read.
+            const now = yield* the.actingNow(projectId);
+            if (now === null) return { refused: the.off };
+            const found = yield* closable(now, ticket, as, true);
+            if (found.refused !== undefined) return { refused: found.refused };
+            if (found.state !== state) {
+              return {
+                refused: `its state for ${as} is ${found.state} now, not ${state}: ask again`,
+              };
+            }
+            if (found.detail.state.name !== state) {
+              yield* issues.setState({ project: now.project, url: ticket }, state);
+            }
+            return { state };
+          }),
+        ),
       );
       if (closed.outcome === "failed") {
         return { text: `${displayKey} isn't closed: the tracker refused it: ${closed.reason}` };
