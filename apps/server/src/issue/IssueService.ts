@@ -234,6 +234,13 @@ const readOnly = (operation: string) =>
       "This issue belongs to a repository outside the selected project and cannot be changed from here.",
   });
 
+const projectsUnreadable = (cause: unknown) =>
+  new IssueOperationError({
+    operation: "listProjects",
+    detail: "The project list could not be read.",
+    cause,
+  });
+
 const unsupported = (operation: string, what: string) =>
   new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
 
@@ -426,16 +433,7 @@ const make = Effect.gen(function* () {
   });
 
   const readShell = (projectId: ProjectId) =>
-    projects.getShell(projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
-    );
+    projects.getShell(projectId).pipe(Effect.mapError(projectsUnreadable));
 
   const listProjects = (filter: {
     readonly projectId?: IssueListInput["projectId"];
@@ -448,14 +446,7 @@ const make = Effect.gen(function* () {
       ? projects.listShells()
       : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
     ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
+      Effect.mapError(projectsUnreadable),
       Effect.flatMap(
         Effect.fnUntraced(function* (allShells) {
           const shells = allShells.filter(
@@ -640,14 +631,7 @@ const make = Effect.gen(function* () {
 
   const projectTitles = Effect.suspend(() => projects.listShells()).pipe(
     Effect.map((shells) => new Map(shells.map((shell) => [shell.id, shell.title]))),
-    Effect.mapError(
-      (cause) =>
-        new IssueOperationError({
-          operation: "listProjects",
-          detail: "The project list could not be read.",
-          cause,
-        }),
-    ),
+    Effect.mapError(projectsUnreadable),
   );
   /** A deleted project's tickets count as those of no project, so none is lost from every view. */
   const ticketsOf = (projectId: ProjectId) =>

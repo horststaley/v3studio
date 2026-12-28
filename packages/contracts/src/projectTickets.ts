@@ -21,7 +21,7 @@ export const ProjectTicketRun = Schema.Struct({
 });
 export type ProjectTicketRun = typeof ProjectTicketRun.Type;
 
-/** A pull request a ticket has: the one its run opened, or the one its text names. */
+/** A pull request a ticket has: the newest its runs touched, or the one its text names. */
 export const ProjectTicketPullRequest = Schema.Struct({
   host: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
