@@ -4,7 +4,8 @@ What v3studio sends to third parties, when, and where to. This audit describes `
 commit `71f2b6a06f036abc794cb0bc51529a3f382a80c1`. Every `path:line` below refers to `main` at
 commit `76d237d152fa9cfb4afb255f59b8ac1fb784e53f`, except those to code removed since the audit,
 which still refer to `71f2b6a06f036abc794cb0bc51529a3f382a80c1`, where the audit found it.
-A line named in text that a later change wrote is where that change had it.
+Later changes wrote some entries and line numbers anew, from newer code. Where a line doesn't hold
+the code its entry names, look for that code by its name.
 The audit itself changes no code. Telemetry is removed under GEN-4
 ([#2](https://github.com/horststaley/v3studio/pull/2) removed T1 to T7; each T entry ends with
 what it changed), other risky calls under GEN-1, and GEN-3 adds checks that keep them out, which
@@ -1753,12 +1754,12 @@ its destination; entries don't repeat that.
 #### C21. Workflow question notifications through Apple
 
 - **Component:** server, iOS app.
-- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:177` (`send`), called from
+- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:188` (`send`), called from
   `apps/server/src/push/PushNotifier.ts:242` (`pass`, payload `:295`; `notify`, payload `:341`), which reads the key with
   `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
   `apps/server/src/cli/push.ts:46`); phone registration
-  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:31` (the device token) and `:92`
-  (`push.register`, `apps/server/src/ws.ts:3103`).
+  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:34` (the device token) and `:95`
+  (`push.register`, `apps/server/src/ws.ts:4017`).
 - **Destination:** Apple Push Notification service, `api.push.apple.com` (TestFlight and App Store
   builds) or `api.sandbox.push.apple.com` (development builds), straight from the user's own server
   over HTTP/2. No relay is involved.
