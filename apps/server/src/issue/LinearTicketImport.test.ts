@@ -12,7 +12,7 @@ import {
   IssueTrackerHost,
   IssueWriterRef,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
-import { ticketFilesIn } from "@t3tools/shared/ticketFiles";
+import { ticketFilesIn, ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -762,6 +762,21 @@ describe("LinearTicketImport", () => {
       yield* bring;
       yield* act({ _tag: "look", sourceId: "p-shed" });
       expect((yield* settled).preview?.nextKeys).toEqual(["OLD-3000"]);
+      yield* bring;
+      // Linear goes on giving out numbers under the key of before, until the move and past it.
+      linear.projects[1]!.issues = [linearIssue("OLD-3"), linearIssue("GEN-2100")];
+      yield* act({ _tag: "move" });
+      const sql = yield* SqlClient.SqlClient;
+      expect(
+        yield* sql`SELECT prefix, next_number FROM builtin_issue_scopes ORDER BY prefix`,
+      ).toEqual([
+        { prefix: "GEN", next_number: 3000 },
+        { prefix: "MOB", next_number: 1000 },
+        { prefix: "OLD", next_number: 3000 },
+      ]);
+      // It has no ticket under GEN here, so it makes none there.
+      const { bindings } = yield* (yield* IssueTrackerConnections.IssueTrackerConnections).list;
+      expect(bindings[GARDEN]).toEqual({ tracker: V3, scope: "MOB", additionalScopes: ["OLD"] });
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
@@ -851,7 +866,7 @@ describe("LinearTicketImport", () => {
       world(
         [
           linearIssue("DEMO-1", {
-            description: `![The plan](${PLAN}) and ![again](${PLAN})`,
+            description: `![The plan](${PLAN}) and ![again](${PLAN}). See **${PLAN}**, or ${PLAN}.`,
             comments: list([
               said(
                 "c1",
@@ -876,6 +891,8 @@ describe("LinearTicketImport", () => {
       expect(plan).toMatchObject({ fileName: "The plan.png" });
       expect(again?.attachmentId).toBe(plan!.attachmentId);
       expect(first.body).not.toContain("uploads.linear.app");
+      const address = ticketFileUrl(plan!);
+      expect(first.body.endsWith(`). See **${address}**, or ${address}.`)).toBe(true);
       expect(first.comments[0]!.body).toContain("https://uploads.linear.app/w/f/costs");
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
@@ -901,6 +918,7 @@ describe("LinearTicketImport", () => {
       world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
     );
     const oldLink = "https://linear.app/demo/issue/DEMO-1/some-title";
+    let key: string | null = KEY;
     return Effect.gen(function* () {
       const issues = yield* IssueService.IssueService;
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -958,6 +976,11 @@ describe("LinearTicketImport", () => {
       expect(yield* issues.projectScope(GARDEN)).toMatchObject({ tracker: V3 });
 
       yield* TestClock.adjust("1 hour");
+      key = null;
+      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
+        detail: expect.stringContaining("isn't connected any more"),
+      });
+      key = KEY;
       expect(yield* act({ _tag: "go-back" })).toMatchObject({ moved: false, goBackTo: null });
       expect((yield* connections.list).bindings).toEqual({
         [GARDEN]: { tracker: LINEAR, scope: "DEMO" },
@@ -966,7 +989,7 @@ describe("LinearTicketImport", () => {
       expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
         detail: "There is no other tracker to go back to.",
       });
-    }).pipe(Effect.provide(freshServer(linear)));
+    }).pipe(Effect.provide(freshServer(linear, () => key)));
   });
 
   it.effect(

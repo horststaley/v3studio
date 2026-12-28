@@ -3,7 +3,27 @@ import * as NodeCrypto from "node:crypto";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
 /** A web address in ticket text, with the words a link shows for it when it is one. */
-export const ADDRESS = /(?:\[([^\]\n]*)\]\()?(https?:\/\/[^\s<>()"'`[\]\\]+)/g;
+const ADDRESS = /(?:\[([^\]\n]*)\]\()?(https?:\/\/[^\s<>()"'`[\]\\]+)/g;
+
+/** Where a bare address ends: a sentence's or emphasis' marks after it aren't part of it. */
+const addressIn = (label: string | undefined, found: string) =>
+  label === undefined ? found.replace(/[.,;:!?*_~]+$/, "") : found;
+
+const addressesIn = (text: string) =>
+  [...text.matchAll(ADDRESS)].map(([, label, found]) => ({
+    label,
+    address: addressIn(label, found!),
+  }));
+
+/** The text with each address that `to` has another for replaced by it. */
+export const withAddresses = (text: string, to: ReadonlyMap<string, string>) =>
+  text.replace(ADDRESS, (whole, label: string | undefined, found: string) => {
+    const address = addressIn(label, found);
+    const other = to.get(address);
+    if (other === undefined) return whole;
+    return `${whole.slice(0, -found.length)}${other}${found.slice(address.length)}`;
+  });
+
 const SAID: Record<LinearRelationKind, string> = {
   blockedBy: "Blocked by",
   blocks: "Blocks",
@@ -22,10 +42,7 @@ export function besideOf(ticket: LinearTicket): LinearTicket["comments"] {
   // Whole addresses: `/pull/45` in the text doesn't name `/pull/4`.
   const said = new Set(
     [ticket.body, ...ticket.comments.map((comment) => comment.body)].flatMap((text) =>
-      [...text.matchAll(ADDRESS)].flatMap(([, , address]) => [
-        address!,
-        address!.replace(/[.,;:!?]+$/, ""),
-      ]),
+      addressesIn(text).map(({ address }) => address),
     ),
   );
   const lines = [
@@ -76,11 +93,11 @@ export const contentOf = (ticket: LinearTicket) =>
 export function filesOf(texts: ReadonlyArray<string>, isFile: (address: string) => boolean) {
   const files = new Map<string, string>();
   for (const text of texts) {
-    for (const [, label, address] of text.matchAll(ADDRESS)) {
-      if (!isFile(address!) || files.has(address!)) continue;
-      const last = new URL(address!).pathname.split("/").at(-1) ?? "";
+    for (const { label, address } of addressesIn(text)) {
+      if (!isFile(address) || files.has(address)) continue;
+      const last = new URL(address).pathname.split("/").at(-1) ?? "";
       files.set(
-        address!,
+        address,
         (label?.trim() || last || "file").replace(/[/\\\p{Cc}]/gu, " ").slice(0, 200),
       );
     }

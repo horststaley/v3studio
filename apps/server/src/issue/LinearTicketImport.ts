@@ -54,7 +54,7 @@ import { type BackupTicket, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
-import { ADDRESS, besideOf, contentOf, filesOf } from "./linearTicketText.ts";
+import { besideOf, contentOf, filesOf, withAddresses } from "./linearTicketText.ts";
 import { MAX_TICKET_FILE_BYTES, storeTicketFile } from "./ticketFiles.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -497,11 +497,7 @@ const make = Effect.gen(function* () {
       if ("file" in answer) kept.set(address, ticketFileUrl(answer.file));
       else unread.push({ name, reason: answer.reason });
     }
-    const text = (body: string) =>
-      body.replace(ADDRESS, (whole, _label, address: string) => {
-        const url = kept.get(address);
-        return url === undefined ? whole : `${whole.slice(0, -address.length)}${url}`;
-      });
+    const text = (body: string) => withAddresses(body, kept);
     yield* sql.withTransaction(
       Effect.gen(function* () {
         // Someone may have worked on it, or taken its key, while its files were read.
@@ -836,6 +832,14 @@ const make = Effect.gen(function* () {
       GROUP BY i.prefix, o.workspace ORDER BY COUNT(*) DESC, i.prefix
     `;
     const used = [...new Set(from.map(({ prefix }) => prefix))];
+    // The look counted what Linear gave out under their keys from before they changed teams.
+    const former = yield* sql<{ readonly prefix: string; readonly workspace: string }>`
+      SELECT DISTINCT s.prefix, o.workspace FROM builtin_issues i
+      JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
+      JOIN json_each(o.keys_json) old
+      JOIN builtin_issue_scopes s ON old.value LIKE s.prefix || '-%'
+      WHERE i.project_id = ${projectId} AND s.prefix <> i.prefix
+    `;
     // Linear may have given out many numbers since each was read, in an earlier look's team too.
     const readers = fromJson<Readers>(job.readers);
     const unread = (workspace: string) =>
@@ -843,7 +847,7 @@ const make = Effect.gen(function* () {
         `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
       );
     const firstNumbers: Record<string, number> = {};
-    for (const { prefix, workspace } of from) {
+    for (const { prefix, workspace } of [...from, ...former]) {
       const accountId = readers[workspace];
       if (accountId === undefined || !(yield* isConnected(accountId))) {
         return yield* unread(workspace);
@@ -896,7 +900,13 @@ const make = Effect.gen(function* () {
     ) {
       return yield* refused("There is no other tracker to go back to.");
     }
-    yield* connections.bindProject({ projectId, binding: yield* decodeBinding(job.moved_from) });
+    const before = yield* decodeBinding(job.moved_from);
+    if (before?.tracker === LINEAR && !(yield* isConnected(before.accountId ?? null))) {
+      return yield* refused(
+        "The Linear account this project used isn't connected any more. Connect Linear, then pick it for the project in its tracker settings.",
+      );
+    }
+    yield* connections.bindProject({ projectId, binding: before });
     yield* sql`UPDATE ticket_imports SET moved_from = NULL WHERE project_id = ${projectId}`;
   });
 

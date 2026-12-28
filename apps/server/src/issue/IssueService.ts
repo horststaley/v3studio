@@ -468,8 +468,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * One project's own tickets. While it still uses the tracker some came over from, an agent or a
-   * workflow finds those there, and not here a second time; the owner's apps show both.
+   * One project's own tickets. Those that came over are for its agents and workflows only once it
+   * uses this tracker, which the owner decides in a step of its own; the owner's apps show them.
    */
   const ticketsIn = Effect.fn("IssueService.ticketsIn")(function* (projectId: ProjectId) {
     if (yield* EveryProjectsTickets) return { in: projectId };
