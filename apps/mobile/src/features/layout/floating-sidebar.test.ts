@@ -29,7 +29,7 @@ function run(steps: readonly Step[], start: { readonly open: boolean; readonly t
       continue;
     }
     const [column, event] = step.split(" ") as ["list" | "page", ColumnEvent];
-    const moved = splitColumnMoves(columns, column, event);
+    const moved = splitColumnMoves(columns, column, event, true);
     columns = moved.columns;
     if (moved.sidebar?.type === "starts")
       sidebar = sidebarStartsToMove(sidebar, moved.sidebar.comes);
@@ -77,6 +77,14 @@ describe("the sidebar that floats over a page", () => {
         open: true,
       }),
     ).toEqual(closed);
+  });
+
+  it("takes no word from a hidden tab, whose split moves later than the one on the screen", () => {
+    const hidden: SplitColumns = { list: false, page: true, arriving: true };
+    for (const event of comes.map((step) => step.slice(5) as ColumnEvent)) {
+      const moved = splitColumnMoves(hidden, "list", event, false);
+      expect(moved).toEqual({ columns: { ...hidden, list: true }, sidebar: null });
+    }
   });
 
   it("asks once more in a tab that opens without it", () => {

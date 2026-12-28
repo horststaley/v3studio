@@ -6,8 +6,7 @@ import { splitColumnMoves, type ColumnEvent, type SplitColumns } from "./floatin
 
 /**
  * Keeps the app's sidebar and a split's list column in step: returns the columns' event handlers.
- * `onDisplayModeWillChange` can't do it. It tells what UIKit is about to do, and stays silent when
- * UIKit turns a move round before the display mode has changed.
+ * `onDisplayModeWillChange` can't do it: it tells what UIKit is about to do, not what it did.
  */
 export function useFloatingSidebarColumns(hostRef: RefObject<SplitHostCommands | null>) {
   const { layout, nativeSidebarStartsToMove, nativeSidebarSettles } = useAdaptiveWorkspaceLayout();
@@ -17,10 +16,10 @@ export function useFloatingSidebarColumns(hostRef: RefObject<SplitHostCommands |
   const columns = useRef<SplitColumns>({ list: false, page: false, arriving: true });
 
   const follow = (column: "list" | "page", event: ColumnEvent) => {
-    const { columns: next, sidebar } = splitColumnMoves(columns.current, column, event);
+    const tabShown = activity?.isActive() === true;
+    const { columns: next, sidebar } = splitColumnMoves(columns.current, column, event, tabShown);
     columns.current = next;
-    // Every tab has a split of its own, and a hidden one says nothing about the screen.
-    if (sidebar === null || activity?.isActive() !== true) return;
+    if (sidebar === null) return;
     if (sidebar.type === "starts") nativeSidebarStartsToMove(sidebar.comes);
     else nativeSidebarSettles(sidebar.onScreen, sidebar.arrived);
   };

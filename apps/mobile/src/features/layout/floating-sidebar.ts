@@ -69,13 +69,16 @@ export interface SplitColumns {
 export type ColumnEvent = "willAppear" | "didAppear" | "willDisappear" | "didDisappear";
 
 /**
- * What a column's event says about the sidebar. A sheet over the split, or another tab, takes both
- * columns away: only a list that goes while its page stays was closed.
+ * What a column's event says about the sidebar. Every tab has a split of its own, and UIKit moves
+ * the columns of hidden ones too, some of them later: those say nothing about the screen. A sheet
+ * over the split, or another tab, takes both columns away: only a list that goes while its page
+ * stays was closed.
  */
 export function splitColumnMoves(
   columns: SplitColumns,
   column: "list" | "page",
   event: ColumnEvent,
+  tabShown: boolean,
 ): {
   readonly columns: SplitColumns;
   readonly sidebar:
@@ -84,6 +87,7 @@ export function splitColumnMoves(
     | null;
 } {
   const next = { ...columns, [column]: event === "willAppear" || event === "didAppear" };
+  if (!tabShown) return { columns: next, sidebar: null };
   if (column === "page") {
     if (event !== "didAppear") return { columns: next, sidebar: null };
     return {
