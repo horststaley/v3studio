@@ -56,6 +56,7 @@ import {
   engineWorkflow,
   layerDefinition,
   payloadShape,
+  readExperiment,
   text,
   wakeOf,
   type Woke,
@@ -1684,6 +1685,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     placesFreed,
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
+    experiment: Effect.fn("WorkflowEngine.experiment")(function* (name, input) {
+      const found = latest(name);
+      return found === undefined
+        ? { problem: `This server has no workflow named ${name}` }
+        : yield* readExperiment(found[0], input);
+    }),
     list: Effect.fn("WorkflowEngine.list")(function* (filter) {
       if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));

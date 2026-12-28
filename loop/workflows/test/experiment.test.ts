@@ -2,7 +2,7 @@
 // Archimedes' three programs. Nothing here runs Archimedes, an agent or a box.
 import { describe, expect, it } from "vite-plus/test";
 
-import { experiment, KEY, runExperiment, SERVER_ONLY } from "./experiment-harness.ts";
+import { experiment, KEY, runExperiment, SERVER_ONLY, termsOf } from "./experiment-harness.ts";
 
 type Ended = Awaited<ReturnType<typeof runExperiment>>;
 const step = (ended: Ended, name: string) => ended.steps.find((one) => one.name === name);
@@ -15,6 +15,40 @@ const callsOf = (ended: Ended, tool: string, command?: string) =>
 const stopped = (ended: Ended) => (ended.run.result as { stopped: string } | null)?.stopped;
 
 describe("the Archimedes experiment", () => {
+  it("says what a run is held to, which a dispatcher's card shows the owner", async () => {
+    const input = {
+      project: "example",
+      objective: "Raise success",
+      change: "decision",
+      candidates: ["baseline"],
+      step_cost_micros: 250,
+      poll_seconds: 10,
+      limits: {
+        time_seconds: 3600,
+        rounds: 3,
+        money_micros: 50_000,
+        patience_rounds: 1,
+        max_evidence_age_seconds: 3600,
+      },
+    };
+    expect(await termsOf(input)).toEqual({
+      version: 1,
+      title: "Archimedes experiment",
+      input,
+      project: "example",
+      micros: 50_000,
+      stops: [
+        "after 3 rounds",
+        "after 1 hour",
+        "before training would cost more than $0.05",
+        "after 1 round in a row without an improvement",
+      ],
+      note: "The trainer is a stand-in that trains nothing, so its price is pretend.",
+    });
+    const { money_micros: _, ...unlimited } = input.limits;
+    expect(await termsOf({ ...input, limits: unlimited })).toHaveProperty("problem");
+  });
+
   it("runs two rounds with two hypotheses, then writes its report", async () => {
     const ended = await runExperiment({ script: { instant: true } });
     expect(ended.run.status).toBe("completed");
