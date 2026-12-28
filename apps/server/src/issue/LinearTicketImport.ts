@@ -333,7 +333,12 @@ const make = Effect.gen(function* () {
       ), 0))
     `;
   });
-  /** The same for what a restored backup brought here. */
+  /** Moves a prefix's counter here, if it has one, up to a number Linear hasn't reached. */
+  const raiseCounter = (prefix: string, first: number) => sql`
+    UPDATE builtin_issue_scopes SET next_number = MAX(next_number, ${first})
+    WHERE prefix = ${prefix}
+  `;
+  /** Counts the keys a restored backup brought here as given out too. */
   const noteBroughtOver = sql<{ readonly key: string }>`
     SELECT old.value AS key FROM builtin_issue_sources o, json_each(o.keys_json) old
   `.pipe(Effect.flatMap((rows) => noteGivenOut(rows.map(({ key }) => key))));
@@ -406,7 +411,10 @@ const make = Effect.gen(function* () {
     const wanted = new Set([...prefixes, ...former].map(({ prefix }) => prefix));
     const firstNumbers: Record<string, number> = {};
     for (const prefix of wanted) {
-      firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix, known.get(prefix));
+      const first = yield* linear.firstFreeNumber(prefix, known.get(prefix));
+      // Now, not when its tickets come over: one may be made here before that, or they never come.
+      yield* raiseCounter(prefix, first);
+      firstNumbers[prefix] = first;
     }
     const readers = { ...fromJson<Readers>(job.readers), [job.workspace]: job.account_id };
     yield* sql`
@@ -588,10 +596,7 @@ const make = Effect.gen(function* () {
       yield* BuiltInIssueTracker.addScope(prefix, first).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
-      yield* sql`
-        UPDATE builtin_issue_scopes SET next_number = MAX(next_number, ${first})
-        WHERE prefix = ${prefix}
-      `;
+      yield* raiseCounter(prefix, first);
     }
     yield* noteBroughtOver;
   });

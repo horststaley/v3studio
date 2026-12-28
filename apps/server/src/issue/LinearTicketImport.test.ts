@@ -597,6 +597,34 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
+  it.effect("counts what Linear gave out in its other projects from the look on", () => {
+    const linear: LinearWorld = {
+      projects: [
+        { id: "p-garden", name: "Garden", issues: [linearIssue("GEN-12")] },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("GEN-1000")] },
+      ],
+      files: {},
+    };
+    return Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* connections.bindProject({ projectId: MEADOW, binding: { tracker: V3, scope: "GEN" } });
+      expect((yield* look).preview?.nextKeys).toEqual(["GEN-2000"]);
+      const made = yield* asOwner(
+        issues.create({
+          projectId: MEADOW,
+          tracker: V3,
+          scope: "GEN",
+          title: "New",
+          body: "",
+          labels: [],
+          assignees: [],
+        }),
+      );
+      expect(made.key).toBe("GEN-2000");
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
   it.effect("asks again, at the move, about the prefixes of an earlier look too", () => {
     const linear: LinearWorld = {
       projects: [
