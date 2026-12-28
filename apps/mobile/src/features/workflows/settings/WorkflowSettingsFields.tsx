@@ -206,7 +206,7 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
     <>
       <SelectRow
         label={field.title}
-        value={custom ? gt`Custom` : (saved ?? gt`None`)}
+        value={custom ? gt`Custom` : (saved ?? field.empty ?? gt`None`)}
         actions={
           disabled
             ? []
@@ -215,7 +215,7 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
                   ? [
                       {
                         id: NONE,
-                        title: gt`None`,
+                        title: field.empty ?? gt`None`,
                         state: !custom && saved === null ? ("on" as const) : undefined,
                       },
                     ]
@@ -765,13 +765,6 @@ function ModelRow({
       {selection === null && !field.optional ? (
         <Note warning>
           <T>No model is set.</T>
-        </Note>
-      ) : null}
-      {option?.providerBadge?.showBadge === true ? (
-        <Note>
-          <T context="which of a provider's accounts runs the model">
-            With <Var>{option.providerBadge.displayName}</Var>
-          </T>
         </Note>
       ) : null}
       {nothingToPick ? (

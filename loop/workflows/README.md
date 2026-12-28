@@ -545,7 +545,8 @@ on the server.
 
 Settings saved while `projects.json` still said which reviewers there are take them over from it
 once, when the file first loads: each on the model the app had given it, and looking at pictures
-where `pictures.seeing` named it. The history shows it as "Took over reviewers from projects.json".
+where `pictures.seeing` named it. The history shows it as "Took over
+reviewers from the server's settings file".
 From then on nothing reads `reviewers` or `seeing` there for that project, and both can go.
 
 One thing still comes from the files each time `ticket.ts` loads: a project's reviewer brief
@@ -606,8 +607,9 @@ loads it again.
 
 `LOOP` in `lib/projects.ts` says how the page is drawn; neither app keeps a list of names. A field
 with `more: true` stands under the folded "More", which names the values that differ from their
-defaults while it is closed. A field all projects share stands there too, marked so. An app from
-before `more` shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
+defaults while it is closed. A field all projects share stands there too, marked so. A field with
+`when` does nothing while the switches it names are off, so the page leaves it out and its value
+stays. An app from before these shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
 person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
 
 ### What a project needs on the server

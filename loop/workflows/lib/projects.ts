@@ -231,7 +231,7 @@ const LIMITS = { group: "Time limits", more: true };
 const CHECKS = { group: "Checks", more: true };
 const MERGING = { group: "Merging", more: true };
 const PROOFS = { group: "Proofs", more: true };
-const DISPATCHER_MORE = { group: "Dispatcher", more: true };
+const DISPATCHER_MORE = { group: "Dispatcher", more: true, when: ["dispatcher"] };
 const BRIEFS = { group: "Briefs", more: true };
 const ALL_PROJECTS = { group: "For all projects", more: true };
 /** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
@@ -241,6 +241,8 @@ const DISPATCHER_WAKES = 6;
 const DIGEST_TIMES = "08:30";
 const WEEKLY_DAY = "1";
 const WEEKLY_TIME = "09:00";
+/** How long one look at a proof lasts when the settings name no other time. */
+export const PROOF_WATCH = "5 minutes";
 const SERVER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
@@ -647,6 +649,7 @@ export const LOOP = {
       optional: true,
       empty: "Claude Opus 5.6",
       ...DISPATCHER,
+      when: ["dispatcher"],
     },
     dispatcher_runs: {
       kind: "number",
@@ -656,6 +659,7 @@ export const LOOP = {
       max: 20,
       default: DISPATCHER_RUNS,
       ...DISPATCHER,
+      when: ["dispatcher"],
     },
     dispatcher_digest: {
       kind: "switch",
@@ -663,6 +667,7 @@ export const LOOP = {
       help: "A short summary in its chat: what waits for you, what merged, what is being built, what is next, and what was spent. You get one notification for it. A day with nothing to tell sends none.",
       default: false,
       ...DISPATCHER,
+      when: ["dispatcher"],
     },
     dispatcher_digest_times: {
       kind: "text",
@@ -671,6 +676,7 @@ export const LOOP = {
       zone: "dispatcher_zone",
       default: DIGEST_TIMES,
       ...DISPATCHER,
+      when: ["dispatcher_digest"],
     },
     project: {
       kind: "choice",
@@ -798,13 +804,17 @@ export const LOOP = {
       help: "How long it waits for a proof's result before it asks you.",
       default: "6 hours",
       ...PROOFS,
+      when: ["prove"],
     },
     prove_watch: {
       kind: "span",
       title: "Look at a proof every",
-      help: "How often it looks how far a proof is. With none, every 5 minutes.",
+      help: "How often it looks how far a proof is.",
       optional: true,
+      empty: PROOF_WATCH,
+      spans: ["1 minute", "2 minutes", "10 minutes", "30 minutes", "1 hour"],
       ...PROOFS,
+      when: ["prove"],
     },
     dispatcher_wakes: {
       kind: "number",
@@ -858,6 +868,7 @@ export const LOOP = {
       options: WEEKDAYS.map((label, day) => ({ value: String(day), label })),
       default: WEEKLY_DAY,
       ...DISPATCHER_MORE,
+      when: ["dispatcher_weekly"],
     },
     dispatcher_weekly_time: {
       kind: "text",
@@ -866,6 +877,7 @@ export const LOOP = {
       zone: "dispatcher_zone",
       default: WEEKLY_TIME,
       ...DISPATCHER_MORE,
+      when: ["dispatcher_weekly"],
     },
     dispatcher_zone: {
       kind: "text",
@@ -873,6 +885,7 @@ export const LOOP = {
       help: "For the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
       default: SERVER_ZONE,
       ...DISPATCHER_MORE,
+      when: ["dispatcher_digest", "dispatcher_weekly"],
     },
     brief_dispatch: {
       kind: "long-text",
@@ -902,6 +915,7 @@ export const LOOP = {
       help: "What you want from it, in your own words. Leave it empty for the standard brief.",
       optional: true,
       ...BRIEFS,
+      when: ["dispatcher"],
     },
     brief_weekly: {
       kind: "long-text",
@@ -909,6 +923,7 @@ export const LOOP = {
       help: "What the dispatcher is told to write in the weekly report, around the facts V3 Studio gives it.",
       default: WEEKLY_BRIEF,
       ...BRIEFS,
+      when: ["dispatcher_weekly"],
     },
   },
   check: problems,
@@ -943,7 +958,7 @@ export const LOOP = {
     const machine = loadMachine();
     if (machine === undefined) return undefined;
     return {
-      from: NodePath.basename(settingsPath()),
+      from: "the server's settings file",
       values: {
         shared: machine.sweep === undefined ? {} : { sweep: machine.sweep },
         entries: Object.fromEntries(

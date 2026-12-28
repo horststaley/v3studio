@@ -221,21 +221,24 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   const placed = declare("loop", {
     title: "Loop",
     shared: {
-      at: { kind: "text", title: "At", zone: "zone", more: true },
+      send: { kind: "switch", title: "Send", default: false },
+      at: { kind: "text", title: "At", zone: "zone", more: true, when: ["send"] },
       zone: { kind: "text", title: "Zone", more: false },
       chat: { kind: "text", title: "Chat", optional: true, found: true },
     },
   }).declaration.shared;
   assert.deepStrictEqual(
-    placed.map(({ key, more, zone, found }) => [key, more, zone, found]),
+    placed.map(({ key, more, zone, found, when }) => [key, more, zone, found, when]),
     [
-      ["at", true, "zone", undefined],
-      ["zone", undefined, undefined, undefined],
-      ["chat", undefined, undefined, true],
+      ["send", undefined, undefined, undefined, undefined],
+      ["at", true, "zone", undefined, ["send"]],
+      ["zone", undefined, undefined, undefined, undefined],
+      ["chat", undefined, undefined, true, undefined],
     ],
   );
   wrong(shared({ kind: "text", more: "yes" }), `field "a"'s more is true or false`);
   wrong(shared({ kind: "text", zone: "gone" }), "`zone` names a text field beside it");
+  wrong(shared({ kind: "text", when: ["gone"] }), "`when` names switches declared above it");
   wrong(shared({ kind: "number", found: true }), "only a text field takes `found`");
   wrong(shared({ kind: "model", empty: "Opus" }), "only an optional field says what empty means");
   wrong(shared({ kind: "model", optional: true, empty: 5 }), `field "a"'s empty is text`);
@@ -293,6 +296,27 @@ it("once values are saved, only the seed's confirm fields count, and they win", 
   assert.isUndefined(made.handle.entry("app"), "a turned-off entry reads as not there");
 });
 
+it.effect("names the files a version came from as the declaration does now", () =>
+  Effect.gen(function* () {
+    const store = WorkflowSettings.memoryStore();
+    yield* loaded(loop(seeded()), store);
+    const renamed = () => ({ from: "the settings file", values: seeded()!()!.values });
+    const { service } = yield* loaded(loop(renamed), store);
+    // Kept as another file's, in the words of a version from before them too.
+    const old = yield* store.version("loop", 1);
+    yield* store.insert("loop", 1, old!.values, { label: "old.json" }, "Imported from old.json");
+    yield* store.insert("loop", 2, old!.values, { label: "My phone" }, "Undid a version");
+    assert.deepStrictEqual(
+      (yield* service.list).groups[0]!.history.map((one) => [one.savedBy, one.note]),
+      [
+        ["My phone", "Undid a version"],
+        ["the settings file", "Taken over from the settings file"],
+        ["the settings file", "Taken over from the settings file"],
+      ],
+    );
+  }),
+);
+
 it.effect("the seed is imported once as the first version, then saves follow it", () =>
   Effect.gen(function* () {
     const { service, reloads, store, load } = yield* loaded(loop(seeded()));
@@ -301,7 +325,7 @@ it.effect("the seed is imported once as the first version, then saves follow it"
     assert.strictEqual(group?.runsUnderWay, 2);
     assert.deepStrictEqual(
       group?.history.map((one) => [one.version, one.savedBy, one.note]),
-      [[1, "projects.json", "Imported from projects.json"]],
+      [[1, "projects.json", "Taken over from projects.json"]],
     );
 
     const next = withEntry(valuesOf(group!), "app", { rounds: 4, brief: "Be brief." });
@@ -382,7 +406,7 @@ it.effect("a card's answer from a signed-in app saves as that app would, and no 
       group?.history.map((one) => [one.version, one.savedBy, one.note]),
       [
         [2, "Phone", "Answered a card"],
-        [1, "projects.json", "Imported from projects.json"],
+        [1, "projects.json", "Taken over from projects.json"],
       ],
     );
     assert.strictEqual((yield* store.versions("loop", 10)).length, 2);

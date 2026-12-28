@@ -30,6 +30,8 @@ export interface FieldInput {
   readonly group?: string;
   /** Folds it under "More" in the app, apart from the settings people change first. */
   readonly more?: boolean;
+  /** Switches above it: with all of them off it does nothing, so the app leaves it out. */
+  readonly when?: ReadonlyArray<string>;
   /** For a time of day: the text field beside it that names the time zone it is in. */
   readonly zone?: string;
   /** For a text: `outside` gives each entry's `choices` for it, so the app offers those to pick. */
@@ -60,7 +62,7 @@ export type ProblemInput =
 
 /** What the workflow's own files hold, for an import when nothing was saved yet. */
 export interface Seed {
-  /** Where the values came from, as the history names it: "projects.json". */
+  /** Where the values came from, as the history names it: "the server's settings file". */
   readonly from: string;
   readonly values: {
     readonly shared?: Readonly<Record<string, unknown>>;
@@ -211,6 +213,7 @@ const FIELD_OPTIONS = [
   "help",
   "group",
   "more",
+  "when",
   "zone",
   "found",
   "default",
@@ -462,6 +465,14 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
       throw new Error(`${at}'s ${text} is text.`);
     }
   }
+  if (
+    input.when !== undefined &&
+    (!Array.isArray(input.when) ||
+      input.when.length === 0 ||
+      !input.when.every((switched) => typeof switched === "string"))
+  ) {
+    throw new Error(`${at}'s \`when\` is a list of switches beside it, as in ["digest"].`);
+  }
   for (const bound of ["min", "max"] as const) {
     if (input[bound] !== undefined && !Number.isFinite(input[bound])) {
       throw new Error(`${at}'s ${bound} is a number.`);
@@ -516,6 +527,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.help === undefined ? {} : { help: input.help }),
     ...(input.group === undefined ? {} : { group: input.group }),
     ...(input.more === true ? { more: true } : {}),
+    ...(input.when === undefined ? {} : { when: [...input.when] }),
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
     optional: input.optional === true,
@@ -552,7 +564,12 @@ const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
   if (fields === undefined) return [];
   if (!isRecord(fields)) throw new Error(`${where} is each field by its name.`);
   const made = Object.entries(fields).map(([key, input]) => fieldOf(where, key, input));
-  for (const field of made) {
+  for (const [at, field] of made.entries()) {
+    // Only ones above it, so no two fields can hide each other.
+    const switches = made.slice(0, at).filter((other) => other.kind === "switch");
+    if (field.when?.some((key) => !switches.some((other) => other.key === key)) === true) {
+      throw new Error(`${where} field "${field.key}": \`when\` names switches declared above it.`);
+    }
     if (
       field.zone !== undefined &&
       made.find((other) => other.key === field.zone)?.kind !== "text"

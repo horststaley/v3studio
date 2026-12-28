@@ -18,6 +18,7 @@ import {
   isEmptyText,
   lostBlanks,
   modelSlots,
+  neededOnServer,
   newEntry,
   newEntryProblem,
   pickedEntry,
@@ -25,12 +26,14 @@ import {
   problemsAt,
   saidValue,
   settingsNames,
+  shownFields,
   savedAlone,
   branchNames,
   spanParts,
   spanText,
   startingValues,
   valueText,
+  versionText,
   waitingEntries,
   withEntry,
   withField,
@@ -600,6 +603,90 @@ describe("dispatcherStopped", () => {
       since: ended,
       fromMs: Date.parse(ended) + 3 * 60_000,
     });
+  });
+});
+
+describe("fields that a switch turns on", () => {
+  const declaration = {
+    shared: [field("poll", "span")],
+    fields: [
+      field("agent", "switch", { default: false }),
+      field("digest", "switch", { default: false, when: ["agent"] }),
+      field("time", "text", { default: "08:30", when: ["digest"] }),
+      field("report", "switch", { default: false, more: true, when: ["agent"] }),
+      field("zone", "text", { default: "UTC", more: true, when: ["digest", "report"] }),
+    ],
+  };
+  const values = (given: Record<string, string | boolean>) => ({
+    shared: { poll: "5 minutes" },
+    entries: { garden: { on: true, values: { time: "08:30", zone: "UTC", ...given } } },
+  });
+  const shown = (
+    saved: WorkflowSettingsGroup["values"],
+    draft = saved,
+    problems: Parameters<typeof shownFields>[3] = [],
+  ) => {
+    const { first, more } = shownFields(
+      placedFields(declaration, "garden"),
+      saved,
+      draft,
+      problems,
+    );
+    return [...first, ...more].map((one) => one.field.key);
+  };
+
+  it("leaves out what does nothing, also behind a switch that is left out itself", () => {
+    expect(shown(values({}))).toEqual(["agent", "poll"]);
+    expect(shown(values({ digest: true, time: "07:00" }))).toEqual(["agent", "poll"]);
+    expect(shown(values({ agent: true }))).toEqual(["agent", "digest", "report", "poll"]);
+    expect(shown(values({ agent: true, report: true }))).toEqual([
+      "agent",
+      "digest",
+      "report",
+      "zone",
+      "poll",
+    ]);
+    expect(shown(values({ agent: true, digest: true }))).toHaveLength(6);
+  });
+
+  it("still shows an edit not saved yet and a problem", () => {
+    const off = values({ agent: true });
+    expect(shown(off, values({ agent: true, time: "07:00" }))).toContain("time");
+    expect(shown(off, off, [{ entry: "garden", field: "zone", message: "No." }])).toContain("zone");
+    // A new entry has its defaults to differ from.
+    const none = { ...off, entries: {} };
+    expect(shown(none, values({ agent: false, digest: false, report: false }))).toEqual([
+      "agent",
+      "poll",
+    ]);
+  });
+});
+
+describe("the history and the server's part", () => {
+  it("names the files a version came from once", () => {
+    expect(versionText({ savedBy: "the file", note: "Taken over from the file" })).toBe(
+      "Taken over from the file",
+    );
+    expect(versionText({ savedBy: "My phone", note: "Undid version 2" })).toBe(
+      "My phone · Undid version 2",
+    );
+    expect(versionText({ savedBy: "My phone", note: null })).toBe("My phone");
+  });
+
+  it("asks for what is missing or can't be told, and for nothing without an entry", () => {
+    const item = (label: string, done: boolean | null) => ({ label, done });
+    const outside = {
+      title: "Set on the server",
+      change: "",
+      problem: null,
+      shared: [],
+      entries: {
+        garden: { items: [], checklist: [item("a", true), item("b", false), item("c", null)] },
+      },
+    };
+    expect(neededOnServer(outside, "garden").map(({ label }) => label)).toEqual(["b", "c"]);
+    expect(neededOnServer(outside, "shed")).toEqual([]);
+    expect(neededOnServer(outside, null)).toEqual([]);
   });
 });
 

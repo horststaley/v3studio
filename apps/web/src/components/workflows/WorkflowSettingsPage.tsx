@@ -36,6 +36,7 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   CircleHelpIcon,
+  ExternalLinkIcon,
   GitBranchIcon,
   HistoryIcon,
   LockIcon,
@@ -53,7 +54,6 @@ import {
   offeredAsSetting,
   type ProviderInstanceEntry,
   providerInstanceEntriesFor,
-  shouldShowInstanceBadge,
 } from "../../providerInstances";
 import { getProviderModelCapabilities } from "../../providerModels";
 import { useProjects } from "../../state/entities";
@@ -71,7 +71,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { BranchPicker } from "../BranchPicker";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Combobox,
   ComboboxEmpty,
@@ -116,6 +116,7 @@ import {
   newEntryProblem,
   pickedEntry,
   type PlacedField,
+  neededOnServer,
   placedFields,
   placedValue,
   problemsAt,
@@ -123,12 +124,14 @@ import {
   savedAlone,
   type SettingsNames,
   settingsNames,
+  shownFields,
   SPAN_UNITS,
   type SpanUnit,
   spanParts,
   spanText,
   startingValues,
   valueText,
+  versionText,
   waitingEntries,
   withEntry,
   withField,
@@ -354,7 +357,7 @@ function GroupEditor({
     called.entry(a).localeCompare(called.entry(b)),
   );
   const picked = pickedEntry(names, entry);
-  const placed = placedFields(declaration, picked);
+  const placed = shownFields(placedFields(declaration, picked), group.values, draft, problems);
   const changed = changedCount(declaration, group.values, draft);
   const waiting = waitingEntries(group, draft);
   const [adding, setAdding] = useState(false);
@@ -740,19 +743,21 @@ function GroupEditor({
               </Button>
             </div>
           </div>
-          <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            {group.runsUnderWay > 0 ? (
-              <T>
-                Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started
-                with. A change applies to runs that start after you save.
-              </T>
-            ) : (
-              <T>
-                A change applies to runs that start after you save. Runs keep what they started
-                with.
-              </T>
-            )}
-          </p>
+          {group.runsUnderWay === 0 && changed === 0 ? null : (
+            <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              {group.runsUnderWay > 0 ? (
+                <T>
+                  Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started
+                  with. A change applies to runs that start after you save.
+                </T>
+              ) : (
+                <T>
+                  A change applies to runs that start after you save. Runs keep what they started
+                  with.
+                </T>
+              )}
+            </p>
+          )}
           {shownWaiting && group.waiting !== undefined ? (
             <p className="px-1 text-sm text-muted-foreground">
               <T>
@@ -947,7 +952,7 @@ function BeforeItRuns({
   readonly saved: boolean;
 }) {
   const gt = useGT();
-  const items = (outside.entries[entry]?.checklist ?? []).filter((item) => item.done !== true);
+  const items = neededOnServer(outside, entry);
   if (items.length === 0 && saved) return null;
   return (
     <SettingsSection title={gt`Before it can run`}>
@@ -983,12 +988,23 @@ function BeforeItRuns({
               </div>
             </li>
           ))}
-          {outside.change === "" ? null : (
-            <li className="text-xs text-muted-foreground">{outside.change}</li>
+          {outside.guide === undefined ? null : (
+            <li className="text-xs">
+              <GuideLink guide={outside.guide} />
+            </li>
           )}
         </ul>
       )}
     </SettingsSection>
+  );
+}
+
+function GuideLink({ guide }: { readonly guide: NonNullable<WorkflowSettingsOutside["guide"]> }) {
+  return (
+    <InlineButton render={<a href={guide.url} target="_blank" rel="noreferrer noopener" />}>
+      {guide.title}
+      <ExternalLinkIcon aria-hidden className="size-3" />
+    </InlineButton>
   );
 }
 
@@ -1002,11 +1018,19 @@ function Outside({
 }) {
   const own = entry === null ? [] : (outside.entries[entry]?.items ?? []);
   if (outside.problem === null && own.length + outside.shared.length === 0) return null;
+  // Once on the page: what an entry still needs links it too.
+  const guide = neededOnServer(outside, entry).length > 0 ? undefined : outside.guide;
   return (
     <SettingsSection
       title={outside.title}
       icon={<LockIcon className="size-3.5" />}
-      description={outside.change === "" ? undefined : outside.change}
+      description={
+        guide !== undefined ? (
+          <GuideLink guide={guide} />
+        ) : outside.guide !== undefined || outside.change === "" ? undefined : (
+          outside.change
+        )
+      }
     >
       {outside.problem === null ? null : (
         <p className="px-3 py-3 text-sm text-warning-foreground sm:px-4" role="status">
@@ -1146,7 +1170,7 @@ function FieldRow({
         </div>
         {field.help ? <p className="text-xs text-muted-foreground">{field.help}</p> : null}
         {field.confirm ? <ReadOnlyNote /> : null}
-        {shownDefault !== null ? (
+        {sameValue(value, field.default) ? null : shownDefault !== null ? (
           <p className="text-xs text-muted-foreground">
             <T>
               Default: <Var>{shownDefault}</Var>
@@ -1474,14 +1498,10 @@ function SpanControl({
         }}
       >
         <SelectTrigger size="sm" className="min-w-36 flex-1" aria-label={field.title}>
-          <SelectValue>{custom ? gt`Custom` : (saved ?? gt`None`)}</SelectValue>
+          <SelectValue>{custom ? gt`Custom` : (saved ?? field.empty ?? gt`None`)}</SelectValue>
         </SelectTrigger>
         <SelectPopup>
-          {field.optional ? (
-            <SelectItem value={NONE}>
-              <T>None</T>
-            </SelectItem>
-          ) : null}
+          {field.optional ? <SelectItem value={NONE}>{field.empty ?? gt`None`}</SelectItem> : null}
           {spans.map((span) => (
             <SelectItem key={span} value={span}>
               {span}
@@ -2063,13 +2083,6 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           </Button>
         ) : null}
       </div>
-      {entry !== undefined && shouldShowInstanceBadge(entry, entries) ? (
-        <p className="text-xs text-muted-foreground">
-          <T context="which of a provider's accounts runs the model">
-            With <Var>{entry.displayName}</Var>
-          </T>
-        </p>
-      ) : null}
       {nothingToPick ? (
         <p className="text-xs text-warning-foreground">
           <T>
@@ -2252,9 +2265,8 @@ function History({
               <p className="text-xs text-muted-foreground">
                 <T>
                   <Var>{formatRelativeTimeLabel(version.savedAt, undefined, m)}</Var> ·{" "}
-                  <Var>{version.savedBy}</Var>
+                  <Var>{versionText(version)}</Var>
                 </T>
-                {version.note ? ` · ${version.note}` : null}
               </p>
               <ul className="text-sm">
                 {version.changes

@@ -12,9 +12,13 @@ import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";
 
 const TITLE = "Set on the server";
+const GUIDE = {
+  title: "What a project needs on the server",
+  url: "https://github.com/horststaley/v3studio/blob/main/loop/workflows/README.md#what-a-project-needs-on-the-server",
+};
+/** The same for an app from before `guide`, which shows this text instead. */
 const CHANGE =
   "What is on the server is changed there, not here. “What a project needs on the server” in the loop's guide (loop/workflows/README.md) has the steps.";
-const UNREAD = "Couldn't be read";
 
 /** What the warden answered: its settings, null from one too old to say, or why it couldn't. */
 export type WardenRead =
@@ -96,13 +100,14 @@ export const wardenView = (input: {
           : undefined;
       const experiments = file?.experiments ?? [];
       const items = [
-        {
-          label: "Daily spending limit",
-          value: read === null ? UNREAD : floor === undefined ? "None set" : dollars(floor),
-        },
+        // Unread, `problem` says so.
         ...(read === null
           ? []
           : [
+              {
+                label: "Daily spending limit",
+                value: floor === undefined ? "None set" : dollars(floor),
+              },
               {
                 label: "Checks that must pass",
                 value: gated === undefined ? "Merging isn't set up" : listed(gated.required_checks),
@@ -189,5 +194,5 @@ export const wardenView = (input: {
       ];
     }),
   );
-  return { title: TITLE, change: CHANGE, problem, shared, entries };
+  return { title: TITLE, change: CHANGE, guide: GUIDE, problem, shared, entries };
 };

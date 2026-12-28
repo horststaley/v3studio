@@ -14,13 +14,16 @@ import {
   newEntryProblem,
   pickedEntry,
   type PlacedField,
+  neededOnServer,
   placedFields,
   placedValue,
   problemsAt,
   sameValue,
   type SettingsNames,
   settingsNames,
+  shownFields,
   valueText,
+  versionText,
   waitingEntries,
   withEntry,
   withField,
@@ -58,6 +61,7 @@ import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
+import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { saveMobilePreferences } from "../../../state/preferences";
@@ -260,7 +264,12 @@ function GroupForm({
     called.entry(a).localeCompare(called.entry(b)),
   );
   const picked = pickedEntry(names, draft.entry);
-  const placed = placedFields(declaration, picked);
+  const placed = shownFields(
+    placedFields(declaration, picked),
+    group.values,
+    draft.values,
+    draft.problems,
+  );
   const changed = changedCount(declaration, group.values, draft.values);
   const waiting = waitingEntries(group, draft.values);
 
@@ -513,18 +522,20 @@ function GroupForm({
           ) : null}
         </View>
       )}
-      <Text className="px-1 text-sm text-foreground-muted">
-        {group.runsUnderWay > 0 ? (
-          <T>
-            Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started with. A
-            change applies to runs that start after you save.
-          </T>
-        ) : (
-          <T>
-            A change applies to runs that start after you save. Runs keep what they started with.
-          </T>
-        )}
-      </Text>
+      {group.runsUnderWay === 0 && changed === 0 ? null : (
+        <Text className="px-1 text-sm text-foreground-muted">
+          {group.runsUnderWay > 0 ? (
+            <T>
+              Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started with.
+              A change applies to runs that start after you save.
+            </T>
+          ) : (
+            <T>
+              A change applies to runs that start after you save. Runs keep what they started with.
+            </T>
+          )}
+        </Text>
+      )}
       {shownWaiting && group.waiting !== undefined ? (
         <Text className="px-1 text-sm text-foreground-muted">
           <T>
@@ -627,13 +638,10 @@ function BeforeItRuns({
   readonly saved: boolean;
 }) {
   const gt = useGT();
-  const items = (outside.entries[entry]?.checklist ?? []).filter((item) => item.done !== true);
+  const items = neededOnServer(outside, entry);
   if (items.length === 0 && saved) return null;
   return (
-    <SettingsSection
-      title={gt`Before it can run`}
-      {...(items.length === 0 || outside.change === "" ? {} : { footer: outside.change })}
-    >
+    <SettingsSection title={gt`Before it can run`}>
       {items.length === 0 ? (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
           <T>Save it to see what it needs on the server.</T>
@@ -668,7 +676,22 @@ function BeforeItRuns({
           </View>
         ))
       )}
+      {items.length === 0 || outside.guide === undefined ? null : (
+        <GuideRow guide={outside.guide} />
+      )}
     </SettingsSection>
+  );
+}
+
+function GuideRow({ guide }: { readonly guide: NonNullable<WorkflowSettingsOutside["guide"]> }) {
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => void tryOpenExternalUrl(guide.url)}
+      className="border-t border-border-subtle px-4 py-3 active:opacity-70"
+    >
+      <Text className="text-sm text-primary-text">{guide.title}</Text>
+    </Pressable>
   );
 }
 
@@ -683,10 +706,12 @@ function Outside({
   const own = entry === null ? [] : (outside.entries[entry]?.items ?? []);
   const items = [...own, ...outside.shared];
   if (outside.problem === null && items.length === 0) return null;
+  // Once on the page: what an entry still needs links it too.
+  const guide = neededOnServer(outside, entry).length > 0 ? undefined : outside.guide;
   return (
     <SettingsSection
       title={outside.title}
-      {...(outside.change === "" ? {} : { footer: outside.change })}
+      {...(outside.guide !== undefined || outside.change === "" ? {} : { footer: outside.change })}
     >
       {outside.problem === null ? null : (
         <Text className="px-4 py-3 text-sm text-warning-foreground">{outside.problem}</Text>
@@ -705,6 +730,7 @@ function Outside({
           </Text>
         </View>
       ))}
+      {guide === undefined ? null : <GuideRow guide={guide} />}
     </SettingsSection>
   );
 }
@@ -806,7 +832,9 @@ function FieldBlock({
     });
   }
   if (field.help) notes.push({ key: "help", text: field.help });
-  if (shownDefault !== null) {
+  if (sameValue(value, field.default)) {
+    // Nothing to compare with.
+  } else if (shownDefault !== null) {
     notes.push({ key: "default", text: gt`Default: ${{ value: shownDefault }}` });
   } else if (field.kind === "switch" && field.default !== undefined) {
     notes.push({
@@ -863,7 +891,7 @@ function History({
           >
             <Text className="text-xs text-foreground-muted">
               <RelativeTime timestamp={version.savedAt} />
-              {` · ${version.savedBy}${version.note ? ` · ${version.note}` : ""}`}
+              {` · ${versionText(version)}`}
             </Text>
             {version.changes
               .flatMap((change) => changeLines(group.declaration, change, providers, m, called))

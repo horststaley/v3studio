@@ -53,6 +53,11 @@ export const WorkflowSettingsField = Schema.Struct({
   group: Schema.optional(Schema.String),
   /** Shown folded under "More", apart from the settings people change first. */
   more: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The keys of switches beside it: with all of them off, or not shown themselves, the field does
+   * nothing, so a client leaves it out. Its value stays.
+   */
+  when: Schema.optionalKey(Schema.Array(Schema.String)),
   /** For a time of day: the key of the field naming the time zone it is in. */
   zone: Schema.optionalKey(Schema.String),
   /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
@@ -164,8 +169,10 @@ export type WorkflowSettingsCheckItem = typeof WorkflowSettingsCheckItem.Type;
 export const WorkflowSettingsOutside = Schema.Struct({
   /** As in "Set on the server". */
   title: Schema.String,
-  /** How to change these values. */
+  /** How to change these values, for a client that doesn't know `guide`. */
   change: Schema.String,
+  /** The page that says how to change these values and give an entry what it needs. */
+  guide: Schema.optionalKey(Schema.Struct({ title: Schema.String, url: Schema.String })),
   /** Why they can't be shown now; the form works as before. */
   problem: Schema.NullOr(Schema.String),
   shared: Schema.Array(WorkflowSettingsOutsideItem),

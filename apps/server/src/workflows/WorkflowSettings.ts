@@ -254,6 +254,19 @@ const TOOK_OVER = "Took over ";
  */
 const tookOver = (row: SettingsRow) => row.note?.startsWith(TOOK_OVER) === true;
 
+/**
+ * A version that came from the workflow's files, as the history says it: the files' name there is
+ * the one the declaration gives them now, also in a version kept when it gave them another.
+ */
+const fromFiles = (row: SettingsRow, from: string | undefined) => {
+  const end = ` from ${row.savedBy}`;
+  const did = row.note?.endsWith(end) ? row.note.slice(0, -end.length) : "";
+  if (from === undefined || !/^(Imported$|Taken over$|Took over |Brought in )/.test(did)) {
+    return { savedBy: row.savedBy, note: row.note };
+  }
+  return { savedBy: from, note: `${did === "Imported" ? "Taken over" : did} from ${from}` };
+};
+
 const refusal = (message: string, found: ReadonlyArray<WorkflowSettingsProblem> = []) =>
   new WorkflowSettingsError({ message, problems: found });
 
@@ -360,7 +373,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         0,
         one.seed.values,
         { label: one.seed.from },
-        `Imported from ${one.seed.from}`,
+        `Taken over from ${one.seed.from}`,
       );
       if (version !== "stale") live.set(name, { version, values: one.seed.values });
     }
@@ -443,8 +456,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           return {
             version: row.version,
             savedAt: row.savedAt,
-            savedBy: row.savedBy,
-            note: row.note,
+            ...fromFiles(row, one.seed?.from),
             changes:
               before === undefined || tookOver(row)
                 ? []

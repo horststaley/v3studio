@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "@effect/vitest";
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
@@ -162,11 +165,11 @@ describe("what the settings page shows as set on the server", () => {
   });
 
   it("says that the spending limit couldn't be read, and why, without a path", () => {
-    const limit = { label: "Daily spending limit", value: "Couldn't be read" };
     const why = (warden: Parameters<typeof wardenView>[0]["warden"]) => {
       const shown = view(warden);
       expect(shown.shared).toEqual([]);
-      expect(shown.entries["app"]?.items).toEqual([limit]);
+      // The sentence says it, so no line says it again.
+      expect(shown.entries["app"]?.items).toEqual([]);
       // The list on the server still says what it can.
       expect(asked(shown, "app")).toEqual([
         ["Merging is set up for owner/app", null],
@@ -189,7 +192,7 @@ describe("what the settings page shows as set on the server", () => {
     );
     const noList = view({ settings: null }, { machine: undefined });
     expect(noList.problem).toBe(`${what}: the server has no list of the loop's projects yet.`);
-    expect(noList.entries["app"]?.items).toEqual([limit]);
+    expect(noList.entries["app"]?.items).toEqual([]);
   });
 
   it("still shows an unreadable limit once the project merged a ticket", () => {
@@ -198,7 +201,15 @@ describe("what the settings page shows as set on the server", () => {
       { records: { app: { merged: true, chats: [] } } },
     );
     expect(asked(shown, "app")).toEqual([["Its folders are on the server", false]]);
-    expect(shown.entries["app"]?.items[0]?.value).toBe("Couldn't be read");
     expect(shown.problem).toContain("The daily spending limit");
+  });
+
+  it("links the part of the guide that has the steps", () => {
+    const { guide } = view({ settings });
+    const [page, part] = guide!.url.split("#");
+    expect(page).toMatch(/\/loop\/workflows\/README\.md$/);
+    const text = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "../README.md"), "utf8");
+    expect(text).toContain(`### ${guide!.title}\n`);
+    expect(part).toBe(guide!.title.toLowerCase().replaceAll(" ", "-"));
   });
 });

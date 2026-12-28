@@ -9,8 +9,10 @@ import type {
   WorkflowSettingsField,
   WorkflowSettingsFound,
   WorkflowSettingsGroup,
+  WorkflowSettingsOutside,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
+  WorkflowSettingsVersion,
   WorkflowRun,
 } from "@t3tools/contracts";
 
@@ -179,6 +181,34 @@ export const placedFields = (
   };
 };
 
+/**
+ * The placed fields that do something now. One whose switches (`when`) are all off, or left out
+ * themselves, is left out, and its value stays as it is. An edit not saved yet or a problem still
+ * shows, so neither can go unseen.
+ */
+export const shownFields = (
+  placed: ReturnType<typeof placedFields>,
+  saved: WorkflowSettingsValues,
+  draft: WorkflowSettingsValues,
+  problems: ReadonlyArray<WorkflowSettingsProblem>,
+): ReturnType<typeof placedFields> => {
+  const all = [...placed.first, ...placed.more];
+  const works = ({ entry, field }: PlacedField): boolean =>
+    field.when === undefined ||
+    all.some(
+      (other) =>
+        other.entry === entry &&
+        field.when?.includes(other.field.key) === true &&
+        (placedValue(draft, other) ?? other.field.default) === true &&
+        works(other),
+    );
+  const shown = (one: PlacedField) =>
+    works(one) ||
+    !sameValue(placedValue(draft, one), savedAs(saved, one)) ||
+    problemsAt(problems, one.entry, one.field.key).length > 0;
+  return { first: placed.first.filter(shown), more: placed.more.filter(shown) };
+};
+
 const canonical = (value: unknown): string =>
   JSON.stringify(value ?? null, (_key, inner: unknown) =>
     typeof inner === "object" && inner !== null && !Array.isArray(inner)
@@ -222,6 +252,12 @@ export const placedValue = (
 ): WorkflowSettingsJson | undefined =>
   (entry === null ? values.shared : values.entries[entry]?.values)?.[field.key];
 
+/** What an edit of a placed field is held against. An entry never saved has its defaults. */
+const savedAs = (saved: WorkflowSettingsValues, placed: PlacedField) =>
+  placed.entry !== null && saved.entries[placed.entry] === undefined
+    ? placed.field.default
+    : placedValue(saved, placed);
+
 const isUnset = (value: unknown) =>
   value === undefined ||
   value === null ||
@@ -256,17 +292,12 @@ export const foldedNotes = (
   const all = more.map((placed): FoldedNote & { readonly changed: boolean } => {
     const { entry, field } = placed;
     const value = placedValue(draft, placed);
-    // An entry only in the form was never saved: its edits are what isn't the default.
-    const was =
-      entry !== null && saved.entries[entry] === undefined
-        ? field.default
-        : placedValue(saved, placed);
     return {
       ...placed,
       value,
       // A read-only one is not for the form to set.
       missing: !field.optional && !field.confirm && isUnset(value),
-      unsaved: !sameValue(value, was),
+      unsaved: !sameValue(value, savedAs(saved, placed)),
       problems: problemsAt(problems, entry, field.key).map((problem) => problem.message),
       changed: field.default !== undefined && !sameValue(value, field.default),
     };
@@ -390,6 +421,19 @@ export const saidValue = (
   if (field.kind === "long-text") return resolve(msg`edited`);
   return names.value(field, value) ?? valueText(field, value) ?? resolve(msg`edited`);
 };
+
+/** Who saved a version and its note, without naming twice the files that a version came from. */
+export const versionText = ({
+  savedBy,
+  note,
+}: Pick<WorkflowSettingsVersion, "savedBy" | "note">): string =>
+  note === null ? savedBy : note.endsWith(` from ${savedBy}`) ? note : `${savedBy} · ${note}`;
+
+/** What an entry still needs on the server, or no one can tell from the app. */
+export const neededOnServer = (outside: WorkflowSettingsOutside, entry: string | null) =>
+  entry === null
+    ? []
+    : (outside.entries[entry]?.checklist ?? []).filter((item) => item.done !== true);
 
 interface SavedModel {
   readonly instanceId: string;

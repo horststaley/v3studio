@@ -20,7 +20,7 @@ import * as cards from "./cards.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import * as proof from "./proof.ts";
-import { type Project, span } from "./projects.ts";
+import { type Project, PROOF_WATCH, span } from "./projects.ts";
 import {
   Offer,
   ProofChecked,
@@ -39,7 +39,6 @@ const { step, agent, sleep, store } = T3;
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
 /** A watch lasts this long unless the project says otherwise: how often the tab's numbers move. */
-const WATCH = "5 minutes";
 /** What it lasted before watches kept how long they might, for replaying those. */
 const WATCH_BEFORE = "20 minutes";
 /**
@@ -1125,7 +1124,7 @@ export const proofsOf = (
           p,
           config: p.aristotle,
           wait: p.prove.wait,
-          watch: p.prove.watch ?? WATCH,
+          watch: p.prove.watch ?? PROOF_WATCH,
           watchBefore: p.prove.watch ?? WATCH_BEFORE,
         },
         skipped: false,

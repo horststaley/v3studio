@@ -102,6 +102,7 @@ describe("the words of the loop's settings page", () => {
     const read = (view: WorkflowSettingsOutside) => [
       ["title", view.title] as const,
       ["change", view.change] as const,
+      ["guide", view.guide?.title] as const,
       ["problem", view.problem] as const,
       ...[view.shared, ...Object.values(view.entries).map((entry) => entry.items)]
         .flat()
@@ -118,6 +119,14 @@ describe("the words of the loop's settings page", () => {
     expect(wrong(texts)).toEqual([]);
     // Nor a path, which says nothing to the person reading it.
     expect(texts.filter(([, text]) => /\/run|sock|ENOENT|EACCES/.test(text ?? ""))).toEqual([]);
+  });
+
+  it("are plain in where the history says the first settings came from", () => {
+    const file = NodePath.join(folder, "projects.json");
+    NodeFS.copyFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), file);
+    process.env["LOOP_PROJECTS"] = file;
+    expect(LOOP.seed()?.from).toBe("the server's settings file");
+    expect(wrong([["from", LOOP.seed()?.from]])).toEqual([]);
   });
 
   it("are plain in what a save is refused for", () => {
