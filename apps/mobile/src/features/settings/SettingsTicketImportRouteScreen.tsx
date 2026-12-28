@@ -81,7 +81,9 @@ function TicketImportPageContent({
   const project =
     projects.find((one) => one.id === (pickedProject ?? status.data?.projectId)) ??
     (projects.length === 1 ? projects[0] : undefined);
-  const job = status.data?.projectId === project?.id ? status.data : null;
+  const projectId = project?.id;
+  const latest = status.data;
+  const job = latest !== null && latest.projectId === projectId ? latest : null;
   const offered = sources.data?.sources ?? [];
   const source = offered.find((one) => one.id === (pickedSource ?? job?.sourceId));
   // Another Linear project picked for the same one here starts over with a look of its own.
