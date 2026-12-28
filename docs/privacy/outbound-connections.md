@@ -1733,7 +1733,7 @@ its destination; entries don't repeat that.
 
 - **Component:** server, iOS app.
 - **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:177` (`send`), called from
-  `apps/server/src/push/PushNotifier.ts:207` (`pass`, payload `:259`), which reads the key with
+  `apps/server/src/push/PushNotifier.ts:245` (`pass`, payload `:298`; `notify`, payload `:344`), which reads the key with
   `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
   `apps/server/src/cli/push.ts:46`); phone registration
   `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:31` (the device token) and `:92`
@@ -1746,11 +1746,14 @@ its destination; entries don't repeat that.
   workflow needs my answer. Then a workflow question that opens sends one notification to each such
   phone, and one silent badge update when it is answered. With no key stored, the server connects
   to nothing (the phone's setting says the server can't send notifications yet). Questions already
-  open when a phone turns it on aren't sent.
+  open when a phone turns it on aren't sent. A project's daily digest and weekly report, each off
+  until turned on in the workflow settings, send such phones one notification each.
 - **Data sent:** to Apple: a token signed with the owner's key (key ID and team ID), the phone's
   device token and the app's bundle ID; the text "Needs your answer", the project's name (or the
   server's name when the question has no project), the number of open questions as the badge, and
-  the question's random ID. Never the question, its answers, the workflow, the thread or the ticket.
+  the question's random ID; for a digest or report, "Daily digest" or "Weekly report", the project's
+  name, the IDs of the server and the thread to open, and a hash that tells it from others. Never the question, its answers, the
+  workflow, the ticket or a digest's text.
 - **User's control:** the phone's switch and its notification permission; the server's owner adds
   or removes the key (`v3studio push set-key`, `push clear-key`). Signing out a phone's session
   stops its notifications.

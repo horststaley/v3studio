@@ -426,8 +426,31 @@ same store key). The tracker is read for that at most every five minutes, and at
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
 neither. Its first look at a project only notes the runs as they are, telling none of their events,
 though it tells whether ready tickets wait or none is left.
+A project can also have a daily digest and a weekly report from its dispatcher, each off until you
+turn it on in its settings, at the times and in the time zone you give there. V3 Studio writes the
+facts (`factsOf` in `lib/reports.ts`): the open questions, what merged or ended since the last one,
+what is being built, the next ready tickets, and what the warden says was spent of the daily limit.
+The dispatcher's reply is the digest: those lines as they are, with its own words around them, which
+in the weekly report follow a brief you can edit. The run checks that every line is there, asks once
+more if one isn't, and then sends the facts alone. Your phones get one notice of each, once it is
+done. With nothing waiting, ended or being built, none is sent.
+
+- The facts know the merges of the loop's runs alone; the dispatcher may add others in its words.
+- Spending needs a warden that shows it (`settings` in `loop/warden/README.md`); with an older one,
+  or one that doesn't answer, the digest leaves it out. Its days are UTC, whatever the time zone.
+- A digest counts to "Messages an hour" and waits for a busy thread, so it can come late.
+
 What a maintainer could get wrong:
 
+- One digest for each time: the watcher moves a digest's mark (`reports` in `Watched`) and queues it
+  in one write, so a restart queues none twice, and days off queue one that tells them all. Turned
+  on, or given new times, it starts from then. Its facts are read as the message goes, but what
+  ended is told by the window queued with it, so no merge falls between two digests or in both.
+  Turned off, one that is queued or waits for a busy thread is dropped.
+- A digest is a batch of its own in the same queue, and adds no step to the run, so a run journaled
+  before there were digests replays as it was.
+- The notice to the phones is left in the store by the write that counts the digest as sent, and the
+  server removes it before it sends it: one that Apple doesn't take is lost, never sent twice.
 - Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
   in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
   batch took which events, so a batch run again after a restart sends the same ones, and journals
