@@ -574,6 +574,63 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
+  it.effect("asks again, at the move, about the prefixes of an earlier look too", () => {
+    const linear: LinearWorld = {
+      projects: [
+        { id: "p-garden", name: "Garden", issues: [linearIssue("GEN-12")] },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("SHED-3")] },
+      ],
+      files: {},
+    };
+    return Effect.gen(function* () {
+      yield* lookAndBring;
+      yield* act({ _tag: "look", sourceId: "p-shed" });
+      expect((yield* settled).preview?.nextKeys).toEqual(["SHED-1000"]);
+      yield* bring;
+      linear.projects[0]!.issues = [linearIssue("GEN-12"), linearIssue("GEN-1007")];
+      yield* act({ _tag: "move" });
+      const issues = yield* IssueService.IssueService;
+      const made = yield* asOwner(
+        issues.create({
+          projectId: GARDEN,
+          tracker: V3,
+          scope: "GEN",
+          title: "New",
+          body: "",
+          labels: [],
+          assignees: [],
+        }),
+      );
+      expect(made.key).toBe("GEN-2000");
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
+  it.effect("counts the runs still going with Linear, and what one of them invoked with it", () => {
+    const about = (projectId: ProjectId) =>
+      JSON.stringify({ address: { projectId, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" } });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const run = (
+        id: string,
+        parent: string | null,
+        subject: string | null,
+        ended: string | null = null,
+      ) => sql`
+        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title,
+          status, started_at, updated_at, ended_at, parent_run_id, subject_kind, subject_json)
+        VALUES (${id}, 'w', 1, 't', ${id}, ${id}, 'running', '2026-01-01', '2026-01-01', ${ended},
+          ${parent}, ${subject === null ? null : "issue"}, ${subject})
+      `;
+      yield* lookAndBring;
+      yield* run("dispatcher", null, null);
+      yield* run("ticket", "dispatcher", about(GARDEN));
+      yield* run("part", "ticket", about(GARDEN));
+      yield* run("over", null, about(GARDEN), "2026-01-02");
+      yield* run("another project's", null, about(MEADOW));
+      expect((yield* status)?.runsGoing).toBe(1);
+    }).pipe(Effect.provide(freshServer(linearStandIn(world([linearIssue("DEMO-1")])))));
+  });
+
   it.effect("copies files once, names the ones it can't read, and tries those again", () => {
     const files: LinearWorld["files"] = {
       "/w/f/plan": png,

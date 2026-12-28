@@ -73,9 +73,13 @@ interface JobRow {
   readonly cursor: string | null;
   readonly read_all: number;
   readonly first_numbers: string;
+  readonly readers: string;
   readonly problem: string | null;
   readonly moved_from: string | null;
 }
+
+/** The account that last read each prefix, null for the one connected first. */
+type Readers = Readonly<Record<string, IssueTrackerAccountId | null>>;
 
 /** A ticket as it was read, without its text, and how its key and its Linear id stand here. */
 interface ReadRow {
@@ -189,6 +193,8 @@ const make = Effect.gen(function* () {
       read_all INTEGER NOT NULL,
       -- The number each prefix's next new ticket gets at least, past all Linear gave out.
       first_numbers TEXT NOT NULL,
+      -- The account that last read each prefix, over every look for this project.
+      readers TEXT NOT NULL DEFAULT '{}',
       problem TEXT,
       started_at TEXT NOT NULL,
       -- The binding the project had before it moved to V3 Studio, "null" for none; NULL unmoved.
@@ -332,8 +338,13 @@ const make = Effect.gen(function* () {
     `;
     const firstNumbers: Record<string, number> = {};
     for (const { prefix } of prefixes) firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix);
+    const readers = {
+      ...fromJson<Readers>(job.readers),
+      ...Object.fromEntries(prefixes.map(({ prefix }) => [prefix, job.account_id])),
+    };
     yield* sql`
-      UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)}
+      UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)},
+        readers = ${toJson(readers)}
       WHERE project_id = ${job.project_id}
     `;
   });
@@ -542,16 +553,21 @@ const make = Effect.gen(function* () {
 
   const goingRuns = Effect.fn("LinearTicketImport.goingRuns")(function* (projectId: ProjectId) {
     const [row] = yield* sql<{ readonly going: number }>`
-      SELECT COUNT(DISTINCT r.run_id) AS going FROM workflow_runs r
-      LEFT JOIN workflow_run_references ref
-        ON ref.run_id = r.run_id AND ref.origin = 'trigger' AND ref.kind = ${WorkflowReferenceKind.issue}
-      WHERE r.ended_at IS NULL AND r.parent_run_id IS NULL AND (
-        (r.subject_kind = ${WorkflowReferenceKind.issue}
-          AND json_extract(r.subject_json, '$.address.projectId') = ${projectId}
-          AND json_extract(r.subject_json, '$.address.tracker') = ${LINEAR})
-        OR (json_extract(ref.address_json, '$.projectId') = ${projectId}
-          AND json_extract(ref.address_json, '$.tracker') = ${LINEAR})
+      WITH about AS (
+        SELECT DISTINCT r.run_id, r.parent_run_id FROM workflow_runs r
+        LEFT JOIN workflow_run_references ref ON ref.run_id = r.run_id
+          AND ref.origin = 'trigger' AND ref.kind = ${WorkflowReferenceKind.issue}
+        WHERE r.ended_at IS NULL AND (
+          (r.subject_kind = ${WorkflowReferenceKind.issue}
+            AND json_extract(r.subject_json, '$.address.projectId') = ${projectId}
+            AND json_extract(r.subject_json, '$.address.tracker') = ${LINEAR})
+          OR (json_extract(ref.address_json, '$.projectId') = ${projectId}
+            AND json_extract(ref.address_json, '$.tracker') = ${LINEAR})
+        )
       )
+      -- What a counted run invoked is part of it.
+      SELECT COUNT(*) AS going FROM about
+      WHERE parent_run_id IS NULL OR parent_run_id NOT IN (SELECT run_id FROM about)
     `;
     return row?.going ?? 0;
   });
@@ -770,30 +786,33 @@ const make = Effect.gen(function* () {
     const job = yield* requireJob(projectId, "brought");
     const before = (yield* bindingOf(projectId)) ?? null;
     if (before?.tracker === BuiltInIssueTracker.KIND) return;
-    const firstNumbers = fromJson<Record<string, number>>(job.first_numbers);
-    // Linear may have given out many numbers since the look. Without its key there is no asking,
-    // and the look's own margin stands.
-    if (yield* isConnected(job.account_id)) {
-      const linear = yield* reader(job.account_id);
-      for (const prefix of Object.keys(firstNumbers)) {
-        firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix).pipe(
-          as(job.account_id),
-          Effect.timeoutOrElse({
-            duration: MOVE_TIMEOUT,
-            orElse: () =>
-              Effect.fail(
-                refused("Linear took too long to say which numbers it gave out. Try again later."),
-              ),
-          }),
-        );
-      }
-      yield* raiseCounters(firstNumbers);
-    }
     const used = (yield* sql<{ readonly prefix: string }>`
       SELECT i.prefix FROM builtin_issues i
       JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
       WHERE i.project_id = ${projectId} GROUP BY i.prefix ORDER BY COUNT(*) DESC, i.prefix
     `).map((row) => row.prefix);
+    // Linear may have given out many numbers since each was read, in an earlier look's team too.
+    // Without the key there is no asking, and the margin it was read with stands.
+    const readers = {
+      ...Object.fromEntries(used.map((prefix) => [prefix, job.account_id])),
+      ...fromJson<Readers>(job.readers),
+    };
+    const firstNumbers: Record<string, number> = {};
+    for (const [prefix, accountId] of Object.entries(readers)) {
+      if (!(yield* isConnected(accountId))) continue;
+      const linear = yield* reader(accountId);
+      firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix).pipe(
+        as(accountId),
+        Effect.timeoutOrElse({
+          duration: MOVE_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              refused("Linear took too long to say which numbers it gave out. Try again later."),
+            ),
+        }),
+      );
+    }
+    yield* raiseCounters(firstNumbers);
     // New tickets keep starting with what they started with, when its tickets came over.
     const led = before === null ? [] : issueTrackerBindingScopes(before);
     const [first, ...rest] = [

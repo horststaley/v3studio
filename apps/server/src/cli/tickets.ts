@@ -121,13 +121,11 @@ const importCommand = Command.make("import", {
         yield* Console.log(
           `Imported ${count(imported.length, "ticket", "tickets")} from ${source}.`,
         );
-        const restored = new Set(imported);
         const { attachmentsDir } = yield* ServerConfig.ServerConfig;
         const folder = yield* filesBeside(source);
+        // Those left as they are too: an earlier restore may have lacked the folder.
         const { copied, missing } = yield* copyTicketFiles(
-          BuiltInIssueBackup.ticketTexts(
-            backup.issues.filter((issue) => restored.has(`${issue.prefix}-${issue.number}`)),
-          ),
+          BuiltInIssueBackup.ticketTexts(backup.issues),
           folder,
           attachmentsDir,
         );
