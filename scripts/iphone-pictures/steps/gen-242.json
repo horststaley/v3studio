@@ -1,0 +1,90 @@
+[
+  {
+    "name": "linear-list",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Linear project"
+    ],
+    "shows": "The old shed (OLD)",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "linear-preview",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Linear project",
+      "The old shed (OLD)",
+      "control:Goes to",
+      "control:Tool house",
+      "control:Look"
+    ],
+    "shows": "12 tickets will come over",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "linear-result",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Bring 12 tickets over"
+    ],
+    "shows": "12 tickets came over",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "linear-reopened",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear"
+    ],
+    "shows": "12 tickets came over",
+    "on": ["duo-open", "duo-open-turned"]
+  },
+  {
+    "name": "linear-ask",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Use V3 Studio for this project"
+    ],
+    "shows": "Use V3 Studio for Tool house's tickets?",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "linear-used",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Use V3 Studio for this project",
+      "control:Use V3 Studio for this project"
+    ],
+    "shows": "This project uses V3 Studio's tickets now.",
+    "on": ["pro-upright"]
+  },
+  {
+    "name": "linear-ticket",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "Project:",
+      "control:Tool house",
+      "A sign for the door"
+    ],
+    "shows": "It should look like this",
+    "on": ["pro-upright"]
+  }
+]

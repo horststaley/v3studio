@@ -98,6 +98,14 @@ export function linearStandIn(world: LinearWorld, before?: (asked: Asked) => Res
     const { variables } = sent!;
     const issues = world.projects.flatMap((project) => project.issues);
     switch (operation) {
+      case "query T3Viewer":
+        return Response.json({
+          data: {
+            viewer: { ...person("Ada Example"), email: "ada@example.com", avatarUrl: null },
+            organization: { urlKey: "demo" },
+            teams: { nodes: [] },
+          },
+        });
       case "query T3ImportProjects":
         return Response.json({
           data: {

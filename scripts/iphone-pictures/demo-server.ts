@@ -8,6 +8,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { LINEAR_KEY, LINEAR_KEY_FILE, startLinear } from "./demo-linear.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -41,6 +42,11 @@ export const startDemo = Effect.fn("startDemo")(
       yield* encodeJson(yield* serverSettings),
     );
 
+    const linear = yield* startLinear;
+    const secrets = path.join(baseDir, "userdata", "secrets");
+    yield* fs.makeDirectory(secrets);
+    yield* fs.writeFileString(path.join(secrets, LINEAR_KEY_FILE), LINEAR_KEY);
+
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -50,7 +56,13 @@ export const startDemo = Effect.fn("startDemo")(
             ["--no-browser", "--log-level", "error", workspace],
           ),
           // It prints a pairing code to stdout.
-          { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "inherit",
+            env: { T3CODE_LINEAR_API_URL: linear },
+            extendEnv: true,
+          },
         ),
       )
       .pipe(
