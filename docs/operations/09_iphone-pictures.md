@@ -82,6 +82,10 @@ person looked at the pictures.
   says how many passed only then. It also says how many tab presses were lost and pressed again.
 - **Crashes.** If the app ends by itself, the status counts it and `report.txt` says in which step and
   how, also when the step passed after a new start.
+- **A black screen.** Now and then the simulated Duo's opened screen is dead until the next start. That
+  isn't the app's fault: the phone is started afresh, twice at most, and goes on with the pose that was
+  due. If the screen stays black, that pose's steps are missed. The status and `report.txt` say how
+  often it was black.
 - **Known faults.** A step is missed if the field that is typed in is covered, such as by the keyboard.
   Steps where the app is known to do that are in `KNOWN_FAULTS` in `check.ts`: they still pass, the
   status counts them and `report.txt` names them. The pull request that fixes one takes it off the
