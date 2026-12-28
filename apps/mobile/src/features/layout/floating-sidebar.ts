@@ -31,13 +31,29 @@ export function requestSidebar<S extends FloatingSidebar>(
   };
 }
 
+interface SidebarPage {
+  readonly pathname: string;
+  readonly routeKey: string | undefined;
+  readonly isList: boolean;
+}
+
+const keptOpenFor = (sidebar: FloatingSidebar, page: SidebarPage) =>
+  sidebar.keepOpenFor !== null && sidebar.keepOpenFor === page.routeKey;
+
+/**
+ * Whether the sidebar hasn't been told of this page yet. A tab that is already on its page changes
+ * no path, but the page it keeps the sidebar open for is there: the next page can take over the key.
+ */
+export function isNewSidebarPage(
+  sidebar: FloatingSidebar & { readonly pathname: string },
+  page: SidebarPage,
+) {
+  return sidebar.pathname !== page.pathname || keptOpenFor(sidebar, page);
+}
+
 /** Another page is open. It is no new request when the app already asks for the same. */
-export function sidebarOnNewPage<S extends FloatingSidebar>(
-  sidebar: S,
-  page: { readonly isList: boolean; readonly routeKey: string | undefined },
-): S {
-  const kept = sidebar.keepOpenFor !== null && sidebar.keepOpenFor === page.routeKey;
-  const wanted = page.isList || kept;
+export function sidebarOnNewPage<S extends FloatingSidebar>(sidebar: S, page: SidebarPage): S {
+  const wanted = page.isList || keptOpenFor(sidebar, page);
   return wanted === sidebar.wanted
     ? { ...sidebar, keepOpenFor: null }
     : requestSidebar(sidebar, wanted);

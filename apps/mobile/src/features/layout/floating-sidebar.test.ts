@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isNewSidebarPage,
   requestSidebar,
   sidebarOnNewPage,
   sidebarSettles,
@@ -81,16 +82,41 @@ describe("the sidebar that floats over a page", () => {
   });
 
   it("stays open over the page a tab switch opens, and closes over the next one", () => {
-    const start = { wanted: false, onScreen: false, pending: false, order: 0, keepOpenFor: null };
-    const page = { isList: false, routeKey: "Thread-1" };
-    const switched = requestSidebar(start, true, "Thread-1");
-    expect(sidebarOnNewPage(switched, page)).toMatchObject({ wanted: true, keepOpenFor: null });
+    const chat = (id: string, routeKey: string) => ({
+      pathname: `/threads/${id}`,
+      routeKey,
+      isList: false,
+    });
+    /** Presses a tab that shows this chat, then opens the next one the way a link does. */
+    const linked = (from: string, shown: ReturnType<typeof chat>) => {
+      const open = { wanted: true, onScreen: true, pending: false, order: 0, keepOpenFor: null };
+      let sidebar = requestSidebar({ ...open, pathname: from }, true, shown.routeKey);
+      expect(isNewSidebarPage(sidebar, shown)).toBe(true);
+      sidebar = { ...sidebarOnNewPage(sidebar, shown), pathname: shown.pathname };
+      expect(sidebar).toMatchObject({ wanted: true, order: 0 });
+      expect(isNewSidebarPage(sidebar, shown)).toBe(false);
+      // The next chat takes over the route key of the one that was open.
+      const next = chat("next", shown.routeKey);
+      expect(isNewSidebarPage(sidebar, next)).toBe(true);
+      return sidebarOnNewPage(sidebar, next);
+    };
+    const closing = { wanted: false, onScreen: true, pending: true, order: 0 };
+    expect(linked("/settings", chat("first", "Thread-1"))).toMatchObject(closing);
+    // The tab was on that chat already, so no path changes.
+    expect(linked("/threads/first", chat("first", "Thread-1"))).toMatchObject(closing);
+  });
 
-    // The tab was on that page already. The next thread takes over the page's route key.
-    const shown = { ...switched, onScreen: true, pending: false };
-    const next = sidebarOnNewPage(requestSidebar(shown, false), page);
-    expect(next).toMatchObject({ wanted: false, pending: true, order: 0 });
-    expect(sidebarOnNewPage(next, { ...page, isList: true })).toMatchObject({ wanted: true });
+  it("closes over a chat picked from the list, by one request", () => {
+    const page = { pathname: "/threads/next", routeKey: "Thread-1", isList: false };
+    const kept = {
+      wanted: true,
+      onScreen: true,
+      pending: false,
+      order: 0,
+      keepOpenFor: "Thread-1",
+    };
+    const picked = sidebarOnNewPage(requestSidebar(kept, false), page);
+    expect(picked).toMatchObject({ wanted: false, pending: true, order: 0 });
   });
 
   it("takes no word from a hidden tab, whose split moves later than the one on the screen", () => {
