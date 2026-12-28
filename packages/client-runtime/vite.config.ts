@@ -21,6 +21,8 @@ export default defineConfig({
     ...testWorkerLimit(),
     environment: "node",
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
+    // The routing benchmark alone keeps a busy CI machine working for about 5 seconds.
+    testTimeout: 15_000,
     setupFiles: [
       "../shared/src/testing/i18n.ts",
       "../shared/src/testing/longTempDir.ts",
