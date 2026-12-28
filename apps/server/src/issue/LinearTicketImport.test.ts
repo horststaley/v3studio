@@ -779,6 +779,91 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null)));
   });
 
+  it.effect(
+    "leaves a reference of before to the workspace the project used, not another's ticket",
+    () => {
+      const second = IssueTrackerAccountId.make("second");
+      const keys = new Map<string | null, string>([
+        [null, KEY],
+        [second, "lin_api_second"],
+      ]);
+      const ours = linearStandIn(world([linearIssue("DEMO-1")]));
+      const theirs = linearStandIn({
+        workspace: "other",
+        projects: [
+          {
+            id: "p-other",
+            name: "Other",
+            issues: [linearIssue("DEMO-1", { id: "other-1", title: "Other workspace's ticket" })],
+          },
+        ],
+        files: {},
+      });
+      const linear = {
+        answer: (request: Request) =>
+          (request.headers.get("authorization") === KEY ? ours : theirs).answer(request),
+      };
+      const read = linearTracker.getIssue;
+      const tracker: StandaloneIssueTrackerApi = {
+        ...linearTracker,
+        getIssue: (input) =>
+          Effect.flatMap(IssueTrackerAccount, (account) =>
+            Effect.map(read(input), (issue) =>
+              account === second
+                ? { ...issue, url: issue.url.replace("/demo/", "/other/") }
+                : issue,
+            ),
+          ),
+      };
+      return Effect.gen(function* () {
+        const issues = yield* IssueService.IssueService;
+        const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+        const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+        yield* bindings.addAccount({
+          tracker: LINEAR,
+          accountId: second,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        yield* connections.bindProject({
+          projectId: GARDEN,
+          binding: { tracker: LINEAR, scope: "DEMO", accountId: second },
+        });
+        const old = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" };
+        expect(yield* issues.detail(old)).toMatchObject({
+          tracker: LINEAR,
+          url: "https://linear.app/other/issue/DEMO-1",
+        });
+        yield* lookAndBring;
+        yield* act({ _tag: "move" });
+        expect(yield* issues.detail(old)).toMatchObject({
+          tracker: LINEAR,
+          url: "https://linear.app/other/issue/DEMO-1",
+        });
+      }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null, tracker)));
+    },
+  );
+
+  it.effect("counts a run begun in the millisecond of the move as begun before it", () => {
+    const started = "2026-05-01T00:00:00.000Z";
+    return Effect.gen(function* () {
+      const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+      yield* bindings.set({
+        projectId: GARDEN,
+        binding: { tracker: LINEAR, scope: "DEMO" },
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      yield* bindings.set({
+        projectId: GARDEN,
+        binding: { tracker: V3, scope: "DEMO" },
+        updatedAt: started,
+      });
+      const atStart = yield* bindings
+        .list(GARDEN)
+        .pipe(Effect.provideService(IssueTrackerBindings.BindingsAsOf, Effect.succeed(started)));
+      expect(atStart.get(GARDEN)?.tracker).toBe(LINEAR);
+    }).pipe(Effect.provide(freshServer(linearStandIn(world([])))));
+  });
+
   it.effect("asks the workspace of a look that stopped halfway too", () => {
     const second = IssueTrackerAccountId.make("second");
     const ours = world([linearIssue("GEN-1000"), ...many(14)]);

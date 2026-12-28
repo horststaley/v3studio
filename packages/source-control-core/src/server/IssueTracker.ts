@@ -259,11 +259,13 @@ export interface ProjectIssuesApi {
   ) => Effect.Effect<ReadonlyArray<string>, IssueTrackerError>;
   /**
    * Issues that came over from another tracker, each under every key it had there. A key and a
-   * workspace narrow it to the issues a link names.
+   * workspace narrow it to the issues a link names, and a key and a project to those a reference
+   * kept from before that project moved here can mean.
    */
   readonly broughtOver: (named?: {
     readonly key: string;
     readonly workspace?: string | undefined;
+    readonly projectId?: ProjectId | undefined;
   }) => Effect.Effect<
     ReadonlyArray<{
       readonly workspace: string;

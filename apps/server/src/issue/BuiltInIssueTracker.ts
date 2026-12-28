@@ -465,6 +465,13 @@ export const setup = Effect.gen(function* () {
     )
   `.pipe(Effect.orDie);
 
+  // The Linear workspace each project that moved here used until then, or null when it isn't known.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_moves (
+      project_id TEXT PRIMARY KEY,
+      workspace TEXT
+    )
+  `.pipe(Effect.orDie);
   yield* setupGivenOut(sql).pipe(Effect.orDie);
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
 });
@@ -667,6 +674,15 @@ export const make = Effect.gen(function* () {
             ...(named?.workspace === undefined
               ? [sql`1 = 1`]
               : [sql`LOWER(o.workspace) = ${named.workspace.toLowerCase()}`]),
+            // A reference names no workspace: it is the one its project used.
+            ...(named?.projectId === undefined
+              ? []
+              : [
+                  sql`NOT EXISTS (
+                    SELECT 1 FROM builtin_issue_moves m
+                    WHERE m.project_id = ${named.projectId} AND m.workspace <> o.workspace
+                  )`,
+                ]),
           ])}
           ORDER BY i.prefix, i.number, old.key
         `;

@@ -147,7 +147,10 @@ const make = Effect.gen(function* () {
       projectId === undefined ? select : sql`${select} WHERE project_id = ${projectId}`,
   });
 
-  /** For each project whose tracker has changed since `asOf`, what it was bound to then. */
+  /**
+   * For each project whose tracker has changed since `asOf`, what it was bound to then. Work that
+   * began in the very millisecond of a change counts as begun before it.
+   */
   const listPastRows = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Union([BindingRow, UnboundRow]),
@@ -156,7 +159,7 @@ const make = Effect.gen(function* () {
         scope AS "scope", additional_scopes AS "additionalScopes"
       FROM issue_tracker_past_bindings
       WHERE id IN (
-        SELECT MIN(id) FROM issue_tracker_past_bindings WHERE until > ${asOf} GROUP BY project_id
+        SELECT MIN(id) FROM issue_tracker_past_bindings WHERE until >= ${asOf} GROUP BY project_id
       )
     `,
   });

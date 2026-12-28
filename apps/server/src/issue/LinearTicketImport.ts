@@ -78,7 +78,6 @@ interface JobRow {
   readonly readers: string;
   readonly problem: string | null;
   readonly moved_from: string | null;
-  readonly moved_workspace: string | null;
 }
 
 /** The account that last read each workspace, null for the one connected first. */
@@ -204,9 +203,7 @@ const make = Effect.gen(function* () {
       problem TEXT,
       started_at TEXT NOT NULL,
       -- The binding the project had before it moved to V3 Studio, "null" for none; NULL unmoved.
-      moved_from TEXT,
-      -- The Linear workspace that binding's account reached then.
-      moved_workspace TEXT
+      moved_from TEXT
     )
   `.pipe(Effect.orDie);
   yield* sql`
@@ -898,9 +895,10 @@ const make = Effect.gen(function* () {
         ? yield* workspaceOf(before.accountId ?? null).pipe(Effect.orElseSucceed(() => null))
         : null;
     yield* sql`
-      UPDATE ticket_imports SET moved_from = ${movedFrom}, moved_workspace = ${workspace}
-      WHERE project_id = ${projectId}
+      INSERT OR REPLACE INTO builtin_issue_moves (project_id, workspace)
+      VALUES (${projectId}, ${workspace})
     `;
+    yield* sql`UPDATE ticket_imports SET moved_from = ${movedFrom} WHERE project_id = ${projectId}`;
     yield* connections.bindProject({
       projectId,
       binding: {
@@ -936,17 +934,22 @@ const make = Effect.gen(function* () {
       );
     }
     // The account's key may have been replaced by one of another workspace.
+    const [used] = yield* sql<{ readonly workspace: string }>`
+      SELECT workspace FROM builtin_issue_moves
+      WHERE project_id = ${projectId} AND workspace IS NOT NULL
+    `;
     if (
       before?.tracker === LINEAR &&
-      job.moved_workspace !== null &&
-      (yield* workspaceOf(before.accountId ?? null)) !== job.moved_workspace
+      used !== undefined &&
+      (yield* workspaceOf(before.accountId ?? null)) !== used.workspace
     ) {
       return yield* refused(
-        `The Linear account this project used reaches another workspace than ${job.moved_workspace} now. Connect ${job.moved_workspace}, then pick it for the project in its tracker settings.`,
+        `The Linear account this project used reaches another workspace than ${used.workspace} now. Connect ${used.workspace}, then pick it for the project in its tracker settings.`,
       );
     }
     yield* connections.bindProject({ projectId, binding: before });
     yield* sql`UPDATE ticket_imports SET moved_from = NULL WHERE project_id = ${projectId}`;
+    yield* sql`DELETE FROM builtin_issue_moves WHERE project_id = ${projectId}`;
   });
 
   const act = Effect.fn("LinearTicketImport.act")(
