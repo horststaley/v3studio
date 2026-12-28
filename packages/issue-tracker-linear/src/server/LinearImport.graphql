@@ -1,0 +1,309 @@
+# What bringing a project's tickets over reads. Queries only: nothing here may write to Linear.
+# Linear refuses a query over 10,000 points, and a connection multiplies what is in it by its
+# `first`, so a page of ten issues asks for 25 of each and the rest is read apart.
+
+fragment ImportUser on User {
+  id
+  name
+  displayName
+}
+
+fragment ImportExternalUser on ExternalUser {
+  id
+  name
+  displayName
+}
+
+fragment ImportBot on ActorBot {
+  name
+  userDisplayName
+}
+
+fragment ImportPageInfo on PageInfo {
+  hasNextPage
+  endCursor
+}
+
+fragment ImportState on WorkflowState {
+  name
+  type
+}
+
+fragment ImportLabel on IssueLabel {
+  name
+  color
+}
+
+fragment ImportComment on Comment {
+  id
+  body
+  createdAt
+  user {
+    ...ImportUser
+  }
+  externalUser {
+    ...ImportExternalUser
+  }
+  botActor {
+    ...ImportBot
+  }
+}
+
+fragment ImportHistory on IssueHistory {
+  id
+  createdAt
+  actor {
+    ...ImportUser
+  }
+  botActor {
+    ...ImportBot
+  }
+  fromState {
+    ...ImportState
+  }
+  toState {
+    ...ImportState
+  }
+  addedLabels {
+    name
+  }
+  removedLabels {
+    name
+  }
+  fromTitle
+  toTitle
+}
+
+fragment ImportAttachment on Attachment {
+  url
+  title
+}
+
+fragment ImportRelation on IssueRelation {
+  type
+  relatedIssue {
+    identifier
+  }
+}
+
+fragment ImportInverseRelation on IssueRelation {
+  type
+  issue {
+    identifier
+  }
+}
+
+fragment ImportIssue on Issue {
+  id
+  identifier
+  previousIdentifiers
+  title
+  description
+  url
+  createdAt
+  updatedAt
+  completedAt
+  canceledAt
+  trashed
+  priority
+  estimate
+  dueDate
+  state {
+    ...ImportState
+  }
+  creator {
+    ...ImportUser
+  }
+  externalUserCreator {
+    ...ImportExternalUser
+  }
+  botActor {
+    ...ImportBot
+  }
+  assignee {
+    id
+  }
+  cycle {
+    id
+  }
+  parent {
+    identifier
+  }
+  reactions {
+    id
+  }
+}
+
+query T3ImportProjects($first: Int!, $after: String) {
+  organization {
+    urlKey
+  }
+  projects(first: $first, after: $after, includeArchived: true) {
+    nodes {
+      id
+      name
+      archivedAt
+      teams(first: 10) {
+        nodes {
+          key
+        }
+      }
+    }
+    pageInfo {
+      ...ImportPageInfo
+    }
+  }
+}
+
+query T3ImportIssues($project: IssueFilter!, $first: Int!, $after: String) {
+  issues(
+    first: $first
+    after: $after
+    filter: $project
+    orderBy: createdAt
+    includeArchived: true
+  ) {
+    nodes {
+      ...ImportIssue
+      labels(first: 25) {
+        nodes {
+          ...ImportLabel
+        }
+        pageInfo {
+          hasNextPage
+        }
+      }
+      comments(first: 25, orderBy: createdAt) {
+        nodes {
+          ...ImportComment
+        }
+        pageInfo {
+          ...ImportPageInfo
+        }
+      }
+      history(first: 25, orderBy: createdAt) {
+        nodes {
+          ...ImportHistory
+        }
+        pageInfo {
+          ...ImportPageInfo
+        }
+      }
+      attachments(first: 25) {
+        nodes {
+          ...ImportAttachment
+        }
+        pageInfo {
+          hasNextPage
+        }
+      }
+      relations(first: 25) {
+        nodes {
+          ...ImportRelation
+        }
+        pageInfo {
+          hasNextPage
+        }
+      }
+      inverseRelations(first: 25) {
+        nodes {
+          ...ImportInverseRelation
+        }
+        pageInfo {
+          hasNextPage
+        }
+      }
+      children(first: 25) {
+        nodes {
+          identifier
+        }
+        pageInfo {
+          hasNextPage
+        }
+      }
+    }
+    pageInfo {
+      ...ImportPageInfo
+    }
+  }
+}
+
+query T3ImportComments($id: String!, $after: String) {
+  issue(id: $id) {
+    comments(first: 100, after: $after, orderBy: createdAt) {
+      nodes {
+        ...ImportComment
+      }
+      pageInfo {
+        ...ImportPageInfo
+      }
+    }
+  }
+}
+
+query T3ImportHistory($id: String!, $after: String) {
+  issue(id: $id) {
+    history(first: 100, after: $after, orderBy: createdAt) {
+      nodes {
+        ...ImportHistory
+      }
+      pageInfo {
+        ...ImportPageInfo
+      }
+    }
+  }
+}
+
+# Linear's cursor over an issue's labels repeats labels, so a long list is read again as one page.
+query T3ImportBeside($id: String!) {
+  issue(id: $id) {
+    labels(first: 250) {
+      nodes {
+        ...ImportLabel
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+    attachments(first: 250) {
+      nodes {
+        ...ImportAttachment
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+    relations(first: 250) {
+      nodes {
+        ...ImportRelation
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+    inverseRelations(first: 250) {
+      nodes {
+        ...ImportInverseRelation
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+    children(first: 250) {
+      nodes {
+        identifier
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+  }
+}
+
+query T3ImportNumbered($filter: IssueFilter!) {
+  issues(first: 1, filter: $filter, includeArchived: true) {
+    nodes {
+      number
+    }
+  }
+}

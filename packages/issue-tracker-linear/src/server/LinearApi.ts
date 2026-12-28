@@ -54,9 +54,9 @@ export type LinearAttachment = Attachment;
 export type LinearHistoryEntry = IssueHistory;
 
 export const KIND = LINEAR_KIND;
-const DEFAULT_API_URL = "https://api.linear.app/graphql";
+export const DEFAULT_API_URL = "https://api.linear.app/graphql";
 
-const LinearApiConfig = Config.all({
+export const LinearApiConfig = Config.all({
   apiUrl: Config.String("T3CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
 });
 
@@ -160,17 +160,28 @@ export class LinearApi extends Context.Service<
 >()("@t3tools/issue-tracker-linear/server/LinearApi") {}
 
 /** The API key a call is sent with: the stored one, or a new one being vetted. */
-class LinearToken extends Context.Service<LinearToken, string>()(
+export class LinearToken extends Context.Service<LinearToken, string>()(
   "@t3tools/issue-tracker-linear/server/LinearApi/LinearToken",
 ) {}
 
-class LinearAuth extends GraphQLMiddleware.Service<LinearAuth, { requires: LinearToken }>()(
+export class LinearAuth extends GraphQLMiddleware.Service<LinearAuth, { requires: LinearToken }>()(
   "@t3tools/issue-tracker-linear/server/LinearApi/LinearAuth",
 ) {}
 
+export const layerLinearAuth = Layer.succeed(
+  LinearAuth,
+  GraphQLMiddleware.mapRequest((request) =>
+    Effect.gen(function* () {
+      const token = yield* LinearToken;
+      // A personal API key goes in as-is; `Bearer` is for OAuth tokens, which this is not.
+      return { ...request, headers: Headers.set(request.headers, "authorization", token) };
+    }),
+  ),
+);
+
 const LinearGroup = LinearApiGraphQLGroup.middleware(LinearAuth);
 
-const fail = (
+export const fail = (
   operation: string,
   reason: IssueTrackerError["reason"],
   detail: string,
@@ -195,7 +206,7 @@ function resetAtFromHeader(value: string | undefined, now: number): number | und
 }
 
 /** Linear's answer as the tracker's error. Linear writes its messages for people. */
-const toTrackerError = (
+export const toTrackerError = (
   operation: string,
   error: GraphQLClientError.GraphQLClientError,
   now: number,
@@ -243,16 +254,7 @@ export const make = Effect.gen(function* () {
   const client = yield* GraphQLClient.make(LinearGroup).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layer.succeed(
-          LinearAuth,
-          GraphQLMiddleware.mapRequest((request) =>
-            Effect.gen(function* () {
-              const token = yield* LinearToken;
-              // A personal API key goes in as-is; `Bearer` is for OAuth tokens, which this is not.
-              return { ...request, headers: Headers.set(request.headers, "authorization", token) };
-            }),
-          ),
-        ),
+        layerLinearAuth,
         GraphQLProtocol.layerHttp({ url: config.apiUrl }).pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient)),
         ),
