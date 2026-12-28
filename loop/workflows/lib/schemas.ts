@@ -299,3 +299,9 @@ export const ProofChecked = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
   Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
 ]);
+
+/** The threads a project's dispatcher runs made, and the one it last worked in. */
+export const DispatcherThreads = Schema.Struct({
+  last: Schema.String,
+  made: Schema.Array(Schema.String),
+});

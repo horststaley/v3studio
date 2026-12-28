@@ -11,6 +11,7 @@ import type {
   VcsDiscoveryItem,
 } from "@t3tools/contracts/sourceControl";
 import type { VcsDriverKind } from "@t3tools/contracts/vcs";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
@@ -109,6 +110,12 @@ function RedactedAccount(props: { readonly account: string | null }) {
     />
   );
 }
+
+/** Signed in, or there with a sign-in that can't be told or whose hosts are all turned off. */
+const isHostSetUp = ({ status, auth }: SourceControlProviderDiscoveryItem) =>
+  status === "available" &&
+  (auth.status !== "unauthenticated" ||
+    auth.accounts?.some((entry) => entry.authenticated) === true);
 
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
   if (isVcsNotReady(item)) return "bg-muted-foreground/35";
@@ -564,6 +571,29 @@ export function SourceControlSettingsPanel() {
       </SettingsSearchTarget>
     );
   };
+  const hostRow = (item: SourceControlProviderDiscoveryItem) => (
+    <DiscoveryItemRow
+      key={`provider:${item.kind}`}
+      item={item}
+      offered={{
+        checked: isSourceControlProviderOffered(offeredProviders, item.kind),
+        disabled: !canUpdateSettings,
+        onChange: (checked) => {
+          if (environmentId === null) return;
+          void updateSettings({
+            environmentId,
+            input: { patch: { offeredSourceControlProviders: { [item.kind]: checked } } },
+          });
+        },
+      }}
+    >
+      {hostSettingsPanel(item)}
+    </DiscoveryItemRow>
+  );
+  const setUp = result.sourceControlProviders.filter(isHostSetUp);
+  // With none set up there is nothing to fold the others under.
+  const hosts = setUp.length === 0 ? result.sourceControlProviders : setUp;
+  const otherHosts = result.sourceControlProviders.filter((item) => !hosts.includes(item));
   const scanButton = (
     <SharedTooltipTrigger
       render={
@@ -644,26 +674,18 @@ export function SourceControlSettingsPanel() {
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
-              {result.sourceControlProviders.map((item) => (
-                <DiscoveryItemRow
-                  key={`provider:${item.kind}`}
-                  item={item}
-                  offered={{
-                    checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-                    disabled: !canUpdateSettings,
-                    onChange: (checked) =>
-                      void updateSettings({
-                        environmentId,
-                        input: {
-                          patch: { offeredSourceControlProviders: { [item.kind]: checked } },
-                        },
-                      }),
-                  }}
-                >
-                  {hostSettingsPanel(item)}
-                </DiscoveryItemRow>
-              ))}
+              {hosts.map(hostRow)}
             </SettingsSection>
+          ) : null}
+          {otherHosts.length > 0 ? (
+            <FoldedSettingsSection
+              id="source-control-other-hosts"
+              title={gt`Other hosts`}
+              summary={otherHosts.map((item) => item.label).join(", ")}
+              opensFor={otherHosts.map((item) => sourceControlHostSettingsSearchId(item.kind))}
+            >
+              {otherHosts.map(hostRow)}
+            </FoldedSettingsSection>
           ) : null}
         </>
       ) : (

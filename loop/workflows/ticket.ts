@@ -1345,7 +1345,7 @@ export const ticket = workflow(
         detail.state.name === p.done ? Effect.void : issues.setState(issue, p.done),
       ),
     );
-    return { pr, merged: true };
+    return { pr, base: p.base, merged: true };
   }),
 );
 

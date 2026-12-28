@@ -13,26 +13,36 @@ import {
   changeLines,
   dispatcherStopped,
   fieldGroups,
-  firstLine,
+  foldedNotes,
+  foundFor,
   formKey,
+  isEmptyText,
   lostBlanks,
   modelSlots,
+  neededOnServer,
   newEntry,
   newEntryProblem,
   pickedEntry,
+  placedFields,
   problemsAt,
+  saidValue,
+  settingsNames,
+  shownFields,
+  startsOpen,
   savedAlone,
   branchNames,
   spanParts,
   spanText,
   startingValues,
   valueText,
+  versionText,
   waitingEntries,
   withEntry,
   withField,
   withNewSlot,
   withSlot,
   withValue,
+  zoneText,
 } from "./workflowSettings.ts";
 
 const field = (
@@ -355,21 +365,23 @@ describe("editing a draft", () => {
     expect(withEntry(draft, "gone", (entry) => ({ ...entry, on: false }))).toBe(draft);
   });
 
-  it("shows the entry asked for, the shared fields for an empty name, else the first entry", () => {
-    expect(pickedEntry(["api", "app"], "app", true)).toBe("app");
-    expect(pickedEntry(["api", "app"], "", true)).toBeNull();
-    expect(pickedEntry(["api", "app"], "", false)).toBe("api");
-    expect(pickedEntry(["api", "app"], "gone", true)).toBe("api");
-    expect(pickedEntry(["api", "app"], null, true)).toBe("api");
-    expect(pickedEntry([], null, true)).toBeNull();
+  it("shows the entry asked for, else the first entry", () => {
+    expect(pickedEntry(["api", "app"], "app")).toBe("app");
+    // As a link to the shared settings' own page was, from before they stood under "More".
+    expect(pickedEntry(["api", "app"], "")).toBe("api");
+    expect(pickedEntry(["api", "app"], "gone")).toBe("api");
+    expect(pickedEntry(["api", "app"], null)).toBe("api");
+    // Sorted by title, "app" comes first; the form stays on the entry it showed.
+    expect(pickedEntry(["app", "api"], null)).toBe("api");
+    expect(pickedEntry([], null)).toBeNull();
   });
 });
 
 describe("a brief", () => {
-  it("shows its first line with words on it", () => {
-    expect(firstLine("\n  \r\n  Build the ticket. \nThen stop.")).toBe("Build the ticket.");
-    expect(firstLine(" \n")).toBe("");
-    expect(firstLine(undefined)).toBe("");
+  it("is empty with no words in it", () => {
+    expect(isEmptyText("\n Build the ticket.")).toBe(false);
+    expect(isEmptyText(" \n")).toBe(true);
+    expect(isEmptyText(undefined)).toBe(true);
   });
 
   it("knows the listed blanks an edit lost, however they are spaced", () => {
@@ -595,5 +607,353 @@ describe("dispatcherStopped", () => {
       since: ended,
       fromMs: Date.parse(ended) + 3 * 60_000,
     });
+  });
+});
+
+describe("fields that a switch turns on", () => {
+  const declaration = {
+    shared: [field("poll", "span")],
+    fields: [
+      field("agent", "switch", { default: false }),
+      field("digest", "switch", { default: false, when: ["agent"] }),
+      field("time", "text", { default: "08:30", when: ["digest"] }),
+      field("report", "switch", { default: false, more: true, when: ["agent"] }),
+      field("zone", "text", { default: "UTC", more: true, when: ["digest", "report"] }),
+    ],
+  };
+  const values = (given: Record<string, string | boolean>) => ({
+    shared: { poll: "5 minutes" },
+    entries: { garden: { on: true, values: { time: "08:30", zone: "UTC", ...given } } },
+  });
+  const shown = (
+    saved: WorkflowSettingsGroup["values"],
+    draft = saved,
+    problems: Parameters<typeof shownFields>[3] = [],
+  ) => {
+    const { first, more } = shownFields(
+      placedFields(declaration, "garden"),
+      saved,
+      draft,
+      problems,
+    );
+    return [...first, ...more].map((one) => one.field.key);
+  };
+
+  it("leaves out what does nothing, also behind a switch that is left out itself", () => {
+    expect(shown(values({}))).toEqual(["agent", "poll"]);
+    expect(shown(values({ digest: true, time: "07:00" }))).toEqual(["agent", "poll"]);
+    expect(shown(values({ agent: true }))).toEqual(["agent", "digest", "report", "poll"]);
+    expect(shown(values({ agent: true, report: true }))).toEqual([
+      "agent",
+      "digest",
+      "report",
+      "zone",
+      "poll",
+    ]);
+    expect(shown(values({ agent: true, digest: true }))).toHaveLength(6);
+  });
+
+  it("still shows an edit not saved yet and a problem", () => {
+    const off = values({ agent: true });
+    expect(shown(off, values({ agent: true, time: "07:00" }))).toContain("time");
+    expect(shown(off, off, [{ entry: "garden", field: "zone", message: "No." }])).toContain("zone");
+    // A new entry has its defaults to differ from.
+    const none = { ...off, entries: {} };
+    expect(shown(none, values({ agent: false, digest: false, report: false }))).toEqual([
+      "agent",
+      "poll",
+    ]);
+  });
+
+  it("still shows one that a save needs a value for", () => {
+    const token = field("token", "text", { when: ["agent"] });
+    const placed = placedFields({ ...declaration, fields: [...declaration.fields, token] }, "a");
+    const keys = (given: Record<string, string>) => {
+      const all = { shared: {}, entries: { a: { on: true, values: given } } };
+      return shownFields(placed, all, all, []).first.map((one) => one.field.key);
+    };
+    expect(keys({})).toEqual(["agent", "token"]);
+    expect(keys({ token: "x" })).toEqual(["agent"]);
+  });
+});
+
+describe("the history and the server's part", () => {
+  it("names the files a version came from once", () => {
+    expect(versionText({ savedBy: "the file", note: "Taken over from the file" })).toBe(
+      "Taken over from the file",
+    );
+    expect(versionText({ savedBy: "My phone", note: "Undid version 2" })).toBe(
+      "My phone · Undid version 2",
+    );
+    expect(versionText({ savedBy: "My phone", note: null })).toBe("My phone");
+  });
+
+  it("asks for what is missing or can't be told, and for nothing without an entry", () => {
+    const item = (label: string, done: boolean | null) => ({ label, done });
+    const outside = {
+      title: "Set on the server",
+      change: "",
+      problem: null,
+      shared: [],
+      entries: {
+        garden: { items: [], checklist: [item("a", true), item("b", false), item("c", null)] },
+      },
+    };
+    expect(neededOnServer(outside, "garden").map(({ label }) => label)).toEqual(["b", "c"]);
+    expect(neededOnServer(outside, "shed")).toEqual([]);
+    expect(neededOnServer(outside, null)).toEqual([]);
+  });
+});
+
+describe('what stands under "More"', () => {
+  const more = { more: true };
+  const declaration: WorkflowSettingsDeclaration = {
+    name: "loop",
+    title: "Loop",
+    entryNoun: "project",
+    shared: [field("poll", "span", { default: "15 minutes" })],
+    fields: [
+      field("builder", "model"),
+      field("project", "choice", { from: "projects", ...more }),
+      field("repo", "choice", more),
+      field("rounds", "number", { default: 3, ...more }),
+      field("method", "choice", {
+        default: "squash",
+        options: [{ value: "rebase", label: "Rebase" }],
+        ...more,
+      }),
+      field("sites", "text", { optional: true, ...more }),
+      field("wait", "span", { default: "1 hour", ...more }),
+      field("looks", "number", { default: 60, ...more }),
+      field("report", "switch", { default: false, ...more }),
+      field("own", "long-text", { optional: true, ...more }),
+      field("files", "long-text", { confirm: true, ...more }),
+    ],
+  };
+  const standard = { project: "p1", repo: "demo/garden", rounds: 3, method: "squash" };
+  const values = (garden: Record<string, unknown>, poll = "15 minutes") =>
+    ({
+      shared: { poll },
+      entries: {
+        garden: {
+          on: true,
+          values: { ...standard, wait: "1 hour", looks: 60, report: false, ...garden },
+        },
+      },
+    }) as WorkflowSettingsGroup["values"];
+  const under = placedFields(declaration, "garden").more;
+  const said = (
+    saved: WorkflowSettingsGroup["values"],
+    draft = saved,
+    problems: Parameters<typeof foldedNotes>[3] = [],
+  ) => {
+    const { notes, others } = foldedNotes(under, saved, draft, problems);
+    return [
+      ...notes.map((note) =>
+        [
+          note.field.key,
+          ...(note.missing ? ["missing"] : []),
+          ...(note.unsaved ? ["unsaved"] : []),
+          ...note.problems,
+        ].join(" "),
+      ),
+      ...(others === 0 ? [] : [`and ${others} more`]),
+    ];
+  };
+
+  it("is what the declaration says, then what every entry shares", () => {
+    const { first, more: folded } = placedFields(declaration, "garden");
+    expect(first.map((one) => [one.entry, one.field.key])).toEqual([["garden", "builder"]]);
+    expect(folded).toHaveLength(declaration.fields.length);
+    expect(folded.at(-1)).toMatchObject({ entry: null, field: { key: "poll" } });
+    // Without an entry there are only the shared ones, which then aren't folded away.
+    expect(placedFields(declaration, null)).toEqual({
+      first: [{ entry: null, field: declaration.shared[0] }],
+      more: [],
+    });
+  });
+
+  it("holds every field of a server from before any folded, at once", () => {
+    const fields = declaration.fields.map(({ more: _more, ...rest }) => rest);
+    const old = placedFields({ shared: declaration.shared, fields }, "garden");
+    expect(old.first.map((one) => one.field.key)).toEqual(fields.map(({ key }) => key));
+    expect(old.more.map((one) => one.field.key)).toEqual(["poll"]);
+  });
+
+  it("takes an empty long text for a value, as a save does", () => {
+    const text = field("text", "long-text", more);
+    const missing = (value?: string) => {
+      const all = {
+        shared: {},
+        entries: { a: { on: true, values: value === undefined ? {} : { text: value } } },
+      };
+      return foldedNotes([{ entry: "a", field: text }], all, all, []).notes.length > 0;
+    };
+    expect(missing()).toBe(true);
+    expect(missing("")).toBe(false);
+  });
+
+  it("takes an empty list for a value unless it needs some", () => {
+    const all = { shared: {}, entries: { a: { on: true, values: { labels: [] } } } };
+    const missing = (min?: number) => {
+      const labels = field("labels", "choices", { ...more, ...(min === undefined ? {} : { min }) });
+      return foldedNotes([{ entry: "a", field: labels }], all, all, []).notes.length > 0;
+    };
+    expect(missing()).toBe(false);
+    expect(missing(1)).toBe(true);
+  });
+
+  it("starts open when something in it is missing or wrong, not when it is only changed", () => {
+    const opens = (
+      saved: WorkflowSettingsGroup["values"],
+      problems: Parameters<typeof foldedNotes>[3] = [],
+    ) => startsOpen(foldedNotes(under, saved, saved, problems).notes);
+    expect(opens(values({ method: "rebase" }))).toBe(false);
+    expect(opens(values({ repo: "" }))).toBe(true);
+    const wrong = { entry: "garden", field: "wait", message: "Too long." };
+    expect(opens(values({}), [wrong])).toBe(true);
+  });
+
+  it("names a changed value while folded, and no value that is as it comes", () => {
+    expect(said(values({}))).toEqual([]);
+    expect(said(values({ method: "rebase" }))).toEqual(["method"]);
+    expect(said(values({}, "5 minutes"))).toEqual(["poll"]);
+  });
+
+  it("names at most four changed values and counts the rest, but never an edit away", () => {
+    const changed = values(
+      {
+        rounds: 5,
+        method: "rebase",
+        // Set, with no default that it could differ from.
+        sites: "docs.example.com",
+        wait: "2 hours",
+        looks: 90,
+        report: true,
+      },
+      "5 minutes",
+    );
+    expect(said(changed)).toEqual(["rounds", "method", "wait", "looks", "and 2 more"]);
+    const edited = {
+      rounds: 6,
+      method: "squash",
+      sites: "docs.example.org",
+      wait: "3 hours",
+      looks: 90,
+      report: false,
+    };
+    expect(said(changed, values(edited, "5 minutes"))).toEqual([
+      "rounds unsaved",
+      "method unsaved",
+      "sites unsaved",
+      "wait unsaved",
+      "report unsaved",
+      "looks",
+      "poll",
+    ]);
+  });
+
+  it("always names a value that is missing, and what a save was refused for", () => {
+    const { repo: _repo, ...rest } = values({}).entries["garden"]!.values;
+    const none = {
+      shared: { poll: "15 minutes" },
+      entries: { garden: { on: true, values: rest } },
+    };
+    expect(said(none)).toEqual(["repo missing"]);
+    expect(
+      said(values({}), values({}), [
+        { entry: "garden", field: "wait", message: "Too short." },
+        { entry: null, field: "poll", message: "Too often." },
+        { entry: "kitchen", field: "rounds", message: "Not this one." },
+      ]),
+    ).toEqual(["wait Too short.", "poll Too often."]);
+  });
+
+  it("names what a project not saved yet still needs, not what it starts with", () => {
+    const added = {
+      ...values({}),
+      entries: { ...values({}).entries, garden: newEntry(declaration) },
+    };
+    expect(said({ shared: { poll: "15 minutes" }, entries: {} }, added)).toEqual([
+      "project missing",
+      "repo missing",
+    ]);
+  });
+});
+
+describe("what the page calls things", () => {
+  const project = field("project", "choice", { from: "projects" });
+  const chat = field("chat", "text", {
+    found: true,
+    project: "project",
+    optional: true,
+    empty: "Its current chat",
+  });
+  const group = {
+    declaration: { name: "loop", title: "Loop", shared: [], fields: [project, chat] },
+    outside: {
+      title: "",
+      change: "",
+      problem: null,
+      shared: [],
+      entries: {
+        a: { items: [], checklist: [], choices: { chat: [{ value: "t1", label: "Spring" }] } },
+      },
+    },
+  };
+  const titles: Readonly<Record<string, string>> = { p1: "Garden", p2: "Kitchen" };
+  const names = settingsNames(
+    group,
+    {
+      a: { on: true, values: { project: "p1" } },
+      b: { on: true, values: { project: "p2" } },
+      c: { on: true, values: { project: "p2" } },
+      d: { on: true, values: { project: "gone" } },
+    },
+    (id) => titles[id],
+  );
+
+  it("offers what the server found only while the entry's project is the saved one", () => {
+    const now = (id: string) => ({
+      shared: {},
+      entries: { a: { on: true, values: { project: id } } },
+    });
+    const saved = { ...group, values: now("p1") };
+    expect(foundFor(saved, "a", chat, now("p1"))).toEqual([{ value: "t1", label: "Spring" }]);
+    expect(foundFor(saved, "a", chat, now("p2"))).toEqual([]);
+    expect(foundFor(saved, "a", project, now("p2"))).toBeUndefined();
+    expect(foundFor(saved, null, chat, now("p1"))).toBeUndefined();
+  });
+
+  it("gives a project its own name, and says which of two for one it is", () => {
+    expect(["a", "b", "c", "d", "e"].map(names.entry)).toEqual([
+      "Garden",
+      "Kitchen (b)",
+      "Kitchen (c)",
+      "d",
+      "e",
+    ]);
+  });
+
+  it("says a value in words, never as an id it knows the name of", () => {
+    const says = (of: WorkflowSettingsField, value: unknown) =>
+      saidValue(of, value, names, mSource);
+    expect(says(project, "p1")).toBe("Garden");
+    expect(says(chat, "t1")).toBe("Spring");
+    expect(says(chat, undefined)).toBe("Its current chat");
+    // Deleted, or older than those the server offers: never the id.
+    expect(says(chat, "t9")).toBe("one not listed here");
+    expect(says(project, "p9")).toBe("one not listed here");
+    expect(says(field("a", "switch"), true)).toBe("on");
+    expect(says(field("a", "long-text"), "Be kind.")).toBe("edited");
+    expect(says(field("a", "choices"), [])).toBe("none");
+  });
+
+  it("says which zone a time is in, from the zone beside it or that one's default", () => {
+    const at = field("at", "text", { zone: "zone" });
+    const fields = [at, field("zone", "text", { default: "Europe/Paris" })];
+    expect(zoneText(at, fields, { zone: "America/Los_Angeles" }, mSource)).toBe("Los Angeles time");
+    expect(zoneText(at, fields, {}, mSource)).toBe("Paris time");
+    expect(zoneText(fields[1]!, fields, {}, mSource)).toBeNull();
   });
 });

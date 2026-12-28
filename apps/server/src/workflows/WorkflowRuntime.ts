@@ -30,6 +30,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
@@ -38,8 +39,8 @@ import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 import { WorkflowSettingsError } from "@t3tools/contracts/workflowSettings";
-import type { Declared, SettingsSource } from "./settings.ts";
-import { declare, noSettings } from "./settings.ts";
+import type { Declared, OutsideReads, SettingsSource } from "./settings.ts";
+import { declare, noReads, noSettings } from "./settings.ts";
 import * as WorkflowPictures from "./WorkflowPictures.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
@@ -362,6 +363,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   where: string,
   kept: Effect.Effect<boolean>,
   store: WorkflowSettings.SettingsStore = WorkflowSettings.memoryStore(),
+  reads: OutsideReads = noReads,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -958,6 +960,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         Effect.forkIn(outer),
         Effect.asVoid,
       ),
+    reads,
   });
 
   return Context.make(Workflows.Workflows, service).pipe(
@@ -1231,6 +1234,8 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const store = yield* WorkflowSettings.makeStore;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const reads = yield* WorkflowSettings.makeReads(threads.getThreadShell);
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(
@@ -1251,6 +1256,7 @@ export const layer = Layer.effectContext(
           Effect.orElseSucceed(() => true),
         ),
         store,
+        reads,
       ),
       where,
     );
