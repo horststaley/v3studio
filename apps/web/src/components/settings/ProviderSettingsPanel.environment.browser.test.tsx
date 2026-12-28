@@ -486,6 +486,23 @@ describe("EnvironmentProviderSettings agents behind More", () => {
     await screen.rerender(panel());
     await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
   });
+
+  it("stays on an agent that is signed out there, though it moves behind More", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [codexId]: { driver: provider().driver, enabled: false } },
+    };
+    const off = { ...provider(), enabled: false };
+    await setProviders([{ ...off, auth: { status: "authenticated" } }, claude]);
+    await using screen = await render(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+    page.getByRole("button", { name: "More actions for Codex" }).element().focus();
+    await setProviders([{ ...off, auth: { status: "unauthenticated" } }, claude]);
+    await screen.rerender(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+    await expect.element(agent("More agents")).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("EnvironmentProviderSettings instance removal", () => {

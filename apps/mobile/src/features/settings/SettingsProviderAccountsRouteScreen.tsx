@@ -41,7 +41,7 @@ export function SettingsProviderAccountsRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { scopeConfigPending } = useSettingsEnvironmentFilter();
+  const { scopeConfigPending, selectProject } = useSettingsEnvironmentFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
     newProviderEnvironments(online, projectSelected),
@@ -145,13 +145,19 @@ export function SettingsProviderAccountsRouteScreen({
                     <MatrixListRow
                       leading={<ProviderIcon provider={unlisted.driverKind} size={22} />}
                       title={unlisted.label}
-                      note={{ text: gt`Not set up` }}
+                      note={{
+                        text: projectSelected
+                          ? gt`Not set up where this project is`
+                          : gt`Not set up`,
+                      }}
                       {...(canAddUnlisted
                         ? {
                             action: gt({ context: "verb, adds a provider" })`Add`,
                             onPress: () => setAdding(true),
                           }
-                        : {})}
+                        : projectSelected
+                          ? { action: gt`All projects`, onPress: () => selectProject(null) }
+                          : {})}
                     />
                   ) : null}
                 </EnvironmentMatrix>

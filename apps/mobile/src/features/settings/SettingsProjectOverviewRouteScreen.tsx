@@ -5,6 +5,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
@@ -58,12 +59,16 @@ import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 
 /** Settings → Projects: every project, or the one the filter above it picks. */
 export function SettingsProjectOverviewRouteScreen() {
+  const gt = useGT();
   const navigation = useNavigation();
+  const menu = useSettingsEnvironmentMenu();
   const { selectedProjectKey, selectProject, getSelectedProjectKey } =
     useSettingsEnvironmentFilter();
   if (selectedProjectKey === null) return <ProjectList />;
   return (
     <ProjectPage
+      title={gt`Projects`}
+      menu={menu}
       projectKey={selectedProjectKey}
       onProjectRemoved={(projectKey) => {
         // The filter can move to another project while a removal is still running.
@@ -81,9 +86,14 @@ export function SettingsProjectOverviewRouteScreen() {
 export function SettingsProjectDetailRouteScreen({
   route,
 }: StaticScreenProps<{ readonly projectKey: string }>) {
+  const gt = useGT();
   const navigation = useNavigation();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
   return (
     <ProjectPage
+      title={gt`Project`}
+      // The page keeps its project, so its menu only picks environments.
+      menu={menu}
       projectKey={route.params.projectKey}
       onProjectRemoved={() => closeProjectPages(navigation, route.params.projectKey)}
     />
@@ -151,12 +161,12 @@ function ProjectList() {
 }
 
 function ProjectPage(props: {
+  readonly title: string;
+  readonly menu: AppBarMenu;
   readonly projectKey: string;
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
   const { projectKey: selectedProjectKey } = props;
-  const gt = useGT();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const [isRemoving, setIsRemoving] = useState(false);
   const removalPending = useRef(false);
@@ -178,7 +188,7 @@ function ProjectPage(props: {
       .filter((project) => selectedEnvironmentIds.has(project.environmentId)) ?? [];
 
   return (
-    <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
+    <SettingsScreen title={props.title} menus={[props.menu]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"

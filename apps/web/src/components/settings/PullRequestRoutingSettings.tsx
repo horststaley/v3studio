@@ -122,7 +122,7 @@ export function PullRequestRoutingSettings({
           >
             <SelectTrigger
               size="xs"
-              className="w-44"
+              className="w-52"
               aria-label={gt`${{ environment: environment.label }} pull request sharing`}
             >
               <SelectValue />

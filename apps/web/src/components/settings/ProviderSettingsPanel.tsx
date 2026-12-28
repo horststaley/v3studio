@@ -417,15 +417,18 @@ export function EnvironmentProviderSettings({
   const detailRef = useSettingsSearchTarget<HTMLDivElement>(
     searchedDriver && agentSearchId(searchedDriver),
   );
-  // The agent a search led to, or one changed here: turning it off must not swap the page.
+  // The agent a search led to, or one touched here: turning it off must not swap the page.
   const [kept, setKept] = useState<{
+    readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;
     readonly requested: ProviderInstanceId | undefined;
   } | null>(null);
   const keepOpen = (instanceId: ProviderInstanceId) =>
-    setKept({ instanceId, requested: requestedInstanceId });
+    setKept({ environmentId, instanceId, requested: requestedInstanceId });
   const openInstanceId =
-    kept !== null && kept.requested === requestedInstanceId ? kept.instanceId : requestedInstanceId;
+    kept !== null && kept.environmentId === environmentId && kept.requested === requestedInstanceId
+      ? kept.instanceId
+      : requestedInstanceId;
   const onOpenInstance = (next: ProviderInstanceId | null) => {
     setKept(null);
     requestInstance(next);
@@ -845,6 +848,9 @@ export function EnvironmentProviderSettings({
             data-provider-detail
             ref={detailRef}
             tabIndex={-1}
+            onFocus={() => {
+              if (openRow && openRow.instanceId !== openInstanceId) keepOpen(openRow.instanceId);
+            }}
             className="min-w-0 outline-none @min-[48rem]/providers:min-h-0"
           >
             {/* Its name and switch, not its middle: an agent's settings can be taller than the window. */}
