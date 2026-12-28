@@ -97,6 +97,8 @@ Schema.Record(Schema.String, Schema.Number); // two arguments, not an object
 | `resumeAfter` | No       | Durations to wait before auto-resuming a paused run. Defaults to `["5 minutes", "20 minutes", "80 minutes"]`. The server checks about every 15 seconds, so shorter waits act as 15 seconds. |
 | `asks`        | No       | The kinds of question it asks, each with a label: `{ feature: "Feature wanted?" }`. An `ask` names one as its `kind`; a question of a kind not listed here shows under Other.               |
 | `concurrency` | No       | At most this many runs of the workflow at once; later ones queue (see Pools and limits).                                                                                                    |
+| `listed`      | No       | `"background"` for runs a person need not follow, such as a timer or a watcher: they sit behind one line at the end of the list unless they ask, fail or pause.                             |
+| `steps`       | No       | `(step) => { title?, outcome?, bookkeeping? }`: words for steps by their name, asked each time a run is shown, so they reach steps that already ran. They go before a step's `label`.       |
 | `onEnd`       | No       | `(payload, { id, outcome, reason }) => Effect`: cleanup hook run once when the run ends.                                                                                                    |
 
 The body is `Effect.fn(function* (payload, run) { … })`, where `run.id` is the run's id. Use `yield*` on every primitive.

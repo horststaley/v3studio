@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { IssueDetail, WorkflowRunReference } from "@t3tools/contracts";
+import type { IssueDetail, WorkflowRunReference, WorkflowStep } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -729,28 +729,26 @@ const ticketDetail = (world: World) => {
 /** The run's journaled steps and its end, once it has ended or stopped to ask nothing more. */
 export interface Ended {
   readonly run: WorkflowRun;
-  readonly steps: ReadonlyArray<{
-    readonly name: string;
-    readonly kind: string;
-    readonly status: string;
-    readonly result: unknown;
-    readonly request?: unknown;
-    readonly detail: string | null;
-    /** How the step reads to a person, as the server keeps it beside the step. */
-    readonly title?: string;
-    readonly task?: string;
-    readonly taskPoints?: ReadonlyArray<string>;
-    readonly outcome?: string;
-    readonly points?: ReadonlyArray<string>;
-    readonly group?: string;
-    readonly together?: string;
-    readonly section?: string;
-    readonly sectionStopped?: string;
-    readonly bookkeeping?: boolean;
-  }>;
+  readonly steps: ReadonlyArray<WorkflowStep>;
   /** What the run touched, and which steps did. */
   readonly references: ReadonlyArray<WorkflowRunReference>;
 }
+
+/** Fails a test whose run shows, without all its steps, one only its author has a name for. */
+export const plainSteps = (
+  steps: ReadonlyArray<Pick<WorkflowStep, "name" | "kind" | "title" | "bookkeeping">>,
+) => {
+  const unnamed = steps.filter(
+    // A question shows its own title; a wait for a time or for a place in a pool has the app's words.
+    (step) =>
+      step.bookkeeping !== true &&
+      step.title === undefined &&
+      !["ask", "sleep", "queue"].includes(step.kind),
+  );
+  if (unnamed.length > 0) {
+    throw new Error(`Steps with no plain words: ${unnamed.map((step) => step.name).join(", ")}`);
+  }
+};
 
 export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "completed",
@@ -1168,6 +1166,10 @@ export const runTicket = async (scenario: Scenario) => {
   });
   try {
     const ended = await Effect.runPromise(Effect.provide(program, NodeServices.layer));
+    // An older workflow file named its steps as it did then.
+    if (scenario.upgrade === undefined && scenario.restart?.from === undefined) {
+      plainSteps(ended.steps);
+    }
     return { world, ...ended };
   } finally {
     world.aristotle();

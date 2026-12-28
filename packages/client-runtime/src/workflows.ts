@@ -550,7 +550,9 @@ const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: 
     ? "Saved its place"
     : step.kind === "sleep"
       ? "Waiting"
-      : readableWorkflowStepName(step.name);
+      : step.kind === "queue"
+        ? "Waiting for its turn"
+        : readableWorkflowStepName(step.name);
 
 /** What a step reads as on its own row: its title, else its name made readable. */
 export const workflowStepLabel = (
@@ -575,14 +577,6 @@ export function workflowStepOutcomeAmong(
 export const workflowStepText = (
   step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome"> & { readonly kind?: string },
 ) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
-
-/** Whether a run is of this workflow or invoked one, so a workflow that only runs inside others is found. */
-export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): boolean {
-  return (
-    node.run.workflow === workflow ||
-    node.children.some((child) => workflowRunInvolves(child, workflow))
-  );
-}
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 
