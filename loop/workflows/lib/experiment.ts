@@ -419,7 +419,7 @@ const termsOf = ({ project, limits }: ExperimentRun) => ({
   stops: [
     `after ${count(limits.rounds, "round", "rounds")}`,
     `after ${lasting(limits.time_seconds)}`,
-    `once ${dollars(limits.money_micros)} is spent on training`,
+    `before training would cost more than ${dollars(limits.money_micros)}`,
     `after ${count(limits.patience_rounds, "round", "rounds")} in a row without an improvement`,
   ],
   note: "The trainer is a stand-in that trains nothing, so its price is pretend.",

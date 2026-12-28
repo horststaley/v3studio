@@ -40,7 +40,7 @@ describe("the Archimedes experiment", () => {
       stops: [
         "after 3 rounds",
         "after 1 hour",
-        "once $0.05 is spent on training",
+        "before training would cost more than $0.05",
         "after 1 round in a row without an improvement",
       ],
       note: "The trainer is a stand-in that trains nothing, so its price is pretend.",
