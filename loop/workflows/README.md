@@ -362,9 +362,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
   that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
   Any other difference is refused, and so is any inside a code block, even one of those. A blank
-  line above or below a quote counts too, as it decides what the quote reads as. A text with a line
-  that starts as HTML or says where a link goes (`[a]: b`), or where it can't be told what is code,
-  gets no such leeway.
+  line above or below a quote counts too, as it decides what the quote reads as. A text with a
+  table, with a line that starts as HTML or says where a link goes (`[a]: b`), or where it can't be
+  told what is code, gets no such leeway.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -420,9 +420,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   brief quotes each and says it comes from the dispatcher, an agent, not the owner. Only a builder
   gets one: a reviewer judges without the dispatcher's word, and no card shows it. A builder step
   that starts its job again, as once you resume a run that paused at it, starts with what came
-  since too; the run's page shows only what the step was first given. Where its agent couldn't be
-  started at all, resuming starts that same agent with the brief it had, and what came since waits
-  for the next builder step.
+  since too; the run's page shows only what the step was first given. Where no thread could be made
+  for its agent, as with its machine away, resuming asks for that same thread with the brief it had,
+  and what came since waits for the next builder step.
   - `beforeMerge` marks a message whose point must be fixed before the merge: the run then does a
     fix round instead of asking to merge (step 6). Once the run is at its merge it keeps no such
     message, and the answer says to put advice on the merge card instead.

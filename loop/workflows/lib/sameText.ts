@@ -21,6 +21,9 @@ const QUOTED_CODE = new RegExp(
 /** A line that makes a heading of the text right above it, and is text itself under a blank line. */
 const UNDERLINE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*(?:=+|--)[ \t]*(?:\r|$)/m;
 
+/** The line under a table's head: a blank line that comes or goes makes or ends the table. */
+const TABLE = /^(?=.*[|:])(?=.*-)[ \t>*+\-\d.)|:]+$/m;
+
 /** The column `space` ends at when it starts at column `from`: a tab goes to the next fourth. */
 const column = (space: string, from: number) =>
   [...space].reduce((at, char) => (char === "\t" ? at + 4 - (at % 4) : at + 1), from);
@@ -150,7 +153,7 @@ const asSeen = (body: string) => {
 
 export const sameText = (one: string, other: string) => {
   if (one === other) return true;
-  const unsure = [HTML, LINK, QUOTED_CODE, UNDERLINE];
+  const unsure = [HTML, LINK, QUOTED_CODE, TABLE, UNDERLINE];
   if ([one, other].some((text) => unsure.some((sign) => sign.test(text)))) return false;
   const seen = asSeen(one);
   return seen !== undefined && seen === asSeen(other);

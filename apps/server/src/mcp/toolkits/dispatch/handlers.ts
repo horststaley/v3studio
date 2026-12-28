@@ -364,7 +364,7 @@ const message = Effect.fn("dispatch.message")(function* (
       return yield* invalid(`${atMerge(runId, found.questions)}${unkept}`);
     case "full":
       return yield* invalid(
-        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that, or shorter.${unkept}`,
+        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that.${unkept}`,
       );
     case "ended":
       return yield* invalid(`Not kept: run ${runId} has ended.${unkept}`);
