@@ -20,30 +20,6 @@ import { NeedsYouCard, useNeedsYouProjectTitle } from "./NeedsYouCard";
 // From this width the open card sits beside the list, as on the web.
 const SIDE_BY_SIDE_WIDTH = 720;
 
-const KIND_CLASS = {
-  question: "bg-primary/15 text-primary",
-  approval: "bg-warning/20 text-warning-foreground",
-  input: "bg-subtle-strong text-foreground-secondary",
-} as const;
-
-function KindLabel({ item }: { readonly item: NeedsYouItem }) {
-  const kind = item.kind === "question" ? "question" : item.request;
-  const [surface, text] = KIND_CLASS[kind].split(" ");
-  return (
-    <View className={cn("rounded px-1.5", surface)}>
-      <Text className={cn("font-t3-medium text-2xs", text)}>
-        {kind === "question" ? (
-          <T context="a workflow's question, in the Needs you list">Workflow</T>
-        ) : kind === "approval" ? (
-          <T context="a thread waiting for approval, in the Needs you list">Approval</T>
-        ) : (
-          <T context="a thread waiting for the user's answer, in the Needs you list">Input</T>
-        )}
-      </Text>
-    </View>
-  );
-}
-
 function ItemRow(props: {
   readonly item: NeedsYouItem;
   readonly selected: boolean;
@@ -80,7 +56,6 @@ function ItemRow(props: {
       onPress={props.onOpen}
     >
       <View className="flex-row items-center gap-1.5">
-        <KindLabel item={item} />
         {project === null ? null : (
           <Text className="font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
             {project}

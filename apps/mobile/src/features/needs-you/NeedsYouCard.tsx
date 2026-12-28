@@ -101,20 +101,6 @@ function QuestionCard({
           ...(item.run === null ? [] : [item.run.title]),
         ]}
       />
-      <View className="flex-row flex-wrap gap-2 px-5 pt-2">
-        <Button
-          size="compact"
-          label={gt`Open run`}
-          onPress={() =>
-            navigation.dispatch(
-              StackActions.push("WorkflowRun", { environmentId, runId: question.runId }),
-            )
-          }
-        />
-        {openSubject === null || subject === undefined ? null : (
-          <Button size="compact" label={workflowSubjectLine(subject)} onPress={openSubject} />
-        )}
-      </View>
       <View className="px-3.5 py-3">
         <WorkflowQuestionCard
           environmentId={environmentId}
@@ -135,6 +121,20 @@ function QuestionCard({
             onAnswered?.();
           }}
         />
+      </View>
+      <View className="flex-row flex-wrap gap-2 px-5 pb-3">
+        <Button
+          size="compact"
+          label={gt`See the work`}
+          onPress={() =>
+            navigation.dispatch(
+              StackActions.push("WorkflowRun", { environmentId, runId: question.runId }),
+            )
+          }
+        />
+        {openSubject === null || subject === undefined ? null : (
+          <Button size="compact" label={workflowSubjectLine(subject)} onPress={openSubject} />
+        )}
       </View>
     </>
   );

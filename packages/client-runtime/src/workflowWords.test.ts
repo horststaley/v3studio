@@ -1,3 +1,4 @@
+import { mSource } from "gt-i18n";
 import {
   readableWorkflowStepName,
   type WorkflowRun,
@@ -34,15 +35,17 @@ import {
   workflowResultLines,
   workflowRunNow,
   workflowShortCommit,
-  workflowStartGroups,
+  workflowsToStart,
   workflowStepCommits,
   workflowStepLabel,
   workflowTogetherName,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowFeedSection,
+  type WorkflowRunNode,
 } from "./workflows.ts";
 
+const nowOf = (node: WorkflowRunNode) => workflowRunNow(node, mSource, { nowMs: 0 });
 const pad = (value: number, width = 2) => String(value).padStart(width, "0");
 // Seconds can be a fraction, for a step quicker than a second.
 const at = (minute: number, second = 0) => {
@@ -299,7 +302,7 @@ describe("what a run is at, in its workflow's words", () => {
       step,
     });
     expect(
-      workflowRunNow(
+      nowOf(
         node({
           status: "waiting",
           detail: "agent fix/1",
@@ -314,7 +317,7 @@ describe("what a run is at, in its workflow's words", () => {
       ),
     ).toBe("Opus is fixing them");
     expect(
-      workflowRunNow(
+      nowOf(
         node({
           status: "waiting",
           detail: "ci/sleep-1",
@@ -328,16 +331,12 @@ describe("what a run is at, in its workflow's words", () => {
         }),
       ),
     ).toBe("Waiting for CI");
-    expect(workflowRunNow(node({ status: "waiting", detail: "agent fix/1" }))).toBe(
-      "Fix 1 is working",
+    expect(nowOf(node({ status: "waiting", detail: "agent fix/1" }))).toBe("An agent is working");
+    expect(nowOf(node({ status: "completed", detail: "Merged #5", result: { pr: "#5" } }))).toBe(
+      "Merged #5",
     );
-    expect(
-      workflowRunNow(node({ status: "completed", detail: "Merged #5", result: { pr: "#5" } })),
-    ).toBe("Merged #5");
-    expect(workflowRunNow(node({ status: "completed", result: "Sent\u202e it\nand more" }))).toBe(
-      "Sent it",
-    );
-    expect(workflowRunNow(node({ status: "completed", result: { pr: "#5" } }))).toBe("Finished");
+    expect(nowOf(node({ status: "completed", result: "Sent\u202e it\nand more" }))).toBe("Sent it");
+    expect(nowOf(node({ status: "completed", result: { pr: "#5" } }))).toBe("Finished");
   });
 
   it("says what failed and what the owner can do when a run pauses", () => {
@@ -409,7 +408,7 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPauseLine(run(sibling))).toBe(
       "GPT is reviewing · failed: the turn was cut short",
     );
-    expect(workflowRunNow(node(sibling))).toBe("GPT is reviewing · failed: the turn was cut short");
+    expect(nowOf(node(sibling))).toBe("GPT is reviewing · failed: the turn was cut short");
     // Two steps at once both failed: the one named is the one the run's reason is about.
     const both = {
       status: "paused" as const,
@@ -467,7 +466,7 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPausedBeat(failedAtOnce, "paused", brokeNamed.detail)).toBeNull();
     expect(workflowPausedStepLabel(run(brokeNamed))).toBeNull();
     expect(workflowPauseLine(run(brokeNamed))).toBe("review/1/b: the state is invalid");
-    expect(workflowRunNow(node(brokeNamed))).toBe("review/1/b: the state is invalid");
+    expect(nowOf(node(brokeNamed))).toBe("review/1/b: the state is invalid");
     // The whole reason is compared, not a start they share. The server keeps a step's failure cut
     // as the run's detail is, so a long reason is the same text in both.
     const long = buildWorkflowFeed(
@@ -589,7 +588,7 @@ describe("lines outside all steps", () => {
     expect(workflowShownResult(cut)).toEqual([]);
     expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null });
     expect(
-      workflowRunNow({
+      nowOf({
         run: run({ status: "completed", result: cut }),
         children: [],
         questions: [],
@@ -884,17 +883,15 @@ describe("the start list", () => {
   const summary = (name: string, fields: Partial<WorkflowSummary> = {}) =>
     ({ name, triggers: [], ...fields }) as WorkflowSummary;
 
-  it("names each workflow plainly, and keeps those that run by themselves apart", () => {
+  it("has what a person can start as it is, by its plain name", () => {
     const workflows = [
-      summary("loop-intake", { title: "Pick up new tickets", triggers: ["linear"] }),
-      summary("loop-ticket", { title: "Work on a ticket" }),
-      summary("release"),
-      summary("loop-sweep", { title: "  ", triggers: ["every 6h"] }),
+      summary("loop-intake", { title: "Pick up new tickets", listed: "background" }),
+      summary("loop-dispatcher", { title: "Dispatcher", listed: "dispatcher" }),
+      summary("loop-ticket", { title: "Work on a ticket", payload: "{ issue: string }" }),
+      summary("release", { triggers: ["daily at 09:00"] }),
     ];
-    const groups = workflowStartGroups(workflows);
     // One that gives no plain name reads from its id, never as the id itself.
-    expect(groups.byHand.map(workflowLabel)).toEqual(["Work on a ticket", "Release"]);
-    expect(groups.automatic.map(workflowLabel)).toEqual(["Pick up new tickets", "Loop sweep"]);
+    expect(workflowsToStart(workflows).map(workflowLabel)).toEqual(["Release"]);
   });
 });
 

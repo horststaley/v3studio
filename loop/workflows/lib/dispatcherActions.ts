@@ -260,6 +260,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         ticket: Schema.optional(Schema.String),
       }),
       asks: PROPOSAL_ASKS,
+      listed: "background",
     },
     Effect.fn(function* (proposal) {
       yield* T3.title(`Proposal: ${cut(spelled(proposal.title), 120)}`);
@@ -431,7 +432,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       const asApproved = written.title === text.title && written.body === text.body;
       yield* step(
         "approved",
-        { returns: Schema.Void, label: kept },
+        { returns: Schema.Void, label: { title: "Keeping the owner's Yes", ...kept } },
         asApproved
           ? Effect.flatMap(Effect.sync(Date.now), (now) =>
               approvalOf(written.name, written).set({
@@ -469,6 +470,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         why: Schema.String,
       }),
       asks: { site: "Allow a site" },
+      listed: "background",
     },
     Effect.fn(function* ({ projectId, site, why }, run) {
       yield* T3.title(`Site: ${site}`);
@@ -577,6 +579,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         /** What it is for, in the dispatcher's own words. */
         text: Schema.String,
       }),
+      listed: "background",
     },
     Effect.fn(function* ({ projectId, minutes, text }) {
       const who = yield* acting({ projectId });
@@ -601,6 +604,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         /** The ticket, by its web address. */
         ticket: Schema.String,
       }),
+      listed: "background",
     },
     Effect.fn(function* (asked, run) {
       if ((yield* acting(asked)) === null) {

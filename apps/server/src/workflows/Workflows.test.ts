@@ -960,6 +960,40 @@ const about = workflow(
     yield* wait("go", { returns: Schema.String });
   }),
 );
+/** Stands for a project's chat: a turn in it, then a wait, whose words are read by step name. */
+const chatRun = workflow(
+  "chatRun",
+  {
+    version: 1,
+    payload: Schema.Struct({}),
+    listed: "dispatcher",
+    steps: ({ name, resultOf }) =>
+      name === "news"
+        ? { title: "Waiting for news", bookkeeping: true }
+        : name === "wake"
+          ? {
+              title: `Woken by ${JSON.stringify(resultOf("batch"))}`,
+              outcome: "It answered",
+              bookkeeping: false,
+            }
+          : undefined,
+  },
+  Effect.fn(function* () {
+    yield* step("batch", { returns: Schema.String }, Effect.succeed("GEN-1"));
+    yield* agent("wake", {
+      brief: "Hello.",
+      project: "p1",
+      label: { title: "Waking it", bookkeeping: true, outcome: () => "Old words" },
+    });
+    yield* wait("news", { returns: Schema.String });
+  }),
+);
+/** Waits an hour, as machinery does. */
+const timer = workflow(
+  "timer",
+  { version: 1, payload: Schema.Struct({}), listed: "background" },
+  () => sleep("until", "1 hour", { label: { group: "Round 2" } }),
+);
 const aboutFinder = workflow(
   "aboutFinder",
   {
@@ -1226,6 +1260,8 @@ const harness = Effect.fnUntraced(function* (
     ...pooled,
     about,
     aboutFinder,
+    chatRun,
+    timer,
   ];
   const engineOf = (registered: ReadonlyArray<WorkflowDefinition>) =>
     WorkflowEngine.layer(registered, store).pipe(
@@ -2893,6 +2929,49 @@ it("an array of alternatives reads as one", () => {
   assert.equal(payloadShape(Schema.Array(Schema.Enum({ A: "a", B: "b" }))), '("a" | "b")[]');
   assert.equal(payloadShape(Schema.Array(Schema.UndefinedOr(Schema.String))), "string[]");
 });
+
+it.effect("a list says how a workflow's runs are listed, and a run reads as its steps do now", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const chat = yield* workflows.start("chatRun", {}, { idempotencyKey: "k" });
+        yield* agents.started(chat.runId, "wake/0");
+        yield* agents.end(chat.runId, "wake/0", { reply: "Two runs are going." });
+        yield* workflows.waitFor(chat.runId, (run) => run.detail === "news");
+        const timed = yield* Workflows.startByHand(workflows, {
+          workflow: "timer",
+          idempotencyKey: "tap",
+        });
+        yield* workflows.waitFor(timed.runId, (run) => run.detail === "sleep until");
+        const { runs, workflows: listed } = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const listedAs = (name: string) => listed.find((entry) => entry.name === name)?.listed;
+        assert.equal(listedAs("chatRun"), "dispatcher");
+        assert.equal(listedAs("timer"), "background");
+        assert.isUndefined(listedAs("about"));
+
+        const kept = runs.find((run) => run.runId === chat.runId);
+        assert.equal(kept?.progress?.step?.title, "Waiting for news");
+        assert.isString(kept?.thread?.threadId);
+        assert.isUndefined(kept?.byHand);
+        const slept = runs.find((run) => run.runId === timed.runId);
+        assert.isTrue(slept?.byHand);
+        assert.isUndefined(slept?.thread);
+        assert.equal(slept?.progress?.step?.group, "Round 2");
+        assert.isAbove(Date.parse(slept?.progress?.step?.wakesAt ?? ""), 0);
+
+        // Over what each step was labelled with as it ran, and from another step's result.
+        const wake = (yield* workflows.get(chat.runId)).steps.find((one) => one.name === "wake");
+        assert.equal(wake?.title, 'Woken by "GEN-1"');
+        assert.equal(wake?.outcome, "It answered");
+        assert.isFalse(wake?.bookkeeping);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
   Effect.gen(function* () {

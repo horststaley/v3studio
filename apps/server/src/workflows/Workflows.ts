@@ -299,6 +299,9 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
     ),
   );
 
+/** What the key of every run a person started from a client begins with. */
+export const BY_HAND = "client:";
+
 /**
  * A run a person starts by hand from a client, on the same start as any other. Its key is the
  * client's, kept apart from trigger and workflow keys so a client can't take over their runs, and
@@ -316,7 +319,7 @@ export const startByHand = Effect.fn("Workflows.startByHand")(function* (
     .slice(0, 16)
     .replace("T", " ");
   return yield* workflows.start(input.workflow, input.payload === undefined ? {} : input.payload, {
-    idempotencyKey: `client:${input.idempotencyKey}`,
+    idempotencyKey: `${BY_HAND}${input.idempotencyKey}`,
     title: `${input.workflow}, started by hand at ${at} UTC`,
   });
 });

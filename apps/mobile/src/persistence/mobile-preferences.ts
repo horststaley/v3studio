@@ -200,8 +200,6 @@ export interface Preferences {
   readonly boringSidebarEnabled?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
   readonly labsWarningAccepted?: boolean;
-  /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
-  readonly workflowQuestionKind?: string;
   /** The server whose workflow settings were opened last. */
   readonly workflowSettingsEnvironmentId?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -321,7 +319,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
-    workflowQuestionKind?: string;
     workflowSettingsEnvironmentId?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -540,9 +537,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;
-  }
-  if (typeof parsed.workflowQuestionKind === "string") {
-    preferences.workflowQuestionKind = parsed.workflowQuestionKind;
   }
   if (typeof parsed.workflowSettingsEnvironmentId === "string") {
     preferences.workflowSettingsEnvironmentId = parsed.workflowSettingsEnvironmentId;

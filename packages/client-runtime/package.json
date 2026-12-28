@@ -84,6 +84,10 @@
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
     },
+    "./workflow-list": {
+      "types": "./src/workflowList.ts",
+      "default": "./src/workflowList.ts"
+    },
     "./workflow-settings": {
       "types": "./src/workflowSettings.ts",
       "default": "./src/workflowSettings.ts"

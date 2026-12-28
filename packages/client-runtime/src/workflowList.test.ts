@@ -1,0 +1,329 @@
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type WorkflowQuestion,
+  type WorkflowRun,
+  type WorkflowRunSubject,
+  type WorkflowStep,
+  type WorkflowSummary,
+} from "@t3tools/contracts";
+import { mSource } from "gt-i18n";
+import { describe, expect, it } from "vite-plus/test";
+
+import { type EnvironmentThreadShell, presentThreadShell } from "./state/models.ts";
+import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
+import {
+  workflowList,
+  type WorkflowListTab,
+  workflowListWords,
+  workflowWakeDays,
+} from "./workflowList.ts";
+
+const here = EnvironmentId.make("here");
+const at = (minute: number) => `2026-11-02T15:${String(minute).padStart(2, "0")}:00.000Z`;
+const clock = { locale: "en-US", nowMs: Date.parse(at(59)) };
+const names: Record<string, string> = { garden: "Garden", museum: "Museum" };
+
+const workflows: ReadonlyArray<WorkflowSummary> = [
+  { name: "ticket", version: 1, triggers: [] },
+  { name: "keeper", version: 1, triggers: [], listed: "dispatcher" },
+  { name: "wake", version: 1, triggers: [], listed: "background" },
+];
+const run = (runId: string, fields: Partial<WorkflowRun> = {}): WorkflowRun => ({
+  runId,
+  workflow: "ticket",
+  version: 1,
+  title: runId,
+  status: "running",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: at(0),
+  updatedAt: at(0),
+  endedAt: null,
+  ...fields,
+});
+const done = (minute: number) =>
+  ({ status: "completed", updatedAt: at(minute), endedAt: at(minute) }) as const;
+const wake = (runId: string, fields: Partial<WorkflowRun> = {}) =>
+  run(runId, { workflow: "wake", ...fields });
+const ticketIn = (projectId: string) =>
+  ({
+    subject: {
+      kind: "issue",
+      title: "",
+      url: null,
+      address: { projectId },
+    } as unknown as WorkflowRunSubject,
+  }) satisfies Partial<WorkflowRun>;
+const failedAt = (step: string): Partial<WorkflowRun> => ({
+  status: "paused",
+  detail: `${step}: no answer`,
+  progress: { done: 1, failed: 1, step: null, failedStep: { name: step } },
+});
+const asks = (runId: string): WorkflowQuestion => ({
+  runId,
+  name: "approve",
+  request: { title: "Plant the beans?" },
+  askedAt: at(7),
+  thread: null,
+});
+
+const thread = (projectId: string, fields: Partial<EnvironmentThreadShell> = {}) => ({
+  ...presentThreadShell(here, {
+    ...v2ThreadShell,
+    id: ThreadId.make(`chat-${projectId}`),
+    projectId: ProjectId.make(projectId),
+  }),
+  ...fields,
+});
+const keeper = (runId: string, projectId: string, fields: Partial<WorkflowRun> = {}) =>
+  run(runId, {
+    workflow: "keeper",
+    title: `The keeper of ${projectId}`,
+    status: "waiting",
+    detail: "events/3",
+    thread: { threadId: `chat-${projectId}`, environmentId: null },
+    ...fields,
+  });
+
+const listOf = (
+  runs: ReadonlyArray<WorkflowRun>,
+  {
+    questions = [],
+    tab = "all",
+    threads = [thread("garden"), thread("museum")],
+  }: {
+    readonly questions?: ReadonlyArray<WorkflowQuestion>;
+    readonly tab?: WorkflowListTab;
+    readonly threads?: ReadonlyArray<EnvironmentThreadShell>;
+  } = {},
+) => {
+  const list = workflowList({ workflows, runs, questions }, tab, {
+    environmentId: here,
+    threadOf: (_, threadId) => threads.find((one) => one.id === threadId),
+    projectTitle: (_, projectId) => names[projectId] ?? null,
+  });
+  return {
+    list,
+    projects: list.projects.map(({ title, rows }) => [
+      title,
+      rows.map((row) => {
+        const words = workflowListWords(row, workflows, mSource, clock);
+        return [words.title, words.state?.word, words.line].filter(Boolean).join(" | ");
+      }),
+    ]),
+    background: list.background.map(({ node }) => node.run.runId),
+  };
+};
+
+describe("the list of work", () => {
+  it("is empty but for the line at its end when only background runs are there", () => {
+    expect(listOf([wake("one"), wake("two", done(2))])).toMatchObject({
+      projects: [],
+      background: ["two", "one"],
+    });
+  });
+
+  it("shows a background run by itself once it asks or fails, and one a person started", () => {
+    const { projects, background } = listOf(
+      [
+        wake("quiet"),
+        wake("broke", { ...failedAt("until"), updatedAt: at(3) }),
+        wake("asking", { status: "waiting", detail: "approve", updatedAt: at(2) }),
+        wake("mine", { ...done(1), byHand: true }),
+      ],
+      { questions: [asks("asking")] },
+    );
+    expect(projects).toEqual([
+      [
+        null,
+        [
+          "broke | Paused | A step failed: no answer",
+          "asking | Needs you | Asks: Plant the beans?",
+          "mine | Finished",
+        ],
+      ],
+    ]);
+    expect(background).toEqual(["quiet"]);
+  });
+
+  it("groups runs by project, what needs a person first, and those of no known project last", () => {
+    const { projects } = listOf(
+      [
+        run("loose"),
+        run("beans", ticketIn("garden")),
+        run("roof", { ...ticketIn("museum"), status: "waiting", detail: "approve" }),
+        run("door", { ...ticketIn("museum"), ...done(9) }),
+        // In no project this app has, as one since removed.
+        run("gone", ticketIn("elsewhere")),
+        keeper("m1", "museum"),
+      ],
+      { questions: [asks("roof")] },
+    );
+    expect(projects).toEqual([
+      [
+        "Museum",
+        [
+          "Museum dispatcher | Waiting for news",
+          "roof | Needs you | Asks: Plant the beans?",
+          "door | Finished",
+        ],
+      ],
+      ["Garden", ["beans | Working"]],
+      [null, ["loose | Working", "gone | Working"]],
+    ]);
+  });
+
+  it("gives a project's dispatcher one row, its last run, that says Off once it is off", () => {
+    const runs = [
+      keeper("g1", "garden", { ...done(5), startedAt: at(1) }),
+      keeper("g2", "garden", { startedAt: at(6), updatedAt: at(6) }),
+      keeper("m1", "museum", done(4)),
+    ];
+    const all = listOf(runs);
+    expect(all.projects).toEqual([
+      ["Garden", ["Garden dispatcher | Waiting for news"]],
+      ["Museum", ["Museum dispatcher | Off"]],
+    ]);
+    // Its run before stays in reach.
+    expect(all.background).toEqual(["g1"]);
+    expect(all.list.projects[0]?.rows[0]?.thread?.id).toBe("chat-garden");
+    const running = listOf(runs, { tab: "running" });
+    expect(running.projects.map(([title]) => title)).toEqual(["Garden"]);
+    expect(running.background).toEqual([]);
+  });
+
+  it("says a dispatcher works while its chat does, and why it is stopped when it paused", () => {
+    const base = thread("garden");
+    const busy = thread("garden", {
+      runtime: { ...base.runtime!, status: "running" },
+    });
+    expect(listOf([keeper("g", "garden")], { threads: [busy] }).projects).toEqual([
+      ["Garden", ["Garden dispatcher | Working"]],
+    ]);
+    expect(listOf([keeper("g", "garden", failedAt("wake/3/0"))]).projects).toEqual([
+      ["Garden", ["Garden dispatcher | Paused | A step failed: no answer"]],
+    ]);
+  });
+
+  it("keeps a run its workflow found nothing to do in out of the way, and one it was invoked by whole", () => {
+    const { projects, background } = listOf([
+      run("nothing", { status: "skipped", endedAt: at(2) }),
+      run("parent", { status: "waiting", detail: "child" }),
+      run("child", { parentRunId: "parent" }),
+    ]);
+    expect(projects.flatMap(([, rows]) => rows)).toEqual(["parent | Runs child"]);
+    expect(background).toEqual(["nothing"]);
+  });
+
+  it("tells a round, a wake-up's time, and since when, with no step's name or id", () => {
+    const progress = (step: Partial<NonNullable<WorkflowRun["progress"]>["step"]>) => ({
+      progress: {
+        done: 2,
+        failed: 0,
+        step: {
+          name: "r2/a",
+          kind: "agent",
+          status: "running",
+          startedAt: at(4),
+          ...step,
+        } as never,
+      },
+    });
+    const { list } = listOf([
+      run("beans", {
+        status: "waiting",
+        detail: "agent r2/a",
+        updatedAt: at(9),
+        ...progress({ title: "Reviewer 1 is reviewing", group: "Round 2" }),
+      }),
+      run("nap", {
+        status: "waiting",
+        detail: "sleep until",
+        ...progress({ name: "until", kind: "sleep", wakesAt: at(50) }),
+      }),
+      run("long nap", {
+        status: "waiting",
+        detail: "sleep until",
+        ...progress({ name: "until", kind: "sleep", wakesAt: "2026-11-05T15:00:00.000Z" }),
+      }),
+      run("news", { status: "waiting", detail: "events 9" }),
+      run("queued", { status: "waiting", detail: "queue builders" }),
+    ]);
+    const words = list.projects[0]!.rows.map((row) =>
+      workflowListWords(row, workflows, mSource, clock),
+    );
+    expect(words[0]).toEqual({
+      title: "beans",
+      state: null,
+      line: "Round 2: Reviewer 1 is reviewing",
+      since: at(4),
+    });
+    expect(words.slice(1).map(({ line }) => line)).toEqual([
+      expect.stringMatching(/^Wakes at \d+:50\s[AP]M$/),
+      expect.stringMatching(/^Wakes on Nov \d at \d+:\d\d\s[AP]M$/),
+      "Waiting for news",
+      "Waiting for its turn",
+    ]);
+  });
+});
+
+describe("a dispatcher's log", () => {
+  const step = (name: string, fields: Partial<WorkflowStep> = {}): WorkflowStep => ({
+    name,
+    kind: "agent",
+    status: "completed",
+    attempts: 1,
+    detail: null,
+    threadId: "chat-garden",
+    environmentId: null,
+    result: null,
+    said: null,
+    startedAt: at(1),
+    endedAt: at(2),
+    ...fields,
+  });
+
+  it("has a line for each time it was woken, newest first by day, and any step that failed", () => {
+    const days = workflowWakeDays(
+      [
+        step("thread", {
+          title: "Started",
+          outcome: "Two beds are dug.",
+          startedAt: "2026-11-01T15:00:00.000Z",
+        }),
+        step("events/0", { kind: "wait", bookkeeping: true, title: "Waiting for news" }),
+        step("wake/0/0", { title: "The beans merged", outcome: "Next come the peas." }),
+        step("wake/0/1", { title: "The beans merged", bookkeeping: true, status: "failed" }),
+        step("batch/1", {
+          kind: "step",
+          title: "Gathering the news",
+          bookkeeping: true,
+          status: "failed",
+          detail: "no answer",
+          startedAt: at(3),
+        }),
+        step("wake/1/0", { title: "You answered: Yes", status: "running", startedAt: at(4) }),
+      ],
+      mSource,
+      clock,
+    );
+    expect(
+      days.map(({ day, lines }) => [day, ...lines.map(({ why, answer }) => [why, answer])]),
+    ).toEqual([
+      [
+        "Today",
+        ["You answered: Yes", null],
+        ["Gathering the news", "no answer"],
+        ["The beans merged", "Next come the peas."],
+      ],
+      ["Yesterday", ["Started", "Two beds are dug."]],
+    ]);
+  });
+});

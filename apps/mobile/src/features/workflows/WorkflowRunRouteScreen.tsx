@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { workflowChatOf } from "@t3tools/client-runtime/workflow-list";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -21,6 +22,7 @@ import {
   workflowRunState,
   workflowPicturedSteps,
   workflowStepTitle,
+  workflowSubjectOpens,
   type WorkflowBeat,
   type WorkflowRunNode,
   withWorkflowRun,
@@ -49,8 +51,9 @@ import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Card, Details, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
-import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { WORKFLOW_TONE_CLASS } from "./WorkflowsScreen";
+import { WorkflowWakeLog } from "./WorkflowWakeLog";
+import { useWorkflowSubjectOpener } from "./WorkflowSubject";
 import { workflowSubjectProject } from "./WorkflowMarkdown";
 import { WorkflowQuestionCard, type WorkflowQuestionReason } from "./WorkflowQuestionCard";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -67,6 +70,8 @@ function RunBody(props: {
   readonly workflow: string;
   /** What the run is called. */
   readonly title: string;
+  /** Whether it is a project's dispatcher, read as the times it was woken. */
+  readonly dispatcher: boolean;
 }) {
   const { environmentId, node } = props;
   const { run } = node;
@@ -140,10 +145,13 @@ function RunBody(props: {
           ),
         ),
     );
+  const subjectOpens = run.subject === undefined ? null : workflowSubjectOpens(run.subject, m);
   const openSubject = run.subject === undefined ? null : subjectOpener(run.subject);
   const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
     navigation.dispatch(StackActions.push("Thread", thread)),
   );
+  const chat = props.dispatcher ? workflowChatOf(run, detail.data?.steps) : null;
+  const openChat = chat === null ? null : threadOpener(chat);
   const openStep = (step: string) =>
     navigation.dispatch(
       StackActions.push("WorkflowStep", {
@@ -251,36 +259,29 @@ function RunBody(props: {
             {state.word}
           </Text>
         </View>
-        <View className="flex-row items-center gap-2">
-          <WorkflowChip name={run.workflow} />
-          <Text className="text-xs text-foreground-muted">
-            <T>
-              <Var>{props.workflow}</Var> · started{" "}
-              <Var>
-                <RelativeTime timestamp={run.startedAt} />
-              </Var>
-            </T>
-          </Text>
-        </View>
-        {run.subject === undefined ? null : (
+        <Text className="text-xs text-foreground-muted">
+          <T>
+            <Var>{props.workflow}</Var> · started{" "}
+            <Var>
+              <RelativeTime timestamp={run.startedAt} />
+            </Var>
+          </T>
+        </Text>
+        {subjectOpens === null || openSubject === null ? null : (
           <Pressable
             accessibilityRole="link"
-            disabled={openSubject === null}
-            onPress={openSubject ?? undefined}
-            className="flex-row items-center gap-1.5 self-start pt-1 active:opacity-60"
+            onPress={openSubject}
+            className="self-start pt-1 active:opacity-60"
           >
-            <Text
-              className={cn(
-                "text-sm",
-                openSubject === null ? "text-foreground-secondary" : "text-primary",
-              )}
-              numberOfLines={1}
-            >
-              {workflowSubjectLine(run.subject)}
+            <Text className="text-sm text-primary" numberOfLines={1}>
+              {subjectOpens}
             </Text>
           </Pressable>
         )}
       </View>
+      {openChat === null ? null : (
+        <Button tone="primary" fullWidth label={gt`Open its chat`} onPress={openChat} />
+      )}
       {feed === null ? (
         <>
           <Text className="px-1 text-sm text-foreground-muted">
@@ -290,6 +291,13 @@ function RunBody(props: {
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
         </>
+      ) : props.dispatcher && !all ? (
+        <View className="gap-4">
+          {run.status === "paused" ? pause : null}
+          {node.questions.map((asked) => question(asked))}
+          <WorkflowWakeLog steps={detail.data?.steps ?? []} onOpenStep={openStep} />
+          <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
+        </View>
       ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
         // Paused before any step shown: the pause is all there is to say, and all steps reach
         // any bookkeeping it has.
@@ -418,6 +426,10 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           node={node}
           workflow={workflow ?? node.run.workflow}
           title={workflowRunTitle(node.run, snapshot.workflows, locale)}
+          dispatcher={
+            snapshot.workflows.find((one) => one.name === node.run.workflow)?.listed ===
+            "dispatcher"
+          }
         />
       )}
     </View>

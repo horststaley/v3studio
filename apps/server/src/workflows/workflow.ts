@@ -15,6 +15,8 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
+import { WorkflowListed, type WorkflowStep } from "@t3tools/contracts";
+
 import { checkOptions, durationOf } from "./options.ts";
 import { checkLabel, END_LABEL, labelEnd, labelStart, type StepLabel } from "./stepLabel.ts";
 import {
@@ -1132,6 +1134,25 @@ const checkAskKinds = (workflow: string, asks: unknown): AskKinds => {
   return { ...(asks as AskKinds) };
 };
 
+/** A step as `workflow(…)`'s `steps` is given it. */
+export interface StepToName {
+  readonly name: string;
+  readonly kind: WorkflowStep["kind"];
+  readonly status: WorkflowStep["status"];
+  /** Why it failed, or what it says of itself while under way; null when nothing. */
+  readonly detail: string | null;
+  /** What another step of the run came to, as the run's page has it: a long one is cut short. */
+  readonly resultOf: (name: string) => Schema.Json;
+}
+
+/** How a step reads. A part left out reads as the step's own label has it. */
+export interface StepWords {
+  readonly title?: string;
+  /** What it came to, once it ended. */
+  readonly outcome?: string;
+  readonly bookkeeping?: boolean;
+}
+
 // The defaults are every workflow: a registry holds workflows of every payload and result type.
 export interface WorkflowDefinition<P = never, A = unknown> {
   /** Types only: what a run is started with and what it returns, for `start` and `invoke`. */
@@ -1151,6 +1172,10 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
+  /** How its runs are listed; undefined for work a person follows. */
+  readonly listed: WorkflowListed | undefined;
+  /** How its steps read, over what each was labelled with when it ran. */
+  readonly steps: ((step: StepToName) => StepWords | undefined) | undefined;
   /** How many of its runs may go on at once; undefined for no limit. */
   readonly concurrency: number | undefined;
   /** Fails with the reason as text: by here nothing reads the error but a person. */
@@ -1245,6 +1270,8 @@ export const END_STEP = "onEnd";
 // A workflow's title and a run's outcome are its own text, shown in lists: one line, kept short.
 const TITLE_KEPT = 80;
 const OUTCOME_KEPT = 200;
+const STEP_TITLE_KEPT = 120;
+const isListed = Schema.is(WorkflowListed);
 const END_RETRY: StepRetry = { times: 3, schedule: Schedule.exponential("2 seconds") };
 
 const DEFAULT_RESUME_AFTER: ReadonlyArray<Duration.Input> = [
@@ -1284,6 +1311,18 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
      * listed as Other.
      */
     readonly asks?: AskKinds;
+    /**
+     * For runs that are not work a person follows. `"background"` ones, such as a timer or a
+     * watcher, sit behind one line at the end of the list unless they ask, fail or pause.
+     * `"dispatcher"` is for one long run that stands for a project's dispatcher: its row opens
+     * the chat of its latest agent step.
+     */
+    readonly listed?: WorkflowListed;
+    /**
+     * How steps read, by name, for the runs under way and ended too: a `label` is kept as it was
+     * when its step ran, and this is asked each time a run is shown. Never journaled.
+     */
+    readonly steps?: (step: StepToName) => StepWords | undefined;
     /** How many runs of this workflow go on at once, across its versions. Later ones queue. */
     readonly concurrency?: number;
     /**
@@ -1308,6 +1347,8 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "resumeAfter",
     "triggers",
     "asks",
+    "listed",
+    "steps",
     "concurrency",
     "onEnd",
   ]);
@@ -1325,6 +1366,12 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   }
   if (options.outcome !== undefined && typeof options.outcome !== "function") {
     throw new Error(`workflow("${name}")'s \`outcome\` must be a function of the run's result.`);
+  }
+  if (options.listed !== undefined && !isListed(options.listed)) {
+    throw new Error(`workflow("${name}")'s \`listed\` must be "background" or "dispatcher".`);
+  }
+  if (options.steps !== undefined && typeof options.steps !== "function") {
+    throw new Error(`workflow("${name}")'s \`steps\` must be a function of a step.`);
   }
   if (options.returns !== undefined && !Schema.isSchema(options.returns)) {
     throw new Error(`workflow("${name}")'s \`returns\` must be a schema.`);
@@ -1359,6 +1406,8 @@ const definitionOf = <P, PI, A, AI, EndError>(
   resumeAfter: options.resumeAfter ?? DEFAULT_RESUME_AFTER,
   triggers: options.triggers ?? [],
   asks: checkAskKinds(name, options.asks),
+  listed: options.listed,
+  steps: options.steps,
   concurrency: options.concurrency,
   onEnd:
     options.onEnd === undefined
@@ -1375,6 +1424,28 @@ const runOutcome = (definition: WorkflowDefinition, value: unknown): string | nu
     return typeof said === "string" && said.trim() !== "" ? plainLine(said, OUTCOME_KEPT) : null;
   } catch {
     return null;
+  }
+};
+
+/** How a step reads by its workflow's `steps`, each part plain and short; its code failing gives none. */
+export const stepWordsOf = (
+  definition: Pick<WorkflowDefinition, "steps"> | undefined,
+  step: StepToName,
+): StepWords => {
+  if (definition?.steps === undefined) return {};
+  try {
+    const words = definition.steps(step) ?? {};
+    const line = (value: unknown, kept: number) =>
+      typeof value === "string" ? plainLine(value, kept) || undefined : undefined;
+    const title = line(words.title, STEP_TITLE_KEPT);
+    const outcome = step.status === "running" ? undefined : line(words.outcome, OUTCOME_KEPT);
+    return {
+      ...(title === undefined ? {} : { title }),
+      ...(outcome === undefined ? {} : { outcome }),
+      ...(typeof words.bookkeeping === "boolean" ? { bookkeeping: words.bookkeeping } : {}),
+    };
+  } catch {
+    return {};
   }
 };
 

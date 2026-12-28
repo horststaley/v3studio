@@ -1140,6 +1140,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       yield* store.runTags("r2", ["pr"]);
       const reads = {
         list: store.runs(undefined),
+        listApart: store.runs(undefined, "preview", ["intake"]),
         listOfStatus: store.runs("skipped"),
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
@@ -1434,6 +1435,23 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
       assert.isTrue(listed.has("old"));
       assert.isTrue(listed.has("paused"));
+
+      // Runs of a workflow counted apart push none of the rest out, and are still listed.
+      yield* store.runStarted({
+        runId: "timer",
+        workflow: "timer",
+        version: 1,
+        engineTag: "timer@1",
+        idempotencyKey: "timer",
+        input: {},
+      });
+      const apart = (yield* store.runs(undefined, "preview", ["timer"])).map((run) => run.run_id);
+      assert.include(apart, "timer");
+      assert.include(apart, "new-0");
+      assert.notInclude(
+        (yield* store.runs(undefined, "preview")).map((run) => run.run_id),
+        "new-0",
+      );
     }),
   ),
 );

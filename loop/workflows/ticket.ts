@@ -1116,6 +1116,7 @@ workflow(
     description: "Starts a loop-ticket run for each new ticket opened with the loop's labels.",
     outcome: () => "Started the ticket's run",
     payload: Issue,
+    listed: "background",
     // One trigger for each project and labels, however many entries share them.
     triggers: [
       ...new Map(
@@ -1199,6 +1200,7 @@ workflow(
     description: `Every ${sweep}, starts a loop-ticket run for any open loop ticket that has none.`,
     outcome: sweptText,
     payload: Tick,
+    listed: "background",
     triggers: [every(span(sweep))],
   },
   Effect.fn(function* (tick) {
