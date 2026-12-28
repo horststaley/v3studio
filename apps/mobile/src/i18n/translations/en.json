@@ -2396,6 +2396,8 @@
   "392ddd7038b5cc2b": "Preparing",
   "b40f317a248dc666": "Recording",
   "ab3942bf93ba68fc": "Transcribing",
+  "ba23ae31fa47caf0": "Show its newer advice",
+  "b281b33772cef2ab": [["choice"], " with this advice"],
   "14818869352bed1b": "Voice transcription could not prepare this language.",
   "cc49f30722bb861a": "Voice transcription does not support any of your languages.",
   "48660c6ed5220a17": ["Voice transcription requires a supported device with ", ["platform"], " or later."],
