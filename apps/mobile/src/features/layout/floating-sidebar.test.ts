@@ -79,6 +79,17 @@ describe("the sidebar that floats over a page", () => {
     ).toEqual(closed);
   });
 
+  it("closes over the page a tab switch kept it open for", () => {
+    // The next page can take over that page's route key, so the key must not open it again.
+    const kept = requestSidebar(
+      { wanted: false, onScreen: false, pending: false, order: 0, keepOpenFor: null },
+      true,
+      "Thread-1",
+    );
+    expect(kept).toMatchObject({ wanted: true, keepOpenFor: "Thread-1" });
+    expect(requestSidebar(kept, false)).toMatchObject({ wanted: false, keepOpenFor: null });
+  });
+
   it("takes no word from a hidden tab, whose split moves later than the one on the screen", () => {
     const hidden: SplitColumns = { list: false, page: true, arriving: true };
     for (const event of comes.map((step) => step.slice(5) as ColumnEvent)) {
