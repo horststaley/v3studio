@@ -96,6 +96,8 @@ interface ReadRow {
   readonly own_prefix: string | null;
   readonly own_number: number | null;
   readonly own_content: string | null;
+  /** The project here it is in: this one, another, or none that is still there. */
+  readonly own_place: "here" | "another" | "none";
   readonly touched: number;
   readonly taken: number;
 }
@@ -138,7 +140,8 @@ function standingOf(row: ReadRow): Standing {
   if (row.own_prefix !== null) {
     if (row.touched === 1)
       return row.own_content === row.content ? "changed-here" : "changed-in-both";
-    return row.own_content === row.content ? "unchanged" : "changed";
+    if (row.own_place === "another") return "in-another-project";
+    return row.own_place === "here" && row.own_content === row.content ? "unchanged" : "changed";
   }
   if (row.prefix === null) return "unusable-key";
   return row.taken === 1 ? "number-taken" : "fresh";
@@ -261,6 +264,13 @@ const make = Effect.gen(function* () {
       SELECT t.source_id, t.key, t.prefix, t.number, t.title, t.state, t.content, t.trashed,
         t.cut_short, t.comments, t.files, t.lost_json, t.outcome, t.unread_json,
         o.prefix AS own_prefix, o.number AS own_number, o.content AS own_content,
+        CASE
+          WHEN own.project_id = t.project_id THEN 'here'
+          WHEN own.project_id IN (
+            SELECT project_id FROM projection_projects WHERE deleted_at IS NULL
+          ) THEN 'another'
+          ELSE 'none'
+        END AS own_place,
         EXISTS (
           SELECT 1 FROM builtin_issue_history h
           WHERE h.prefix = o.prefix AND h.number = o.number
@@ -271,6 +281,7 @@ const make = Effect.gen(function* () {
         ) AS taken
       FROM ticket_import_tickets t
       LEFT JOIN builtin_issue_sources o ON o.source_id = t.source_id
+      LEFT JOIN builtin_issues own ON own.prefix = o.prefix AND own.number = o.number
       WHERE t.project_id = ${projectId} ${which}
       ORDER BY t.id
     `;
@@ -599,6 +610,7 @@ const make = Effect.gen(function* () {
               unchanged: count("unchanged"),
               changedHere: count("changed-here", "changed-in-both"),
               blocked: count("number-taken", "unusable-key"),
+              elsewhere: count("in-another-project"),
               states: [...states]
                 .map(([name, members]) => ({ name, count: members.length }))
                 .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
@@ -630,7 +642,8 @@ const make = Effect.gen(function* () {
                 return reason === "changed-here" ||
                   reason === "changed-in-both" ||
                   reason === "number-taken" ||
-                  reason === "unusable-key"
+                  reason === "unusable-key" ||
+                  reason === "in-another-project"
                   ? [{ ...named(row), reason }]
                   : [];
               }),

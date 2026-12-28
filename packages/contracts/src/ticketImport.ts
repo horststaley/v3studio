@@ -49,6 +49,8 @@ export const TicketImportPreview = Schema.Struct({
   changedHere: NonNegativeInt,
   /** Their key is another ticket's here, or one V3 Studio can't give. */
   blocked: NonNegativeInt,
+  /** Came over before to another project here, so they stay there. */
+  elsewhere: NonNegativeInt,
   /** The tickets this would write, by the state they are in. */
   states: Schema.Array(Schema.Struct({ name: Schema.String, count: NonNegativeInt })),
   comments: NonNegativeInt,
@@ -64,6 +66,7 @@ export const TicketImportLeftReason = Schema.Literals([
   "changed-in-both",
   "number-taken",
   "unusable-key",
+  "in-another-project",
 ]);
 export type TicketImportLeftReason = typeof TicketImportLeftReason.Type;
 

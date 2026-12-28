@@ -45,6 +45,7 @@ const LEFT: Record<TicketImportLeftReason, Msg | string> = {
   "changed-in-both": msg("Changed here and in Linear since it came over"),
   "number-taken": msg("Another ticket here has this number"),
   "unusable-key": msg("V3 Studio can't use its number"),
+  "in-another-project": msg("In another project here already"),
 };
 
 const UNREAD: Record<TicketImportFileReason, Msg | string> = {
@@ -234,6 +235,7 @@ function previewSections(job: TicketImport, resolve: M): TicketImportSection[] {
           ["unchanged", msg("Here already, with nothing new"), preview.unchanged],
           ["changed-here", msg("Changed here since they came over"), preview.changedHere],
           ["blocked", msg("Their number can't be used here"), preview.blocked],
+          ["elsewhere", msg("In another project here already"), preview.elsewhere],
         ],
         resolve,
       ),

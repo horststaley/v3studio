@@ -31,6 +31,7 @@ const preview = {
   unchanged: 8,
   changedHere: 1,
   blocked: 0,
+  elsewhere: 0,
   states: [{ name: "Todo", count: 4 }],
   comments: 2,
   files: 0,

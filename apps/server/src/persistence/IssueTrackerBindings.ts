@@ -25,6 +25,9 @@ const BindingRow = Schema.Struct({
   additionalScopes: Schema.fromJsonString(Schema.Array(Schema.String)),
 });
 
+/** A project that was bound to no tracker. */
+const UnboundRow = Schema.Struct({ projectId: ProjectId, tracker: Schema.Null });
+
 const AccountRow = Schema.Struct({
   tracker: IssueTrackerKind,
   accountId: IssueTrackerAccountId,
@@ -98,15 +101,15 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes.
-  // What a project was bound to before it moved to another tracker, and until when.
+  // What a project was bound to before its tracker changed, all null for none, and until when.
   yield* sql`
     CREATE TABLE IF NOT EXISTS issue_tracker_past_bindings (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id TEXT NOT NULL,
-      tracker TEXT NOT NULL,
+      tracker TEXT,
       account_id TEXT,
-      scope TEXT NOT NULL,
-      additional_scopes TEXT NOT NULL,
+      scope TEXT,
+      additional_scopes TEXT,
       until TEXT NOT NULL
     )
   `.pipe(Effect.orDie);
@@ -123,10 +126,10 @@ const make = Effect.gen(function* () {
       projectId === undefined ? select : sql`${select} WHERE project_id = ${projectId}`,
   });
 
-  /** For each project that has moved since `asOf`, what it was bound to then. */
+  /** For each project whose tracker has changed since `asOf`, what it was bound to then. */
   const listPastRows = SqlSchema.findAll({
     Request: Schema.String,
-    Result: BindingRow,
+    Result: Schema.Union([BindingRow, UnboundRow]),
     execute: (asOf) => sql`
       SELECT project_id AS "projectId", tracker AS "tracker", account_id AS "accountId",
         scope AS "scope", additional_scopes AS "additionalScopes"
@@ -154,9 +157,14 @@ const make = Effect.gen(function* () {
         const rows = yield* listRows(projectId);
         const asOf = yield* yield* BindingsAsOf;
         if (asOf === null) return rows;
-        // One bound to nothing now was unlinked by hand, and what its runs need is not known.
-        const past = new Map((yield* listPastRows(asOf)).map((row) => [row.projectId, row]));
-        return rows.map((row) => past.get(row.projectId) ?? row);
+        const past = (yield* listPastRows(asOf)).filter(
+          (row) => projectId === undefined || row.projectId === projectId,
+        );
+        const changed = new Set(past.map((row) => row.projectId));
+        return [
+          ...rows.filter((row) => !changed.has(row.projectId)),
+          ...past.filter((row) => row.tracker !== null),
+        ];
       }).pipe(
         Effect.map(
           (rows) =>
@@ -179,9 +187,17 @@ const make = Effect.gen(function* () {
     ),
     set: Effect.fn("IssueTrackerBindingsRepository.set")(
       function* (input) {
+        const keepPast = sql`
+          INSERT INTO issue_tracker_past_bindings
+            (project_id, tracker, account_id, scope, additional_scopes, until)
+          SELECT p.id, b.tracker, b.account_id, b.scope, b.additional_scopes, ${input.updatedAt}
+          FROM (SELECT ${input.projectId} AS id) p
+          LEFT JOIN issue_tracker_bindings b ON b.project_id = p.id
+          WHERE b.tracker IS NOT ${input.binding?.tracker ?? null}
+        `;
         if (input.binding === null) {
-          yield* sql`DELETE FROM issue_tracker_bindings WHERE project_id = ${input.projectId}`;
-          return;
+          const unbind = sql`DELETE FROM issue_tracker_bindings WHERE project_id = ${input.projectId}`;
+          return yield* sql.withTransaction(Effect.asVoid(Effect.andThen(keepPast, unbind)));
         }
         const additionalScopes = yield* encodeAdditionalScopes(
           input.binding.additionalScopes ?? [],
@@ -197,18 +213,7 @@ const make = Effect.gen(function* () {
                 scope = excluded.scope, additional_scopes = excluded.additional_scopes,
                 updated_at = excluded.updated_at
             `;
-        yield* sql.withTransaction(
-          Effect.andThen(
-            sql`
-              INSERT INTO issue_tracker_past_bindings
-                (project_id, tracker, account_id, scope, additional_scopes, until)
-              SELECT project_id, tracker, account_id, scope, additional_scopes, ${input.updatedAt}
-              FROM issue_tracker_bindings
-              WHERE project_id = ${input.projectId} AND tracker <> ${input.binding.tracker}
-            `,
-            upsert,
-          ),
-        );
+        yield* sql.withTransaction(Effect.andThen(keepPast, upsert));
       },
       Effect.mapError(toSqlOrDecodeError("setIssueTrackerBinding", "IssueTrackerBinding")),
     ),

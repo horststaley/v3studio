@@ -479,6 +479,64 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
+  it.effect("leaves a ticket in the project here it came over to, and names it", () => {
+    const garden = world([linearIssue("DEMO-1")]);
+    const inMeadow = Effect.gen(function* () {
+      const service = yield* LinearTicketImport.LinearTicketImport;
+      yield* service.drain;
+      return (yield* service.status(MEADOW))!;
+    });
+    const placed = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return (yield* sql<{ readonly id: string }>`SELECT project_id AS id FROM builtin_issues`).map(
+        ({ id }) => id,
+      );
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* lookAndBring;
+      garden.projects[0]!.issues = [linearIssue("DEMO-1", { title: "Renamed in Linear" })];
+      yield* act({ _tag: "look", sourceId: "p-garden" }, MEADOW);
+      expect((yield* inMeadow).preview).toMatchObject({ fresh: 0, changed: 0, elsewhere: 1 });
+      yield* act({ _tag: "bring" }, MEADOW);
+      expect((yield* inMeadow).result).toMatchObject({
+        changed: 0,
+        left: [{ key: "DEMO-1", reason: "in-another-project" }],
+      });
+      expect(yield* placed).toEqual([GARDEN]);
+
+      // Nobody would find it in a project that is gone.
+      yield* sql`UPDATE projection_projects SET deleted_at = '2026-01-02' WHERE project_id = ${GARDEN}`;
+      yield* act({ _tag: "look", sourceId: "p-garden" }, MEADOW);
+      yield* inMeadow;
+      yield* act({ _tag: "bring" }, MEADOW);
+      expect((yield* inMeadow).result).toMatchObject({ changed: 1, left: [] });
+      expect(yield* placed).toEqual([MEADOW]);
+    }).pipe(Effect.provide(freshServer(linearStandIn(garden))));
+  });
+
+  it.effect("keeps a run on the tracker it began with, none too, through the move and back", () => {
+    const linear = linearStandIn(world([linearIssue("DEMO-1")]));
+    const at = (instant: string) =>
+      Effect.flatMap(IssueTrackerBindings.IssueTrackerBindingsRepository, (bindings) =>
+        bindings.list(GARDEN),
+      ).pipe(
+        Effect.provideService(IssueTrackerBindings.BindingsAsOf, Effect.succeed(instant)),
+        Effect.map((bound) => bound.get(GARDEN)?.tracker ?? null),
+      );
+    return Effect.gen(function* () {
+      yield* lookAndBring;
+      yield* TestClock.setTime(Date.parse("2026-05-02T00:00:00.000Z"));
+      yield* act({ _tag: "move" });
+      expect(yield* at("2026-05-01T00:00:00.000Z")).toBeNull();
+      yield* TestClock.setTime(Date.parse("2026-05-04T00:00:00.000Z"));
+      yield* act({ _tag: "go-back" });
+      expect(yield* at("2026-05-01T00:00:00.000Z")).toBeNull();
+      expect(yield* at("2026-05-03T00:00:00.000Z")).toBe(V3);
+      expect(yield* at("2026-05-05T00:00:00.000Z")).toBeNull();
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
   it.effect("never gives out a key of Linear's, and says which tickets had no free number", () => {
     const garden = world([
       linearIssue("GEN-12"),
