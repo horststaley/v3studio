@@ -66,11 +66,14 @@ const decodePullRequestAddress = Schema.decodeUnknownOption(Schema.fromJsonStrin
  * keys runs keep an issue under. A run that only passed by, such as a sweep over every ticket, is
  * not the ticket's.
  */
-const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray<string>) {
+const workOf = Effect.fn("projectTickets.workOf")(function* (tickets: ReadonlyArray<IssueRef>) {
   const found = new Map<string, TicketWork>();
-  if (keys.length === 0) return found;
+  if (tickets.length === 0) return found;
   const sql = yield* SqlClient.SqlClient;
-  const named = yield* runKeysOf(sql, keys);
+  const named = yield* runKeysOf(
+    sql,
+    tickets.map((ticket) => [issueReference(ticket).key, ticket.projectId]),
+  );
   const rows = yield* sql<{
     readonly ticket: string;
     readonly run_id: string;
@@ -81,14 +84,17 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (keys: ReadonlyArray
     readonly address_json: string | null;
     readonly url: string | null;
   }>`
-    WITH RECURSIVE named (ticket, key) AS (
-      SELECT value ->> 0, value ->> 1 FROM json_each(${BuiltInIssueTracker.jsonList(named)})
+    WITH RECURSIVE named (ticket, key, project_id) AS (
+      SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(${BuiltInIssueTracker.jsonList(named)})
     ), ticket_runs AS (
       SELECT n.ticket, r.run_id FROM named n JOIN workflow_runs r ON r.subject_key = n.key
-      WHERE r.subject_kind = ${WorkflowReferenceKind.issue}
+      WHERE r.subject_kind = ${WorkflowReferenceKind.issue} AND (n.project_id IS NULL
+        OR n.project_id = json_extract(r.subject_json, '$.address.projectId'))
       UNION
       SELECT n.ticket, ref.run_id FROM named n JOIN workflow_run_references ref ON ref.key = n.key
       WHERE ref.kind = ${WorkflowReferenceKind.issue} AND ref.origin = 'trigger'
+        AND (n.project_id IS NULL
+          OR n.project_id = json_extract(ref.address_json, '$.projectId'))
     ), newest AS (
       SELECT t.ticket, r.run_id, r.title, r.status, r.detail,
         ROW_NUMBER() OVER (PARTITION BY t.ticket ORDER BY r.started_at DESC, r.rowid DESC) AS place
@@ -152,7 +158,7 @@ const namedPullRequest = (row: Row): ProjectTicketPullRequest | null => {
 
 const withWork = Effect.fn("projectTickets.withWork")(function* (rows: ReadonlyArray<Row>) {
   const keys = rows.map((row) => issueReference(row).key);
-  const work = yield* workOf(keys).pipe(
+  const work = yield* workOf(rows).pipe(
     // The tickets are what the view is for; it shows them without their runs over not at all.
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not read the workflow runs of a project's tickets", { cause }).pipe(

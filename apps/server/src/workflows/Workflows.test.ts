@@ -4811,35 +4811,49 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           scope: "GEN",
           key: "GEN-7",
         };
-        const both = [];
-        for (const subject of [there, here]) {
+        // Another workspace's ticket, with the same key.
+        const other = { ...there, projectId: "p2" };
+        const runIds = [];
+        for (const subject of [there, here, other]) {
           const { runId } = yield* workflows.start(
             "about",
             { subjects: [subject] },
-            { idempotencyKey: subject.key },
+            { idempotencyKey: `${subject.projectId}-${subject.key}` },
           );
           yield* workflows.waitFor(runId, status("waiting"));
-          both.push(runId);
+          runIds.push(runId);
         }
+        const [fromThere, fromHere, ofOther] = runIds as [string, string, string];
         const runsOf = (issue: typeof there) =>
           Effect.map(
             workflows.about({
               subject: "none",
-              issue: { ...issue, projectId: ProjectId.make("p1"), tracker: issue.tracker as never },
+              issue: {
+                ...issue,
+                projectId: ProjectId.make(issue.projectId),
+                tracker: issue.tracker as never,
+              },
             }),
             ({ runs }) => runs.map((run) => run.runId).toSorted(),
           );
-        assert.deepStrictEqual(yield* runsOf(here), [both[1]]);
-        yield* Effect.flatMap(
-          SqlClient.SqlClient,
+        assert.deepStrictEqual(yield* runsOf(here), [fromHere]);
+        const db = <A, E>(query: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+          Effect.flatMap(SqlClient.SqlClient, query).pipe(Effect.provide(database));
+        yield* db(
           (sql) => sql`
             INSERT INTO builtin_issue_sources
               (prefix, number, source_id, workspace, keys_json, content, unread_json)
             VALUES ('GEN', 7, 'id', 'demo', '["GEN-7","OLD-3"]', '', '[]')
           `,
-        ).pipe(Effect.provide(database));
-        assert.deepStrictEqual(yield* runsOf(here), both.toSorted());
-        assert.deepStrictEqual(yield* runsOf(there), both.toSorted());
+        );
+        const both = [fromThere, fromHere].toSorted();
+        assert.deepStrictEqual(yield* runsOf(here), both);
+        yield* db(
+          (sql) => sql`INSERT INTO builtin_issue_workspaces VALUES ('p1', 'demo'), ('p2', 'two')`,
+        );
+        assert.deepStrictEqual(yield* runsOf(here), both);
+        assert.isTrue((yield* runsOf(there)).includes(fromHere));
+        assert.deepStrictEqual(yield* runsOf(other), [fromThere, ofOther].toSorted());
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

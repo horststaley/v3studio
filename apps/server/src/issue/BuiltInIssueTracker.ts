@@ -454,16 +454,8 @@ export const setup = Effect.gen(function* () {
     ON builtin_issue_history (prefix, number, id)
   `.pipe(Effect.orDie);
 
-  yield* setupSources(sql).pipe(Effect.orDie);
+  yield* setupSources(sql);
 
-  // The Linear workspace a project's references from before it uses this tracker are read in, when
-  // tickets came over to it.
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS builtin_issue_workspaces (
-      project_id TEXT PRIMARY KEY,
-      workspace TEXT NOT NULL
-    )
-  `.pipe(Effect.orDie);
   yield* setupGivenOut(sql).pipe(Effect.orDie);
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
 });

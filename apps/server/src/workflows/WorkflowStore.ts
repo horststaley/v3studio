@@ -23,7 +23,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { plainLine } from "@t3tools/shared/String";
-import { runKeysOf, setupSources } from "../issue/broughtOverKeys.ts";
+import { type RunKey, runKeysOf, setupSources } from "../issue/broughtOverKeys.ts";
 import { runTrackersSince } from "./runTrackers.ts";
 import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
@@ -143,6 +143,12 @@ export interface ReferenceInput {
   readonly url?: string | null | undefined;
   readonly state?: string | null | undefined;
 }
+/** What runs are looked up by: an issue's address says in which project its key is read. */
+export interface SubjectFilter {
+  readonly kind: string;
+  readonly key: string;
+  readonly address?: Schema.Json | undefined;
+}
 interface ReferenceRow {
   readonly kind: string;
   readonly key: string;
@@ -253,6 +259,12 @@ const labelPoints = (points: ReadonlyArray<string>) => {
     .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
   return kept.length === 0 ? null : jsonText(kept);
 };
+/** The project of an issue's address, as `issueReference` writes it. */
+const projectOf = (address: SubjectFilter["address"]) => {
+  const named = address as { readonly projectId?: unknown } | null | undefined;
+  return typeof named?.projectId === "string" ? named.projectId : null;
+};
+
 const subjectTitle = (title: string) => graphemePrefix(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -603,7 +615,7 @@ export class WorkflowStore extends Context.Service<
       /** Runs tagged with this. */
       readonly tag?: string | undefined;
       /** Runs about this or that touched it as an issue or pull request: its kind and key, or text that is its web address or key. */
-      readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+      readonly subject?: SubjectFilter | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
       /** Only runs listed after this run, by id: older, or as old and started before it. */
@@ -794,7 +806,7 @@ export const make = Effect.gen(function* () {
     )
   `.pipe(Effect.orDie);
   // A ticket's runs are found by the keys it had before it came over, which this holds.
-  yield* setupSources(sql).pipe(Effect.orDie);
+  yield* setupSources(sql);
   const labelColumns = yield* sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info('workflow_step_labels')
   `.pipe(Effect.orDie);
@@ -826,18 +838,27 @@ export const make = Effect.gen(function* () {
   };
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (
-    subject: { readonly kind: string; readonly keys: ReadonlyArray<string> } | string,
-  ) =>
-    typeof subject === "string"
-      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
+  const subjectMatch = (subject: SubjectFilter | string, issueKeys: ReadonlyArray<RunKey>) => {
+    if (typeof subject === "string") {
+      return sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
           SELECT run_id FROM workflow_run_references
           WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
-        ))`
-      : sql`((subject_kind = ${subject.kind} AND ${sql.in("subject_key", subject.keys)}) OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND ${sql.in("key", subject.keys)}
         ))`;
+    }
+    // The project a key holds for is null for any project.
+    const under = (key: string, projectId: string | null) => sql`(
+      (subject_kind = ${subject.kind} AND subject_key = ${key}
+        AND (${projectId} IS NULL OR json_extract(subject_json, '$.address.projectId') = ${projectId}))
+      OR run_id IN (
+        SELECT run_id FROM workflow_run_references
+        WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${key}
+          AND (${projectId} IS NULL OR json_extract(address_json, '$.projectId') = ${projectId})
+      )
+    )`;
+    return issueKeys.length === 0
+      ? under(subject.key, null)
+      : sql.or(issueKeys.map(([, key, projectId]) => under(key, projectId)));
+  };
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
@@ -2199,16 +2220,10 @@ export const make = Effect.gen(function* () {
     }),
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
       const { subject } = filter;
-      const about =
-        subject === undefined || typeof subject === "string"
-          ? subject
-          : {
-              kind: subject.kind,
-              keys:
-                subject.kind === WorkflowReferenceKind.issue
-                  ? (yield* runKeysOf(sql, [subject.key])).map(([, key]) => key)
-                  : [subject.key],
-            };
+      const issueKeys =
+        typeof subject === "object" && subject.kind === WorkflowReferenceKind.issue
+          ? yield* runKeysOf(sql, [[subject.key, projectOf(subject.address)]])
+          : [];
       const prefix = filter.keyPrefix ?? null;
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
       const open = (kind: string) =>
@@ -2245,7 +2260,7 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(about === undefined ? [] : [subjectMatch(about)]),
+        ...(subject === undefined ? [] : [subjectMatch(subject, issueKeys)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []

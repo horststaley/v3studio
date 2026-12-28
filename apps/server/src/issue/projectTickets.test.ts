@@ -444,11 +444,19 @@ describe("a project's tickets", () => {
           (prefix, number, source_id, workspace, keys_json, content, unread_json)
         VALUES ('GEN', ${Number(bare.key.split("-")[1])}, 'id', 'demo', ${JSON.stringify([bare.key, "OLD-3"])}, '', '[]')
       `;
-      yield* run("before", 1);
-      yield* sql`
-        UPDATE workflow_runs SET subject_key = ${JSON.stringify(["linear", "linear.app", "old", "OLD-3"])}
-        WHERE run_id = 'before'
-      `;
+      // One of another project may be another workspace's ticket.
+      for (const [id, day, projectId] of [
+        ["before", 1, ORCHARD],
+        ["elsewhere", 3, "elsewhere"],
+      ] as const) {
+        yield* run(id, day);
+        yield* sql`
+          UPDATE workflow_runs SET
+            subject_key = ${JSON.stringify(["linear", "linear.app", "old", "OLD-3"])},
+            subject_json = ${JSON.stringify({ address: { projectId } })}
+          WHERE run_id = ${id}
+        `;
+      }
       yield* opens("before", 7);
       expect((yield* shown).get(bare.key)).toEqual(["before", 7]);
       expect((yield* shown).get(built.key)).toEqual(["new", 9]);

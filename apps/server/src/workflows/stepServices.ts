@@ -26,6 +26,7 @@ import {
   type SignalAddress,
   type WorkflowRunStatus,
   type WorkflowStore,
+  type SubjectFilter,
 } from "./WorkflowStore.ts";
 
 /** The shared store as rows of JSON text. `store` puts schemas on top. */
@@ -88,7 +89,7 @@ export interface RunFilter {
   readonly kind?: string | undefined;
   readonly tag?: string | undefined;
   /** A subject's kind and key, or a web address matched as `t3 workflow list --subject` does. */
-  readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+  readonly subject?: SubjectFilter | string | undefined;
   /** Only runs listed after the run with this id. */
   readonly before?: string | undefined;
   readonly limit?: number | undefined;
@@ -609,7 +610,7 @@ export const runs = (filter?: {
           ? undefined
           : typeof filter?.subject === "string"
             ? filter.subject
-            : { kind: about.kind, key: about.key },
+            : about,
       workflow: filter?.workflow === undefined ? undefined : nameOf(filter.workflow),
       status: filter?.status,
       keyPrefix: filter?.keyPrefix,

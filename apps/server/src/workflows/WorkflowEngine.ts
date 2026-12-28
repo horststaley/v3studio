@@ -1906,7 +1906,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ...(identity === undefined
             ? []
             : yield* store.runsWhere({
-                subject: { kind: identity.kind, key: identity.key },
+                subject: identity,
                 skippedTopLevel,
               })),
         ];
