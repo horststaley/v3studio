@@ -965,6 +965,39 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, () => key)));
   });
 
+  it.effect("keeps the workspace it asked when the key is replaced right after", () => {
+    let key = KEY;
+    let replaced = false;
+    const ours = linearStandIn(world([linearIssue("DEMO-1")]), ({ operation }) => {
+      if (replaced && operation === "query T3ImportNumbered") key = "lin_api_other";
+      return undefined;
+    });
+    const theirs = linearStandIn({ ...world([]), workspace: "other" });
+    const linear = {
+      answer: (request: Request) =>
+        (request.headers.get("authorization") === "lin_api_other" ? theirs : ours).answer(request),
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const noted = sql`SELECT workspace FROM builtin_issue_workspaces`;
+      yield* bind(GARDEN);
+      replaced = true;
+      expect(yield* look).toMatchObject({ step: "looked", problem: null });
+      expect(key).toBe("lin_api_other");
+      expect(yield* noted).toEqual([{ workspace: "demo" }]);
+
+      key = KEY;
+      yield* act({ _tag: "bring" });
+      yield* settled;
+      expect(yield* act({ _tag: "move" })).toMatchObject({ moved: true });
+      expect(key).toBe("lin_api_other");
+      expect(yield* noted).toEqual([{ workspace: "demo" }]);
+      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
+        detail: expect.stringContaining("reaches another workspace than demo now"),
+      });
+    }).pipe(Effect.provide(freshServer(linear, () => key)));
+  });
+
   it.effect("links a pull request the text names in a way the tracker doesn't find", () => {
     const pull = "https://github.com/demo/garden/pull";
     const attached = (number: number) => list([{ url: `${pull}/${number}`, title: "Beds" }]);

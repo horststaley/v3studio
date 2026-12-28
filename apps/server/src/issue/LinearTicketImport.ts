@@ -379,7 +379,7 @@ const make = Effect.gen(function* () {
       yield* noteFirstFree(sql, job.workspace, prefix, first);
       if (shown.has(prefix)) firstNumbers[prefix] = first;
     }
-    yield* noteWorkspace(job.project_id);
+    yield* noteWorkspace(job.project_id, new Map([[job.account_id, job.workspace]]));
     yield* sql`
       UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)}
       WHERE project_id = ${job.project_id}
@@ -814,16 +814,20 @@ const make = Effect.gen(function* () {
   /**
    * Remembers which workspace the project's references to Linear are read in, by the account it has
    * there or had last. When that one can't be asked, they follow to any ticket here with their key.
+   * Of an account in `known` it was just asked, and its key may have been replaced since.
    */
   const noteWorkspace = Effect.fn("LinearTicketImport.noteWorkspace")(function* (
     projectId: ProjectId,
+    known: ReadonlyMap<IssueTrackerAccountId | null, string>,
   ) {
     const binding = yield* bindingOf(projectId);
     const accountId =
-      binding?.tracker === LINEAR
+      (binding?.tracker === LINEAR
         ? binding.accountId
-        : (yield* bindings.pastAccounts(projectId, LINEAR))[0];
-    const workspace = yield* workspaceOf(accountId ?? null).pipe(Effect.orElseSucceed(() => null));
+        : (yield* bindings.pastAccounts(projectId, LINEAR))[0]) ?? null;
+    const workspace =
+      known.get(accountId) ??
+      (yield* workspaceOf(accountId).pipe(Effect.orElseSucceed(() => null)));
     if (workspace === null) return;
     yield* sql`
       INSERT INTO builtin_issue_workspaces (project_id, workspace)
@@ -865,6 +869,7 @@ const make = Effect.gen(function* () {
       refused(
         `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
       );
+    const known = new Map<IssueTrackerAccountId | null, string>();
     for (const { prefix, workspace } of from) {
       const accountId = readers[workspace];
       if (accountId === undefined || !(yield* isConnected(accountId))) {
@@ -885,6 +890,7 @@ const make = Effect.gen(function* () {
         }),
       );
       yield* noteFirstFree(sql, workspace, prefix, first);
+      known.set(accountId, workspace);
     }
     // New tickets keep starting with what they started with, when its tickets came over.
     const led = before === null ? [] : issueTrackerBindingScopes(before);
@@ -894,7 +900,7 @@ const make = Effect.gen(function* () {
     ];
     if (first === undefined) return yield* refused("None of this project's tickets came over.");
     const movedFrom = yield* encodeBinding(before);
-    yield* noteWorkspace(projectId);
+    yield* noteWorkspace(projectId, known);
     yield* sql`UPDATE ticket_imports SET moved_from = ${movedFrom} WHERE project_id = ${projectId}`;
     yield* connections.bindProject({
       projectId,
