@@ -779,23 +779,19 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null)));
   });
 
-  it.effect(
-    "leaves a reference of before to the workspace the project used, not another's ticket",
-    () => {
+  it.effect.each([
+    { name: "on Linear with another account", bound: true, from: "demo", inSettings: false },
+    { name: "moved in the tracker settings", bound: true, from: "demo", inSettings: true },
+    { name: "on no tracker", bound: false, from: "other", inSettings: false },
+  ])(
+    "leaves a reference of before to the workspace it was read in: $name",
+    ({ bound, from, inSettings }) => {
       const second = IssueTrackerAccountId.make("second");
-      const keys = new Map<string | null, string>([
-        [null, KEY],
-        [second, "lin_api_second"],
-      ]);
       const ours = linearStandIn(world([linearIssue("DEMO-1")]));
       const theirs = linearStandIn({
         workspace: "other",
         projects: [
-          {
-            id: "p-other",
-            name: "Other",
-            issues: [linearIssue("DEMO-1", { id: "other-1", title: "Other workspace's ticket" })],
-          },
+          { id: "p-other", name: "Other", issues: [linearIssue("DEMO-1", { id: "other-1" })] },
         ],
         files: {},
       });
@@ -803,43 +799,35 @@ describe("LinearTicketImport", () => {
         answer: (request: Request) =>
           (request.headers.get("authorization") === KEY ? ours : theirs).answer(request),
       };
-      const read = linearTracker.getIssue;
-      const tracker: StandaloneIssueTrackerApi = {
-        ...linearTracker,
-        getIssue: (input) =>
-          Effect.flatMap(IssueTrackerAccount, (account) =>
-            Effect.map(read(input), (issue) =>
-              account === second
-                ? { ...issue, url: issue.url.replace("/demo/", "/other/") }
-                : issue,
-            ),
-          ),
-      };
       return Effect.gen(function* () {
         const issues = yield* IssueService.IssueService;
-        const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
-        const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-        yield* bindings.addAccount({
-          tracker: LINEAR,
-          accountId: second,
-          createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        yield* connections.bindProject({
-          projectId: GARDEN,
-          binding: { tracker: LINEAR, scope: "DEMO", accountId: second },
-        });
+        const { addAccount } = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+        const { bindProject } = yield* IssueTrackerConnections.IssueTrackerConnections;
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        yield* addAccount({ tracker: LINEAR, accountId: second, createdAt });
+        if (bound) {
+          yield* bindProject({
+            projectId: GARDEN,
+            binding: { tracker: LINEAR, scope: "DEMO", accountId: second },
+          });
+        }
+        yield* from === "demo"
+          ? look
+          : act({ _tag: "look", sourceId: "p-other", accountId: second }).pipe(
+              Effect.andThen(settled),
+            );
+        yield* bring;
+        yield* inSettings
+          ? bindProject({ projectId: GARDEN, binding: { tracker: V3, scope: "DEMO" } })
+          : act({ _tag: "move" });
         const old = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" };
-        expect(yield* issues.detail(old)).toMatchObject({
-          tracker: LINEAR,
-          url: "https://linear.app/other/issue/DEMO-1",
-        });
-        yield* lookAndBring;
-        yield* act({ _tag: "move" });
-        expect(yield* issues.detail(old)).toMatchObject({
-          tracker: LINEAR,
-          url: "https://linear.app/other/issue/DEMO-1",
-        });
-      }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null, tracker)));
+        expect((yield* issues.detail(old)).tracker).toBe(LINEAR);
+        expect((yield* ticket("DEMO-1")).tracker).toBe(V3);
+      }).pipe(
+        Effect.provide(
+          freshServer(linear, (account) => (account === second ? "lin_api_second" : KEY)),
+        ),
+      );
     },
   );
 
@@ -1356,6 +1344,7 @@ describe("LinearTicketImport", () => {
       // The account's key may be another workspace's by then, or the account another one.
       yield* act({ _tag: "move" });
       workspace = "other";
+      expect(yield* look).toMatchObject({ step: "looked", moved: true });
       expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
         detail: expect.stringContaining("reaches another workspace than demo now"),
       });

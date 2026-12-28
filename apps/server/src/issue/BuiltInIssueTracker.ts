@@ -465,11 +465,12 @@ export const setup = Effect.gen(function* () {
     )
   `.pipe(Effect.orDie);
 
-  // The Linear workspace each project that moved here used until then, or null when it isn't known.
+  // The Linear workspace a project's references from before it uses this tracker are read in, when
+  // tickets came over to it.
   yield* sql`
-    CREATE TABLE IF NOT EXISTS builtin_issue_moves (
+    CREATE TABLE IF NOT EXISTS builtin_issue_workspaces (
       project_id TEXT PRIMARY KEY,
-      workspace TEXT
+      workspace TEXT NOT NULL
     )
   `.pipe(Effect.orDie);
   yield* setupGivenOut(sql).pipe(Effect.orDie);
@@ -679,8 +680,8 @@ export const make = Effect.gen(function* () {
               ? []
               : [
                   sql`NOT EXISTS (
-                    SELECT 1 FROM builtin_issue_moves m
-                    WHERE m.project_id = ${named.projectId} AND m.workspace <> o.workspace
+                    SELECT 1 FROM builtin_issue_workspaces w
+                    WHERE w.project_id = ${named.projectId} AND w.workspace <> o.workspace
                   )`,
                 ]),
           ])}

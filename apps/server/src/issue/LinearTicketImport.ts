@@ -379,6 +379,7 @@ const make = Effect.gen(function* () {
       yield* noteFirstFree(sql, job.workspace, prefix, first);
       if (shown.has(prefix)) firstNumbers[prefix] = first;
     }
+    yield* noteWorkspace(job.project_id);
     yield* sql`
       UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)}
       WHERE project_id = ${job.project_id}
@@ -838,6 +839,32 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * Remembers which workspace the project's references to Linear are read in, by the account it has
+   * there or had last. Not known when that account can't be asked, and then no reference is either.
+   */
+  const noteWorkspace = Effect.fn("LinearTicketImport.noteWorkspace")(function* (
+    projectId: ProjectId,
+  ) {
+    const binding = yield* bindingOf(projectId);
+    const accountId =
+      binding?.tracker === LINEAR
+        ? binding.accountId
+        : (yield* bindings.pastAccounts(projectId, LINEAR))[0];
+    const workspace = yield* workspaceOf(accountId ?? null).pipe(Effect.orElseSucceed(() => null));
+    if (workspace === null) return;
+    yield* sql`
+      INSERT INTO builtin_issue_workspaces (project_id, workspace)
+      VALUES (${projectId}, ${workspace})
+      ON CONFLICT (project_id) DO ${
+        // One that uses V3 Studio left before: the account's key may be another workspace's since.
+        binding?.tracker === BuiltInIssueTracker.KIND
+          ? sql`NOTHING`
+          : sql`UPDATE SET workspace = excluded.workspace`
+      }
+    `;
+  });
+
   const move = Effect.fn("LinearTicketImport.move")(function* (projectId: ProjectId) {
     const job = yield* requireJob(projectId, "brought");
     const before = (yield* bindingOf(projectId)) ?? null;
@@ -895,14 +922,7 @@ const make = Effect.gen(function* () {
     ];
     if (first === undefined) return yield* refused("None of this project's tickets came over.");
     const movedFrom = yield* encodeBinding(before);
-    const workspace =
-      before?.tracker === LINEAR
-        ? yield* workspaceOf(before.accountId ?? null).pipe(Effect.orElseSucceed(() => null))
-        : null;
-    yield* sql`
-      INSERT OR REPLACE INTO builtin_issue_moves (project_id, workspace)
-      VALUES (${projectId}, ${workspace})
-    `;
+    yield* noteWorkspace(projectId);
     yield* sql`UPDATE ticket_imports SET moved_from = ${movedFrom} WHERE project_id = ${projectId}`;
     yield* connections.bindProject({
       projectId,
@@ -940,8 +960,7 @@ const make = Effect.gen(function* () {
     }
     // The account's key may have been replaced by one of another workspace.
     const [used] = yield* sql<{ readonly workspace: string }>`
-      SELECT workspace FROM builtin_issue_moves
-      WHERE project_id = ${projectId} AND workspace IS NOT NULL
+      SELECT workspace FROM builtin_issue_workspaces WHERE project_id = ${projectId}
     `;
     if (
       before?.tracker === LINEAR &&
@@ -954,7 +973,6 @@ const make = Effect.gen(function* () {
     }
     yield* connections.bindProject({ projectId, binding: before });
     yield* sql`UPDATE ticket_imports SET moved_from = NULL WHERE project_id = ${projectId}`;
-    yield* sql`DELETE FROM builtin_issue_moves WHERE project_id = ${projectId}`;
   });
 
   const act = Effect.fn("LinearTicketImport.act")(
