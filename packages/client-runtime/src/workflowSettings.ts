@@ -452,7 +452,11 @@ export const saidValue = (
   if (isUnset(value)) return field.empty ?? resolve(msg`none`);
   if (field.kind === "switch") return value === true ? resolve(msg`on`) : resolve(msg`off`);
   if (field.kind === "long-text") return resolve(msg`edited`);
-  return names.value(field, value) ?? valueText(field, value) ?? resolve(msg`edited`);
+  const named = names.value(field, value);
+  if (named !== undefined) return named;
+  // What it holds is an id, which says nothing to the person reading it.
+  if (field.found === true || field.from === "projects") return resolve(msg`one not listed here`);
+  return valueText(field, value) ?? resolve(msg`edited`);
 };
 
 /** Who saved a version and its note, without naming twice the files that a version came from. */

@@ -941,6 +941,9 @@ describe("what the page calls things", () => {
     expect(says(project, "p1")).toBe("Garden");
     expect(says(chat, "t1")).toBe("Spring");
     expect(says(chat, undefined)).toBe("Its current chat");
+    // Deleted, or older than those the server offers: never the id.
+    expect(says(chat, "t9")).toBe("one not listed here");
+    expect(says(project, "p9")).toBe("one not listed here");
     expect(says(field("a", "switch"), true)).toBe("on");
     expect(says(field("a", "long-text"), "Be kind.")).toBe("edited");
     expect(says(field("a", "choices"), [])).toBe("none");
