@@ -32,6 +32,8 @@ const CANARY = "connection-check.invalid";
 // The emulator reaches the machine it runs on at this address.
 const HOST_ALIAS = "10.0.2.2";
 const STEP_TIMEOUT_MS = 60_000;
+// How long the QR scanner stays open, for ML Kit to do what it does while scanning.
+const SCANNER_MS = 90_000;
 const WINDOW_DUMP = "/data/local/tmp/window.xml";
 
 interface Options {
@@ -90,6 +92,38 @@ function adb(args: ReadonlyArray<string>, timeout = STEP_TIMEOUT_MS): string {
   });
 }
 const shell = (command: string, timeout?: number) => adb(["shell", command], timeout);
+
+/**
+ * Restarts the emulator's adbd as root. Just after boot adbd can drop the connection that asks for it
+ * ("unable to connect for root: closed"), so this waits for the device and asks again, up to 5 times
+ * within about 2 minutes. Nothing the check looks at has started yet.
+ */
+async function becomeRoot() {
+  const attempts = 5;
+  const deadline = Date.now() + 2 * STEP_TIMEOUT_MS;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      adb(["wait-for-device"], 20_000);
+      adb(["root"], 20_000);
+      adb(["wait-for-device"], 20_000);
+      const uid = shell("id -u", 20_000).trim();
+      if (uid !== "0") throw new Error(`the device's shell still runs as uid ${uid}`);
+      log(`adbd runs as root (try ${attempt} of ${attempts}).`);
+      return;
+    } catch (error) {
+      const reason = (error instanceof Error ? error.message : String(error))
+        .trim()
+        .replaceAll(/\s*\n\s*/g, ": ");
+      if (attempt >= attempts || Date.now() > deadline)
+        throw new Error(`adb root failed on try ${attempt} of ${attempts}: ${reason}`, {
+          cause: error,
+        });
+      log(`adb root failed on try ${attempt} of ${attempts}, trying again in 5 s: ${reason}`);
+      await sleep(5000);
+    }
+  }
+}
+
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 function appPackage(apk: string): string {
@@ -463,6 +497,12 @@ async function fillField(label: string, value: string) {
   }
 }
 
+async function openPairingForm() {
+  await tap("the Add environment button", /^(Add environment|Connect an environment)$/, 90_000);
+  // The form can take a while to open, and the screen before it has a button of the same name.
+  await waitFor("Scan QR code", /^Scan QR code$/);
+}
+
 async function openThread() {
   await tap("the seeded thread", new RegExp(`^${THREAD_TITLE}$`), 90_000);
   await waitFor("the seeded thread's message", new RegExp(THREAD_MESSAGE.replaceAll(".", "\\.")));
@@ -480,22 +520,11 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
   shell(`monkey -p ${pkg} -c android.intent.category.LAUNCHER 1`);
   await sleep(5000);
 
-  await tap("the Add environment button", /^(Add environment|Connect an environment)$/, 90_000);
-  // The Connections list may come first.
-  const form = await readScreen();
-  if (!form.some((node) => matches(node, /^Scan QR code$/))) {
-    await tap("the Add environment button on Connections", /^Add environment$/);
-  }
-  await readScreen();
+  await openPairingForm();
   saveScreen("pairing-form");
 
-  // The QR scanner, which runs ML Kit on the camera's frames: the emulator's camera shows no code.
-  await tap("Scan QR code", /^Scan QR code$/);
-  await waitFor("the camera running", /^Or enter the address and code$/);
-  await sleep(15_000);
-  await readScreen();
-  saveScreen("scanner");
-
+  // Before the QR scanner, not beside it: the app gives pairing's first request 10 s, and that request
+  // first loads Android's WebView, which takes most of the 10 s while the camera keeps the emulator busy.
   await fillField("Address", `${HOST_ALIAS}:${server.port}`);
   codeOnScreen = true;
   await fillField("Code", server.code);
@@ -509,6 +538,8 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
   else shell("input keyevent KEYCODE_ENTER");
   log("pairing.");
   const deadline = Date.now() + 90_000;
+  // Reading the screen slows the emulator too, so let the app's 10 s pass first.
+  await sleep(10_000);
   while ((await readScreen()).some((node) => matches(node, /^Or enter the address and code$/))) {
     if (Date.now() > deadline) {
       saveScreen("pairing-failed");
@@ -554,6 +585,19 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
     }
   }
 
+  // The QR scanner, which runs ML Kit on the camera's frames: the emulator's camera shows no code.
+  await tap("Environments", /^Environments$/);
+  await openPairingForm();
+  await tap("Scan QR code", /^Scan QR code$/);
+  await waitFor("the camera running", /^Or enter the address and code$/);
+  await sleep(SCANNER_MS);
+  await readScreen();
+  saveScreen("scanner");
+  back();
+  await sleep(1500);
+  back();
+  await sleep(1500);
+
   await tap("the Chats tab", /^Chats$/);
   await openThread();
   log(`idle on the seeded thread for ${options.idleMs / 1000} s.`);
@@ -580,8 +624,7 @@ async function main(): Promise<number> {
     const server = await startServer(children);
     serverPort = server.port;
     // Root, for iptables and tcpdump: the emulator's Google APIs images allow it.
-    adb(["root"]);
-    adb(["wait-for-device"]);
+    await becomeRoot();
     // After `adb root`, which restarts adbd and would end a logcat started before it.
     const logcat = NodeChildProcess.spawn("adb", ["logcat", "-v", "time"], {
       stdio: ["ignore", "pipe", "ignore"],
