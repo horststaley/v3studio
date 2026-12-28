@@ -163,7 +163,8 @@ build_steps() {
 build() {
   step "Fetch and build $commit as $BUILDER" || return 0
   new_work
-  systemd-run --quiet --wait --collect --pipe --unit="$NAME-build" --uid="$BUILDER" --gid="$BUILDER" \
+  # Without --expand-environment=no, systemd fills in the script's own ${...}.
+  systemd-run --quiet --wait --collect --pipe --expand-environment=no --unit="$NAME-build" --uid="$BUILDER" --gid="$BUILDER" \
     -p WorkingDirectory="$WORK/work" -p ReadWritePaths="$WORK/work" -p ProtectSystem=strict \
     -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
     -p RuntimeMaxSec=1h -p Nice=10 \

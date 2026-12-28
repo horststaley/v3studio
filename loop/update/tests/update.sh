@@ -16,7 +16,9 @@ out=/tmp/out
 fail() {
   echo "FAIL: $*" >&2
   sed 's/^/  | /' "$out" >&2 || true
-  journalctl --unit v3studio --no-pager --output cat | tail -n 10 >&2 || true
+  for unit in v3studio v3studio-update v3studio-update-build; do
+    journalctl --unit "$unit" --no-pager --output cat | tail -n 10 | sed "s/^/  $unit: /" >&2 || true
+  done
   exit 1
 }
 trap 'fail "line $LINENO"' ERR
