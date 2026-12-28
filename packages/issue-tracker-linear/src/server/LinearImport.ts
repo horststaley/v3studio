@@ -476,7 +476,7 @@ export const make = Effect.fn("LinearImport.make")(function* (options: {
     }).pipe(Effect.withSpan("LinearImport.projects")),
 
     /** One page of a project's tickets, each whole, and the cursor to the next. */
-    page: Effect.fn("LinearImport.page")(function* (projectId: string, after: string | null) {
+    page: Effect.fn("LinearImport.readPage")(function* (projectId: string, after: string | null) {
       const { issues } = yield* read("importIssues", (linear) =>
         linear.T3ImportIssues({
           project: { project: { id: { eq: projectId } } },
