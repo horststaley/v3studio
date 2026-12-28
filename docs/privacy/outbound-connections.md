@@ -4,7 +4,8 @@ What v3studio sends to third parties, when, and where to. This audit describes `
 commit `71f2b6a06f036abc794cb0bc51529a3f382a80c1`. Every `path:line` below refers to `main` at
 commit `76d237d152fa9cfb4afb255f59b8ac1fb784e53f`, except those to code removed since the audit,
 which still refer to `71f2b6a06f036abc794cb0bc51529a3f382a80c1`, where the audit found it.
-It changes no code. Telemetry is removed under GEN-4
+A line named in text that a later change wrote is where that change had it.
+The audit itself changes no code. Telemetry is removed under GEN-4
 ([#2](https://github.com/horststaley/v3studio/pull/2) removed T1 to T7; each T entry ends with
 what it changed), other risky calls under GEN-1, and GEN-3 adds checks that keep them out, which
 GEN-22 extends to the defaults GEN-13 set (O2, O7, C9, C3), and GEN-36 to the two automatic update checks it
@@ -1038,7 +1039,7 @@ its destination; entries don't repeat that.
   interval while a client is in the foreground), `apps/server/src/usage/cliproxyApi.ts:121`
   (`cli-chat-proxy.grok.com`), `:230` (`chatgpt.com/backend-api/wham`), `:374`
   (`api.anthropic.com/api/oauth/usage`); `apps/server/src/usage/UsageService.ts:98`, `:100`, `:624`
-  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:4470`, from
+  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:4477`, from
   `apps/web/src/state/usage.ts:55` and `apps/mobile/src/state/usage.ts:73`) and Wrapped, the yearly
   recap (`packages/client-runtime/src/state/wrapped.ts:275`, GEN-238), read Cursor's billed
   usage history for instances with usage access allowed
@@ -1054,7 +1055,7 @@ its destination; entries don't repeat that.
   (`apps/server/src/wrapped/WrappedService.ts:178`) and the saved copy is over a day old
   (`apps/server/src/usage/UsageService.ts:103`, `:685`; no background timer), and sooner when
   the user refreshes the Usage screen
-  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:4471`) or a usage
+  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:4478`) or a usage
   report meets a model the table doesn't list (`apps/server/src/usage/UsageService.ts:2266`), at
   least a minute apart (`:105`); opening the Usage screen or Wrapped, for each Cursor instance with
   usage access allowed. Wrapped loads nothing until someone opens it.
@@ -1753,7 +1754,7 @@ its destination; entries don't repeat that.
 
 - **Component:** server, iOS app.
 - **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:177` (`send`), called from
-  `apps/server/src/push/PushNotifier.ts:245` (`pass`, payload `:298`; `notify`, payload `:344`), which reads the key with
+  `apps/server/src/push/PushNotifier.ts:242` (`pass`, payload `:295`; `notify`, payload `:341`), which reads the key with
   `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
   `apps/server/src/cli/push.ts:46`); phone registration
   `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:31` (the device token) and `:92`
