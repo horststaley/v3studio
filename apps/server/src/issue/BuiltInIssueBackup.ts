@@ -18,7 +18,7 @@ import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as ServerConfig from "../config.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
-import { noteBroughtOver } from "./givenOutKeys.ts";
+import { noteGivenOut, raiseCounters } from "./givenOutKeys.ts";
 import { copyTicketFiles, TICKET_FILES } from "./ticketFiles.ts";
 
 const FORMAT = "v3studio-tickets";
@@ -437,8 +437,16 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
             WHERE prefix = ${scope.prefix}
           `;
         }
-        // Past Linear's too: this server may have read more of it than the backup's had.
-        yield* noteBroughtOver(sql);
+        // Past Linear's too: by what this server read of it, and by the tickets skipped here.
+        const sources = backup.issues.flatMap(({ source }) => source ?? []);
+        for (const [workspace, read] of Map.groupBy(sources, (source) => source.workspace)) {
+          yield* noteGivenOut(
+            sql,
+            workspace,
+            read.flatMap(({ keys }) => keys),
+          );
+        }
+        yield* raiseCounters(sql);
         return { imported, skipped } satisfies TicketImport;
       }),
     )

@@ -53,7 +53,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import { type BackupTicket, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
-import { LINEAR_KEY, noteBroughtOver, noteFirstFree, noteGivenOut } from "./givenOutKeys.ts";
+import { LINEAR_KEY, noteFirstFree, noteGivenOut, raiseCounters } from "./givenOutKeys.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import { besideOf, contentOf, filesOf, withFiles } from "./linearTicketText.ts";
 import { MAX_TICKET_FILE_BYTES, storeTicketFile } from "./ticketFiles.ts";
@@ -301,7 +301,7 @@ const make = Effect.gen(function* () {
     `;
 
   const keepPage = Effect.fn("LinearTicketImport.keepPage")(function* (
-    projectId: ProjectId,
+    { project_id: projectId, workspace }: JobRow,
     linear: LinearImport,
     page: Effect.Success<ReturnType<LinearImport["page"]>>,
   ) {
@@ -327,6 +327,7 @@ const make = Effect.gen(function* () {
         }
         yield* noteGivenOut(
           sql,
+          workspace,
           page.tickets.flatMap(({ key, formerKeys }) => [key, ...formerKeys]),
         );
         yield* sql`
@@ -347,7 +348,7 @@ const make = Effect.gen(function* () {
     let cursor = job.cursor;
     for (let more = job.read_all === 0; more; more = cursor !== null) {
       const page = yield* linear.page(job.source_id, cursor);
-      yield* keepPage(job.project_id, linear, page);
+      yield* keepPage(job, linear, page);
       cursor = page.next;
     }
     const prefixes = yield* sql<{ readonly prefix: string }>`
@@ -362,10 +363,9 @@ const make = Effect.gen(function* () {
       JOIN builtin_issue_scopes s ON old.value LIKE s.prefix || '-%'
       WHERE t.project_id = ${job.project_id}
     `;
-    yield* noteBroughtOver(sql);
     const known = new Map(
       (yield* sql<{ readonly prefix: string; readonly highest: number }>`
-        SELECT prefix, highest FROM ticket_import_numbers
+        SELECT prefix, MAX(highest) AS highest FROM ticket_import_numbers GROUP BY prefix
       `).map(({ prefix, highest }) => [prefix, highest]),
     );
     const wanted = new Set([...prefixes, ...former].map(({ prefix }) => prefix));
@@ -373,7 +373,7 @@ const make = Effect.gen(function* () {
     for (const prefix of wanted) {
       const first = yield* linear.firstFreeNumber(prefix, known.get(prefix));
       // Now, not when its tickets come over: one may be made here before that, or they never come.
-      yield* noteFirstFree(sql, prefix, first);
+      yield* noteFirstFree(sql, job.workspace, prefix, first);
       firstNumbers[prefix] = first;
     }
     const readers = { ...fromJson<Readers>(job.readers), [job.workspace]: job.account_id };
@@ -548,24 +548,18 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Keeps every prefix's next number past Linear's, and never lowers one. */
-  const raiseCounters = Effect.fn("LinearTicketImport.raiseCounters")(function* (
-    firstNumbers: Readonly<Record<string, number>>,
-  ) {
-    for (const [prefix, first] of Object.entries(firstNumbers)) {
-      yield* BuiltInIssueTracker.addScope(prefix, first).pipe(
-        Effect.provideService(SqlClient.SqlClient, sql),
-      );
-      yield* noteFirstFree(sql, prefix, first);
-    }
-    yield* noteBroughtOver(sql);
-  });
-
   const bring = Effect.fn("LinearTicketImport.bring")(function* (
     job: JobRow,
     linear: LinearImport,
   ) {
-    yield* raiseCounters(fromJson<Record<string, number>>(job.first_numbers));
+    for (const [prefix, first] of Object.entries(
+      fromJson<Record<string, number>>(job.first_numbers),
+    )) {
+      yield* BuiltInIssueTracker.addScope(prefix, first).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+    }
+    yield* raiseCounters(sql);
     for (;;) {
       const [next] = yield* readRows(
         job.project_id,
@@ -842,29 +836,31 @@ const make = Effect.gen(function* () {
     const job = yield* requireJob(projectId, "brought");
     const before = (yield* bindingOf(projectId)) ?? null;
     if (before?.tracker === BuiltInIssueTracker.KIND) return;
-    const from = yield* sql<{ readonly prefix: string; readonly workspace: string }>`
-      SELECT i.prefix, o.workspace FROM builtin_issues i
+    const used = (yield* sql<{ readonly prefix: string }>`
+      SELECT i.prefix FROM builtin_issues i
       JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
       WHERE i.project_id = ${projectId}
-      GROUP BY i.prefix, o.workspace ORDER BY COUNT(*) DESC, i.prefix
-    `;
-    const used = [...new Set(from.map(({ prefix }) => prefix))];
-    // The look counted what Linear gave out under their keys from before they changed teams.
-    const former = yield* sql<{ readonly prefix: string; readonly workspace: string }>`
-      SELECT DISTINCT s.prefix, o.workspace FROM builtin_issues i
-      JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
-      JOIN json_each(o.keys_json) old
-      JOIN builtin_issue_scopes s ON old.value LIKE s.prefix || '-%'
-      WHERE i.project_id = ${projectId} AND s.prefix <> i.prefix
-    `;
-    // Linear may have given out many numbers since each was read, in an earlier look's team too.
+      GROUP BY i.prefix ORDER BY COUNT(*) DESC, i.prefix
+    `).map(({ prefix }) => prefix);
     const readers = fromJson<Readers>(job.readers);
+    // Linear may have given out many numbers since each was read: under every prefix with a counter
+    // here that its workspaces used, also in an earlier look or by a ticket that didn't come over.
+    const from = yield* sql<{ readonly prefix: string; readonly workspace: string }>`
+      SELECT n.prefix, n.workspace FROM ticket_import_numbers n
+      JOIN builtin_issue_scopes s ON s.prefix = n.prefix
+      WHERE n.workspace IN (SELECT value FROM json_each(${toJson(Object.keys(readers))}))
+        OR n.workspace IN (
+          SELECT o.workspace FROM builtin_issues i
+          JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
+          WHERE i.project_id = ${projectId}
+        )
+      ORDER BY n.prefix, n.workspace
+    `;
     const unread = (workspace: string) =>
       refused(
         `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
       );
-    const firstNumbers: Record<string, number> = {};
-    for (const { prefix, workspace } of [...from, ...former]) {
+    for (const { prefix, workspace } of from) {
       const accountId = readers[workspace];
       if (accountId === undefined || !(yield* isConnected(accountId))) {
         return yield* unread(workspace);
@@ -883,9 +879,8 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
-      firstNumbers[prefix] = Math.max(first, firstNumbers[prefix] ?? 0);
+      yield* noteFirstFree(sql, workspace, prefix, first);
     }
-    yield* raiseCounters(firstNumbers);
     // New tickets keep starting with what they started with, when its tickets came over.
     const led = before === null ? [] : issueTrackerBindingScopes(before);
     const [first, ...rest] = [

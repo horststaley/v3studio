@@ -661,6 +661,43 @@ describe("LinearTicketImport", () => {
         { prefix: "GEN", next_number: 1000 },
         { prefix: "OLD", next_number: 3000 },
       ]);
+      // A ticket that is skipped, its key being in use here, had its other keys in Linear too.
+      yield* bring;
+      const backup = yield* BuiltInIssueBackup.exportTickets;
+      const { imported, skipped } = yield* BuiltInIssueBackup.importTickets({
+        ...backup,
+        scopes: backup.scopes.filter(({ prefix }) => prefix === "DEMO"),
+        issues: backup.issues.map((issue) => ({
+          ...issue,
+          source: { id: "another", workspace: "demo", keys: ["DEMO-12", "OLD-3600"], content: "" },
+        })),
+      });
+      expect({ imported, skipped }).toEqual({ imported: [], skipped: ["DEMO-12"] });
+      expect(yield* sql`SELECT next_number FROM builtin_issue_scopes WHERE prefix = 'OLD'`).toEqual(
+        [{ next_number: 5000 }],
+      );
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
+  it.effect("asks again, at the move, about a prefix of which no ticket came over", () => {
+    const linear: LinearWorld = {
+      projects: [
+        {
+          id: "p-garden",
+          name: "Garden",
+          issues: [linearIssue("DEMO-1"), linearIssue("OLD-1", { trashed: true })],
+        },
+      ],
+      files: {},
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* lookAndBring;
+      linear.projects[0]!.issues = [...linear.projects[0]!.issues, linearIssue("OLD-1000")];
+      yield* act({ _tag: "move" });
+      expect(yield* sql`SELECT next_number FROM builtin_issue_scopes WHERE prefix = 'OLD'`).toEqual(
+        [{ next_number: 2000 }],
+      );
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
