@@ -12,9 +12,11 @@ import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./state/mode
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
+  workflowAgentSummary,
   type WorkflowClock,
   workflowFirstQuestion,
   workflowNeedsPerson,
+  workflowOneLine,
   type WorkflowRunNode,
   workflowReferenceThreadId,
   workflowRunNow,
@@ -259,6 +261,7 @@ function dispatcherLine(
   if (run.status === "running" || detail.startsWith("agent ")) {
     return resolve(msg({ context: "what a project's dispatcher is doing now" })`Working`);
   }
+  if (detail.startsWith("queue ")) return resolve(msg("Waiting for its turn"));
   return detail.startsWith("sleep ")
     ? workflowWakes(run.progress?.step?.wakesAt, resolve, clock)
     : resolve(msg("Waiting for news"));
@@ -290,6 +293,14 @@ export interface WorkflowWakeDay {
   readonly lines: ReadonlyArray<WorkflowWakeLine>;
 }
 
+/** What a step's workflow says it came to; with no words of its own, how the agent's reply starts. */
+function answerOf(step: WorkflowStep, steps: ReadonlyArray<WorkflowStep>): string | null {
+  const said =
+    workflowStepOutcomeAmong(step, steps).outcome ??
+    workflowOneLine(workflowAgentSummary(step).said ?? "");
+  return said || null;
+}
+
 /** A dispatcher's run as the times it was woken, newest first, by day; and any step that failed. */
 export function workflowWakeDays(
   steps: ReadonlyArray<WorkflowStep>,
@@ -319,10 +330,7 @@ export function workflowWakeDays(
       step: step.name,
       time: timeOf.format(started),
       why: workflowStepTitle(step) ?? resolve(msg("News for it")),
-      answer:
-        step.status === "failed"
-          ? step.detail
-          : (workflowStepOutcomeAmong(step, steps).outcome ?? null),
+      answer: step.status === "failed" ? step.detail : answerOf(step, steps),
       status: step.status,
     });
   }

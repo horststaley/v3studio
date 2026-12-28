@@ -522,7 +522,9 @@ const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
  * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
  * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
  */
-const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: string }) =>
+const untitledStepLabel = (
+  step: Pick<WorkflowStep, "name"> & { readonly kind?: string | undefined },
+) =>
   step.name.split("/").includes("kept")
     ? "Saved its place"
     : step.kind === "sleep"
@@ -533,7 +535,7 @@ const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: 
 
 /** What a step reads as on its own row: its title, else its name made readable. */
 export const workflowStepLabel = (
-  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string },
+  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string | undefined },
 ) => workflowStepTitle(step) ?? untitledStepLabel(step);
 
 /**
@@ -839,7 +841,7 @@ export function workflowPauseAction(
 }
 
 /** Another run's id in what a run came to, as "Started <id>": for an agent to use, not to read. */
-const RUN_ID = /(?::? run|(?<=^Started)) [0-9a-f]{32}\b/g;
+const RUN_ID = /(?:: run|(?<=^Started)(?: run)?|(?<=\brun)) [0-9a-f]{32}\b/g;
 
 /**
  * What a run is at right now, as the line under its title, in its workflow's words. A step or

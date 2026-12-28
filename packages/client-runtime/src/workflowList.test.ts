@@ -245,6 +245,13 @@ describe("the list of work", () => {
     expect(background).toEqual([]);
   });
 
+  it("says a dispatcher whose run can't start yet waits for its turn", () => {
+    const queued = keeper("g1", "garden", { status: "waiting", detail: "queue keeper" });
+    expect(listOf([queued]).projects).toEqual([
+      ["Garden", ["Garden dispatcher | Waiting for its turn"]],
+    ]);
+  });
+
   it("tells dispatchers of the same title apart by project, and one retitled as the same", () => {
     const same = { title: "Project dispatcher" };
     const runs = [
@@ -398,6 +405,16 @@ describe("a dispatcher's log", () => {
       ["Yesterday", ["Started", "Two beds are dug."]],
       ["Nov 2, 2025", ["It began", null]],
     ]);
+  });
+
+  it("shows an agent's reply when its workflow gives a step no words of its own", () => {
+    const answer = (fields: Partial<WorkflowStep>) =>
+      workflowWakeDays([step("wake", fields)], mSource, clock)[0]?.lines[0]?.answer;
+    expect(answer({ result: "## Done\n\nTwo **beds** are dug.\n\nMore." })).toBe(
+      "Two beds are dug.",
+    );
+    expect(answer({ result: { beds: 2 }, said: "Two beds are dug." })).toBe("Two beds are dug.");
+    expect(answer({ result: "" })).toBe(null);
   });
 
   it("tells yesterday across a change of the clocks", () => {

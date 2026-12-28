@@ -169,27 +169,36 @@ const definitions = (
         }),
     ),
     /** Fails `bad` beside an open wait, as long as `failures` says. */
-    workflow("sibling", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
-      Effect.map(
-        Effect.all(
-          [
-            step(
-              "bad",
-              { returns: Schema.Number, ...once },
-              Effect.andThen(
-                Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
-                Effect.flatMap(
-                  Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
-                  (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
+    workflow(
+      "sibling",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        returns: Schema.String,
+        steps: ({ name, kind }) =>
+          name === "bad" ? { title: `Named by its kind, ${kind}` } : undefined,
+      },
+      () =>
+        Effect.map(
+          Effect.all(
+            [
+              step(
+                "bad",
+                { returns: Schema.Number, ...once },
+                Effect.andThen(
+                  Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
+                  Effect.flatMap(
+                    Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
+                    (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
+                  ),
                 ),
               ),
-            ),
-            wait("sib", { returns: Schema.String }),
-          ],
-          { concurrency: 2 },
+              wait("sib", { returns: Schema.String }),
+            ],
+            { concurrency: 2 },
+          ),
+          ([bad, sib]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
         ),
-        ([bad, sib]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
-      ),
     ),
     /** Fails `bad` beside an open question, as long as `failures` says. */
     workflow("doubting", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
@@ -1446,6 +1455,7 @@ it.effect("a signal to a paused run is kept for the resume and does not run the 
         );
         const progress = listed.runs.find((one) => one.runId === runId)?.progress;
         assert.deepStrictEqual([progress?.step?.name, progress?.failedStep?.name], ["sib", "bad"]);
+        assert.equal(progress?.failedStep?.title, "Named by its kind, step");
         assert.equal(
           yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "sib-x" }),
           "delivered",

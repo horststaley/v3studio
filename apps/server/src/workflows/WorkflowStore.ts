@@ -1979,11 +1979,12 @@ export const make = Effect.gen(function* () {
       const candidates = yield* sql<{
         run_id: string;
         name: string;
+        kind: string;
         detail: string | null;
         run_detail: string;
         title: string | null;
       }>`
-        SELECT f.run_id, f.name, f.detail, r.detail AS run_detail, l.title
+        SELECT f.run_id, f.name, f.kind, f.detail, r.detail AS run_detail, l.title
         FROM workflow_steps AS f
         JOIN workflow_runs AS r ON r.run_id = f.run_id
         LEFT JOIN workflow_step_labels AS l ON l.run_id = f.run_id AND l.name = f.name
@@ -1992,12 +1993,13 @@ export const make = Effect.gen(function* () {
           AND substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
         ORDER BY f.started_at DESC, f.rowid DESC
       `;
-      const failedSteps = new Map<string, { name: string; title?: string }>();
+      const failedSteps = new Map<string, { name: string; kind: string; title?: string }>();
       for (const row of candidates) {
         if (failedSteps.has(row.run_id)) continue;
         if (!workflowPausedBy(row.run_detail, row.name, row.detail)) continue;
         failedSteps.set(row.run_id, {
           name: row.name,
+          kind: row.kind,
           ...(row.title === null ? {} : { title: row.title }),
         });
       }

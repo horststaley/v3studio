@@ -57,7 +57,11 @@ export const WorkflowRunProgress = Schema.Struct({
    * under way. Absent from a server older than it.
    */
   failedStep: Schema.optional(
-    Schema.Struct({ name: Schema.String, title: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      name: Schema.String,
+      title: Schema.optional(Schema.String),
+      kind: Schema.optional(Schema.String),
+    }),
   ),
 });
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;

@@ -1231,7 +1231,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const namedNow = (workflow: string, progress: WorkflowRunProgress): WorkflowRunProgress => {
     const definition = latest(workflow)?.[0];
     if (definition?.steps === undefined) return progress;
-    const titleOf = (name: string, status: string, kind?: string) => {
+    const titleOf = (name: string, status: string, kind: string) => {
       // A list reads no step's detail or result. Words that ask for one would be told of nothing,
       // so the step keeps its label.
       let unread = false;
@@ -1241,9 +1241,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
       const { title } = stepWordsOf(definition, {
         name,
-        get kind() {
-          return (kind ?? nothing() ?? "step") as WorkflowStep["kind"];
-        },
+        kind: kind as WorkflowStep["kind"],
         status: status as WorkflowStep["status"],
         get detail() {
           return nothing();
@@ -1254,7 +1252,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     };
     const { step, failedStep } = progress;
     const title = step === null ? undefined : titleOf(step.name, step.status, step.kind);
-    const failedTitle = failedStep === undefined ? undefined : titleOf(failedStep.name, "failed");
+    const failedTitle =
+      failedStep?.kind === undefined
+        ? undefined
+        : titleOf(failedStep.name, "failed", failedStep.kind);
     return {
       ...progress,
       step: step === null || title === undefined ? step : { ...step, title },
