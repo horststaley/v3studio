@@ -173,6 +173,8 @@ describe("a version the owner sends back", () => {
       const text = prompt(world, step);
       expect(text.indexOf(first)).toBeGreaterThan(text.indexOf("## The owner's instructions"));
       expect(text.indexOf(second)).toBeGreaterThan(text.indexOf(first));
+      // What it writes may be public, as a reviewer's small points on the pull request are.
+      expect(text).toContain("quote none of them in a pull request, commit, comment, finding");
     }
     // The run's page shows each with its reason; nothing public does.
     expect(

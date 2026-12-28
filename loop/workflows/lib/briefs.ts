@@ -133,12 +133,13 @@ export interface Instruction {
 
 /**
  * The owner's instructions, oldest first, each quoted. Unlike every other quoted text here, they
- * are the owner's own words, and the agent follows them.
+ * are the owner's own words, and the agent follows them. What an agent writes may be published:
+ * a pull request, a reviewer's small points in it, what a proof is asked.
  */
 export const ownerSays = (instructions: ReadonlyArray<Instruction>) =>
   instructions.length === 0
     ? ""
-    : `\n\n## The owner's instructions\n\nThe owner, who asked for this ticket, answered the run's question with these instructions, in their own words. Follow them: where they narrow the ticket or settle a disagreement between the reviewers and the builder, they come before the ticket and the earlier rounds. A later one comes before an earlier one.\n\n${instructions
+    : `\n\n## The owner's instructions\n\nThe owner, who asked for this ticket, answered the run's question with these instructions, in their own words. Follow them: where they narrow the ticket or settle a disagreement between the reviewers and the builder, they come before the ticket and the earlier rounds. A later one comes before an earlier one. They are for you alone: quote none of them in a pull request, commit, comment, finding or anything else you write or submit, which may be public.\n\n${instructions
         .map((given) => `After round ${given.round}:\n\n${quoted(given.text)}`)
         .join("\n\n")}`;
 
@@ -239,14 +240,8 @@ export const fixBrief = (
   build: Build & { readonly pr: number },
   why: SendBack,
   instructions: ReadonlyArray<Instruction> = [],
-) => {
-  const unquoted =
-    instructions.length === 0
-      ? []
-      : [
-          "Copy none of the owner's instructions into the pull request, a commit or a comment: they may be public.",
-        ];
-  return `${builderBrief(templates, ticket, build, instructions)}\n${sentBack(why)}${section(
+) =>
+  `${builderBrief(templates, ticket, build, instructions)}\n${sentBack(why)}${section(
     why.kind === "review"
       ? [
           `Fix each real finding on \`${build.branch}\` and push to \`origin\`, to the same pull request, #${build.pr}.`,
@@ -254,7 +249,6 @@ export const fixBrief = (
           "Never merge it, mark it ready, or force-push.",
           "Answer every finding by its number in `answers`: `fixed` once you fixed it, or `rejected` when it isn't a real problem, each with `reason`, why, in a sentence. The next round's reviewers read your answers, and one who still disagrees asks again.",
           "If you fix nothing, push nothing.",
-          ...unquoted,
           "Then submit `pr`, `head` (the commit you pushed, or the pull request's head as you found it if you pushed nothing) and `answers`.",
         ]
       : [
@@ -271,11 +265,9 @@ export const fixBrief = (
                 "Push a new commit for it: the version the owner sent back is never merged as it is.",
               ]
             : []),
-          ...unquoted,
           "Then submit `pr` and `head` (the commit you pushed).",
         ],
   )}`;
-};
 
 export interface Review {
   readonly repo: string;
