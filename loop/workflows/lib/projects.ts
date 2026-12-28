@@ -424,9 +424,11 @@ const problems = (
     ...Object.entries(Object.groupBy(entries, ([, entry]) => entry.repo)).flatMap(
       ([repo, shared]) =>
         (shared?.length ?? 0) > 1
-          ? [
-              `${(shared ?? []).map(([name]) => name).join(" and ")} both use ${repo}. Only one project can use a repository.`,
-            ]
+          ? (shared ?? []).map(([entry]) => ({
+              entry,
+              field: "repo",
+              message: `Another project here uses ${repo} too. Only one project can use a repository.`,
+            }))
           : [],
     ),
     // A V3 Studio project with a dispatcher on has one entry: its dispatcher alone starts the
@@ -441,7 +443,7 @@ const problems = (
         ? (shared ?? []).map(([entry]) => ({
             entry,
             field: "dispatcher",
-            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are the same project, which a dispatcher can look after only once. Turn the dispatcher off, or pick another project for the others.`,
+            message: `This project is here more than once, and a dispatcher can look after it only once. Turn the dispatcher off, or pick another project for the others.`,
           }))
         : [],
     ),
@@ -853,6 +855,7 @@ export const LOOP = {
       optional: true,
       empty: "Its current chat",
       found: true,
+      project: "project",
       ...DISPATCHER_MORE,
     },
     dispatcher_weekly: {

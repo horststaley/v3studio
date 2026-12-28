@@ -132,13 +132,29 @@ export const fieldGroups = (fields: ReadonlyArray<WorkflowSettingsField>) => {
   return groups;
 };
 
-/** What the server found that `field` of the entry can be; undefined where it doesn't say. */
-export const foundFor = (
+const choicesFor = (
   group: Pick<WorkflowSettingsGroup, "outside">,
+  entry: string,
+  field: WorkflowSettingsField,
+) => group.outside?.entries[entry]?.choices?.[field.key];
+
+/**
+ * What the server found that `field` of the entry can be; undefined where it doesn't say. It looked
+ * with the saved values, so once `draft` picks another project, what is the old one's is no choice.
+ */
+export const foundFor = (
+  group: Pick<WorkflowSettingsGroup, "outside" | "values">,
   entry: string | null,
   field: WorkflowSettingsField,
-): ReadonlyArray<WorkflowSettingsFound> | undefined =>
-  entry === null ? undefined : group.outside?.entries[entry]?.choices?.[field.key];
+  draft: WorkflowSettingsValues,
+): ReadonlyArray<WorkflowSettingsFound> | undefined => {
+  if (entry === null) return undefined;
+  const found = choicesFor(group, entry, field);
+  const { project } = field;
+  if (found === undefined || project === undefined) return found;
+  const picked = (values: WorkflowSettingsValues) => values.entries[entry]?.values[project];
+  return sameValue(picked(draft), picked(group.values)) ? found : [];
+};
 
 /** The names for a form with `entries`: `titleOf` gives a V3 Studio project's title by its id. */
 export const settingsNames = (
@@ -154,7 +170,7 @@ export const settingsNames = (
       if (field.from === "projects") return titleOf(value);
       if (field.found !== true) return undefined;
       return Object.keys(group.outside?.entries ?? {})
-        .flatMap((entry) => foundFor(group, entry, field) ?? [])
+        .flatMap((entry) => choicesFor(group, entry, field) ?? [])
         .find((found) => found.value === value)?.label;
     },
   };
@@ -311,6 +327,10 @@ export const foldedNotes = (
     others: Math.max(0, changed.length - FOLDED_SHOWN),
   };
 };
+
+/** Whether "More" starts open: something under it has to be filled in or put right first. */
+export const startsOpen = (notes: ReadonlyArray<FoldedNote>): boolean =>
+  notes.some((note) => note.missing || note.problems.length > 0);
 
 /**
  * The time zone a time of day is in, as in "Los Angeles time", or null for a field that names no

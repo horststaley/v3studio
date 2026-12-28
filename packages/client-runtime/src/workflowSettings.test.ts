@@ -14,6 +14,7 @@ import {
   dispatcherStopped,
   fieldGroups,
   foldedNotes,
+  foundFor,
   formKey,
   isEmptyText,
   lostBlanks,
@@ -27,6 +28,7 @@ import {
   saidValue,
   settingsNames,
   shownFields,
+  startsOpen,
   savedAlone,
   branchNames,
   spanParts,
@@ -767,6 +769,17 @@ describe('what stands under "More"', () => {
     expect(old.more.map((one) => one.field.key)).toEqual(["poll"]);
   });
 
+  it("starts open when something in it is missing or wrong, not when it is only changed", () => {
+    const opens = (
+      saved: WorkflowSettingsGroup["values"],
+      problems: Parameters<typeof foldedNotes>[3] = [],
+    ) => startsOpen(foldedNotes(under, saved, saved, problems).notes);
+    expect(opens(values({ method: "rebase" }))).toBe(false);
+    expect(opens(values({ repo: "" }))).toBe(true);
+    const wrong = { entry: "garden", field: "wait", message: "Too long." };
+    expect(opens(values({}), [wrong])).toBe(true);
+  });
+
   it("names a changed value while folded, and no value that is as it comes", () => {
     expect(said(values({}))).toEqual([]);
     expect(said(values({ method: "rebase" }))).toEqual(["method"]);
@@ -836,7 +849,12 @@ describe('what stands under "More"', () => {
 
 describe("what the page calls things", () => {
   const project = field("project", "choice", { from: "projects" });
-  const chat = field("chat", "text", { found: true, optional: true, empty: "Its current chat" });
+  const chat = field("chat", "text", {
+    found: true,
+    project: "project",
+    optional: true,
+    empty: "Its current chat",
+  });
   const group = {
     declaration: { name: "loop", title: "Loop", shared: [], fields: [project, chat] },
     outside: {
@@ -860,6 +878,18 @@ describe("what the page calls things", () => {
     },
     (id) => titles[id],
   );
+
+  it("offers what the server found only while the entry's project is the saved one", () => {
+    const now = (id: string) => ({
+      shared: {},
+      entries: { a: { on: true, values: { project: id } } },
+    });
+    const saved = { ...group, values: now("p1") };
+    expect(foundFor(saved, "a", chat, now("p1"))).toEqual([{ value: "t1", label: "Spring" }]);
+    expect(foundFor(saved, "a", chat, now("p2"))).toEqual([]);
+    expect(foundFor(saved, "a", project, now("p2"))).toBeUndefined();
+    expect(foundFor(saved, null, chat, now("p1"))).toBeUndefined();
+  });
 
   it("gives a project its own name, and says which of two for one it is", () => {
     expect(["a", "b", "c", "d", "e"].map(names.entry)).toEqual([

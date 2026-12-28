@@ -22,6 +22,7 @@ import {
   type SettingsNames,
   settingsNames,
   shownFields,
+  startsOpen,
   valueText,
   versionText,
   waitingEntries,
@@ -385,7 +386,7 @@ function GroupForm({
   const zoneOf = ({ entry: at, field }: PlacedField) =>
     zoneText(field, at === null ? declaration.shared : declaration.fields, valuesAt(at), m);
   const folded = foldedNotes(placed.more, group.values, draft.values, draft.problems);
-  const moreOpen = draft.more ?? folded.notes.some((note) => note.missing);
+  const moreOpen = draft.more ?? startsOpen(folded.notes);
   const problemLines = [
     ...problemsAt(draft.problems, picked, null),
     ...(picked === null ? [] : problemsAt(draft.problems, null, null)),
@@ -420,7 +421,7 @@ function GroupForm({
               changed={!sameValue(value, saved)}
               problems={problems}
               onOpen={() => {
-                update((current) => ({ ...current, more: current.more ?? moreOpen }));
+                update((current) => ({ ...current, more: current.more ?? (moreOpen || null) }));
                 navigation.navigate("WorkflowSettingsBrief", target);
               }}
             />
@@ -440,12 +441,12 @@ function GroupForm({
                 field={field}
                 value={value}
                 project={projectOf(one)}
-                found={foundFor(group, at, field)}
+                found={foundFor(group, at, field, draft.values)}
                 disabled={!canSave || busy || field.confirm}
                 onChange={(next) =>
                   update((current) => ({
                     ...current,
-                    // Open for what was missing, it stays so once that has a value.
+                    // Open for what was missing or wrong, it stays so once that is put right.
                     more: current.more ?? (moreOpen || null),
                     values: withField(current.values, at, field.key, next),
                   }))

@@ -125,6 +125,7 @@ import {
   type SettingsNames,
   settingsNames,
   shownFields,
+  startsOpen,
   SPAN_UNITS,
   type SpanUnit,
   spanParts,
@@ -553,8 +554,8 @@ function GroupEditor({
   if (brief !== null && !brief.startsWith(`${declaration.name}/`)) return null;
 
   const folded = foldedNotes(placed.more, group.values, draft, problems);
-  const moreOpen = more ?? folded.notes.some((note) => note.missing);
-  // Open for what was missing, it stays so once that has a value: the person is working in it.
+  const moreOpen = more ?? startsOpen(folded.notes);
+  // Open for what was missing or wrong, it stays so once that is put right: the person is in it.
   const keepMore = () => {
     if (more === null && moreOpen) onMore(true);
   };
@@ -604,7 +605,7 @@ function GroupEditor({
                 field={field}
                 value={value}
                 project={projectOf(one)}
-                found={foundFor(group, at, field)}
+                found={foundFor(group, at, field, draft)}
                 disabled={!canSave || busy || field.confirm}
                 onChange={(next) => {
                   keepMore();

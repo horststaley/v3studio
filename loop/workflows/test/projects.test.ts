@@ -72,7 +72,7 @@ const savedAs = (
 describe("the loop's settings", () => {
   it("refuses two entries on one repo", () => {
     settingsWith({}, { other: { ...example.projects.example, briefs, project: "another" } });
-    expect(declared).toThrow("example and other both use owner/example");
+    expect(declared).toThrow("example: Another project here uses owner/example too");
   });
   it("imports the example as it is, its briefs among it", () => {
     settingsWith({});
@@ -285,7 +285,7 @@ describe("the loop's settings", () => {
     expect(refusals(two(true, values["project"] as string))).toEqual([
       expect.objectContaining({
         entry: "example",
-        message: expect.stringContaining("example and web"),
+        message: expect.stringContaining("here more than once"),
       }),
       expect.objectContaining({ entry: "web" }),
     ]);

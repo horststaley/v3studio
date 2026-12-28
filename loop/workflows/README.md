@@ -175,9 +175,8 @@ To set it up for a project:
    among them, so the CLI alone reads the key. No box mounts the folder.
 
 3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
-   turn on "Prove with Aristotle" for the project in the app, with its proof wait (how long the
-   run waits for a result before it asks) and, if you like, how long one watch lasts (5 minutes
-   unless set). The app refuses to turn it on while `projects.json` names no `aristotle`. Before
+   turn on "Prove with Aristotle" for the project in the app, with "Wait for a proof"
+   and, if you like, "Look at a proof every" (5 minutes unless set). The app refuses to turn it on while `projects.json` names no `aristotle`. Before
    the first import, a project's `prove` entry in `projects.json` (as below) does the same.
 
    ```json

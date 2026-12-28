@@ -81,7 +81,7 @@ export const WorkflowSettingsField = Schema.Struct({
   max: Schema.optional(Schema.Number),
   options: Schema.optional(Schema.Array(WorkflowSettingsOption)),
   from: Schema.optional(WorkflowSettingsSource),
-  /** The key of the field naming the V3 Studio project that branches, tracker values and a model's default are of. */
+  /** The key of the field naming the V3 Studio project that branches, tracker values, found choices and a model's default are of. */
   project: Schema.optional(Schema.String),
   /**
    * For a model or model slots: the models the field takes, each a name or a start and `*`. Absent
