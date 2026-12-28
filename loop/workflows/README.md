@@ -140,7 +140,8 @@ get wrong:
 - The text comes from the Yes, never from the tracker: an edit made after it would come along.
 - Every later agent gets the new text in place of the old, and each part that changed as it was and
   as it is, quoted. It wins over the plan, an earlier finding or an older instruction of the owner
-  only where they rest on that part.
+  only where they rest on that part. Which instructions are older goes by when the owner answered
+  each card, not by the round.
 - Each look also reads the tracker while the project's dispatcher is on. An edit no one approved
   changes nothing: the look queues one event for the dispatcher, once for each text.
 - A change found at the merge sends the same head to another round. When the owner had said Merge to

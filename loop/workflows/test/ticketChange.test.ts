@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { changeOf } from "../lib/briefs.ts";
+import { changeOf, ticketChanged } from "../lib/briefs.ts";
 import {
   builds,
   dispatches,
@@ -135,9 +135,11 @@ describe("a change to the ticket the owner approved during its run", () => {
     expect(heard(ended.world, "in blue")).toEqual(["fix/2", ...REVIEWS(3)]);
     const fix = prompt(ended.world, "fix/2");
     expect(fix).toContain("After round 1:\n\n```text\nKeep the helper.\n```");
-    expect(fix).toContain("Changed in round 2:");
     expect(fix).toContain(
-      "an instruction the owner gave after an earlier round rests on a part that changed, the new text wins. Everything else in them still stands",
+      "Changed in round 2, after the owner gave all of the instructions above:",
+    );
+    expect(fix).toContain(
+      "an instruction the owner gave before a change rests on a part that changed, the new text wins. Everything else in them still stands",
     );
     // Still told to each later agent.
     expect(heard(ended.world, "Keep the helper.")).toEqual([...REVIEWS(2), "fix/2", ...REVIEWS(3)]);
@@ -224,6 +226,10 @@ describe("a change to the ticket the owner approved during its run", () => {
     expect(ended.run.status).toBe("completed");
     expect(given(ended.world, "fix/1")).toBe(NEW);
     expect(prompt(ended.world, "fix/1")).toContain("Name it Save.");
+    // Both are of round 1, and the instruction is the later word.
+    expect(prompt(ended.world, "fix/1")).toContain(
+      "Changed in round 1, before the owner gave any of the instructions above:",
+    );
     expect(merged(ended.world)).toEqual([H2]);
     expect(ended.world.news).toEqual([]);
   });
@@ -369,6 +375,7 @@ describe("what changed in a ticket", () => {
     const now = { title: "T", body: "Same.\n\nIn green.\nOr red.\n\nRules:\n- one" };
     expect(changeOf(was, now, 2)).toEqual({
       round: 2,
+      after: 0,
       text: { was: "In blue.", now: "In green.\nOr red." },
     });
     expect(changeOf(was, { ...was, body: `${was.body}\n- two` }, 1).text).toEqual({
@@ -377,8 +384,30 @@ describe("what changed in a ticket", () => {
     });
     expect(changeOf(was, { title: "U", body: was.body.replace("- one", "* one") }, 1)).toEqual({
       round: 1,
+      after: 0,
       title: { was: "T", now: "U" },
     });
+  });
+
+  it("is told by which of the owner's instructions came before it", () => {
+    const given = (after: number, count: number) =>
+      ticketChanged(
+        {
+          displayKey: "T-1",
+          url: "https://tracker.test/T-1",
+          title: "T",
+          body: "In green.",
+          changes: [
+            changeOf({ title: "T", body: "In blue." }, { title: "T", body: "In green." }, 1, after),
+          ],
+        },
+        Array.from({ length: count }, (_, index) => ({ round: 1, text: `Say ${index}.` })),
+      ).match(/Changed in round 1.*:/)?.[0];
+    expect(given(0, 0)).toBe("Changed in round 1:");
+    expect(given(1, 3)).toBe(
+      "Changed in round 1, after the owner gave the first of the instructions above and before the others:",
+    );
+    expect(given(2, 3)).toContain("the first 2 of the instructions above");
   });
 
   it("is both texts whole when only blank lines differ, as beside HTML", () => {

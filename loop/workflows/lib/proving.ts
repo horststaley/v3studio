@@ -109,7 +109,7 @@ const filled = (
     plan: quoted(`Pull request #${at.pr} is built, and every reviewer approved ${at.head}.`),
   }) +
   ownerSays(instructions) +
-  ticketChanged(ticket);
+  ticketChanged(ticket, instructions);
 
 const checkout = (at: At) =>
   `Read ${at.repo}#${at.pr} at exactly ${at.head}: fetch it if this checkout isn't there (\`git fetch origin ${at.head}\`), and compare it with \`origin/${at.base}\` without changing the checkout.`;

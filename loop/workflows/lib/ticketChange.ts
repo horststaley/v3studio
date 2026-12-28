@@ -18,13 +18,17 @@ interface Text {
 
 /** What a look found, which the run goes on with, also after a restart. */
 export const Look = Schema.Struct({
-  /** The newer text the owner approved, and when their Yes was kept; null when there is none. */
+  /**
+   * The newer text the owner approved, when their Yes was kept and when they gave it; null when
+   * there is none.
+   */
   changed: Schema.NullOr(
     Schema.Struct({
       url: Schema.String,
       title: Schema.String,
       body: Schema.String,
       at: Schema.String,
+      answered: Schema.String,
     }),
   ),
   /** The dispatcher was just told of an edit no one approved, which the run doesn't take. */
@@ -45,21 +49,26 @@ const tell = Effect.fn("ticketChange.tell")(function* (
   projectId: string,
   event: WakeEvent,
 ) {
-  let seq: number | undefined;
+  let queued = false;
+  let waits = false;
   yield* store.entry(keys.dispatcherWatched(name), Watched).update((state) => {
     // Before the watcher's first look there is nowhere to queue it: a later look tells it.
     if (Option.isNone(state) || state.value.project !== projectId) {
       return Option.getOrUndefined(state);
     }
     const next = queueOnce(state.value, event);
-    seq = next === state.value ? undefined : state.value.next;
+    queued = next !== state.value;
+    waits = next.queue.some((one) => one.event.id === event.id);
     return next;
   });
-  if (seq === undefined) return false;
-  yield* signal({ workflow: "loop-dispatcher", channel: `events/${name}` }, null, {
-    id: `${name}/${projectId}/${event.id}`,
-  });
-  return true;
+  // Also for one queued before that still waits: the run can have died before its signal. Its id
+  // wakes the dispatcher once.
+  if (waits) {
+    yield* signal({ workflow: "loop-dispatcher", channel: `events/${name}` }, null, {
+      id: `${name}/${projectId}/${event.id}`,
+    });
+  }
+  return queued;
 });
 
 /** Settings that can't be read now count as no dispatcher. */
@@ -132,6 +141,6 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
       kind: "again",
     });
   }
-  const { url, title, body, at } = approved;
-  return { changed: { url, title, body, at }, edited };
+  const { url, title, body, at, answered = at } = approved;
+  return { changed: { url, title, body, at, answered }, edited };
 });

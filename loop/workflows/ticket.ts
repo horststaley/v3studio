@@ -516,6 +516,9 @@ export const ticket = workflow(
     }
     // How many points each round that asked for changes raised.
     const tally: Array<{ round: number; points: number }> = [];
+    // The owner's instructions, from their answers to the run's questions: every later agent gets
+    // them. A replay rebuilds them from the journaled answers.
+    const instructions: Array<Instruction> = [];
     let approval = facts.approval;
     /**
      * Looks, in step `at`, whether the owner approved a newer text of the ticket, which every
@@ -553,9 +556,11 @@ export const ticket = workflow(
         }),
       );
       if (changed === null) return false;
-      const { at: kept, ...now } = changed;
+      const { at: kept, answered, ...now } = changed;
       approval = kept;
-      ticketText = { ...has, ...now, changes: [...(has.changes ?? []), changeTo(now)] };
+      const before = instructions.filter((one) => one.at === undefined || one.at < answered);
+      const change = changeOf(has, now, round, before.length);
+      ticketText = { ...has, ...now, changes: [...(has.changes ?? []), change] };
       // The points so far were about the text before.
       tally.length = 0;
       return true;
@@ -649,10 +654,6 @@ export const ticket = workflow(
         ),
         stop(reason),
       );
-
-    // The owner's instructions, from their answers to the run's questions: every later agent gets
-    // them. A replay rebuilds them from the journaled answers.
-    const instructions: Array<Instruction> = [];
 
     /** Sends work back from `head` to the builder, in a new builder thread on the PR's branch. */
     const sendBack = Effect.fn("sendBack")(function* (
@@ -1022,11 +1023,11 @@ export const ticket = workflow(
     const sendBackForOwner = Effect.fn("sendBackForOwner")(function* (
       round: number,
       head: string,
-      reason: string | undefined,
+      said: cards.OwnWords | undefined,
     ) {
-      if (reason !== undefined) {
-        instructions.push({ round, text: reason });
-        wanted = reason;
+      if (said !== undefined) {
+        instructions.push({ round, ...said });
+        wanted = said.text;
       }
       // A Merge they gave an earlier head was for before this: a push back to it isn't what they want.
       for (const earlier of askedHeads) returned.add(earlier);
@@ -1060,7 +1061,7 @@ export const ticket = workflow(
           return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
         }
         if (said.instruction !== undefined) {
-          instructions.push({ round: round - 1, text: said.instruction });
+          instructions.push({ round: round - 1, ...said.instruction });
         }
         budget += p.rounds;
       }
@@ -1216,7 +1217,7 @@ export const ticket = workflow(
             );
           }
           if (said.instruction !== undefined) {
-            instructions.push({ round, text: said.instruction });
+            instructions.push({ round, ...said.instruction });
           }
         }
         const fixed = yield* sendBack(

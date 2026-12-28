@@ -19,6 +19,8 @@ export interface TicketChange {
   readonly round: number;
   readonly title?: { readonly was: string; readonly now: string } | undefined;
   readonly text?: { readonly was: string; readonly now: string } | undefined;
+  /** How many of the owner's instructions they gave before it. */
+  readonly after: number;
 }
 
 export interface Templates {
@@ -140,6 +142,8 @@ export const dispatchBrief = (
 export interface Instruction {
   readonly round: number;
   readonly text: string;
+  /** When they gave it. */
+  readonly at?: string | undefined;
 }
 
 /**
@@ -171,16 +175,31 @@ const differing = (was: string, now: string) => {
   return `${parts.was}${parts.now}`.trim() === "" ? { was, now } : parts;
 };
 
-/** What the owner changed in the ticket, as round `round` saw it: 0 before the first. */
+/**
+ * What the owner changed in the ticket, as round `round` saw it: 0 before the first. `after` is how
+ * many of their instructions they gave before it.
+ */
 export const changeOf = (
   was: Pick<Ticket, "title" | "body">,
   now: Pick<Ticket, "title" | "body">,
   round: number,
+  after = 0,
 ): TicketChange => ({
   round,
+  after,
   ...(was.title === now.title ? {} : { title: { was: was.title, now: now.title } }),
   ...(sameText(was.body, now.body) ? {} : { text: differing(was.body, now.body) }),
 });
+
+/** Where a change stands among the owner's `given` instructions, which the brief has above it. */
+const amongInstructions = (after: number, given: number) =>
+  given === 0
+    ? ""
+    : after === 0
+      ? ", before the owner gave any of the instructions above"
+      : after >= given
+        ? ", after the owner gave all of the instructions above"
+        : `, after the owner gave the first${after === 1 ? "" : ` ${after}`} of the instructions above and before the others`;
 
 const changedPart = (part: string) => (part.trim() === "" ? "Nothing." : quoted(part));
 
@@ -188,15 +207,13 @@ const changedPart = (part: string) => (part.trim() === "" ? "Nothing." : quoted(
  * What the owner changed in the ticket while the run went, each part quoted: the ticket's words,
  * as everywhere. The ticket itself is given as it reads now.
  */
-export const ticketChanged = ({ changes = [] }: Ticket) =>
+export const ticketChanged = ({ changes = [] }: Ticket, instructions: ReadonlyArray<Instruction>) =>
   changes.length === 0
     ? ""
-    : `\n\n## The owner changed the ticket\n\nThe owner changed this ticket while it was being built. The ticket above is the text they approved last: work to that. What differs follows, oldest change first, as it was and as they made it, quoted.\n\nWhere the plan, an earlier finding or its answer, or an instruction the owner gave after an earlier round rests on a part that changed, the new text wins. Everything else in them still stands, and an instruction given after the change still comes before the ticket.\n\n${changes
+    : `\n\n## The owner changed the ticket\n\nThe owner changed this ticket while it was being built. The ticket above is the text they approved last: work to that. What differs follows, oldest change first, as it was and as they made it, quoted.\n\nWhere the plan, an earlier finding or its answer, or an instruction the owner gave before a change rests on a part that changed, the new text wins. Everything else in them still stands, and an instruction given after a change still comes before the ticket.\n\n${changes
         .map((change) =>
           [
-            change.round === 0
-              ? "Changed before the first round:"
-              : `Changed in round ${change.round}:`,
+            `Changed ${change.round === 0 ? "before the first round" : `in round ${change.round}`}${amongInstructions(change.after, instructions.length)}:`,
             ...(change.title === undefined
               ? []
               : [
@@ -250,7 +267,7 @@ export const builderBrief = (
     plan: quoted(build.plan),
   }) +
   ownerSays(instructions) +
-  ticketChanged(ticket) +
+  ticketChanged(ticket, instructions) +
   dispatcherSays(messages) +
   section([
     `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
@@ -480,7 +497,7 @@ export const reviewerBrief = (
   }) +
   earlierRounds(earlier) +
   ownerSays(instructions) +
-  ticketChanged(ticket) +
+  ticketChanged(ticket, instructions) +
   section([
     `Review ${review.repo}#${review.pr} at exactly ${review.head}, against \`${review.base}\`.`,
     `Fetch the base first (\`git fetch origin ${review.base}\`): this checkout may hold no other branch. Compare against \`origin/${review.base}\`.`,

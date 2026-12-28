@@ -1063,13 +1063,15 @@ export const runTicket = async (scenario: Scenario) => {
       world.ticketBody = body;
       if (edit === true) continue;
       const { url } = ticketDetail(world);
+      const now = yield* DateTime.now;
       yield* Effect.orDie(
         server.storeSet(keys.dispatcherApproval("example", issue), {
           url,
           title: world.ticketTitle,
           body,
           sessionId: OWNER_SESSION,
-          at: `2026-12-17T00:00:0${++yeses}.000Z`,
+          // Beside the answers' own times, and never the same twice.
+          at: DateTime.formatIso(DateTime.add(now, { milliseconds: yeses++ })),
         }),
       );
     }
