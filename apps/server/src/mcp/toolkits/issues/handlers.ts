@@ -4,6 +4,7 @@ import {
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
+  type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
@@ -233,6 +234,21 @@ const make = Effect.gen(function* () {
       ? Effect.failCause(cause as Cause.Cause<never>)
       : Effect.fail(new IssueLinkFailedError({ cause }));
 
+  /** The thread's links to the issue, also one from before it came over from another tracker. */
+  const linksTo = (thread: Pick<OrchestrationV2ThreadShell, "issues">, target: ResolvedTarget) =>
+    Effect.filter(thread.issues ?? [], (link) =>
+      threadIssueKeysEqual(link, target)
+        ? Effect.succeed(true)
+        : issues.followed(link).pipe(
+            Effect.map((now) => threadIssueKeysEqual(now, target)),
+            Effect.orElseSucceed(() => false),
+          ),
+    );
+  const unlinkAll = (threadId: ThreadId, links: ReadonlyArray<ThreadIssueLink>) =>
+    Effect.forEach(links, (key) => threadIssues.unlink({ threadId, key })).pipe(
+      Effect.catchCause(linkFailure),
+    );
+
   /** An agent of a workflow run finishes with the trackers the run began with, as its steps do. */
   const asItsRun =
     <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
@@ -410,7 +426,8 @@ const make = Effect.gen(function* () {
           });
         }
         // The linked row already has its name, and linking again changes nothing.
-        const linked = thread.issues?.find((link) => threadIssueKeysEqual(link, target));
+        const links = yield* linksTo(thread, target);
+        const linked = links.find((link) => threadIssueKeysEqual(link, target));
         if (linked !== undefined) {
           return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
         }
@@ -427,6 +444,8 @@ const make = Effect.gen(function* () {
             source: "agent",
           })
           .pipe(Effect.catchCause(linkFailure));
+        // It takes the place of the ones to where the issue was before.
+        yield* unlinkAll(thread.id, links);
         return { ...identityOf(target), url, alreadyLinked };
       }),
     ),
@@ -437,12 +456,15 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        const links = yield* linksTo(thread, target);
+        const [existing] = links;
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
-        const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
-          .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        const unlinked = yield* unlinkAll(thread.id, links);
+        return {
+          ...identityOf(target),
+          url: existing.url,
+          wasLinked: unlinked.some(({ wasLinked }) => wasLinked),
+        };
       }),
     ),
     list_thread_issues: reads((input) =>

@@ -740,6 +740,60 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
+  it.effect("knows a thread's link from before its ticket came over from another tracker", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const before: ThreadIssueLink = {
+          tracker: LINEAR,
+          host: "linear.app",
+          scope: "ENG",
+          key: "ENG-7",
+          projectId: PROJECT_ID,
+          url: "https://linear.app/demo/issue/ENG-7",
+          source: "manual",
+          linkedAt: "2026-08-10T00:00:00.000Z",
+          displayKey: "ENG-7",
+          title: "Seven",
+        };
+        const options = {
+          issues: [before, { ...before, key: "ENG-8" }],
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            followed: (link: ThreadIssueLink) =>
+              Effect.succeed(
+                link.key === "ENG-7"
+                  ? {
+                      ...link,
+                      tracker: GITHUB,
+                      host: "github.com",
+                      scope: "t3tools/t3code",
+                      key: "7",
+                    }
+                  : link,
+              ),
+          },
+        };
+        const linked = (harness: Effect.Success<ReturnType<typeof makeHarness>>) =>
+          Effect.map(harness.call("list_thread_issues", {}), ({ issues }) =>
+            issues.map(({ tracker, key }) => `${tracker} ${key}`),
+          );
+        const unlinking = yield* makeHarness(options);
+        expect(yield* unlinking.call("unlink_issue", { key: "7" })).toMatchObject({
+          url: before.url,
+          wasLinked: true,
+        });
+        expect(yield* linked(unlinking)).toEqual(["linear ENG-8"]);
+
+        // Linked again, it is the ticket here that is linked, once.
+        const linking = yield* makeHarness(options);
+        expect(yield* linking.call("link_issue", { key: "7" })).toMatchObject({
+          alreadyLinked: false,
+        });
+        expect((yield* linked(linking)).toSorted()).toEqual(["github 7", "linear ENG-8"]);
+      }),
+    ),
+  );
+
   describe.each([
     ["links a Linear issue by canonical key so linkedThreads and URL calls match", "ENG-7"],
     ["links a Linear issue by lowercase key so linkedThreads and URL calls match", "eng-7"],

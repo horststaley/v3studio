@@ -44,6 +44,7 @@ import {
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   type IssueUpdateInput,
+  type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -287,6 +288,8 @@ export class IssueService extends Context.Service<
       input: IssueDetailInput & { readonly brief?: boolean },
     ) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
+    /** What a thread's link names now: its ticket may have come over from another tracker since. */
+    readonly followed: (link: ThreadIssueLink) => Effect.Effect<ThreadIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
@@ -1594,6 +1597,7 @@ const make = Effect.gen(function* () {
     summaries,
     detail: traced("detail", follow(detail)),
     linkMetadata: traced("linkMetadata", follow(linkMetadata)),
+    followed,
     comments: traced("comments", follow(comments)),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
