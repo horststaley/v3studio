@@ -60,12 +60,14 @@ scripts/iphone-pictures/pictures.sh gate <pull request's number>
 ```
 
 Run it from a checkout of main: the script, the container and the walk come from the checkout it is
-started from, with the made-up projects and questions on the demo server. The app, the server itself
-and steps of its own are the pull request's. It takes the pull request's head as it is on GitHub,
-walks the same pages as `check`, and posts the commit status `iPhone check` on that head: pending
-while it runs, then success only if every step passed, or failure with what was missed. A later push
-has no status until `gate` runs again. The status says that the steps passed, not that a person
-looked at the pictures.
+started from, with the garden project and its questions on the demo server. The pull request's are
+the app, the server, steps of its own, and what has to fit its server: the demo threads
+(`scripts/mobile-showcase-environment.ts`), the helpers that fill the server and pair with it
+(`scripts/mobile-showcase.ts`), and the loop's workflows. It takes the pull request's head as it is
+on GitHub, walks the same pages as `check`, and posts the commit status `iPhone check` on that head:
+pending while it runs, then success only if every step passed, or failure with what was missed. A
+later push has no status until `gate` runs again. The status says that the steps passed, not that a
+person looked at the pictures.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
@@ -78,6 +80,8 @@ looked at the pictures.
   times in all. If the machine stays too busy, the status is a failure that says so.
 - **A second try.** Steps that were missed are tried again once, one phone at a time, and the status
   says how many passed only then. It also says how many tab presses were lost and pressed again.
+- **Crashes.** If the app ends by itself, the status counts it and `report.txt` says in which step and
+  how, also when the step passed after a new start.
 - **Known faults.** A step is missed if the field that is typed in is covered, such as by the keyboard.
   Steps where the app is known to do that are in `KNOWN_FAULTS` in `check.ts`: they still pass, the
   status counts them and `report.txt` names them. The pull request that fixes one takes it off the
@@ -114,9 +118,9 @@ changes, after the standing pages, on every phone in light and dark:
 
 Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a
 longer one will do. It can't start with `-` or `@`, or be two numbers, which the simulator takes for
-a place. The demo server's data is all there is to press, as the checkout has it. After the merge
-nothing reads the file, and any later pull request may delete it. A page worth walking every time
-belongs in `PAGES` in `check.ts`.
+a place. The demo server's data is all there is to press. After the merge nothing reads the file,
+and any later pull request may delete it. A page worth walking every time belongs in `PAGES` in
+`check.ts`.
 
 ### Requiring it
 
@@ -144,8 +148,9 @@ gh api repos/horststaley/v3studio/rulesets --method POST --input - <<'JSON'
 JSON
 ```
 
-From then on every pull request into main needs a `gate` run, also one that can't change the apps, and
-nobody can push to main directly. To turn it off, disable or delete the ruleset.
+From then on every pull request into main needs a `gate` run, also one that can't change the apps. A
+direct push to main is refused too, unless its commit already has the status. To turn it off,
+disable or delete the ruleset.
 
 ## The Mac app
 
@@ -184,6 +189,11 @@ stay until you delete `~/.local/share/iphone-pictures`.
 - The pictures show main's native parts with the commit's JavaScript. A commit's own native change
   shows only with a build of its branch, as above.
 - `gate` runs the pull request's head as it is, not merged with a main that has moved on since.
+- A pull request that changes a text that `PAGES` looks for, in the app or in the demo threads, misses
+  that step, since the walk is still main's. It changes `PAGES` too: read what it changes in
+  `scripts/iphone-pictures`, then run `gate` from a checkout of that pull request.
+- A dark picture is taken once most of the screen is dark and stands still. A small part that turns
+  later, such as a bar at the bottom, can still be light in it.
 - Once a fault is off `KNOWN_FAULTS`, a branch without its fix misses that step until it has main's.
 - Anyone who may push to this repository can also post a status by that name.
 - Parts are pressed the way VoiceOver presses them, so a picture doesn't show that a finger would hit

@@ -8,7 +8,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { PAGES, type Phone, photograph, statusLine, stepsOf } from "./check.ts";
+import { PAGES, type Phone, photograph, statusLine, stepsOf, TOO_BUSY } from "./check.ts";
 import { readOwnPages } from "./own-pages.ts";
 
 const PHONE: Phone = { saved: "duo", port: 1, poses: [{ name: "open", fold: "open" }] };
@@ -21,15 +21,37 @@ const CODE = "SECRETCODE12";
 const walk = Effect.fnUntraced(function* (
   fails: (call: string) => boolean,
   { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages) } = {},
+  /** Whether the app ends by itself at a command; nothing shows until it is started again. */
+  crashes: (call: string) => boolean = () => false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const out = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
   const calls: string[] = [];
+  let running = false;
+  let gone = false;
+  let exits = 0;
+  const state = () =>
+    `App: ${running ? "running, pid 7 foreground, 90 MB" : "installed, not running"}` +
+    (exits === 0 ? "" : `\n  last exit: SIGSEGV at ${exits}\n  reason: a bad pointer`);
   const spawner = ChildProcessSpawner.make((command) => {
     const call = ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "";
+    const crash = running && crashes(call);
+    if (crash) gone = true;
+    if (running && (crash || call.includes(" terminate "))) {
+      running = false;
+      exits++;
+    }
+    if (call.includes(" app ")) {
+      running = true;
+      gone = false;
+    }
+    const printed = call.includes(" app-state ") ? state() : call + screen;
     calls.push(call.replace("--phone run-duo ", "").replace(`${out}/`, ""));
     const code = ChildProcessSpawner.ExitCode(
-      fails(call) !== /^compare .*-(light|dark)\.png/.test(call) ? 1 : 0,
+      (gone && call.includes(" expect ")) ||
+        fails(call) !== /^compare .*-(light|dark)\.png/.test(call)
+        ? 1
+        : 0,
     );
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
@@ -40,7 +62,7 @@ const walk = Effect.fnUntraced(function* (
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(call + screen)),
+        stdout: Stream.make(new TextEncoder().encode(printed)),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -53,7 +75,11 @@ const walk = Effect.fnUntraced(function* (
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
   };
-  const noted = yield* Ref.make({ lostPresses: 0, knownFaults: [] as ReadonlyArray<string> });
+  const noted = yield* Ref.make({
+    lostPresses: 0,
+    knownFaults: [] as ReadonlyArray<string>,
+    crashes: [] as ReadonlyArray<string>,
+  });
   const missed = yield* photograph(PHONE, demo, {
     app: "/app",
     out,
@@ -272,18 +298,55 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("names a crash, also when the step passes after it, and no end of its own making", () =>
+    Effect.gen(function* () {
+      let presses = 0;
+      const crashed = yield* walk(
+        () => false,
+        {},
+        (call) => call.includes("activate control:Workflows") && ++presses === 1,
+      );
+      assert.deepEqual(crashed.missed, []);
+      assert.lengthOf(crashed.crashes, 1);
+      assert.match(
+        crashed.crashes[0]!,
+        /^duo-open workflows: last exit: SIGSEGV at \d+ reason: a bad pointer$/,
+      );
+      // An app that ends at each start is started three times, and not waited for.
+      const broken = yield* walk(
+        () => false,
+        {},
+        (call) => call.includes(" app-state "),
+      );
+      assert.equal(broken.missed[0]?.why, "The app crashed as it started.");
+      assert.lengthOf(broken.crashes, 3);
+      assert.match(broken.crashes[0]!, /^duo connecting: /);
+      const slow = yield* walk((call) => call.includes("expect DEMO-15"));
+      assert.lengthOf(slow.missed, 1);
+      assert.deepEqual(slow.crashes, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it("takes only a phone that x86Sim refused to start for a busy machine", () => {
+    const refused = "exited with 3: x86sim: not starting run-duo: host limit reached: load 34.2";
+    assert.match(`The duo stopped: x86sim start run-duo --wait ${refused}`, TOO_BUSY);
+    const step = 'x86sim --phone run-duo expect exited with 1: FAIL "host limit reached"';
+    assert.notMatch(step, TOO_BUSY);
+    assert.notMatch(`The duo stopped: ${step}`, TOO_BUSY);
+  });
+
   it("says in GitHub's 140 characters what was missed and what a second try changed", () => {
     const miss = (page: string) => ({ step: `duo-open-turned ${page}`, why: "a phone's words" });
-    const none = { missed: [], lostPresses: 0, knownFaults: [] };
+    const none = { missed: [], lostPresses: 0, knownFaults: [], crashes: [] };
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
       "All 44 steps passed, 2 only when tried again alone. Lost tab presses, pressed again: 3",
     );
-    const most = { missed: [], lostPresses: 100, knownFaults: ["a", "b", "c"] };
+    const most = { missed: [], lostPresses: 100, knownFaults: ["a", "b", "c"], crashes: ["d"] };
     const passed = statusLine(444, most, 400);
     assert.isAtMost(passed.length, 140);
-    assert.match(passed, /: 100\. Known faults: 3$/);
+    assert.match(passed, /: 100\. Known faults: 3\. Crashes: 1$/);
     const long = statusLine(
       444,
       { ...most, missed: Array.from({ length: 100 }, () => miss("a".repeat(20))) },
