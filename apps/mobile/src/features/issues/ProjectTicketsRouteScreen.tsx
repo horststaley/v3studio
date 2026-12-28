@@ -359,13 +359,13 @@ export function ProjectTicketsRouteScreen({ route }: StaticScreenProps<ProjectTi
                     }
                   />
                 ) : null}
-                {answer !== null && answer.trackers.length > 1 ? (
+                {answer !== null && view.trackers.length > 1 ? (
                   <ListFilterMenu
                     label={issueTrackerName(
                       answer.trackers.find(({ host }) => host === answer.host)?.tracker ?? "",
                     )}
                     accessibilityLabel={gt`Tracker`}
-                    actions={answer.trackers.map(({ tracker, host }) => ({
+                    actions={view.trackers.map(({ tracker, host }) => ({
                       id: host,
                       title: issueTrackerName(tracker),
                       state: host === answer.host ? ("on" as const) : ("off" as const),

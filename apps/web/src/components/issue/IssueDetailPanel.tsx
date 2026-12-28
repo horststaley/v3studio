@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import {
+  issueEventSentence,
+  issuePlace,
+  issueWriteAccess,
+} from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
@@ -30,6 +34,7 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { NO_PROJECT_ID } from "@t3tools/contracts";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
@@ -730,7 +735,11 @@ export function IssueDetailPanel({
         <div className="px-4 pb-1">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
+              {issuePlace(
+                detail.displayKey,
+                detail.scope,
+                detail.projectId === NO_PROJECT_ID ? gt`No project` : detail.projectTitle,
+              )}
             </span>
             {isWebUrl(detail.url) ? (
               <InlineButton

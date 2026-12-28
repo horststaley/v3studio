@@ -674,7 +674,7 @@ export function ProjectTickets(props: {
             </Menu>
           </MenuPrimitive.FilterProvider>
         ) : null}
-        {answer !== null && answer.trackers.length > 1 ? (
+        {answer !== null && view.trackers.length > 1 ? (
           <Menu>
             <MenuTrigger aria-label={gt`Tracker`} render={<Button variant="outline" />}>
               <Plug2Icon aria-hidden className="size-4" />
@@ -689,7 +689,7 @@ export function ProjectTickets(props: {
                 value={answer.host ?? ""}
                 onValueChange={(next: string) => props.onShow({ environmentId, projectId }, next)}
               >
-                {answer.trackers.map((tracker) => (
+                {view.trackers.map((tracker) => (
                   <MenuRadioItem key={tracker.host} value={tracker.host} closeOnClick>
                     {issueTrackerPresentation(tracker.tracker).providerName}
                   </MenuRadioItem>

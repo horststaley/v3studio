@@ -72,13 +72,13 @@ const answer = (groups: ReadonlyArray<ProjectTicketGroup>): ProjectTicketsResult
 type Read = AsyncResult.AsyncResult<ProjectTicketsResult, string>;
 const waiting: Read = AsyncResult.initial(true);
 
-/** The atoms over reads each test answers by hand, by search and cursor ("" is the first). */
+/** The atoms over reads each test answers by hand, by host, search and cursor ("" is the first). */
 function board() {
   const registry = AtomRegistry.make();
   const reads = Atom.family((_: string) => Atom.make<Read>(waiting).pipe(Atom.keepAlive));
   const atoms = createProjectTicketsAtoms({
     projectTickets: ({ input }: { readonly input: ProjectTicketsInput }) =>
-      reads(`${input.query ?? ""}${input.cursor ?? ""}`),
+      reads(`${input.host ?? ""}${input.query ?? ""}${input.cursor ?? ""}`),
     oweRefresh: () => undefined,
   });
   const environmentId = EnvironmentId.make("server");
@@ -93,8 +93,11 @@ function board() {
     atoms,
     target,
     view,
-    answered: (cursor: string, groups: ReadonlyArray<ProjectTicketGroup>) =>
-      registry.set(reads(cursor), AsyncResult.success(answer(groups))),
+    answered: (
+      cursor: string,
+      groups: ReadonlyArray<ProjectTicketGroup>,
+      trackers: ProjectTicketsResult["trackers"] = [],
+    ) => registry.set(reads(cursor), AsyncResult.success({ ...answer(groups), trackers })),
     set: (cursor: string, read: Read) => registry.set(reads(cursor), read),
     named: (name: string) => view().groups.find((shown) => shown.state.name === name)!,
     keysOf: (name: string) =>
@@ -173,6 +176,24 @@ describe("a project's tickets by state", () => {
     );
     expect(view().failure).not.toBeNull();
     expect(keysOf("Todo")).toEqual(["GEN-1"]);
+  });
+
+  it("names another tracker once it is known to have tickets", () => {
+    const { answered, view } = board();
+    const hosts = () => view().trackers.map(({ host }) => host);
+    answered(
+      "",
+      [group(TODO, 1, ["GEN-1"])],
+      ["v3studio", "github.com"].map((host) => ({
+        tracker: IssueTrackerKind.make("v3studio"),
+        host,
+      })),
+    );
+    expect(hosts()).toEqual(["v3studio"]);
+    answered("github.com", []);
+    expect(hosts()).toEqual(["v3studio"]);
+    answered("github.com", [group(DONE, null, ["7"])]);
+    expect(hosts()).toEqual(["v3studio", "github.com"]);
   });
 
   it("keeps the rows while a search is read", () => {

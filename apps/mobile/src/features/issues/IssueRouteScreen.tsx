@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issuePlace } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { NO_PROJECT_ID } from "@t3tools/contracts";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -614,6 +615,12 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   // A built-in ticket's address names it in the app; a browser can't open it, so it isn't offered.
   const address = issue?.url ?? params.url;
   const url = address !== undefined && isWebUrl(address) ? address : undefined;
+  const projectTitle = detail?.projectId === NO_PROJECT_ID ? gt`No project` : detail?.projectTitle;
+  const place = issuePlace(
+    issue?.displayKey ?? params.issueKey,
+    params.scope,
+    projectTitle ?? null,
+  );
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -627,7 +634,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       <View className="flex-1 bg-screen">
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt`${{ scope: params.scope }} · Offline`}
+          subtitle={connected ? place : gt`${{ scope: place ?? params.scope }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={[
             {

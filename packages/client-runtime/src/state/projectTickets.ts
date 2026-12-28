@@ -38,6 +38,8 @@ export interface TicketGroupView {
 
 export interface ProjectTicketsView {
   readonly answer: ProjectTicketsResult | null;
+  /** The project's own tracker, the one shown, and each other that has tickets of it. */
+  readonly trackers: ProjectTicketsResult["trackers"];
   readonly groups: ReadonlyArray<TicketGroupView>;
   /** Why the tickets could not be read; an earlier answer still shows. */
   readonly failure: Cause.Cause<unknown> | null;
@@ -189,7 +191,7 @@ export function createProjectTicketsAtoms<E>({
       if (answer === null)
         return failure === null && last.view !== null
           ? { ...last.view, failure, isPending: true }
-          : { answer, groups: [], failure, isPending: first.waiting };
+          : { answer, trackers: [], groups: [], failure, isPending: first.waiting };
 
       const previous = Option.getOrNull(get.self<ProjectTicketsView>());
       const folded = get(folds(projectKey(target)));
@@ -228,6 +230,23 @@ export function createProjectTicketsAtoms<E>({
         }
         tails.set(page, { ...tail, more: cursor === null ? null : page });
       }
+      // Another tracker is read beside this one, which doesn't wait for it.
+      const hasTickets = (host: string) =>
+        Option.match(
+          AsyncResult.value(
+            get(
+              query({
+                environmentId: target.environmentId,
+                input: { projectId: target.input.projectId, host },
+              }),
+            ),
+          ),
+          {
+            onNone: () => false,
+            onSome: (read) =>
+              read.groups.some(({ count, tickets }) => (count ?? tickets.length) > 0),
+          },
+        );
       // Folding the last of the groups read together must not take "Show more" from the others.
       const lastOf = new Map(
         [false, true].flatMap((open) =>
@@ -238,6 +257,9 @@ export function createProjectTicketsAtoms<E>({
       );
       const view: ProjectTicketsView = {
         answer,
+        trackers: answer.trackers.filter(
+          ({ host }, index) => index === 0 || host === answer.host || hasTickets(host),
+        ),
         failure,
         isPending,
         groups: groups.map((group, index): TicketGroupView => {
