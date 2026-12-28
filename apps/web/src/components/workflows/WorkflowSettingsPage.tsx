@@ -363,11 +363,15 @@ function GroupEditor({
   const waiting = waitingEntries(group, draft);
   const [adding, setAdding] = useState(false);
 
+  // A shared text is the same whichever entry the address names, or none, as older links do.
   const openText =
-    brief === null || (picked ?? "") !== (entry ?? "")
+    brief === null
       ? undefined
       : [...placed.first, ...placed.more].find(
-          ({ field }) => isBrief(field) && briefId(declaration.name, field) === brief,
+          ({ entry: at, field }) =>
+            isBrief(field) &&
+            briefId(declaration.name, field) === brief &&
+            (at === null || at === entry),
         );
 
   const clearFailed = () => {

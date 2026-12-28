@@ -664,6 +664,17 @@ describe("fields that a switch turns on", () => {
       "poll",
     ]);
   });
+
+  it("still shows one that a save needs a value for", () => {
+    const token = field("token", "text", { when: ["agent"] });
+    const placed = placedFields({ ...declaration, fields: [...declaration.fields, token] }, "a");
+    const keys = (given: Record<string, string>) => {
+      const all = { shared: {}, entries: { a: { on: true, values: given } } };
+      return shownFields(placed, all, all, []).first.map((one) => one.field.key);
+    };
+    expect(keys({})).toEqual(["agent", "token"]);
+    expect(keys({ token: "x" })).toEqual(["agent"]);
+  });
 });
 
 describe("the history and the server's part", () => {
@@ -767,6 +778,19 @@ describe('what stands under "More"', () => {
     const old = placedFields({ shared: declaration.shared, fields }, "garden");
     expect(old.first.map((one) => one.field.key)).toEqual(fields.map(({ key }) => key));
     expect(old.more.map((one) => one.field.key)).toEqual(["poll"]);
+  });
+
+  it("takes an empty long text for a value, as a save does", () => {
+    const text = field("text", "long-text", more);
+    const missing = (value?: string) => {
+      const all = {
+        shared: {},
+        entries: { a: { on: true, values: value === undefined ? {} : { text: value } } },
+      };
+      return foldedNotes([{ entry: "a", field: text }], all, all, []).notes.length > 0;
+    };
+    expect(missing()).toBe(true);
+    expect(missing("")).toBe(false);
   });
 
   it("starts open when something in it is missing or wrong, not when it is only changed", () => {

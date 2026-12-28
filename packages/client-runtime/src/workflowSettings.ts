@@ -199,10 +199,25 @@ export const placedFields = (
   };
 };
 
+const isUnset = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "string" && value.trim() === "") ||
+  (Array.isArray(value) && value.length === 0);
+
+/**
+ * Whether a save would refuse the field for having no value. One left out has its default, a long
+ * text may be empty, and a read-only field is not for the form to set.
+ */
+const isMissing = (field: WorkflowSettingsField, value: unknown = field.default) =>
+  !field.optional &&
+  !field.confirm &&
+  (field.kind === "long-text" ? value === undefined || value === null : isUnset(value));
+
 /**
  * The placed fields that do something now. One whose switches (`when`) are all off, or left out
- * themselves, is left out, and its value stays as it is. An edit not saved yet or a problem still
- * shows, so neither can go unseen.
+ * themselves, is left out, and its value stays as it is. One with an edit not saved yet, a problem
+ * or no value where it needs one still shows: a save would be refused for what no one sees.
  */
 export const shownFields = (
   placed: ReturnType<typeof placedFields>,
@@ -222,6 +237,7 @@ export const shownFields = (
     );
   const shown = (one: PlacedField) =>
     works(one) ||
+    isMissing(one.field, placedValue(draft, one)) ||
     !sameValue(placedValue(draft, one), savedAs(saved, one)) ||
     problemsAt(problems, one.entry, one.field.key).length > 0;
   return { first: placed.first.filter(shown), more: placed.more.filter(shown) };
@@ -276,12 +292,6 @@ const savedAs = (saved: WorkflowSettingsValues, placed: PlacedField) =>
     ? placed.field.default
     : placedValue(saved, placed);
 
-const isUnset = (value: unknown) =>
-  value === undefined ||
-  value === null ||
-  (typeof value === "string" && value.trim() === "") ||
-  (Array.isArray(value) && value.length === 0);
-
 /** A folded field a person must still hear of. */
 export interface FoldedNote extends PlacedField {
   readonly value: WorkflowSettingsJson | undefined;
@@ -313,8 +323,7 @@ export const foldedNotes = (
     return {
       ...placed,
       value,
-      // A read-only one is not for the form to set.
-      missing: !field.optional && !field.confirm && isUnset(value),
+      missing: isMissing(field, value),
       unsaved: !sameValue(value, savedAs(saved, placed)),
       problems: problemsAt(problems, entry, field.key).map((problem) => problem.message),
       changed: field.default !== undefined && !sameValue(value, field.default),

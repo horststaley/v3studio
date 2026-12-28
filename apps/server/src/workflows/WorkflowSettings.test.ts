@@ -15,7 +15,13 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import { declare, type OutsideReads, type SettingsInput, type SettingsSource } from "./settings.ts";
+import {
+  declare,
+  type OutsideReads,
+  type Seed,
+  type SettingsInput,
+  type SettingsSource,
+} from "./settings.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 const isSettingsError = Schema.is(WorkflowSettingsError);
@@ -44,7 +50,7 @@ const loop = (seed?: SettingsInput["seed"]): SettingsInput => ({
 });
 
 const seeded =
-  (rounds = 3): SettingsInput["seed"] =>
+  (rounds = 3): (() => Seed | undefined) | undefined =>
   () => ({
     from: "projects.json",
     values: {
@@ -313,6 +319,15 @@ it.effect("names the files a version came from as the declaration does now", () 
         ["the settings file", "Taken over from the settings file"],
         ["the settings file", "Taken over from the settings file"],
       ],
+    );
+    // Gone since, the files are still called what the declaration calls them.
+    const gone = yield* loaded(
+      loop(() => ({ from: "the settings file" })),
+      store,
+    );
+    assert.deepStrictEqual(
+      (yield* gone.service.list).groups[0]!.history.map((one) => one.savedBy),
+      ["My phone", "the settings file", "the settings file"],
     );
   }),
 );

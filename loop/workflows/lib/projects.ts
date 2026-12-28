@@ -959,9 +959,10 @@ export const LOOP = {
   },
   seed: () => {
     const machine = loadMachine();
-    if (machine === undefined) return undefined;
+    const from = "the server's settings file";
+    if (machine === undefined) return { from };
     return {
-      from: "the server's settings file",
+      from,
       values: {
         shared: machine.sweep === undefined ? {} : { sweep: machine.sweep },
         entries: Object.fromEntries(

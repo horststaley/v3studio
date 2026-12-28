@@ -461,7 +461,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           return {
             version: row.version,
             savedAt: row.savedAt,
-            ...fromFiles(row, one.seed?.from),
+            ...fromFiles(row, one.filesName),
             changes:
               before === undefined || tookOver(row)
                 ? []

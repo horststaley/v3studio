@@ -126,7 +126,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Opens on the model's own provider even with favorites, for a model that is a setting. */
   opensOnModel?: boolean;
-  /** Names a provider's accounts in words, here and in the list, not by a mark on the logo. */
+  /** Names a provider's accounts in words, in the tooltip and the list, not by a mark on the logo. */
   namesInstances?: boolean;
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
@@ -198,10 +198,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
-  const showInstanceBadge =
-    !props.namesInstances &&
-    activeEntry !== null &&
-    shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  const oneOfSeveral =
+    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  const showInstanceBadge = !props.namesInstances && oneOfSeveral;
   const instanceBadgeText =
     activeEntry !== null && showInstanceBadge
       ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
@@ -307,6 +306,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    props.namesInstances && oneOfSeveral ? activeEntry?.displayName : undefined,
     shortcutLabel,
   ]
     .filter(Boolean)

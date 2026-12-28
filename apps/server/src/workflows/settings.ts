@@ -111,8 +111,9 @@ export interface SettingsInput {
   /**
    * What the workflow's own files say. Imported once while nothing is saved, and the source of
    * every `confirm` field each time the file loads, until the app can confirm such a change.
+   * Without such files, `from` alone still names them in the history.
    */
-  readonly seed?: () => Seed | undefined;
+  readonly seed?: () => Seed | { readonly from: string; readonly values?: undefined } | undefined;
   /**
    * Values saved before the file declared its fields as it does now, read as they count now, with
    * what the files hold where the files gave them until then. Kept once, as a version of its own,
@@ -187,6 +188,8 @@ export interface Declared {
   readonly declaration: WorkflowSettingsDeclaration;
   readonly check: SettingsInput["check"];
   readonly outside: SettingsInput["outside"];
+  /** How `seed` names the workflow's files, whether they are there or not. */
+  readonly filesName: string | undefined;
   /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
   readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
   /** Saved values as `adopt` reads them, with what `files` hold: those there now, unless given. */
@@ -1022,10 +1025,10 @@ const confirmOnly = (declaration: WorkflowSettingsDeclaration): WorkflowSettings
 export const problemText = (problem: WorkflowSettingsProblem) =>
   [problem.entry, problem.message].filter((part) => part !== null).join(": ");
 
-const seedValues = (seed: Seed): WorkflowSettingsValues => ({
-  shared: { ...(seed.values.shared as Record<string, Schema.Json> | undefined) },
+const seedValues = (values: Seed["values"]): WorkflowSettingsValues => ({
+  shared: { ...(values.shared as Record<string, Schema.Json> | undefined) },
   entries: Object.fromEntries(
-    Object.entries(seed.values.entries ?? {}).map(([name, entry]) => [
+    Object.entries(values.entries ?? {}).map(([name, entry]) => [
       name,
       { on: entry.on ?? true, values: { ...(entry.values as Record<string, Schema.Json>) } },
     ]),
@@ -1104,9 +1107,9 @@ export const declare = (
 
   const given = input.seed?.();
   const seed =
-    given === undefined || given === null
+    given?.values === undefined
       ? undefined
-      : { from: String(given.from), values: filled(declaration, seedValues(given)) };
+      : { from: String(given.from), values: filled(declaration, seedValues(given.values)) };
   const adopted: Declared["adopted"] = (values, files = seed?.values ?? {}) =>
     input.adopt?.(values, files) ?? values;
   if (seed !== undefined) {
@@ -1195,7 +1198,15 @@ export const declare = (
         new WorkflowSettingsError({ message: `${where} can't be saved here.`, problems: [] }),
       ),
   };
-  return { declaration, check: input.check, outside: input.outside, seed, adopted, handle };
+  return {
+    declaration,
+    check: input.check,
+    outside: input.outside,
+    filesName: given?.from,
+    seed,
+    adopted,
+    handle,
+  };
 };
 
 /**
