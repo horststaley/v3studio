@@ -81,7 +81,13 @@ export const PAGES: ReadonlyArray<Page> = [
     press: [NEEDS_YOU, MERGE, "control:Not yet"],
     shows: "key:space",
   },
-  { name: "answered", press: [NEEDS_YOU, MERGE, "control:Merge it"], gone: MERGE },
+  // The list again, with the questions that still wait.
+  {
+    name: "answered",
+    press: [NEEDS_YOU, MERGE, "control:Merge it"],
+    shows: "Can two beds have the same name?",
+    gone: MERGE,
+  },
   {
     name: "workflows",
     press: ["control:Workflows"],
@@ -168,6 +174,8 @@ export const TOO_BUSY = /^The \w+ stopped: x86sim start .*host limit reached/;
 /** x86Sim's `app-state` of an app that is in front, and how it last ended. */
 const IN_FRONT = /running, pid \d+ foreground,/;
 const LAST_EXIT = /last exit: .*/;
+/** x86Sim's answers when it is told to end an app that isn't running. */
+const NOTHING_TO_END = /was not running|nothing to terminate/;
 
 /** A line of x86Sim's snapshot: the field that is typed in, under the keyboard or another window. */
 const COVERED_FIELD = /\[focused\].*\[covered\]/;
@@ -227,10 +235,10 @@ export const photograph = Effect.fn("photograph")(function* (
     for (let presses = 1; ; presses++) {
       yield* activate(tab);
       if (yield* succeeds(sim("expect", tab, "--selected", "--timeout", "3"))) return;
-      // A page can take the tabs away as it opens. Only a tab that is still there, by its whole name, missed the press.
+      // A page can take the tabs away as it opens. A tab that is still there, by its whole name, missed the press.
       const label = tab.replace("control:", "");
-      const lost = sim("expect", tab, "--label", label, "--unselected", "--timeout", "1");
-      if (!(yield* succeeds(lost))) return;
+      const gone = sim("expect", tab, "--label", label, "--gone", "--timeout", "1");
+      if (yield* succeeds(gone)) return;
       if (presses === TAB_PRESSES) {
         return yield* new ScenarioError({
           message: `The ${label} tab was pressed ${TAB_PRESSES} times and never selected.`,
@@ -244,30 +252,41 @@ export const photograph = Effect.fn("photograph")(function* (
     Effect.orElseSucceed(() => ""),
   );
   let step = `${phone.saved} connecting`;
-  // How the app ended when the walk last ended it. Any other end is a crash.
-  let ended = "";
+  let lastExit = "";
+  // The walk's own way to end the app shows as a SIGKILL, now and then only after the next start.
+  let endedByWalk = false;
   const noteCrash = Effect.fnUntraced(function* (state: string) {
     const exit = LAST_EXIT.exec(state)?.[0] ?? "";
-    if (exit === "" || exit === ended) return false;
-    ended = exit;
+    if (exit === "" || exit === lastExit) return false;
+    lastExit = exit;
+    const own = endedByWalk && exit.includes("SIGKILL");
+    endedByWalk = false;
+    if (own) return false;
     const crash = `${step}: ${state.slice(state.indexOf(exit)).replaceAll(/\s+/g, " ")}`;
     yield* Ref.update(noted, (all) => ({ ...all, crashes: [...all.crashes, crash] }));
     return true;
   });
+  /** Notes a crash, if there was one, and returns what the app is doing. */
+  const look = Effect.gen(function* () {
+    let state = yield* appState;
+    // How an app ended is written down a moment after it is gone.
+    for (let tries = 0; tries < 5 && state.includes("not running"); tries++) {
+      if (yield* noteCrash(state)) return state;
+      yield* Effect.sleep("1 second");
+      state = yield* appState;
+    }
+    yield* noteCrash(state);
+    return state;
+  });
   /** Says why a step failed and what the app was doing then, before a new start hides it. */
   const failed = Effect.fnUntraced(function* (error: { readonly message: string }) {
-    const state = yield* appState;
-    yield* Console.error(`== ${step} failed: ${says(error)}\n${state}`);
-    yield* noteCrash(state);
+    yield* Console.error(`== ${step} failed: ${says(error)}\n${yield* look}`);
   });
   const relaunch = Effect.gen(function* () {
-    yield* sim("terminate", APP).pipe(Effect.ignore);
-    for (let tries = 0; tries < 10; tries++) {
-      if ((yield* appState).includes("not running")) break;
-      yield* Effect.sleep("1 second");
-    }
-    yield* Effect.sleep("1 second");
-    ended = LAST_EXIT.exec(yield* appState)?.[0] ?? ended;
+    const answer = yield* sim("terminate", APP).pipe(
+      Effect.match({ onSuccess: ({ stdout }) => stdout, onFailure: says }),
+    );
+    endedByWalk = !NOTHING_TO_END.test(answer);
     // Whether it shows what it should is for the step to find out, so this only waits.
     for (let tries = 0; tries < FRONT_TRIES; tries++) {
       // Now and then a start is lost, most often of a fresh install.
@@ -327,7 +346,13 @@ export const photograph = Effect.fn("photograph")(function* (
   const differs = (before: string, now: string, percent: number) =>
     run("x86sim", ["compare", before, "--image", now, "--threshold", `${percent}%`], {
       allowExit: [0, 1],
-    }).pipe(Effect.map(({ exitCode }) => exitCode === 1));
+    }).pipe(
+      Effect.filterOrFail(
+        ({ stdout, stderr }) => !`${stdout}${stderr}`.includes("sizes differ"),
+        () => new ScenarioError({ message: "The screen changed its size." }),
+      ),
+      Effect.map(({ exitCode }) => exitCode === 1),
+    );
   // A busy phone turns dark or light late and slowly, and what the page shows is there all the while. So:
   // until most of the screen isn't as in the picture before, and two looks a second apart are the same.
   const turn = Effect.fnUntraced(function* (appearance: "dark" | "light", before: string) {
@@ -424,6 +449,7 @@ export const photograph = Effect.fn("photograph")(function* (
           Effect.ignore,
         );
         yield* activate("id:BackButton").pipe(Effect.ignore);
+        yield* look;
       }).pipe(
         Effect.catch(
           Effect.fnUntraced(function* (error) {

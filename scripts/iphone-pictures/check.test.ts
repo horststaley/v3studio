@@ -13,6 +13,7 @@ import { readOwnPages } from "./own-pages.ts";
 
 const PHONE: Phone = { saved: "duo", port: 1, poses: [{ name: "open", fold: "open" }] };
 const CODE = "SECRETCODE12";
+const TAB_GONE = /--label .* --gone/;
 
 /**
  * Stands in for x86sim: every command works but those `fails` picks, which print their arguments. A
@@ -20,7 +21,7 @@ const CODE = "SECRETCODE12";
  */
 const walk = Effect.fnUntraced(function* (
   fails: (call: string) => boolean,
-  { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages) } = {},
+  { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages), signal = "SIGSEGV" } = {},
   /** Whether the app ends by itself at a command; nothing shows until it is started again. */
   crashes: (call: string) => boolean = () => false,
 ) {
@@ -30,22 +31,30 @@ const walk = Effect.fnUntraced(function* (
   let running = false;
   let gone = false;
   let exits = 0;
-  const state = () =>
-    `App: ${running ? "running, pid 7 foreground, 90 MB" : "installed, not running"}` +
-    (exits === 0 ? "" : `\n  last exit: SIGSEGV at ${exits}\n  reason: a bad pointer`);
+  // How the app ended shows two looks late.
+  let ends = ["", "", ""];
+  const state = () => {
+    ends = [...ends.slice(1), ends.at(-1)!];
+    return `App: ${running ? "running, pid 7 foreground, 90 MB" : "installed, not running"}${ends[0]}`;
+  };
   const spawner = ChildProcessSpawner.make((command) => {
     const call = ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "";
     const crash = running && crashes(call);
     if (crash) gone = true;
+    const idle = !running && call.includes(" terminate ");
     if (running && (crash || call.includes(" terminate "))) {
       running = false;
       exits++;
+      const end = crash ? `${signal} at ${exits}\n  reason: a bad pointer` : `SIGKILL at ${exits}`;
+      ends = [...ends.slice(0, 2), `\n  last exit: ${end}`];
     }
     if (call.includes(" app ")) {
       running = true;
       gone = false;
     }
-    const printed = call.includes(" app-state ") ? state() : call + screen;
+    const printed = call.includes(" app-state ")
+      ? state()
+      : call + (idle ? " was not running (nothing to terminate)" : screen);
     calls.push(call.replace("--phone run-duo ", "").replace(`${out}/`, ""));
     const code = ChildProcessSpawner.ExitCode(
       (gone && call.includes(" expect ")) ||
@@ -187,22 +196,19 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
   it.effect("presses a tab until it is selected, and counts the presses that were lost", () =>
     Effect.gen(function* () {
       let selected = 0;
-      let lost = 0;
-      const walked = yield* walk((call) => {
+      const { missed, lostPresses } = yield* walk((call) => {
         // Not after the first two presses; the tab is then still there.
         if (call.includes("--selected")) return ++selected <= 2;
-        if (call.includes("--unselected")) lost++;
-        return false;
+        return TAB_GONE.test(call);
       });
-      assert.deepEqual(walked.missed, []);
-      assert.equal(lost, 2);
-      assert.equal(walked.lostPresses, 2);
+      assert.deepEqual(missed, []);
+      assert.equal(lostPresses, 2);
     }).pipe(Effect.scoped),
   );
 
   it.effect("doesn't press again when the page took the tabs away", () =>
     Effect.gen(function* () {
-      const { missed, lostPresses } = yield* walk((call) => /--(un)?selected/.test(call));
+      const { missed, lostPresses } = yield* walk((call) => call.includes("--selected"));
       assert.deepEqual(missed, []);
       assert.equal(lostPresses, 0);
     }).pipe(Effect.scoped),
@@ -210,7 +216,9 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it.effect("misses every step when no press selects the tab", () =>
     Effect.gen(function* () {
-      const { missed, lostPresses } = yield* walk((call) => call.includes("--selected"));
+      const { missed, lostPresses } = yield* walk(
+        (call) => call.includes("--selected") || TAB_GONE.test(call),
+      );
       assert.match(missed[0]?.why ?? "", /Chats tab was pressed 5 times/);
       // The phone never connected, and the lost presses of its three tries still count.
       assert.equal(lostPresses, 12);
@@ -259,6 +267,14 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const { calls, missed } = yield* walk((call) => turned.test(call), { steps });
       assert.match(missed[0]?.why ?? "", /did not turn dark/);
       assert.notInclude(calls, "screenshot duo-open/1-chats-dark.png");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("misses a page whose picture has another size when it should be dark", () =>
+    Effect.gen(function* () {
+      const screen = "FAIL sizes differ";
+      const { missed } = yield* walk(() => false, { screen, steps: ["duo-open chats"] });
+      assert.equal(missed[0]?.why, "The screen changed its size.");
     }).pipe(Effect.scoped),
   );
 
@@ -312,6 +328,20 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
         crashed.crashes[0]!,
         /^duo-open workflows: last exit: SIGSEGV at \d+ reason: a bad pointer$/,
       );
+      // The system's own kill, such as for want of memory, isn't the walk's.
+      const killed = yield* walk(
+        () => false,
+        { steps: ["duo-open chats"], signal: "SIGKILL" },
+        (call) => call.includes("activate id:BackButton"),
+      );
+      assert.match(killed.crashes.join(), /^duo-open chats: last exit: SIGKILL [^,]*$/);
+      const last = yield* walk(
+        () => false,
+        { steps: ["duo-open workflow-model"] },
+        (call) => call.includes("activate id:BackButton"),
+      );
+      assert.deepEqual(last.missed, []);
+      assert.match(last.crashes.join(), /^duo-open workflow-model: [^,]*$/);
       // An app that ends at each start is started three times, and not waited for.
       const broken = yield* walk(
         () => false,
