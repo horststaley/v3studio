@@ -759,7 +759,7 @@ describe("issue toolkit handlers", () => {
           issues: [before, { ...before, key: "ENG-8" }],
           issueOverrides: {
             ...defaultIssueOverrides,
-            followed: (link: ThreadIssueLink) =>
+            followed: (link: Parameters<IssueService.IssueService["Service"]["followed"]>[0]) =>
               Effect.succeed(
                 link.key === "ENG-7"
                   ? {

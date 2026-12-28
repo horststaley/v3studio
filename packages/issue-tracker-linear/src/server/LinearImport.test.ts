@@ -169,7 +169,10 @@ describe("LinearImport", () => {
                   pageInfo: done,
                 },
                 relations: {
-                  nodes: [{ type: "blocks", relatedIssue: { identifier: "DEMO-9" } }],
+                  nodes: [
+                    { type: "blocks", relatedIssue: { identifier: "DEMO-9" } },
+                    { type: "similar", relatedIssue: { identifier: "DEMO-11" } },
+                  ],
                   pageInfo: done,
                 },
                 inverseRelations: {
@@ -246,6 +249,7 @@ describe("LinearImport", () => {
           { kind: "blockedBy", key: "DEMO-12" },
           { kind: "blocks", key: "DEMO-9" },
           { kind: "partOf", key: "DEMO-1" },
+          { kind: "related", key: "DEMO-11" },
         ],
         lost: { assignee: true, dueDate: false, reactions: 3 },
         cutShort: false,

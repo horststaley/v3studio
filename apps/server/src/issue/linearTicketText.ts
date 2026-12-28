@@ -22,7 +22,7 @@ const CHARACTER = /[^\s<>()"'`[\]\\]/.source;
 /** A web address standing bare. Full-width marks end one that is ASCII up to there, as in the apps. */
 const BARE = new RegExp(
   `${inPairs(`(?=[!-~])${CHARACTER}`)}(?=${SCRIPT_PUNCTUATION.source})|${inPairs(CHARACTER)}`,
-  "gu",
+  "giu",
 );
 
 interface Address {
@@ -37,7 +37,7 @@ interface Address {
 
 /** The web addresses in ticket text: where its links and pictures lead, and those standing bare. */
 function addressesIn(text: string): ReadonlyArray<Address> {
-  if (!/https?:\/\//.test(text)) return [];
+  if (!/https?:\/\//i.test(text)) return [];
   const { destinations, labels, literal } = markdownLinkParts(text);
   const isLabel = ascendingRangeLookup(labels);
   const isLiteral = ascendingRangeLookup(literal);
@@ -63,7 +63,7 @@ function addressesIn(text: string): ReadonlyArray<Address> {
     }
   };
   for (const { range, address, label } of destinations) {
-    if (!/^https?:\/\//.test(address)) continue;
+    if (!/^https?:\/\//i.test(address)) continue;
     const [start, end] = range;
     bareUntil(start);
     const words = label === undefined ? "" : text.slice(...label).replace(/^!?\[|\]$/g, "");

@@ -44,7 +44,6 @@ import {
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   type IssueUpdateInput,
-  type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -288,8 +287,13 @@ export class IssueService extends Context.Service<
       input: IssueDetailInput & { readonly brief?: boolean },
     ) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
-    /** What a thread's link names now: its ticket may have come over from another tracker since. */
-    readonly followed: (link: ThreadIssueLink) => Effect.Effect<ThreadIssueLink, IssueError>;
+    /**
+     * What a reference names now: its ticket may have come over from another tracker since, or be
+     * named by a key it had there.
+     */
+    readonly followed: (
+      ref: IssueRef & { readonly host: string },
+    ) => Effect.Effect<IssueRef & { readonly host: string }, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
@@ -638,12 +642,22 @@ const make = Effect.gen(function* () {
 
   /**
    * What a ticket kept from before its project moved here is now: a thread's link, or a row a
-   * workflow read. One another project still reads on its old tracker stays that project's.
+   * workflow read. One another project still reads on its old tracker stays that project's. A key
+   * of ours that names no ticket here may be one that a ticket had there before.
    */
   const followed = Effect.fn("IssueService.followed")(function* <
     R extends IssueScopeRef & { readonly key: string },
   >(ref: R) {
-    if (
+    if (ref.tracker === BuiltInIssueTracker.KIND) {
+      const own = yield* ownTracker;
+      const scope = ref.scope.trim().toUpperCase();
+      if (
+        own === null ||
+        (yield* Effect.isSuccess(own.issues.projectOf({ scope, key: ref.key })))
+      ) {
+        return ref;
+      }
+    } else if (
       ref.tracker !== BuiltInIssueTracker.LINEAR ||
       (yield* readBindings(ref.projectId)).get(ref.projectId)?.tracker === ref.tracker
     ) {

@@ -1518,6 +1518,13 @@ describe("LinearTicketImport", () => {
       // The same key of a third tracker is another ticket.
       const third = { ...link, tracker: IssueTrackerKind.make("jira"), host: "demo.example" };
       expect(yield* issues.followed(third)).toEqual(third);
+      // Of ours, a key from before it changed teams in Linear finds it too.
+      const old = { ...kept, tracker: V3, host: BuiltInIssueTracker.HOST, key: "OLD-3" };
+      expect(yield* issues.followed(old)).toMatchObject({ scope: "DEMO", key: "DEMO-1" });
+      expect(yield* issues.detail(old)).toMatchObject({ key: "DEMO-1" });
+      expect(yield* Effect.flip(issues.detail({ ...old, key: "OLD-4" }))).toMatchObject({
+        reason: "not-found",
+      });
 
       // Another project's agent still reads it in Linear, and the owner is led to it.
       const elsewhere = { ...kept, projectId: MEADOW };

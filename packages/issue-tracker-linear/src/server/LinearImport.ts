@@ -168,15 +168,15 @@ function relationsOf(issue: IssueNode, beside: Beside): LinearTicket["relations"
   const relations: Array<LinearTicket["relations"][number]> = [];
   if (issue.parent !== null) relations.push({ kind: "partOf", key: issue.parent.identifier });
   for (const child of beside.children.nodes) relations.push({ kind: "has", key: child.identifier });
+  // Every other type, such as `similar`, only says that the two are related.
   for (const { type, relatedIssue } of beside.relations.nodes) {
-    const kind = { blocks: "blocks", duplicate: "duplicateOf", related: "related" }[type];
-    if (kind !== undefined)
-      relations.push({ kind: kind as LinearRelationKind, key: relatedIssue.identifier });
+    const kind = type === "blocks" ? "blocks" : type === "duplicate" ? "duplicateOf" : "related";
+    relations.push({ kind, key: relatedIssue.identifier });
   }
   for (const { type, issue: other } of beside.inverseRelations.nodes) {
-    const kind = { blocks: "blockedBy", duplicate: "duplicatedBy", related: "related" }[type];
-    if (kind !== undefined)
-      relations.push({ kind: kind as LinearRelationKind, key: other.identifier });
+    const kind =
+      type === "blocks" ? "blockedBy" : type === "duplicate" ? "duplicatedBy" : "related";
+    relations.push({ kind, key: other.identifier });
   }
   const order: ReadonlyArray<LinearRelationKind> = [
     "blockedBy",

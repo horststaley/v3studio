@@ -178,8 +178,7 @@ const make = Effect.gen(function* () {
       .toUpperCase();
     const scope = yield* requireProjectScope(input.projectId, { key });
     return {
-      ...scope,
-      key,
+      ...(yield* issues.followed({ ...scope, key })),
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
