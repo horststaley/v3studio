@@ -53,6 +53,39 @@ describe("the addresses in a ticket's text", () => {
       "See **[plan.png](HERE)**, or not.",
     ],
     ["an autolink", `<${AT}/plan>`, `${AT}/plan`, "plan", "<HERE>"],
+    ["marks in an autolink", `<${AT}/plan_>`, `${AT}/plan_`, "plan_", "<HERE>"],
+    [
+      "a link in angle brackets",
+      `[plan](<${AT}/a).png> "Title")`,
+      `${AT}/a).png`,
+      "plan",
+      '[plan](<HERE> "Title")',
+    ],
+    ["a character reference", `![](${AT}/a&amp;b)`, `${AT}/a&b`, "a&b", "![](HERE)"],
+    [
+      "a picture in a link",
+      `[![Plan](${AT}/plan)](/x)`,
+      `${AT}/plan`,
+      "Plan",
+      "[![Plan](HERE)](/x)",
+    ],
+    [
+      "a link with its address for words",
+      `[${AT}/plan](${AT}/plan)`,
+      `${AT}/plan`,
+      "https:  uploads.linear.app w f plan",
+      `[${AT}/plan](HERE)`,
+    ],
+    ["marks in a definition", `[1]: ${AT}/plan_`, `${AT}/plan_`, "plan_", "[1]: HERE"],
+    ["marks in a tag", `<img src="${AT}/plan_">`, `${AT}/plan_`, "plan_", '<img src="HERE">'],
+    [
+      "one in a footnote",
+      `x[^1]\n\n[^1]: ${AT}/plan.`,
+      `${AT}/plan`,
+      "plan",
+      "x[^1]\n\n[^1]: [plan.png](HERE).",
+    ],
+    ["one after a byte order mark", `\uFEFF<${AT}/plan_>`, `${AT}/plan_`, "plan_", "\uFEFF<HERE>"],
     ["one in code", `\`${AT}/plan\``, `${AT}/plan`, "plan", "`HERE`"],
     ["one in spaced code", `\` ${AT}/plan \``, `${AT}/plan`, "plan", "` HERE `"],
     [
@@ -109,10 +142,11 @@ describe("the addresses in a ticket's text", () => {
       `${AT}/one`,
       `${AT}/two`,
     ]);
-    expect([...filesOf([`${AT}/one[2](${AT}/two)`], () => true)]).toEqual([
-      [`${AT}/one`, "one"],
-      [`${AT}/two`, "2"],
-    ]);
+    const joined = `${AT}/one[2](${AT}/two)`;
+    expect([...filesOf([joined], () => true).keys()]).toEqual([`${AT}/one`, `${AT}/two`]);
+    expect(withFiles(joined, new Map([[`${AT}/two`, FILE]]))).toBe(
+      `${AT}/one[2](${ticketFileUrl(FILE)})`,
+    );
   });
 
   it("leaves an address it has no other for as it was", () => {
