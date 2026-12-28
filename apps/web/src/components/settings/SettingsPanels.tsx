@@ -2655,7 +2655,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}
           {...setting("provider-update-checks")}
-          description={gt`Asks npm, the makers' sites or your package manager. When off, you won't hear about new versions or security fixes.`}
+          description={gt`Asks npm, the makers' sites or your package manager. When off, you hear about new versions and security fixes only when you press Check agents now.`}
           resetAction={
             settings.enableProviderUpdateChecks !==
             DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (

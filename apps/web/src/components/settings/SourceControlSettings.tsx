@@ -22,7 +22,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import {
@@ -61,6 +60,7 @@ import {
   sourceControlClients,
   sourceControlHostSetup,
   sourceControlHostStatus,
+  sourceControlToolVersion,
 } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -86,10 +86,6 @@ function isProviderDiscoveryItem(
   return "auth" in item;
 }
 
-function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): boolean {
-  return !isProviderDiscoveryItem(item) && !item.implemented;
-}
-
 function RedactedAccount(props: { readonly account: string | null }) {
   const gt = useGT();
   return (
@@ -103,7 +99,6 @@ function RedactedAccount(props: { readonly account: string | null }) {
 }
 
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
-  if (isVcsNotReady(item)) return "bg-muted-foreground/35";
   if (isProviderDiscoveryItem(item)) {
     return item.status === "available" && item.auth.status === "authenticated"
       ? "bg-success"
@@ -173,16 +168,6 @@ function itemSummary({
     );
   }
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
-  if (isVcsNotReady(item)) {
-    return (
-      <span>
-        <T>
-          Support for <Var>{item.label}</Var> is coming soon.
-        </T>
-      </span>
-    );
-  }
-
   if (item.status !== "available") {
     return (
       <span>
@@ -216,7 +201,7 @@ function DiscoveryItemRow({
 }) {
   const messages = useMessages();
   const gt = useGT();
-  const version = optionLabel(item.version);
+  const version = sourceControlToolVersion(item);
   const [isExpanded, setIsExpanded] = useState(false);
   const hasDetails = children !== undefined;
   const searchTargetId = useSettingsSearchTargetId();
@@ -236,7 +221,6 @@ function DiscoveryItemRow({
       tabIndex={-1}
       className={cn(
         "outline-none first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
-        isVcsNotReady(item) && "opacity-80",
       )}
     >
       <div data-settings-scroll-target className="px-3 py-3 sm:px-4">
@@ -246,11 +230,6 @@ function DiscoveryItemRow({
               <SourceControlItemMark item={item} />
               <span className="truncate text-sm font-medium text-foreground">{item.label}</span>
               {version ? <code className="text-xs text-muted-foreground">{version}</code> : null}
-              {isVcsNotReady(item) ? (
-                <Badge variant="warning" size="sm">
-                  <T>Coming Soon</T>
-                </Badge>
-              ) : null}
             </div>
             <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80">
               {itemSummary({ item, resolve: messages })}
@@ -286,13 +265,13 @@ function DiscoveryItemRow({
                   </>
                 }
               />
-            ) : !isVcsNotReady(item) ? (
+            ) : (
               <Switch
                 checked={item.status === "available"}
                 disabled
                 aria-label={gt`${{ label: item.label }} availability`}
               />
-            ) : null}
+            )}
           </div>
         </div>
       </div>
@@ -481,7 +460,8 @@ export function SourceControlSettingsPanel() {
     messages,
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
-  const hasVersionControlSystems = result.versionControlSystems.length > 0;
+  const versionControlSystems = result.versionControlSystems.filter((item) => item.implemented);
+  const hasVersionControlSystems = versionControlSystems.length > 0;
   const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;
   const isInitialScanPending = discovery.isPending && discovery.data === null;
   const handleScan = () => {
@@ -622,7 +602,7 @@ export function SourceControlSettingsPanel() {
               }
               headerAction={scanButton}
             >
-              {result.versionControlSystems.map((item) => (
+              {versionControlSystems.map((item) => (
                 <DiscoveryItemRow key={`vcs:${item.kind}`} item={item} />
               ))}
             </SettingsSection>

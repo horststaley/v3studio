@@ -75,7 +75,7 @@ type RouteLike = { readonly name: string; readonly key?: string; readonly params
  * Settings pages sit on the root stack above Home, under a `Settings` route that keeps the
  * Settings list as the workspace's primary content. Opening a page replaces whatever was above
  * Home, so the tab always starts from its list and Back returns there. Routes already on screen
- * keep their keys, so reopening the open page doesn't rebuild it.
+ * keep their keys, so reopening the open page doesn't rebuild it, unless a search leads into it.
  */
 export function settingsNavigationState<State extends { readonly routes: readonly RouteLike[] }>(
   state: State,
@@ -85,11 +85,13 @@ export function settingsNavigationState<State extends { readonly routes: readonl
 ) {
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const list = state.routes.find((route) => route.name === "Settings") ?? { name: "Settings" };
-  const current = page
-    ? state.routes.find(
-        (route) => route.name === page && JSON.stringify(route.params) === JSON.stringify(params),
-      )
-    : undefined;
+  const searched = params !== undefined && "find" in params;
+  const current =
+    page && !searched
+      ? state.routes.find(
+          (route) => route.name === page && JSON.stringify(route.params) === JSON.stringify(params),
+        )
+      : undefined;
   const routes = [
     home,
     list,
@@ -160,4 +162,18 @@ export function leaveSettingsPage(
   } else {
     navigation.goBack();
   }
+}
+
+/** Closes a removed project's page, also from under a page opened on top while the removal ran. */
+export function closeProjectPages(navigation: RootStackNavigation, projectKey: string) {
+  threadSelectionDeferral.run(() => {
+    const state = rootStackState(navigation);
+    const routes = state?.routes.filter(
+      ({ name, params }) =>
+        name !== "SettingsProjectDetail" ||
+        (params as RootParams["SettingsProjectDetail"]).projectKey !== projectKey,
+    );
+    if (!state || !routes || routes.length === state.routes.length) return;
+    dispatchRootStackReset(navigation, state, { ...state, index: routes.length - 1, routes });
+  });
 }

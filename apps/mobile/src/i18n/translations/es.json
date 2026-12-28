@@ -1561,7 +1561,7 @@
   "2766377be360c044": "No se pudieron guardar los ajustes",
   "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
   "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
-  "a557a1b550ec3bbd": "Consulta npm, los sitios de los fabricantes o tu gestor de paquetes. Si está desactivado, no te enterarás de nuevas versiones ni correcciones de seguridad.",
+  "3521f8e1b26fec70": "Consulta npm, los sitios de los fabricantes o tu gestor de paquetes. Si está desactivado, solo sabrás de nuevas versiones y correcciones de seguridad cuando pulses «Comprobar agentes ahora».",
   "3a062e698b951ddc": "Proyecto no disponible",
   "7f82a2bdd249e4f9": "Usar valores predeterminados",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",

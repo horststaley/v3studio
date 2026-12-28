@@ -342,13 +342,19 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
 function useNamedRows(): SettingsListRow[] {
   const gt = useGT();
   const navigation = useNavigation();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const { selectedTargets, selectedProjectKey, selectProject } = useSettingsEnvironmentFilter();
   return NAMED_SETTINGS.map(({ page, find, ...row }) => ({
     ...row,
     icon: page === "SettingsProviderAccounts" ? "person.crop.circle" : "arrow.triangle.branch",
     value: page === "SettingsProviderAccounts" ? gt`Providers` : gt`Source control & issues`,
     disabled: selectedTargets.length === 0,
-    onPress: () => openSettings(navigation, page, { find }),
+    onPress: () => {
+      // The page lists code hosts only while no project is chosen.
+      if (page === "SettingsEnvironmentSourceControl" && selectedProjectKey !== null) {
+        selectProject(null);
+      }
+      openSettings(navigation, page, { find });
+    },
   }));
 }
 

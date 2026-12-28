@@ -313,7 +313,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 ...source,
                 usage,
                 hasUnreadAgents:
-                  accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
+                  accessPrompts.some(
+                    (prompt) => prompt.inUse && prompt.environmentId === environmentId,
+                  ) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>
                       enabled &&

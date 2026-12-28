@@ -49,12 +49,15 @@ export function PullRequestRoutingSettings() {
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  if (catalog.entries.size < 2) return null;
+  const entries = [...catalog.entries.values()].filter(
+    (entry) => entry.enabled && entry.unsupportedReason === undefined,
+  );
+  if (entries.length < 2) return null;
 
   return (
     <View className="mt-5 gap-3">
       <SettingsSection title={gt`Pull request sharing`}>
-        {[...catalog.entries.values()].map((entry) => {
+        {entries.map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
           const disabled =

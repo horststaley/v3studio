@@ -462,6 +462,7 @@ describe("EnvironmentProviderSettings agents behind More", () => {
     { search: "codex", name: "Codex" },
     // Never set up, so not listed until something asks for it.
     { search: "opencode", name: "OpenCode" },
+    { search: "cursor", name: "Grok Build" },
   ])("opens More and $name when search leads to it", async ({ search, name }) => {
     await setup();
     await setProviders([missingCodex, claude]);

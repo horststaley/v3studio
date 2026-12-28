@@ -217,7 +217,7 @@ function StartPage({
   const openPrompts = live.accessPrompts.filter(
     (prompt) => !dismissedPrompts.has(usageAccessPromptKey(prompt)),
   );
-  const asksForUsage = openPrompts.some((prompt) => prompt.inUse);
+  const askedPrompts = openPrompts.filter((prompt) => prompt.inUse);
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   // The report has no titles, so nothing that is made from it can show one.
@@ -245,7 +245,7 @@ function StartPage({
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // An open dialog has its own Escape and Enter.
-    if (asksForUsage || (event.target as Element).closest?.('[role="dialog"]')) return;
+    if (askedPrompts.length > 0 || (event.target as Element).closest?.('[role="dialog"]')) return;
     if (event.key === "Escape") close();
     else if (
       event.key === "Enter" &&
@@ -332,12 +332,12 @@ function StartPage({
           </div>
         }
       />
-      {asksForUsage ? (
+      {askedPrompts.length > 0 ? (
         <UsageAccessDialog
           prompts={openPrompts}
           onOpenChange={() =>
             setDismissedPrompts(
-              (keys) => new Set([...keys, ...openPrompts.map(usageAccessPromptKey)]),
+              (keys) => new Set([...keys, ...askedPrompts.map(usageAccessPromptKey)]),
             )
           }
         />

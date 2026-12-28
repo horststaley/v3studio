@@ -1561,7 +1561,7 @@
   "2766377be360c044": "Impossible d’enregistrer les paramètres",
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
-  "a557a1b550ec3bbd": "Interroge npm, les sites des éditeurs ou votre gestionnaire de paquets. Si c’est désactivé, vous ne serez pas informé des nouvelles versions ni des correctifs de sécurité.",
+  "3521f8e1b26fec70": "Interroge npm, les sites des éditeurs ou votre gestionnaire de paquets. Si c’est désactivé, vous n’êtes informé des nouvelles versions et des correctifs de sécurité que lorsque vous appuyez sur « Vérifier les agents maintenant ».",
   "3a062e698b951ddc": "Projet indisponible",
   "7f82a2bdd249e4f9": "Utiliser les valeurs par défaut",
   "8a0d63098b57730b": "Espace de travail par défaut",

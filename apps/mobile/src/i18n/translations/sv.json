@@ -1561,7 +1561,7 @@
   "2766377be360c044": "Kunde inte spara inställningarna",
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "7baeba88b961ec4c": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
-  "a557a1b550ec3bbd": "Frågar npm, tillverkarnas webbplatser eller din pakethanterare. När det är av får du inte veta något om nya versioner eller säkerhetsfixar.",
+  "3521f8e1b26fec70": "Frågar npm, tillverkarnas webbplatser eller din pakethanterare. När det är av får du veta om nya versioner och säkerhetsfixar bara när du trycker på ”Kontrollera agenter nu”.",
   "3a062e698b951ddc": "Projektet är inte tillgängligt",
   "7f82a2bdd249e4f9": "Använd standardvärden",
   "8a0d63098b57730b": "Standardarbetsyta",

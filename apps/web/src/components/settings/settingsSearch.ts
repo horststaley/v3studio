@@ -364,7 +364,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg("Delete old browser artifacts"),
-      msg("Delete old rotated logs"),
+      msg("Delete old logs"),
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),

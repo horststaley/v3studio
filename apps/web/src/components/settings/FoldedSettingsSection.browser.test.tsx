@@ -127,7 +127,9 @@ describe("SourceControlHosts", () => {
     await expect.element(gitlab).toBeVisible();
     await expect.element(screen.getByText(/brew install gitlab/)).not.toBeInTheDocument();
     await userEvent.click(gitlab);
-    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+    await expect
+      .element(screen.getByText("Install the GitLab command with brew install gitlab."))
+      .toBeVisible();
   });
 
   it("opens More and the host a search leads to", async () => {

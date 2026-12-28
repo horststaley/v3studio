@@ -14,7 +14,11 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isAgentInUse, isSourceControlHostInUse, splitByUse } from "./settingsInUse.ts";
-import { sourceControlHostSetup, sourceControlHostStatus } from "./sourceControlClients.ts";
+import {
+  sourceControlHostSetup,
+  sourceControlHostStatus,
+  sourceControlToolVersion,
+} from "./sourceControlClients.ts";
 
 const host = (
   kind: string,
@@ -122,6 +126,19 @@ describe("a host's lines", () => {
     expect(sourceControlHostSetup(missing)).toBe("Install gitlab.");
     expect(sourceControlHostSetup(signedOut)).toContain("glab");
     expect(sourceControlHostSetup(signedIn)).toBeNull();
+  });
+
+  it("names a command without its Markdown marks", () => {
+    const item = host("gitlab", { status: "missing", installHint: "Run `brew install glab`." });
+    expect(sourceControlHostSetup(item)).toBe("Run brew install glab.");
+  });
+
+  it.each([
+    ["gh version 2.45.0 (2025-07-18 Ubuntu 2.45.0-1ubuntu0.3)", "2.45.0"],
+    ["git version 2.53.0", "2.53.0"],
+    ["nightly", "nightly"],
+  ])("shortens %s to %s", (version, short) => {
+    expect(sourceControlToolVersion(host("github", { version: Option.some(version) }))).toBe(short);
   });
 });
 

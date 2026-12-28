@@ -11,11 +11,11 @@ import {
   sourceControlClients,
   sourceControlHostSetup,
   sourceControlHostStatus,
+  sourceControlToolVersion,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -115,7 +115,7 @@ export function SettingsSourceControlProviderRouteScreen({
         <>
           {item ? (
             <Text selectable className="px-2 text-sm text-foreground-muted">
-              {[Option.getOrNull(item.version), sourceControlHostStatus(item, messages)]
+              {[sourceControlToolVersion(item), sourceControlHostStatus(item, messages)]
                 .filter(Boolean)
                 .join(" · ")}
             </Text>

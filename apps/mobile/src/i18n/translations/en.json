@@ -1561,7 +1561,7 @@
   "2766377be360c044": "Could not save settings",
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
   "7baeba88b961ec4c": "Environment-wide setting. Select All projects to change it.",
-  "a557a1b550ec3bbd": "Asks npm, the makers' sites or your package manager. When off, you won't hear about new versions or security fixes.",
+  "3521f8e1b26fec70": "Asks npm, the makers' sites or your package manager. When off, you hear about new versions and security fixes only when you press Check agents now.",
   "3a062e698b951ddc": "Unavailable project",
   "7f82a2bdd249e4f9": "Use defaults",
   "8a0d63098b57730b": "Default workspace",

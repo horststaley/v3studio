@@ -1561,7 +1561,7 @@
   "2766377be360c044": "Não foi possível salvar as configurações",
   "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
-  "a557a1b550ec3bbd": "Consulta o npm, os sites dos fabricantes ou seu gerenciador de pacotes. Desativado, você não fica sabendo de novas versões nem de correções de segurança.",
+  "3521f8e1b26fec70": "Consulta o npm, os sites dos fabricantes ou seu gerenciador de pacotes. Desativado, você só fica sabendo de novas versões e correções de segurança ao clicar em “Verificar agentes agora”.",
   "3a062e698b951ddc": "Projeto indisponível",
   "7f82a2bdd249e4f9": "Usar padrões",
   "8a0d63098b57730b": "Workspace padrão",

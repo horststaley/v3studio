@@ -95,6 +95,14 @@ export function appSignInTargetForRemote(remoteUrl: string): {
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
   item.status === "available" && item.auth.status === "authenticated";
 
+/** The number alone: `gh version 2.45.0 (2025-07-18)` reads as `2.45.0`. */
+export function sourceControlToolVersion(item: {
+  readonly version: Option.Option<string>;
+}): string | null {
+  const version = Option.getOrNull(item.version);
+  return version?.match(/\d+(?:\.\d+)+/)?.[0] ?? version;
+}
+
 /** One short line on how a host stands on a server. `sourceControlHostSetup` says what to do. */
 export function sourceControlHostStatus(
   item: SourceControlProviderDiscoveryItem,
@@ -117,7 +125,7 @@ export function sourceControlHostSetup(
   item: SourceControlProviderDiscoveryItem,
   resolve: M = mSource,
 ): string | null {
-  const installHint = sourceControlInstallHintText(item.installHint, resolve);
+  const installHint = sourceControlInstallHintText(item.installHint, resolve).replaceAll("`", "");
   if (item.status !== "available") return installHint;
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);

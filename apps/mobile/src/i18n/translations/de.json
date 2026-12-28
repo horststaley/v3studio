@@ -1589,7 +1589,7 @@
   "2766377be360c044": "Einstellungen konnten nicht gespeichert werden",
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
-  "a557a1b550ec3bbd": "Fragt npm, die Websites der Hersteller oder deinen Paketmanager. Ist das aus, erfährst du nichts von neuen Versionen oder Sicherheitskorrekturen.",
+  "3521f8e1b26fec70": "Fragt npm, die Websites der Hersteller oder deinen Paketmanager. Ist das aus, erfährst du von neuen Versionen und Sicherheitskorrekturen nur, wenn du auf „Agenten jetzt prüfen“ drückst.",
   "3a062e698b951ddc": "Projekt nicht verfügbar",
   "7f82a2bdd249e4f9": "Standards verwenden",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",

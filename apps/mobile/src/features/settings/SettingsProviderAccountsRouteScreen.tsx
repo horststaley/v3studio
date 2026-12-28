@@ -52,10 +52,12 @@ export function SettingsProviderAccountsRouteScreen({
   const listed = splitByUse(rows, (row) => row.cells.some((cell) => cell.inUse));
   // An agent a search led here for: one nobody set up has no row, so it can only be added.
   const find = route.params?.find;
-  const unlisted =
-    canAdd && !rows.some((row) => row.driver === find)
-      ? NEW_PROVIDER_DEFINITIONS.find(({ driverKind }) => driverKind === find)
-      : undefined;
+  const unlisted = rows.some((row) => row.driver === find)
+    ? undefined
+    : NEW_PROVIDER_DEFINITIONS.find(({ driverKind }) => driverKind === find);
+  const canAddUnlisted = [...featured, ...more, ...agents].some(
+    ({ driverKind }) => driverKind === unlisted?.driverKind,
+  );
   const insets = useSafeAreaInsets();
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
@@ -144,8 +146,12 @@ export function SettingsProviderAccountsRouteScreen({
                       leading={<ProviderIcon provider={unlisted.driverKind} size={22} />}
                       title={unlisted.label}
                       note={{ text: gt`Not set up` }}
-                      action={gt({ context: "verb, adds a provider" })`Add`}
-                      onPress={() => setAdding(true)}
+                      {...(canAddUnlisted
+                        ? {
+                            action: gt({ context: "verb, adds a provider" })`Add`,
+                            onPress: () => setAdding(true),
+                          }
+                        : {})}
                     />
                   ) : null}
                 </EnvironmentMatrix>

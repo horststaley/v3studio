@@ -915,7 +915,7 @@ export function EnvironmentProviderSettings({
             <span className="inline-flex items-center gap-1.5">
               {searchableSetting("provider-health-check-interval").title}
               <PolicyTooltip>
-                {gt`This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.`}
+                {gt`Background activity, in Maintenance, decides whether a check may run when its time comes. It shows Advanced there once you change this.`}
               </PolicyTooltip>
             </span>
           }

@@ -7,6 +7,7 @@ import {
   sourceControlClients,
   sourceControlHostSettingsFields,
   sourceControlHostStatus,
+  sourceControlToolVersion,
   sourceControlProviderReady,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
@@ -15,7 +16,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderDiscoveryItem } from "@t3tools/contracts/sourceControl";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -127,7 +127,7 @@ function EnvironmentProviders(props: {
           />
         }
         label={item.label}
-        detail={Option.getOrNull(item.version)}
+        detail={sourceControlToolVersion(item)}
         description={sourceControlHostStatus(item, messages)}
         ready={sourceControlProviderReady(item)}
         separated={index > 0}

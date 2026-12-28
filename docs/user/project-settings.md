@@ -46,7 +46,7 @@ Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by defau
 - **Delete with deleted threads**: Enable **Delete worktrees with deleted threads** to automatically clean up safe worktrees once their last thread is deleted.
 - **Scratch folders**: Inactive and settled rules also apply to [no-project scratch folders](./thread-sidebar.md#start-without-a-project) (skipped if they contain a Git repo or enabled scheduled task). Because scratch files aren't in Git, deleted files cannot be recovered.
 - **Manual run**: Click **Delete now** in **Settings → Maintenance → Cleanup** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted).
-- **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.
+- **Captures and logs**: Browser captures and old logs have separate machine-wide retention periods.
 
 ## Keep the default branch current
 

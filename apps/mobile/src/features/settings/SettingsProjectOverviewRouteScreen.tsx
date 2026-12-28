@@ -51,7 +51,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
+import { closeProjectPages, leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
@@ -85,9 +85,7 @@ export function SettingsProjectDetailRouteScreen({
   return (
     <ProjectPage
       projectKey={route.params.projectKey}
-      onProjectRemoved={() => {
-        if (navigation.isFocused()) navigation.goBack();
-      }}
+      onProjectRemoved={() => closeProjectPages(navigation, route.params.projectKey)}
     />
   );
 }

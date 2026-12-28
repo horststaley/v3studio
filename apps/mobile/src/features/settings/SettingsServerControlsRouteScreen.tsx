@@ -681,7 +681,7 @@ function ServerSettingsDetail(props: {
                       "enableProviderUpdateChecks",
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Asks npm, the makers' sites or your package manager. When off, you won't hear about new versions or security fixes.`,
+                        : gt`Asks npm, the makers' sites or your package manager. When off, you hear about new versions and security fixes only when you press Check agents now.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
                     disabled={disabledFor("enableProviderUpdateChecks")}
