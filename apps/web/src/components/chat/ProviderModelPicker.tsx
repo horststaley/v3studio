@@ -123,6 +123,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Opens on the model's own provider even with favorites, for a model that is a setting. */
   opensOnModel?: boolean;
+  /** Names a provider's accounts in words, in the tooltip and the list, not by a mark on the logo. */
+  namesInstances?: boolean;
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -193,8 +195,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
-  const showInstanceBadge =
+  const oneOfSeveral =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  const showInstanceBadge = !props.namesInstances && oneOfSeveral;
   const instanceBadgeText =
     activeEntry !== null && showInstanceBadge
       ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
@@ -300,6 +303,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    // With no model set, the picker only opens on this account; what runs may be another's.
+    props.namesInstances && oneOfSeveral && props.model ? activeEntry?.displayName : undefined,
     shortcutLabel,
   ]
     .filter(Boolean)
@@ -339,6 +344,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       onRequestClose={() => setIsMenuOpen(false)}
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
       {...(props.opensOnModel ? { opensOnModel: true } : {})}
+      {...(props.namesInstances ? { namesInstances: true } : {})}
       {...(props.onAddProvider
         ? {
             onAddProvider: () => {

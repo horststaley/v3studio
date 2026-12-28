@@ -1,7 +1,11 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "@effect/vitest";
 import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
 
-import { wardenView } from "../lib/outside.ts";
+import "./globals.ts";
+import { mergedHere, wardenView } from "../lib/outside.ts";
 import type { Machine } from "../lib/projects.ts";
 import type { WardenSettings } from "../lib/warden.ts";
 
@@ -51,76 +55,178 @@ const settings: WardenSettings = {
   policies: ["loop.json"],
 };
 
-const view = (warden: Parameters<typeof wardenView>[0]["warden"], given?: { machine?: Machine }) =>
+const view = (
+  warden: Parameters<typeof wardenView>[0]["warden"],
+  given?: { machine?: Machine | undefined; records?: Parameters<typeof wardenView>[0]["records"] },
+) =>
   wardenView({
     values,
-    machine: given === undefined ? machine : given.machine,
-    from: "projects.json",
+    machine: given !== undefined && "machine" in given ? given.machine : machine,
     warden,
     exists: (path) => path !== "/worktrees/app",
+    ...(given?.records === undefined ? {} : { records: given.records }),
   });
 
-const done = (shown: ReturnType<typeof wardenView>, entry: string) =>
-  shown.entries[entry]?.checklist.map((item) => item.done);
+/** What an entry's page asks for: `false` is known to be missing, null can't be told from here. */
+const asked = (shown: ReturnType<typeof wardenView>, entry: string) =>
+  shown.entries[entry]?.checklist.map((item) => [item.label, item.done]);
 
-describe("what the settings page shows as set at the warden", () => {
-  it("shows the warden's settings and each project's checklist", () => {
+const RULE = ["GitHub lets only approved changes into main", null];
+const REACH = ["Its agents can reach owner/app", null];
+
+describe("what the settings page shows as set on the server", () => {
+  it("shows the values there and only what each project still needs", () => {
     const shown = view({ settings });
     expect(shown.problem).toBeNull();
     expect(shown.shared).toEqual([
-      { label: "Fewest reviewers the gate merges with", value: "2" },
-      { label: "Your confirmed devices", value: "2" },
-      { label: "Policy files", value: "loop.json" },
+      { label: "Fewest reviewers to merge", value: "2" },
+      { label: "Your devices that can confirm", value: "2" },
+      { label: "Rule files", value: "loop.json" },
     ]);
     expect(shown.entries["app"]?.items).toEqual([
       { label: "Daily spending limit", value: "$20.00" },
-      { label: "Required checks", value: "ci" },
-      { label: "Builders may change CI files", value: "Yes" },
+      { label: "Checks that must pass", value: "ci" },
+      { label: "The builder may change the checks", value: "Yes" },
     ]);
     expect(shown.entries["web"]?.items.map((item) => item.value)).toEqual([
       "None set",
-      "Not gated",
+      "Merging isn't set up",
       "No",
     ]);
-    // Gated, limited, listed, enough reviewers, a worktree folder missing, and two only GitHub and
-    // the proxy can show.
-    expect(done(shown, "app")).toEqual([true, true, true, true, false, null, null]);
-    // No reviewers yet, and not in the file, so there are no folders to look for.
-    expect(done(shown, "web")).toEqual([false, false, false, false, null, null, null]);
+    // Merging, the limit, the list and the reviewers are there, so none of them is asked for.
+    expect(asked(shown, "app")).toEqual([["Its folders are on the server", false], RULE, REACH]);
+    // No reviewers yet, and not on the list, so there are no folders to look for.
+    expect(asked(shown, "web")).toEqual([
+      ["Merging is set up for owner/web", false],
+      ["It has a daily spending limit", false],
+      ["The server has this project on its list", false],
+      ["It has enough reviewers: at least 2 must approve", false],
+      ["Its folders are on the server", null],
+      ["GitHub lets only approved changes into dev", null],
+      ["Its agents can reach owner/web", null],
+    ]);
   });
 
-  it("says when a project has fewer reviewers than the gate asks for", () => {
-    const shown = view({ settings: { ...settings, gate: { ...settings.gate!, reviewers: 3 } } });
-    expect(shown.entries["app"]?.checklist[3]).toMatchObject({
-      label: "It has as many reviewers as the gate asks for",
-      done: false,
-      how: "The gate merges only what at least 3 reviewers approved: add a reviewer above.",
+  it("asks for nothing once a project merged a ticket, but for what is known to be missing", () => {
+    const records = { app: { merged: true, chats: [] } };
+    const whole = { ...settings, daily_floors: { p1: 1 } };
+    const there = wardenView({
+      values,
+      machine,
+      warden: { settings: whole },
+      exists: () => true,
+      records,
+    });
+    expect(asked(there, "app")).toEqual([]);
+    // Its spending limit was taken out since: that still stops it.
+    const gone = view({ settings: { ...settings, daily_floors: {} } }, { records });
+    expect(asked(gone, "app")).toEqual([
+      ["It has a daily spending limit", false],
+      ["Its folders are on the server", false],
+    ]);
+    expect(gone.entries["app"]?.items[0]).toEqual({
+      label: "Daily spending limit",
+      value: "None set",
     });
   });
 
-  it("says when the warden is from before the reviewers were set here", () => {
+  it("takes a merge as proof only for the project, repository and branch it went to", () => {
+    const fields = { project: "p1", repo: "owner/app", base: "main" };
+    const run = (projectId: string, pr: string, base?: string) => ({
+      input: { project: "app", issue: { projectId, scope: "APP", key: "1" } },
+      result: { pr, merged: true, ...(base === undefined ? {} : { base }) },
+    });
+    expect(mergedHere(run("p1", "owner/app#3", "main"), fields)).toBe(true);
+    // One from before the branch was kept.
+    expect(mergedHere(run("p1", "owner/app#3"), fields)).toBe(true);
+    // The entry had another project, repository or branch then.
+    expect(mergedHere(run("p2", "owner/app#3", "main"), fields)).toBe(false);
+    expect(mergedHere(run("p1", "owner/app-old#3", "main"), fields)).toBe(false);
+    expect(mergedHere(run("p1", "owner/app#3", "dev"), fields)).toBe(false);
+    expect(mergedHere({ input: undefined, result: undefined }, fields)).toBe(false);
+  });
+
+  it("offers a dispatcher's earlier chats and names the experiments it may start, if any", () => {
+    const chats = [{ value: "t1", label: "app's dispatcher", usedAt: "2026-05-01T08:00:00.000Z" }];
+    const listed = {
+      ...machine,
+      projects: { app: { ...machine.projects["app"], experiments: ["compost-trial"] } },
+    } as unknown as Machine;
+    const shown = view(
+      { settings },
+      { machine: listed, records: { app: { merged: false, chats } } },
+    );
+    expect(shown.entries["app"]?.choices).toEqual({ dispatcher_thread: chats });
+    expect(shown.entries["app"]?.items.at(-1)).toEqual({
+      label: "Experiments it may start",
+      value: "compost-trial",
+    });
+    expect(shown.entries["web"]?.choices).toBeUndefined();
+    expect(shown.entries["web"]?.items).toHaveLength(3);
+  });
+
+  it("says when a project has fewer reviewers than must approve", () => {
+    const shown = view({ settings: { ...settings, gate: { ...settings.gate!, reviewers: 3 } } });
+    expect(asked(shown, "app")).toContainEqual([
+      "It has enough reviewers: at least 3 must approve",
+      false,
+    ]);
+  });
+
+  it("says when the server is from before the reviewers were set here", () => {
     const shown = view({
       settings: { ...settings, gate: { ...settings.gate!, reviewers: ["glm", "kimi"] } },
     });
-    expect(shown.shared[0]?.value).toContain("Update the warden");
-    expect(shown.entries["app"]?.checklist[3]).toMatchObject({ done: false });
+    expect(shown.shared[0]?.value).toBe("Update needed on the server");
+    expect(asked(shown, "app")).toContainEqual(["The server accepts these reviewers", false]);
   });
 
-  it("leaves the warden's parts unknown when it can't be read, saying why", () => {
-    const old = view({ settings: null });
-    expect(old.problem).toContain("doesn't show its settings yet");
-    expect(old.shared).toEqual([]);
-    expect(old.entries["app"]?.items).toEqual([]);
-    // Without the gate there is no number to reach; the file's parts still show.
-    expect(done(old, "app")).toEqual([null, null, true, false, null, null]);
-
-    const down = view({ problem: "connect ENOENT" });
-    expect(down.problem).toBe("The warden couldn't be read: connect ENOENT");
-
-    const noFile = view({ settings: null }, {});
-    expect(noFile.problem).toBe(
-      "projects.json is not on the server, so the warden's address isn't known.",
+  it("says that the spending limit couldn't be read, and why, without a path", () => {
+    const why = (warden: Parameters<typeof wardenView>[0]["warden"]) => {
+      const shown = view(warden);
+      expect(shown.shared).toEqual([]);
+      // The sentence says it, so no line says it again.
+      expect(shown.entries["app"]?.items).toEqual([]);
+      // The list on the server still says what it can.
+      expect(asked(shown, "app")).toEqual([
+        ["Merging is set up for owner/app", null],
+        ["It has a daily spending limit", null],
+        ["Its folders are on the server", false],
+        RULE,
+        REACH,
+      ]);
+      return shown.problem;
+    };
+    const what = "The daily spending limit and what else is set on the server couldn't be read";
+    expect(why({ settings: null })).toBe(
+      `${what}: the service there that keeps it is too old to show it. Update it to see it here.`,
     );
-    expect(done(noFile, "app")).toEqual([null, null, null, null, null, null]);
+    expect(why({ problem: "the warden: connect ENOENT /run/loop-warden/sock" })).toBe(
+      `${what}: the service there that keeps it isn't running.`,
+    );
+    expect(why({ problem: "the warden didn't answer within 5 seconds" })).toBe(
+      `${what}: the service there that keeps it didn't answer in time.`,
+    );
+    const noList = view({ settings: null }, { machine: undefined });
+    expect(noList.problem).toBe(`${what}: the server has no list of the loop's projects yet.`);
+    expect(noList.entries["app"]?.items).toEqual([]);
+  });
+
+  it("still shows an unreadable limit once the project merged a ticket", () => {
+    const shown = view(
+      { problem: "connect ENOENT" },
+      { records: { app: { merged: true, chats: [] } } },
+    );
+    expect(asked(shown, "app")).toEqual([["Its folders are on the server", false]]);
+    expect(shown.problem).toContain("The daily spending limit");
+  });
+
+  it("links the part of the guide that has the steps", () => {
+    const { guide } = view({ settings });
+    const [page, part] = guide!.url.split("#");
+    expect(page).toMatch(/\/loop\/workflows\/README\.md$/);
+    const text = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "../README.md"), "utf8");
+    expect(text).toContain(`### ${guide!.title}\n`);
+    expect(part).toBe(guide!.title.toLowerCase().replaceAll(" ", "-"));
   });
 });

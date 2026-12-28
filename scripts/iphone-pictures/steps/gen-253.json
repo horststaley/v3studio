@@ -1,0 +1,27 @@
+[
+  {
+    "name": "loop-opens",
+    "press": ["control:Workflows", "control:Workflow settings"],
+    "shows": "Before it can run"
+  },
+  {
+    "name": "loop-more-folded",
+    "press": ["control:Workflows", "control:Workflow settings"],
+    "shows": "Merge method: Rebase and merge"
+  },
+  {
+    "name": "loop-more",
+    "press": ["control:Workflows", "control:Workflow settings", "control:More settings"],
+    "shows": "Look for new tickets every"
+  },
+  {
+    "name": "loop-not-ready",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:Settings for",
+      "control:Workshop"
+    ],
+    "shows": "Its folders are on the server"
+  }
+]
