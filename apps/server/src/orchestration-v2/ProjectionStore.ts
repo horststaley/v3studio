@@ -134,7 +134,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
-import { DISPATCHER_REPLY_READ, readDispatcherReply } from "./dispatcherReply.ts";
+import { readDispatcherReply } from "./dispatcherReply.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
@@ -2906,7 +2906,7 @@ type ShellReplyRecords = Pick<OrchestrationV2ThreadProjection, "messages" | "tur
 
 /**
  * What the last words of a completed run in a dispatcher's thread say of the owner; undefined for
- * any other run, and for one that gave its reply by a tool.
+ * any other run, for one that gave its reply by a tool, and for one whose tool calls were blocked.
  */
 function dispatcherReplyForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -2915,6 +2915,7 @@ function dispatcherReplyForShell(
   if (
     projection.thread.workflowRun?.role !== "dispatcher" ||
     run.status !== "completed" ||
+    run.permissionDenied === true ||
     run.output !== undefined ||
     projection.turnItems.some(
       (item) =>
@@ -2928,9 +2929,11 @@ function dispatcherReplyForShell(
   }
   const reply = projection.messages.findLast(
     (message) =>
-      message.runId === run.id && message.role === "assistant" && message.text.trim() !== "",
+      message.runId === run.id &&
+      message.role === "assistant" &&
+      (message.text.trim() !== "" || message.attachments.length > 0),
   );
-  return readDispatcherReply(reply?.text ?? "");
+  return readDispatcherReply(reply?.text ?? "", (reply?.attachments.length ?? 0) > 0);
 }
 
 /**
@@ -2987,7 +2990,12 @@ const quietRunFromToolsJson = (json: string | null) =>
         );
 
 const decodeDispatcherReply = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Struct({ reply: Schema.String, tools: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      reply: Schema.NullOr(Schema.Struct({ text: Schema.String, attached: Schema.Number })),
+      tools: Schema.String,
+    }),
+  ),
 );
 
 /** Finishes the SQL read of a dispatcher's reply, as `dispatcherReplyForShell`. */
@@ -2995,7 +3003,7 @@ const dispatcherReplyFromJson = Effect.fnUntraced(function* (json: string | null
   if (json === null) return undefined;
   const row = yield* decodeDispatcherReply(json).pipe(Effect.orElseSucceed(() => undefined));
   if (row === undefined || !(yield* quietRunFromToolsJson(row.tools))) return undefined;
-  return readDispatcherReply(row.reply);
+  return readDispatcherReply(row.reply?.text ?? "", (row.reply?.attached ?? 0) > 0);
 });
 
 function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
@@ -13432,22 +13440,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       END`;
     };
 
-    // Mirrors dispatcherReplyForShell up to the tool check. NULL for any other run.
+    // Mirrors dispatcherReplyForShell up to the tool check. NULL for any other run. The last message
+    // is the last by sortMessagesByTurnItemOrder; its ordinal is read by the index of migration 94.
     const dispatcherShellReply = (alias: string) => {
       const run = sql.literal(alias);
       return sql`CASE
         WHEN ${run}.status = 'completed'
           AND json_extract(t.payload_json, '$.workflowRun.role') = 'dispatcher'
+          AND json_extract(${run}.payload_json, '$.permissionDenied') IS NOT 1
           AND json_extract(${run}.payload_json, '$.output') IS NULL
         THEN json_object(
-          'reply', coalesce((
-            SELECT substr(${trimmedMessageText("said")}, 1, ${DISPATCHER_REPLY_READ})
+          'reply', json((
+            SELECT json_object(
+              'text', ${trimmedMessageText("said")},
+              'attached', coalesce(json_array_length(said.payload_json, '$.attachments'), 0)
+            )
             FROM orchestration_v2_projection_messages said
             WHERE said.run_id = ${run}.run_id AND said.role = 'assistant'
-              AND ${trimmedMessageText("said")} <> ''
-            ORDER BY said.created_at DESC, said.message_id DESC
+              AND (
+                ${trimmedMessageText("said")} <> ''
+                OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
+              )
+            ORDER BY coalesce((
+              SELECT MIN(item.ordinal)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = said.thread_id
+                AND item.type IN ('user_message', 'assistant_message')
+                AND json_valid(item.payload_json)
+                AND json_extract(item.payload_json, '$.messageId') = said.message_id
+            ), ${Number.MAX_SAFE_INTEGER}) DESC, said.created_at DESC, said.message_id DESC
             LIMIT 1
-          ), ''),
+          )),
           'tools', ${shellRunReplyTools(alias)}
         )
       END`;

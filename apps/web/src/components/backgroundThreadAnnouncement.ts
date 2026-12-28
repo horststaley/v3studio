@@ -45,7 +45,7 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
+/** Suppresses Done announcements for stopped or quiet runs, ones that ask nothing, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
@@ -53,6 +53,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     SidebarThreadSummary["source"],
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
+    | "latestRunAsksNothing"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
   >;
@@ -62,6 +63,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
+      thread.source.latestRunAsksNothing === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {

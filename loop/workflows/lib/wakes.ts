@@ -524,16 +524,22 @@ const untold = (messages: ReadonlyArray<string>) =>
     ? ""
     : ` It ended before its builder was done with a step that had ${messages.length === 1 ? "this message" : `these ${messages.length} messages`} of yours: ${exactly(messages.join("\n\n"))}.`;
 
-/** The most of one reviewer's points a message tells; the run's page has them all. */
+/**
+ * The most points of one reviewer, and of all of a round's, a message tells: one event over the
+ * server's limit would never go, nor any after it. The run's page has them all.
+ */
 const POINTS_MOST = 10;
-const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) =>
-  ` has all the reviews of round ${round}. ${found
+const ROUND_POINTS_MOST = 60;
+const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
+  const most = Math.max(1, Math.min(POINTS_MOST, Math.floor(ROUND_POINTS_MOST / found.length)));
+  return ` has all the reviews of round ${round}. ${found
     .map(({ said, points }) => {
-      const told = points.slice(0, POINTS_MOST).map(quote).join(", ");
-      const more = points.length - POINTS_MOST;
+      const told = points.slice(0, most).map(quote).join(", ");
+      const more = points.length - most;
       return `${said}${told === "" ? "" : `: ${told}`}${more > 0 ? `, and ${more} more` : ""}.`;
     })
     .join(" ")} The run takes it from here.`;
+};
 
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;

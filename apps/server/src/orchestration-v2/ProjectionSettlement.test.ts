@@ -386,6 +386,10 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
         role = "dispatcher" as "dispatcher" | "builder",
         status = "completed" as "completed" | "failed",
         tool = false,
+        attached = false,
+        denied = false,
+        /** All in one millisecond, with ids that sort against the order they were said in. */
+        together = false,
       } = {},
     ) {
       const threadId = yield* createThread(`says-${name}`, {
@@ -397,10 +401,10 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
           role,
         },
       });
-      const runId = yield* createRun(threadId, status);
+      const runId = yield* createRun(threadId, status, 1, denied ? { permissionDenied: true } : {});
       for (const [index, text] of ["Three reviews are in.", ...replies].entries()) {
-        const at = DateTime.add(old, { seconds: index });
-        const id = `message:${runId}${index === 0 ? "" : `:${index}`}`;
+        const at = together ? old : DateTime.add(old, { seconds: index });
+        const id = `message:${runId}${index === 0 ? "" : `:${together ? 9 - index : index}`}`;
         yield* store.apply({
           id: EventId.make(`event:${id}`),
           type: "message.updated",
@@ -415,10 +419,48 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
             nodeId: null,
             role: index === 0 ? "user" : "assistant",
             text,
-            attachments: [],
+            attachments:
+              attached && index === replies.length
+                ? [
+                    {
+                      type: "image",
+                      id: `picture-${name}`,
+                      name: "cart.png",
+                      mimeType: "image/png",
+                      sizeBytes: 1,
+                    },
+                  ]
+                : [],
             streaming: false,
             createdAt: at,
             updatedAt: at,
+          },
+        });
+        if (index === 0) continue;
+        yield* store.apply({
+          id: EventId.make(`event:item:${id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: TurnItemId.make(`item:${id}`),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "assistant_message",
+            messageId: MessageId.make(id),
+            text,
+            streaming: false,
           },
         });
       }
@@ -437,7 +479,7 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
             providerTurnId: null,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: 3,
+            ordinal: 9,
             status: "completed",
             title: null,
             startedAt: old,
@@ -473,6 +515,13 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
     assert.deepEqual(yield* says("asks", ["Answer the card on GEN-7."]), asks);
     // Only the last words count, only as they were given, and only of a turn that worked.
     assert.deepEqual(yield* says("later", [NOTHING_TO_DO, "GEN-7 paused: free the disk."]), asks);
+    const inOrder = [NOTHING_TO_DO, "Answer the card on GEN-7."];
+    assert.deepEqual(yield* says("together", inOrder, { together: true }), asks);
+    const spaced = `${NOTHING_TO_DO}${" ".repeat(200)}GEN-7 merged.`;
+    assert.deepEqual(yield* says("spaced", [spaced]), news);
+    assert.deepEqual(yield* says("picture", [""], { attached: true }), asks);
+    assert.deepEqual(yield* says("shown", [NOTHING_TO_DO], { attached: true }), news);
+    assert.deepEqual(yield* says("blocked", [], { denied: true }), asks);
     assert.deepEqual(yield* says("within", [`GEN-7 paused. ${NOTHING_TO_DO}`]), asks);
     assert.deepEqual(yield* says("other", ["Nothing for you to do until Friday."]), asks);
     assert.deepEqual(yield* says("tool", [NOTHING_TO_DO], { tool: true }), asks);

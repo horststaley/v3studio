@@ -11,6 +11,7 @@ import {
   sentAt,
   take,
   wakeText,
+  type WakeEvent,
   watch,
 } from "../lib/wakes.ts";
 
@@ -298,5 +299,29 @@ describe("waking a project's dispatcher", () => {
       kind: "ready",
       detail: "0 of 2 going, 1 waiting",
     });
+  });
+
+  it("keeps a round's reviews within a message, however many points its reviewers found", () => {
+    const reviewed = (reviewers: number): WakeEvent => ({
+      id: "r1/reviewed/1",
+      kind: "reviewed",
+      runId: "r1",
+      title: "GEN-1 A made-up ticket",
+      detail: null,
+      status: null,
+      pauses: 0,
+      reviews: {
+        round: 1,
+        found: Array.from({ length: reviewers }, (_, at) => ({
+          said: `Reviewer ${at + 1} asked for 30 changes`,
+          points: Array.from({ length: 30 }, () => '"'.repeat(400)),
+        })),
+      },
+    });
+    const text = (reviewers: number) =>
+      wakeText("example", [reviewed(reviewers)], { going: 1, number: 2 });
+    expect(text(2).match(/, and 20 more\./g)).toHaveLength(2);
+    expect(text(20).match(/, and 27 more\./g)).toHaveLength(20);
+    expect(text(60).length).toBeLessThan(100_000);
   });
 });

@@ -5,19 +5,18 @@
  */
 export const NOTHING_TO_DO = "Nothing for you to do.";
 
-/** How much of a reply `readDispatcherReply` needs, trimmed, to tell the words alone from a report. */
-export const DISPATCHER_REPLY_READ = 100;
-
 /**
  * Whether a dispatcher's reply is no report (`quiet`), and whether it asks nothing of the owner.
- * Only those exact words say so: any other reply counts as one that asks something.
+ * Only those exact words, or nothing at all, say so: any other reply counts as one that asks
+ * something, and what is `attached` as something to see.
  */
-export const readDispatcherReply = (reply: string) => {
+export const readDispatcherReply = (reply: string, attached: boolean) => {
   // Bold or a quote mark around the words doesn't change them.
   const said = reply.replace(/^[\s*_>]+/, "");
-  const asksNothing = said === "" || said.startsWith(NOTHING_TO_DO);
+  const asksNothing = said === "" ? !attached : said.startsWith(NOTHING_TO_DO);
   return {
     asksNothing,
-    quiet: asksNothing && said.slice(NOTHING_TO_DO.length).replace(/[\s*_]+$/, "") === "",
+    quiet:
+      asksNothing && !attached && said.slice(NOTHING_TO_DO.length).replace(/[\s*_]+$/, "") === "",
   };
 };
