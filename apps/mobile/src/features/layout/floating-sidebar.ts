@@ -31,6 +31,18 @@ export function requestSidebar<S extends FloatingSidebar>(
   };
 }
 
+/** Another page is open. It is no new request when the app already asks for the same. */
+export function sidebarOnNewPage<S extends FloatingSidebar>(
+  sidebar: S,
+  page: { readonly isList: boolean; readonly routeKey: string | undefined },
+): S {
+  const kept = sidebar.keepOpenFor !== null && sidebar.keepOpenFor === page.routeKey;
+  const wanted = page.isList || kept;
+  return wanted === sidebar.wanted
+    ? { ...sidebar, keepOpenFor: null }
+    : requestSidebar(sidebar, wanted);
+}
+
 /** The list column starts to come or go. */
 export function sidebarStartsToMove<S extends FloatingSidebar>(sidebar: S, comes: boolean): S {
   return sidebar.pending && sidebar.wanted === comes ? { ...sidebar, pending: false } : sidebar;

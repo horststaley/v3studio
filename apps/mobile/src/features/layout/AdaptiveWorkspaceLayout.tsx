@@ -15,7 +15,12 @@ import {
   type AdaptiveWorkspaceActions,
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
-import { requestSidebar, sidebarSettles, sidebarStartsToMove } from "./floating-sidebar";
+import {
+  requestSidebar,
+  sidebarOnNewPage,
+  sidebarSettles,
+  sidebarStartsToMove,
+} from "./floating-sidebar";
 import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -343,10 +348,6 @@ function AdaptiveWorkspaceLayoutContent(
   const overlayFlipped = overlaySidebar.active !== (baseLayout.variant === "medium");
   if (overlayFlipped || (overlaySidebar.active && overlaySidebar.pathname !== pathname)) {
     const active = baseLayout.variant === "medium";
-    const wanted =
-      isWorkspaceListPath(pathname) ||
-      (overlaySidebar.keepOpenFor !== null &&
-        overlaySidebar.keepOpenFor === props.workspaceRouteKey);
     setOverlaySidebar(
       nativeWorkspace && overlayFlipped
         ? {
@@ -358,7 +359,14 @@ function AdaptiveWorkspaceLayoutContent(
             // UIKit closes it as part of the turn, so a command would come in between.
             pending: overlaySidebar.onScreen,
           }
-        : { ...requestSidebar(overlaySidebar, wanted), active, pathname },
+        : {
+            ...sidebarOnNewPage(overlaySidebar, {
+              isList: isWorkspaceListPath(pathname),
+              routeKey: props.workspaceRouteKey,
+            }),
+            active,
+            pathname,
+          },
     );
   }
   // UIKit's own columns say what is on the screen; the JS columns show what was asked for.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   requestSidebar,
+  sidebarOnNewPage,
   sidebarSettles,
   sidebarStartsToMove,
   splitColumnMoves,
@@ -79,15 +80,17 @@ describe("the sidebar that floats over a page", () => {
     ).toEqual(closed);
   });
 
-  it("closes over the page a tab switch kept it open for", () => {
-    // The next page can take over that page's route key, so the key must not open it again.
-    const kept = requestSidebar(
-      { wanted: false, onScreen: false, pending: false, order: 0, keepOpenFor: null },
-      true,
-      "Thread-1",
-    );
-    expect(kept).toMatchObject({ wanted: true, keepOpenFor: "Thread-1" });
-    expect(requestSidebar(kept, false)).toMatchObject({ wanted: false, keepOpenFor: null });
+  it("stays open over the page a tab switch opens, and closes over the next one", () => {
+    const start = { wanted: false, onScreen: false, pending: false, order: 0, keepOpenFor: null };
+    const page = { isList: false, routeKey: "Thread-1" };
+    const switched = requestSidebar(start, true, "Thread-1");
+    expect(sidebarOnNewPage(switched, page)).toMatchObject({ wanted: true, keepOpenFor: null });
+
+    // The tab was on that page already. The next thread takes over the page's route key.
+    const shown = { ...switched, onScreen: true, pending: false };
+    const next = sidebarOnNewPage(requestSidebar(shown, false), page);
+    expect(next).toMatchObject({ wanted: false, pending: true, order: 0 });
+    expect(sidebarOnNewPage(next, { ...page, isList: true })).toMatchObject({ wanted: true });
   });
 
   it("takes no word from a hidden tab, whose split moves later than the one on the screen", () => {
