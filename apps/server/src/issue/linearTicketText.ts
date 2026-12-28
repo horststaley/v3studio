@@ -19,10 +19,18 @@ const SAID: Record<LinearRelationKind, string> = {
  * pull request is found, and the tickets it hangs together with.
  */
 export function besideOf(ticket: LinearTicket): LinearTicket["comments"] {
-  const said = [ticket.body, ...ticket.comments.map((comment) => comment.body)].join("\n");
+  // Whole addresses: `/pull/45` in the text doesn't name `/pull/4`.
+  const said = new Set(
+    [ticket.body, ...ticket.comments.map((comment) => comment.body)].flatMap((text) =>
+      [...text.matchAll(ADDRESS)].flatMap(([, , address]) => [
+        address!,
+        address!.replace(/[.,;:!?]+$/, ""),
+      ]),
+    ),
+  );
   const lines = [
     ...ticket.links
-      .filter((link) => !said.includes(link.url))
+      .filter((link) => !said.has(link.url))
       .map((link) => {
         const title = link.title
           .replace(/\s+/g, " ")

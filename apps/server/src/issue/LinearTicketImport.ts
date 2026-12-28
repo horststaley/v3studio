@@ -78,7 +78,7 @@ interface JobRow {
   readonly moved_from: string | null;
 }
 
-/** The account that last read each prefix, null for the one connected first. */
+/** The account that last read each workspace, null for the one connected first. */
 type Readers = Readonly<Record<string, IssueTrackerAccountId | null>>;
 
 /** A ticket as it was read, without its text, and how its key and its Linear id stand here. */
@@ -193,7 +193,7 @@ const make = Effect.gen(function* () {
       read_all INTEGER NOT NULL,
       -- The number each prefix's next new ticket gets at least, past all Linear gave out.
       first_numbers TEXT NOT NULL,
-      -- The account that last read each prefix, over every look for this project.
+      -- The account that last read each workspace, over every look for this project.
       readers TEXT NOT NULL DEFAULT '{}',
       problem TEXT,
       started_at TEXT NOT NULL,
@@ -338,10 +338,7 @@ const make = Effect.gen(function* () {
     `;
     const firstNumbers: Record<string, number> = {};
     for (const { prefix } of prefixes) firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix);
-    const readers = {
-      ...fromJson<Readers>(job.readers),
-      ...Object.fromEntries(prefixes.map(({ prefix }) => [prefix, job.account_id])),
-    };
+    const readers = { ...fromJson<Readers>(job.readers), [job.workspace]: job.account_id };
     yield* sql`
       UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)},
         readers = ${toJson(readers)}
@@ -420,7 +417,8 @@ const make = Effect.gen(function* () {
       SELECT name, category FROM builtin_issue_states WHERE prefix = ${prefix}
     `;
     // Open there and closed here would close the ticket, so such a state gets a name of its own.
-    for (const wanted of [name, `${name} (Linear)`]) {
+    for (let nth = 0; ; nth++) {
+      const wanted = nth === 0 ? name : `${name} (Linear${nth === 1 ? "" : ` ${nth}`})`;
       const found = known.find((state) => state.name.toLowerCase() === wanted.toLowerCase());
       if (found?.category === category) return found.name;
       if (found !== undefined) continue;
@@ -431,7 +429,6 @@ const make = Effect.gen(function* () {
       `;
       return wanted;
     }
-    return yield* Effect.die(new Error(`Prefix ${prefix} has no room for the state ${name}.`));
   });
 
   const settle = (job: JobRow, sourceId: string, outcome: Standing, unread: UnreadFile[] = []) =>
@@ -786,22 +783,25 @@ const make = Effect.gen(function* () {
     const job = yield* requireJob(projectId, "brought");
     const before = (yield* bindingOf(projectId)) ?? null;
     if (before?.tracker === BuiltInIssueTracker.KIND) return;
-    const used = (yield* sql<{ readonly prefix: string }>`
-      SELECT i.prefix FROM builtin_issues i
+    const from = yield* sql<{ readonly prefix: string; readonly workspace: string }>`
+      SELECT i.prefix, o.workspace FROM builtin_issues i
       JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
-      WHERE i.project_id = ${projectId} GROUP BY i.prefix ORDER BY COUNT(*) DESC, i.prefix
-    `).map((row) => row.prefix);
+      WHERE i.project_id = ${projectId}
+      GROUP BY i.prefix, o.workspace ORDER BY COUNT(*) DESC, i.prefix
+    `;
+    const used = [...new Set(from.map(({ prefix }) => prefix))];
     // Linear may have given out many numbers since each was read, in an earlier look's team too.
-    // Without the key there is no asking, and the margin it was read with stands.
-    const readers = {
-      ...Object.fromEntries(used.map((prefix) => [prefix, job.account_id])),
-      ...fromJson<Readers>(job.readers),
-    };
+    const readers = fromJson<Readers>(job.readers);
     const firstNumbers: Record<string, number> = {};
-    for (const [prefix, accountId] of Object.entries(readers)) {
-      if (!(yield* isConnected(accountId))) continue;
+    for (const { prefix, workspace } of from) {
+      const accountId = readers[workspace];
+      if (accountId === undefined || !(yield* isConnected(accountId))) {
+        return yield* refused(
+          `The Linear workspace ${workspace} isn't connected, so the numbers it gave out since can't be read. Connect it and look at its project again, or pick V3 Studio in the project's tracker settings.`,
+        );
+      }
       const linear = yield* reader(accountId);
-      firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix).pipe(
+      const first = yield* linear.firstFreeNumber(prefix).pipe(
         as(accountId),
         Effect.timeoutOrElse({
           duration: MOVE_TIMEOUT,
@@ -811,6 +811,7 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
+      firstNumbers[prefix] = Math.max(first, firstNumbers[prefix] ?? 0);
     }
     yield* raiseCounters(firstNumbers);
     // New tickets keep starting with what they started with, when its tickets came over.

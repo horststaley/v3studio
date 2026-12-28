@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  IssueTrackerAccountId,
   IssueTrackerKind,
   ProjectId,
   type OrchestrationProjectShell,
@@ -10,6 +11,7 @@ import {
 import { parseLinearIssueUrl } from "@t3tools/issue-tracker-linear/shared/issueUrl";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import {
+  IssueTrackerAccount,
   IssueTrackerHost,
   IssueWriterRef,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
@@ -18,6 +20,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -126,7 +129,10 @@ const linearTracker: StandaloneIssueTrackerApi = {
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 
 /** A server on its own database, reading the stand-in. */
-const serverLayer = (linear: ReturnType<typeof linearStandIn>) => {
+const serverLayer = (
+  linear: Pick<ReturnType<typeof linearStandIn>, "answer">,
+  keyOf: (account: IssueTrackerAccountId | null) => string | null = () => KEY,
+) => {
   const http = HttpClient.make((request, url) =>
     Effect.promise(() =>
       linear.answer(
@@ -148,7 +154,10 @@ const serverLayer = (linear: ReturnType<typeof linearStandIn>) => {
       IssueTrackerHost,
       IssueTrackerHost.of({
         credentials: {
-          get: () => Effect.succeedSome({ token: KEY, fields: {} }),
+          get: () =>
+            Effect.map(IssueTrackerAccount, (account) =>
+              Option.map(Option.fromNullOr(keyOf(account)), (token) => ({ token, fields: {} })),
+            ),
         },
       }),
     ),
@@ -179,8 +188,8 @@ const serverLayer = (linear: ReturnType<typeof linearStandIn>) => {
 };
 
 /** The same on an empty database of its own. */
-const freshServer = (linear: ReturnType<typeof linearStandIn>) =>
-  serverLayer(linear).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const freshServer = (...args: Parameters<typeof serverLayer>) =>
+  serverLayer(...args).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const act = (action: TicketImportAction, projectId = GARDEN) =>
   Effect.flatMap(LinearTicketImport.LinearTicketImport, (service) =>
@@ -369,7 +378,8 @@ describe("LinearTicketImport", () => {
         linearIssue("DEMO-7", {
           previousIdentifiers: ["OLD-3"],
           title: "Water the beds",
-          description: "See [DEMO-8](https://linear.app/demo/issue/DEMO-8/more).",
+          description:
+            "See [DEMO-8](https://linear.app/demo/issue/DEMO-8/more), https://github.com/demo/garden/pull/45 and https://github.com/demo/garden/pull/6.",
           state: { name: "Shipped", type: "completed" },
           completedAt: "2026-02-01T00:00:00.000Z",
           labels: list([{ name: "beds", color: "#00aa00" }]),
@@ -381,6 +391,7 @@ describe("LinearTicketImport", () => {
           ]),
           attachments: list([
             { url: "https://github.com/demo/garden/pull/4", title: "Add [beds]" },
+            { url: "https://github.com/demo/garden/pull/6", title: "Said above" },
           ]),
           inverseRelations: list([{ type: "blocks", issue: { identifier: "DEMO-12" } }]),
         }),
@@ -413,8 +424,8 @@ describe("LinearTicketImport", () => {
             body: "Linked in Linear:\n\n- [Add \\[beds\\]](https://github.com/demo/garden/pull/4)\n- Blocked by DEMO-12",
           },
         ],
-        linkedPullRequests: [{ repository: "demo/garden", number: 4 }],
       });
+      expect(seven.linkedPullRequests.map(({ number }) => number).toSorted()).toEqual([4, 45, 6]);
       expect(seven.author).not.toHaveProperty("isBot");
       // Todo is open here, and closed there under the same name.
       expect((yield* ticket("DEMO-8")).state).toMatchObject({
@@ -604,6 +615,73 @@ describe("LinearTicketImport", () => {
       expect(made.key).toBe("GEN-2000");
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
+
+  it.effect("asks every workspace a prefix came from, and moves only once each can answer", () => {
+    const second = IssueTrackerAccountId.make("second");
+    const keys = new Map<string | null, string>([
+      [null, KEY],
+      [second, "lin_api_second"],
+    ]);
+    const ours: LinearWorld = {
+      projects: [{ id: "p-garden", name: "Garden", issues: [linearIssue("GEN-12")] }],
+      files: {},
+    };
+    const theirs: LinearWorld = {
+      workspace: "other",
+      projects: [
+        { id: "p-other", name: "Other", issues: [linearIssue("GEN-20", { id: "other-20" })] },
+      ],
+      files: {},
+    };
+    const [first, other] = [linearStandIn(ours), linearStandIn(theirs)];
+    const linear = {
+      answer: (request: Request) =>
+        (request.headers.get("authorization") === KEY ? first : other).answer(request),
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* lookAndBring;
+      yield* act({ _tag: "look", sourceId: "p-other", accountId: second });
+      yield* settled;
+      yield* bring;
+      ours.projects[0]!.issues = [linearIssue("GEN-12"), linearIssue("GEN-1007")];
+      keys.delete(null);
+      expect(yield* Effect.flip(act({ _tag: "move" }))).toMatchObject({
+        detail: expect.stringContaining("The Linear workspace demo isn't connected"),
+      });
+      expect((yield* status)?.moved).toBe(false);
+      keys.set(null, KEY);
+      expect((yield* act({ _tag: "move" }))?.moved).toBe(true);
+      expect(yield* sql`SELECT next_number FROM builtin_issue_scopes`).toEqual([
+        { next_number: 2000 },
+      ]);
+    }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null)));
+  });
+
+  it.effect("finds a name for a state that is open here under every name tried before", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* look;
+      yield* BuiltInIssueTracker.addScope("DEMO", 1000);
+      yield* sql`
+        INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+        VALUES ('DEMO', 'Review', 'open', NULL, 8), ('DEMO', 'Review (Linear)', 'open', NULL, 9)
+      `;
+      expect((yield* bring).result).toMatchObject({ fresh: 1 });
+      expect((yield* ticket("DEMO-1")).state).toMatchObject({
+        name: "Review (Linear 2)",
+        category: "closed",
+      });
+    }).pipe(
+      Effect.provide(
+        freshServer(
+          linearStandIn(
+            world([linearIssue("DEMO-1", { state: { name: "Review", type: "completed" } })]),
+          ),
+        ),
+      ),
+    ),
+  );
 
   it.effect("counts the runs still going with Linear, and what one of them invoked with it", () => {
     const about = (projectId: ProjectId) =>

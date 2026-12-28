@@ -57,6 +57,8 @@ export const linearIssue = (key: string, overrides: Readonly<Record<string, unkn
 export type LinearIssue = ReturnType<typeof linearIssue>;
 
 export interface LinearWorld {
+  /** What its links call the workspace, `demo` when left out. */
+  readonly workspace?: string;
   readonly projects: ReadonlyArray<{
     readonly id: string;
     readonly name: string;
@@ -109,7 +111,7 @@ export function linearStandIn(world: LinearWorld, before?: (asked: Asked) => Res
       case "query T3ImportProjects":
         return Response.json({
           data: {
-            organization: { urlKey: "demo" },
+            organization: { urlKey: world.workspace ?? "demo" },
             projects: list(
               world.projects.map(({ id, name, issues }) => ({
                 id,
