@@ -20,10 +20,12 @@ function createKeyboardReveal() {
     frame.measureInWindow((_frameX, frameY, _frameWidth, frameHeight) =>
       shown.measureInWindow((_x, y, _width, height) => {
         const fromTop = y - frameY;
-        if (fromTop >= barInset && fromTop + height + ROOM_BELOW_TARGET <= frameHeight) return;
+        // Before iOS 26 the bar is solid, and the page starts below it.
+        const covered = Math.max(0, barInset - frameY);
+        if (fromTop >= covered && fromTop + height + ROOM_BELOW_TARGET <= frameHeight) return;
         shown.measureLayout(content, (_left, contentY) =>
           scrollView?.scrollTo({
-            y: Math.max(-barInset, contentY + height + ROOM_BELOW_TARGET - frameHeight),
+            y: Math.max(-covered, contentY + height + ROOM_BELOW_TARGET - frameHeight),
             animated: true,
           }),
         );
@@ -31,20 +33,17 @@ function createKeyboardReveal() {
     );
   };
   return {
-    attach: (next: ScrollViewInstance | null) => {
+    attach: (next: ScrollViewInstance | null, nextBarInset: number) => {
       scrollView = next;
+      barInset = nextBarInset;
     },
+    reveal,
     focus: (next: ViewInstance | null) => {
       target = next;
       reveal();
     },
     blur: (from: ViewInstance | null) => {
       if (target === from) target = null;
-    },
-    /** The page has a new size, or its bar covers more or less of it. */
-    layout: (nextBarInset: number) => {
-      barInset = nextBarInset;
-      reveal();
     },
     resize: (from: ViewInstance | null) => {
       if (target === from) reveal();
@@ -69,8 +68,8 @@ export function KeyboardScrollView(
       <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
         <ScreenScrollView
           {...props}
-          ref={(scrollView) => keyboardReveal.attach(scrollView)}
-          onLayout={() => keyboardReveal.layout(barInset)}
+          ref={(scrollView) => keyboardReveal.attach(scrollView, barInset)}
+          onLayout={() => keyboardReveal.reveal()}
           // A page at rest under a glass bar has a negative offset, which scrollTo else rounds up to 0.
           scrollToOverflowEnabled
         />
