@@ -37,6 +37,7 @@ import { NAMED_SETTINGS, filterSettingsSections, type SettingsSearchRow } from "
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
+import { useCloseFloatingSidebar } from "../layout/useSidebarToggle";
 import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { openSettings } from "./settings-navigation";
@@ -342,6 +343,7 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
 function useNamedRows(): SettingsListRow[] {
   const gt = useGT();
   const navigation = useNavigation();
+  const closeFloatingSidebar = useCloseFloatingSidebar();
   const { selectedTargets, selectedProjectKey, selectProject } = useSettingsEnvironmentFilter();
   return NAMED_SETTINGS.map(({ page, find, ...row }) => ({
     ...row,
@@ -353,6 +355,7 @@ function useNamedRows(): SettingsListRow[] {
       if (page === "SettingsEnvironmentSourceControl" && selectedProjectKey !== null) {
         selectProject(null);
       }
+      closeFloatingSidebar();
       openSettings(navigation, page, { find });
     },
   }));

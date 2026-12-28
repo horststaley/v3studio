@@ -222,9 +222,7 @@ function DiscoveryItemRow({
       ref={targetRef}
       tabIndex={-1}
       onFocus={onFocus}
-      className={cn(
-        "outline-none first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
-      )}
+      className="outline-none first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20"
     >
       <div data-settings-scroll-target className="px-3 py-3 sm:px-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

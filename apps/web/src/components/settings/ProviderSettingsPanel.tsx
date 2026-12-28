@@ -600,7 +600,6 @@ export function EnvironmentProviderSettings({
       previous: ProviderInstanceConfig,
       next: ProviderInstanceConfig,
     ) => {
-      keepOpen(instanceId);
       const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
         settings,
         providers: serverProviders,
@@ -674,7 +673,6 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      keepOpen(instanceId);
       updateSettings({
         projectSettingsOverrides: buildProviderInstanceOverridePatch(
           settings,

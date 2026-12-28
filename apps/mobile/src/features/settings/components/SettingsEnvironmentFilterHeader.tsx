@@ -42,8 +42,8 @@ export function useSettingsEnvironmentMenu({
   ];
   return {
     title: projects
-      ? gt`Filter settings environments and projects`
-      : gt`Filter settings environments`,
+      ? gt`Filter settings by environment and project`
+      : gt`Filter settings by environment`,
     icon:
       selectedIds === null && (!projects || selectedProjectKey === null)
         ? "line.3.horizontal.decrease"
