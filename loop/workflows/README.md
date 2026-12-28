@@ -370,6 +370,18 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - sends a message to the agent building in one of its runs, into the turn it is working on. The
   message says it comes from the dispatcher, not the owner. Only a builder takes one: a reviewer
   judges without the dispatcher's word.
+- proposes an experiment, as a `loop-dispatcher-experiment` run under
+  `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
+  entry in `projects.json` lists in `experiments` (none without it) and that says what its input is
+  held to (its `experiment` option: the project, the most it may spend and when it stops). The
+  workflow's own schema checks the input first, unknown fields refused, so a card shows only what
+  a run would be given, with the cost in its title. A Yes from an app you signed in to starts one
+  run, keyed by the proposal under `loop/dispatcher-experiments/<project id>/`, if the dispatcher
+  is still on, the workflow is still listed and it still reads the input as the card showed. The
+  workflow holds the run to its limits; the proposal only shows them. A project has one experiment
+  on a card or going at a time, one started by hand of a workflow it lists included, and it takes
+  no place in the owner's number. The watcher tells the dispatcher once when it ends, pauses or
+  asks. One that reached a limit has ended, and nothing resumes it: more takes a new card.
 - sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
   that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
   tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled

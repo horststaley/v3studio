@@ -3,11 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { refutedPoints } from "../lib/proof.ts";
 import {
   ARISTOTLE,
+  dollars,
   fixOutcome,
   fixTask,
   gateOutcome,
   gateRefusal,
   knownLimits,
+  lasting,
   picturesOutcome,
 } from "../lib/words.ts";
 
@@ -27,6 +29,19 @@ const review = {
     { reviewer: "glm", summary: "loop/workflows/lib/a-very-long-path-with-no-space.ts is unused" },
   ],
 };
+
+describe("a limit in words", () => {
+  it("gives the exact dollars, and the largest unit the seconds fill", () => {
+    expect([0, 250, 50_000, 1_500_000, 1_234_567_891].map(dollars)).toEqual([
+      "$0.00",
+      "$0.00025",
+      "$0.05",
+      "$1.50",
+      "$1,234.567891",
+    ]);
+    expect([3600, 5400, 90].map(lasting)).toEqual(["1 hour", "90 minutes", "90 seconds"]);
+  });
+});
 
 describe("a fix step's outcome", () => {
   it("gives each finding whole, then the answer", () => {

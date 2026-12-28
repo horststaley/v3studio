@@ -10,7 +10,7 @@ import * as NodeUtil from "node:util";
 
 import * as archimedes from "./archimedes.ts";
 import * as keys from "./keys.ts";
-import { kept, saved } from "./words.ts";
+import { count, dollars, kept, lasting, saved } from "./words.ts";
 import {
   type Archimedes,
   loadMachine,
@@ -412,6 +412,19 @@ const cleanup = Effect.fn("experiment.cleanup")(function* (
   if (removed._tag === "Failure") return yield* Effect.fail(removed.failure);
 });
 
+/** What a run is held to, by the controller and the trainer, as the owner is shown it first. */
+const termsOf = ({ project, limits }: ExperimentRun) => ({
+  project,
+  micros: limits.money_micros,
+  stops: [
+    `after ${count(limits.rounds, "round", "rounds")}`,
+    `after ${lasting(limits.time_seconds)}`,
+    `once ${dollars(limits.money_micros)} is spent on training`,
+    `after ${count(limits.patience_rounds, "round", "rounds")} in a row without an improvement`,
+  ],
+  note: "The trainer is a stand-in that trains nothing, so its price is pretend.",
+});
+
 export const experimentWorkflow = (loop: Loop) =>
   workflow(
     EXPERIMENT,
@@ -424,6 +437,7 @@ export const experimentWorkflow = (loop: Loop) =>
       payload: ExperimentRun,
       returns: Schema.Struct({ stopped: Schema.String, report: Schema.String }),
       asks: { trainer: "Trainer job unreadable" },
+      experiment: termsOf,
       onEnd: cleanup,
     },
     Effect.fn(function* (payload, run) {

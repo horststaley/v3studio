@@ -31,6 +31,7 @@
       "done": "Done",
       "started": "In Progress",
       "briefs": "/home/OWNER/.config/loop/briefs/example",
+      "experiments": ["archimedes-experiment"],
       "dispatch": {
         "instanceId": "claude",
         "model": "claude-sonnet-5-6",

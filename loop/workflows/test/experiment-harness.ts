@@ -16,6 +16,7 @@ import { WorkflowAgents } from "../../../apps/server/src/workflows/WorkflowAgent
 import * as WorkflowEngine from "../../../apps/server/src/workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import { readExperiment } from "../../../apps/server/src/workflows/workflow.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import { ENDED, MIGRATIONS, OWNER_SESSION } from "./harness.ts";
 
@@ -89,6 +90,16 @@ const twoHypotheses = (turn: Turn) =>
   turn.step === "hypothesis/1"
     ? { experiments: [experiment("Probe the cheapest arm first", "baseline")] }
     : { experiments: [experiment("Scale up the arm with the best prior", "bad")] };
+
+/** What `archimedes-experiment` says a run on `input` is held to, as the owner's card shows it. */
+export const termsOf = (input: unknown) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const loaded = yield* loadDefinitions(TICKET, ++lifetimes);
+      const found = loaded.find((one) => one.name === "archimedes-experiment");
+      return yield* readExperiment(found!, input);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
 const sh = (cwd: string, ...args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync(args[0]!, args.slice(1), { cwd, stdio: "pipe" }).toString().trim();
