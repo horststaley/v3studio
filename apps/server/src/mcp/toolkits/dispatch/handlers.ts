@@ -358,7 +358,7 @@ const message = Effect.fn("dispatch.message")(function* (
       return {
         runId,
         status: found.run.status,
-        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so has it too.${read === "" ? "" : `${read}; it gets it again.`}`,
+        text: `Kept: no builder at work can take it now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so has it too.${read === "" ? "" : `${read}; it gets it again.`}`,
       };
     case "merging":
       return yield* invalid(`${atMerge(runId, found.questions)}${unkept}`);

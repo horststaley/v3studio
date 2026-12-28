@@ -362,7 +362,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
   that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
   Any other difference is refused, and so is any inside a code block, even one of those. A text with
-  HTML, or where it can't be told what is code, gets no such leeway.
+  a line that starts as HTML, or where it can't be told what is code, gets no such leeway.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -408,9 +408,10 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
   closed already, one whose run is going (end the run first), and a tracker that names no such state,
   and all of that is read again after the Yes, in turn with the project's starts. The watcher
-  tells the dispatcher how each ended. A run the owner starts by hand takes no turn: one begun in
-  the moment its ticket is being moved goes on, on a closed ticket.
-- sends a message to a run's builder. One at work gets it in the turn it is working on. Otherwise
+  tells the dispatcher how each ended. A run the owner starts by hand takes no turn: one begun as
+  its ticket is being moved, before it names the ticket, isn't seen and goes on, on a closed ticket.
+- sends a message to a run's builder. One at work on this server gets it in the turn it is working
+  on, which keeps nothing: also one marked `beforeMerge` is then the builder's to heed. Otherwise
   the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
   message kept, in order, in a step named `<builder step>/messages` ("Messages from the
   dispatcher"). The answer says which it was, so the dispatcher needs no wake-up to try again. The

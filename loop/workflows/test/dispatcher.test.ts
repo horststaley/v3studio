@@ -353,8 +353,14 @@ describe("a project's dispatcher", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
+            const { runId } = yield* w.ticket("keep", "GEN-1699 Ended before");
+            yield* workflows.keepMessage(runId, { text: "Left", beforeMerge: false });
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
             // A first look in the new project, which tells nothing of what was before.
             yield* w.watch;
+            // Nor does it drop what it doesn't tell.
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
             yield* w.ticket("end", "GEN-1700 Add a search box");
             yield* w.watch;
             // Woken, the run finds its entry moved and ends without sending.

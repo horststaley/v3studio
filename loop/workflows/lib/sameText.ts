@@ -14,6 +14,9 @@ const HTML = /^[\s>*+\-\d.)]*<(?:[a-z][a-z\d-]*(?:[\s/>]|$)|[!?/])/im;
 const QUOTED_CODE =
   /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>(?:.*(?:`{3}|~{3}|(?: {5}|\t)[ \t]*[^ \t\r\n])|(?:.*[ \t>])?(?:[*+-]|\d{1,9}[.)])[ \t]*(?:\r|$))/m;
 
+/** A line that makes a heading of the text right above it, and is text itself under a blank line. */
+const UNDERLINE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*(?:=+|--)[ \t]*(?:\r|$)/m;
+
 /** The column `space` ends at when it starts at column `from`: a tab goes to the next fourth. */
 const column = (space: string, from: number) =>
   [...space].reduce((at, char) => (char === "\t" ? at + 4 - (at % 4) : at + 1), from);
@@ -116,6 +119,8 @@ const asSeen = (body: string) => {
       if (rest === "" && whole.length < said.length) return undefined;
       if (wide > 4) last = "code";
       next = wide > 4 || RULE.test(rest) ? null : ITEM.exec(rest);
+      // One that starts at another number than 1 may be text here too, as right under a line.
+      if (next !== null && /^(?!1[.)])\d/.test(rest)) return undefined;
     }
     lines.push(last === "code" ? line : line.replace(/[ \t]+$/, ""));
     const mark = last === "code" ? undefined : FENCE.exec(rest)?.[1];
@@ -129,7 +134,8 @@ const asSeen = (body: string) => {
 
 export const sameText = (one: string, other: string) => {
   if (one === other) return true;
-  if ([one, other].some((text) => HTML.test(text) || QUOTED_CODE.test(text))) return false;
+  const unsure = [HTML, QUOTED_CODE, UNDERLINE];
+  if ([one, other].some((text) => unsure.some((sign) => sign.test(text)))) return false;
   const seen = asSeen(one);
   return seen !== undefined && seen === asSeen(other);
 };

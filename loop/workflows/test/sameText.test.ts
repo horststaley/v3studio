@@ -83,6 +83,13 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["a sign after a space Markdown keeps", "\u00a0- a", "\u00a0+ a"],
     ["a sign in a block after an old line ending", "x\r```\n- a", "x\r```\n+ a"],
     ["a character no app draws for a mark", "- a", "\u0000 a"],
+    [
+      "a sign in code under a number in an item",
+      "T\n- 2. x\n\n        - a",
+      "T\n- 2. x\n\n        + a",
+    ],
+    ["the blank line that ends a heading's text", "T\n===\n     x", "T\n\n===\n     x"],
+    ["the blank line above two hyphens", "T\n--\n     x", "T\n\n--\n     x"],
     ["a sign in HTML", "<pre>\n- keep\n</pre>", "<pre>\n+ keep\n</pre>"],
     ["a sign after a shorter fence", "````\n```\n- a\n````", "````\n```\n+ a\n````"],
     ["a sign in a block never closed", "~~~\n- a", "~~~\n+ a"],

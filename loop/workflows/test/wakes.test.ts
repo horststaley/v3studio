@@ -28,6 +28,18 @@ const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => 
 const busy = { now: false, number: 2, ready: [] };
 
 describe("waking a project's dispatcher", () => {
+  it("tells the end of a run seen late if messages were left with it", () => {
+    const at = Date.parse("2026-12-27T12:00:00.000Z");
+    const late = run("late", "cancelled", { endedAt: "2026-12-27T11:00:00.000Z" });
+    const { state } = watch(undefined, [], undefined, at);
+    expect(watch(state, [late], undefined, at + 1).queued).toBe(0);
+    const left = new Map([["late", ["Round once."]]]);
+    const told = watch(state, [late], undefined, at + 1, [], new Map(), left);
+    expect(told.state.queue.map(({ event }) => event.undone)).toEqual([["Round once."]]);
+    // Told, it isn't told again.
+    expect(watch(told.state, [late], undefined, at + 2, [], new Map(), left).queued).toBe(0);
+  });
+
   it("notes the runs as they are on its first look, and tells only what changes after", () => {
     const first = watch(undefined, [run("1", "completed"), run("2", "running")], busy, 0);
     expect(first.queued).toBe(0);
