@@ -674,3 +674,42 @@ describe("reviewers in the app", () => {
       }),
   );
 });
+
+describe("the dispatcher's earlier chats", () => {
+  /** The chats offered to a dispatcher that made 200, and how many the page read for it. */
+  const offered = async (more: Record<string, string>) => {
+    settingsWith({});
+    const asked: Array<string> = [];
+    const made = Array.from({ length: 200 }, (_, at) => `t${at}`);
+    const shown = await LOOP.outside(
+      {
+        shared: {},
+        entries: { example: { on: true, values: { project: "p1", repo: "a/b", ...more } } },
+      },
+      {
+        completed: async () => false,
+        stored: async () => ({ last: "t199", made }),
+        thread: async (id) => {
+          asked.push(id);
+          return { title: id, usedAt: `2026-01-01T00:00:00.${id.slice(1).padStart(3, "0")}Z` };
+        },
+      },
+    );
+    const chats = shown.entries["example"]?.choices?.["dispatcher_thread"] ?? [];
+    return { chats: chats.map(({ value }) => value), read: asked.length };
+  };
+
+  it("are the 50 newest, without its current one", async () => {
+    const { chats, read } = await offered({});
+    expect(chats).toEqual(Array.from({ length: 50 }, (_, at) => `t${198 - at}`));
+    expect(read).toBe(50);
+  });
+
+  it("keep the one picked now, however old it is, or its current one", async () => {
+    const old = await offered({ dispatcher_thread: "t3" });
+    expect(old.chats).toHaveLength(51);
+    expect(old.chats.at(-1)).toBe("t3");
+    const current = await offered({ dispatcher_thread: "t199" });
+    expect(current.chats[0]).toBe("t199");
+  });
+});

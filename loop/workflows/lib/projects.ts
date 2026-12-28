@@ -554,6 +554,9 @@ type Reads = Parameters<NonNullable<Parameters<typeof T3.settings>[1]["outside"]
 
 const decodeThreads = Schema.decodeUnknownOption(DispatcherThreads);
 
+/** How many earlier chats the page offers, so that a long list never holds up the rest of it. */
+const CHATS_OFFERED = 50;
+
 /** What the server's records say of the entry `name`, for what the page asks and offers. */
 const recordOf = async (
   name: string,
@@ -569,11 +572,14 @@ const recordOf = async (
     last: "",
     made: [],
   }));
+  const picked = fields["dispatcher_thread"];
+  // Its current one is what none picked means. `made` has the newest last.
+  const newest = made.filter((id) => id !== last && id !== picked).slice(-CHATS_OFFERED);
   const chats = await Promise.all(
-    made
-      // Its current one is what none picked means.
-      .filter((id) => id !== last || id === fields["dispatcher_thread"])
-      .map(async (id) => ({ id, thread: await reads.thread(id) })),
+    [...newest, ...made.filter((id) => id === picked)].map(async (id) => ({
+      id,
+      thread: await reads.thread(id),
+    })),
   );
   return {
     merged: await reads.completed("loop-ticket", ticketRuns(name), (run) =>
