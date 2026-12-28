@@ -283,21 +283,20 @@ function dispatcherLine(
 }
 
 /**
- * The chat a run's page opens: the one a dispatcher keeps, its latest agent step's thread, and for
- * any other run the one it is about.
+ * The chat a run's page opens: the one a dispatcher keeps, its latest agent step's thread or, before
+ * its first, the one it goes on with; and for any other run the one it is about.
  */
 export const workflowChatOf = (
   run: Pick<WorkflowRun, "thread" | "subject">,
   dispatcher: boolean,
   steps: ReadonlyArray<WorkflowStep> = [],
 ): NonNullable<WorkflowRun["thread"]> | null => {
-  if (!dispatcher) {
-    const about = run.subject === undefined ? null : workflowReferenceThreadId(run.subject);
-    return about === null ? null : { threadId: about, environmentId: null };
-  }
+  const threadId = run.subject === undefined ? null : workflowReferenceThreadId(run.subject);
+  const about = threadId === null ? null : { threadId, environmentId: null };
+  if (!dispatcher) return about;
   const latest = steps.findLast((step) => step.kind === "agent" && step.threadId !== null);
   return latest?.threadId == null
-    ? (run.thread ?? null)
+    ? (run.thread ?? about)
     : { threadId: latest.threadId, environmentId: latest.environmentId };
 };
 

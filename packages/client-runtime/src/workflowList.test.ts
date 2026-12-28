@@ -323,6 +323,8 @@ describe("the list of work", () => {
       null,
     );
     expect(workflowChatOf(keeper("g", "garden"), true)).toEqual(chat);
+    // Read on its own, a run has no thread of the list's: before its first wake-up, only its subject.
+    expect(workflowChatOf(run("off", { workflow: "keeper", subject: about }), true)).toEqual(chat);
   });
 
   it("keeps a cancelled run under Running while one it invoked still asks or goes on", () => {
