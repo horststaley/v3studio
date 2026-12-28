@@ -1,3 +1,4 @@
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -295,6 +296,25 @@ describe("a project's dispatcher proposing and starting", () => {
                 why: "Shipped",
               })).detail,
             );
+            // Begun while the project was on another tracker, where the ticket had the same key.
+            const moved = w.file({ key: "GEN-1888", title: "Sort by date", body: "Newest first." });
+            const before = { ...sample, key: "GEN-1888", displayKey: "GEN-1888", url: moved };
+            yield* workflows.start(
+              "stand-in-picked",
+              { project: "example", issue: before },
+              {
+                idempotencyKey: keys.ticketRun("example", before),
+                subject: issueReference({ ...before, tracker: IssueTrackerKind.make("before") }),
+              },
+            );
+            told.push(
+              (yield* act(workflows, CLOSES, {
+                ...mine,
+                ticket: moved,
+                as: "Done",
+                why: "Shipped",
+              })).detail,
+            );
           }),
         );
       }),
@@ -303,6 +323,7 @@ describe("a project's dispatcher proposing and starting", () => {
       "GEN-1901 isn't closed: GEN-1901's run is still going: end the run first",
       "GEN-1901's run is still going: end the run first",
       "GEN-1777's run is still going: end the run first",
+      "GEN-1888's run is still going: end the run first",
     ]);
   });
 

@@ -239,6 +239,16 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
     );
 
   /**
+   * Whether a run about this very ticket is going. One that began before the project moved to
+   * another tracker is about the ticket there, though its key is the same.
+   */
+  const goingAbout = (issue: Issue) =>
+    Effect.map(
+      T3.runs({ workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 }),
+      (runs) => runs.length > 0,
+    );
+
+  /**
    * Why `detail` can't be changed or started for `who`, if it can't: not the project's own, or
    * closed. Read in the step that acts, so a card that waited days acts on the ticket as it is.
    */
@@ -263,12 +273,11 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   dispatcherClose(loop, {
     actingNow,
     ownTicket,
-    // By the ticket it is about, so also one started by hand, or under another entry's name.
-    isGoing: (issue) =>
-      Effect.map(
-        T3.runs({ workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 }),
-        (runs) => runs.length > 0,
-      ),
+    // By the ticket it is about, so also one started by hand, or under another entry's name; and
+    // by its key, so also one that goes on with the tracker the project had before.
+    isGoing: Effect.fn("isGoing")(function* (name, issue) {
+      return (yield* goingAbout(issue)) || (yield* triesOf(name, issue)).some(going);
+    }),
     off: OFF,
   });
 
@@ -329,7 +338,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                         ran: ranBefore(
                           detail.displayKey,
                           last,
-                          Option.isSome(yield* followsTicket(last.id).get),
+                          // One about the ticket on another tracker reads no change made here.
+                          Option.isSome(yield* followsTicket(last.id).get) &&
+                            (yield* goingAbout(detail)),
                         ),
                       }),
                 };
