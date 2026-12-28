@@ -2,26 +2,32 @@
 import * as NodeCrypto from "node:crypto";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
-/** A web address in ticket text, with the words a link shows for it when it is one. */
-const ADDRESS = /(?:\[([^\]\n]*)\]\()?(https?:\/\/[^\s<>()"'`[\]\\]+)/g;
+/**
+ * A web address in ticket text: where a link or picture leads, with the words shown for it, or one
+ * standing bare. Either may hold brackets in pairs, and a link's any that are escaped.
+ */
+const ADDRESS =
+  /(?:\[([^\]\n]*))?\]\((https?:\/\/(?:\\[!-/:-@[-`{-~]|[^\s<>()\\]|\((?:\\[!-/:-@[-`{-~]|[^\s<>()\\])*\))+)|(https?:\/\/(?:[^\s<>()"'`[\]\\]|\([^\s<>()"'`[\]\\]*\))+)/g;
 
-/** Where a bare address ends: a sentence's or emphasis' marks after it aren't part of it. */
-const addressIn = (label: string | undefined, found: string) =>
-  label === undefined ? found.replace(/[.,;:!?*_~]+$/, "") : found;
+/** A sentence's or emphasis' marks after a bare address aren't part of it. */
+const addressOf = (linked: string | undefined, bare: string | undefined) =>
+  linked?.replace(/\\([!-/:-@[-`{-~])/g, "$1") ?? bare!.replace(/[.,;:!?*_~]+$/, "");
 
 const addressesIn = (text: string) =>
-  [...text.matchAll(ADDRESS)].map(([, label, found]) => ({
+  [...text.matchAll(ADDRESS)].map(([, label, linked, bare]) => ({
     label,
-    address: addressIn(label, found!),
+    address: addressOf(linked, bare),
   }));
 
 /** The text with each address that `to` has another for replaced by it. */
 export const withAddresses = (text: string, to: ReadonlyMap<string, string>) =>
-  text.replace(ADDRESS, (whole, label: string | undefined, found: string) => {
-    const address = addressIn(label, found);
+  text.replace(ADDRESS, (whole, _label, linked: string | undefined, bare: string | undefined) => {
+    const address = addressOf(linked, bare);
     const other = to.get(address);
     if (other === undefined) return whole;
-    return `${whole.slice(0, -found.length)}${other}${found.slice(address.length)}`;
+    return linked === undefined
+      ? `${other}${bare!.slice(address.length)}`
+      : `${whole.slice(0, -linked.length)}${other}`;
   });
 
 const SAID: Record<LinearRelationKind, string> = {
