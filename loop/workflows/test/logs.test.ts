@@ -70,6 +70,34 @@ describe("the end of a job's log", () => {
     expect(end(`failed\n${close}\nafter`)).toBe(`failed\n${close}\nafter`);
   });
 
+  it("leaves out every line that is only long base64, wherever it stands", () => {
+    const long = letters.repeat(2).slice(0, 64);
+    // A key whose first line wasn't read and whose last was never printed.
+    const body = Array.from({ length: 5 }, () => `${TIME}${long}`).join("\n");
+    const blank = `${TIME}\n`.repeat(100);
+    expect(logEnd(`cut\n${body}\n${blank}${TIME}after`, false, LOG_LIMIT).end).toMatch(
+      /^(\[removed\]\n){5}\n+after$/,
+    );
+    // One whose line holds the shape of another secret.
+    const shaped = `${["AK", "IAABCDEFGHIJKLMNOP"].join("")}+${letters}`;
+    expect(logEnd(`cut\n${shaped}\n${long}\nafter`, false, LOG_LIMIT).end).toBe(
+      "[removed]\n[removed]\nafter",
+    );
+    expect(end(`before\n  "${long}==",\nbetween\n+ ${long}\nafter`)).toBe(
+      "before\n[removed]\nbetween\n[removed]\nafter",
+    );
+  });
+
+  it("keeps a commit, a path in an error and a line of marks", () => {
+    const kept = [
+      "a9".repeat(20),
+      "    at run (/home/runner/work/studio/studio/packages/server/src/workflows/engine.ts:50:3)",
+      "    at /home/runner/work/studio/studio/packages/server/src/workflows/engine.ts:50:3",
+      "=".repeat(80),
+    ].join("\n");
+    expect(end(kept)).toBe(kept);
+  });
+
   it("removes a secret before it cuts, so the cut never leaves half of one", () => {
     const secret = ["ghs", letters].join("_");
     for (let limit = 1; limit < secret.length + 10; limit++) {
@@ -91,12 +119,19 @@ describe("the end of a job's log", () => {
     expect(end(error)).toBe(error);
   });
 
-  it.each(["eyJaaaaaaaa-", "token=", "a.a-", "://a:", "bearer ", "authorization: ", "-----END "])(
-    "reads a log that repeats %j, written to make it slow, within the test's time",
-    (part) => {
-      const log = part.repeat(Math.ceil(LOG_READ_BYTES / part.length));
-      expect(end(log).length).toBeLessThanOrEqual(LOG_LIMIT);
-      expect(logEnd(`\n${log}`, false, LOG_LIMIT).end.length).toBeLessThanOrEqual(LOG_LIMIT);
-    },
-  );
+  it.each([
+    "eyJaaaaaaaa-",
+    "token=",
+    "a.a-",
+    "://a:",
+    "bearer ",
+    "authorization: ",
+    "-----END ",
+    "aB3dE5gH7jK9mN1p\n",
+    "aB3d",
+  ])("reads a log that repeats %j, written to make it slow, within the test's time", (part) => {
+    const log = part.repeat(Math.ceil(LOG_READ_BYTES / part.length));
+    expect(end(log).length).toBeLessThanOrEqual(LOG_LIMIT);
+    expect(logEnd(`\n${log}`, false, LOG_LIMIT).end.length).toBeLessThanOrEqual(LOG_LIMIT);
+  });
 });
