@@ -480,12 +480,28 @@ export const Woke = Schema.Struct({
   /** For an answer to a question, the asking of it the answer named. */
   asking: Schema.optional(Schema.String),
 });
+const decodeWithdrawn = Schema.decodeUnknownOption(
+  Schema.Struct({
+    withdrawn: Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
+  }),
+);
+const WITHDRAWN = "withdrawn by ";
 const closedDetail = (woke: typeof Woke.Type) => {
   if (woke.withdrawn !== undefined) {
     const { by, reason } = woke.withdrawn;
-    return `withdrawn by ${by}${reason === null ? "" : `: ${reason}`}`;
+    return `${WITHDRAWN}${by}${reason === null ? "" : `: ${reason}`}`;
   }
   return woke.expired ? "timed out" : null;
+};
+/** How a closed question ended, from the detail and result its step keeps. */
+export const closedAs = (detail: string | null, result: Schema.Json): typeof Woke.Type => {
+  // An answered question's step has no detail.
+  if (detail === null) return { expired: false, value: result };
+  const kept = Option.getOrUndefined(decodeWithdrawn(result));
+  // A result kept before reasons were cut may be the start of its JSON, as words.
+  const by = detail.startsWith(WITHDRAWN) ? detail.slice(WITHDRAWN.length) : undefined;
+  const withdrawn = kept?.withdrawn ?? (by === undefined ? undefined : { by, reason: null });
+  return { expired: true, value: null, ...(withdrawn === undefined ? {} : { withdrawn }) };
 };
 export const wakeOf = (name: string) => DurableDeferred.make(`wait/${name}`, { success: Woke });
 const finite = [Schema.isFinite()] as const;
@@ -927,14 +943,22 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     yield* Activity.make({
       name: `wait/${name}/close`,
       execute: Effect.gen(function* () {
-        yield* run.store.waitClosed(run.runId, name);
         yield* run.store.stepEnded(run.runId, name, "completed", closedDetail(woke));
         yield* labelled(run, name, options.label, returned);
-        if (!woke.expired) yield* run.store.stepResult(run.runId, name, woke.value);
+        // A question's is kept as data however long its reason, as `questionEnd` reads it.
+        if (!woke.expired) {
+          const kept =
+            options.request === undefined ? woke.value : WorkflowStore.reasonCut(woke.value);
+          yield* run.store.stepResult(run.runId, name, kept);
+        }
         // Kept as data, so the history can say who withdrew the question and why.
         else if (woke.withdrawn !== undefined) {
-          yield* run.store.stepResult(run.runId, name, { withdrawn: woke.withdrawn });
+          yield* run.store.stepResult(run.runId, name, {
+            withdrawn: WorkflowStore.reasonCut(woke.withdrawn),
+          });
         }
+        // Last, so `questionEnd` always finds how it ended in the wait or in the step.
+        yield* run.store.waitClosed(run.runId, name);
         yield* run.store.runResumed(run.runId);
       }),
     });

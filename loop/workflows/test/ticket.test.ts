@@ -1789,6 +1789,9 @@ const prompts = (world: World, prefix: string) =>
   world.turns.filter((turn) => turn.step.startsWith(prefix)).map((turn) => turn.prompt);
 
 describe("when reviews don't settle", () => {
+  // As long as advice a dispatcher really gave, which the owner's one press sends as it stands.
+  const ADVICE = `Leave the docs out of it. ${"Keep the rounding where the cart adds up its lines. ".repeat(14)}End there.`;
+
   it("asks once the points stop falling, and every later agent gets the owner's instruction", async () => {
     const ended = await runTicket(
       scenario({
@@ -1796,9 +1799,7 @@ describe("when reviews don't settle", () => {
         project: { rounds: 12 },
         agent: pointing((round) => (round <= 5 ? 2 : 0)),
         answer: (name) =>
-          name === "unsettled/5"
-            ? { choice: INSTRUCT, reason: "Leave the docs out of it." }
-            : undefined,
+          name === "unsettled/5" ? { choice: INSTRUCT, reason: ADVICE } : undefined,
       }),
     );
     expect(ended.run.status).toBe("completed");
@@ -1810,12 +1811,13 @@ describe("when reviews don't settle", () => {
       title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
       choices: ["Go on", INSTRUCT, "Stop"],
       data: {
+        advice: { choice: INSTRUCT },
         body:
           "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
           "The latest, which go to the builder next:\n\n```\nReviewer 2 (GPT): review/5/reviewer-2 point 1\nReviewer 2 (GPT): review/5/reviewer-2 point 2\n```",
       },
     });
-    const said = "```text\nLeave the docs out of it.\n```";
+    const said = `\`\`\`text\n${ADVICE}\n\`\`\``;
     // The fix it answered and both of the next round's reviewers get it, as the owner's words.
     for (const prompt of [...prompts(ended.world, "fix/5"), ...prompts(ended.world, "review/6/")]) {
       expect(prompt).toContain(`## The owner's instructions`);

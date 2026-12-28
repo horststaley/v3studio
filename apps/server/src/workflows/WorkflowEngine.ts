@@ -51,6 +51,7 @@ import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
   answerStamped,
+  closedAs,
   END_STEP,
   type EngineWorkflow,
   engineTag,
@@ -66,9 +67,16 @@ import {
   answerAsking,
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
-import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
+import {
+  forStep,
+  KeyValues,
+  layerKeyValues,
+  EngineLink,
+  layerEngineLink,
+  type ReadQuestionEnd,
+} from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
-import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
+import { answerProblem, type AskAnswer, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
   type Issue,
@@ -1636,6 +1644,33 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return "withdrawn" as const;
     },
   );
+  // The wait first, then the step: a wait goes only once its step says how it ended.
+  const questionEnd: ReadQuestionEnd = Effect.fn("WorkflowEngine.questionEnd")(
+    function* (runId, name) {
+      yield* requireRun(runId);
+      const open = yield* store.waitAt({ runId, wait: name });
+      const claimed = (yield* store.waitsClaimed(runId)).find((wait) => wait.name === name);
+      const step = (yield* store.steps(runId)).find((one) => one.name === name);
+      if (step?.kind !== "ask") return { state: "none" };
+      const asked = (open ?? claimed)?.opened_at ?? step.started_at;
+      if (open !== undefined) return { state: "open", asked };
+      const ended =
+        claimed !== undefined
+          ? (WorkflowStore.jsonValue(claimed.woke_json ?? "null") as typeof Woke.Type)
+          : step.status === "completed"
+            ? closedAs(
+                step.detail,
+                step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
+              )
+            : undefined;
+      if (ended === undefined) return { state: "none" };
+      if (ended.withdrawn !== undefined) return { state: "withdrawn", asked, ...ended.withdrawn };
+      if (ended.expired) return { state: "expired", asked };
+      // Words, not data, when a server from before reasons were cut kept a long one.
+      const { choice, answeredAt } = Object(ended.value) as Partial<AskAnswer<string>>;
+      return { state: "answered", asked, choice: choice ?? null, at: answeredAt ?? null };
+    },
+  );
   const advise: Workflows["Service"]["advise"] = Effect.fn("Workflows.advise")(
     function* (runId, name, asking, text) {
       yield* requireRun(runId);
@@ -1853,6 +1888,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     placesFreed,
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
+    questionEnd,
     experiment: Effect.fn("WorkflowEngine.experiment")(function* (name, input) {
       const found = latest(name);
       return found === undefined

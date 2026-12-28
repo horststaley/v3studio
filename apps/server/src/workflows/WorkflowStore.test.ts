@@ -981,6 +981,36 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
   ),
 );
 
+it.effect("a question's step says when it could first be answered, also opened again", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* started(store, "r1");
+      const open = Effect.gen(function* () {
+        yield* store.stepStarted("r1", "merge", "ask");
+        yield* TestClock.adjust("1 second");
+        yield* store.waitOpened({
+          runId: "r1",
+          name: "merge",
+          workflow: "intake",
+          key: undefined,
+          token: "token",
+          schemaJson: "{}",
+          requestJson: '{"title":"Merge?"}',
+          watchJson: null,
+          deadline: null,
+        });
+        return (yield* store.steps("r1"))[0]?.started_at;
+      });
+      const first = "1970-01-01T00:00:02.000Z";
+      assert.equal(yield* open, first);
+      // A step cut short after its wait opened runs again, and finds that wait.
+      assert.equal(yield* open, first);
+      assert.equal((yield* store.waitAt({ runId: "r1", wait: "merge" }))?.opened_at, first);
+    }),
+  ),
+);
+
 it.effect("keeps what a question asked past its answer and its run's end, until a prune", () =>
   withStore(
     Effect.gen(function* () {

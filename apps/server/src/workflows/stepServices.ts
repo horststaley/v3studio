@@ -126,6 +126,16 @@ export type WithdrawQuestion = (
   name: string,
   options: { readonly by: string; readonly reason?: string | undefined },
 ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
+/** How a run's question stands: `expired` ran out of time, `none` was never asked or went with its run. */
+export type QuestionEnd = { readonly state: "none" } | ({ readonly asked: string } & Asked);
+type Asked =
+  | { readonly state: "open" | "expired" }
+  | { readonly state: "answered"; readonly choice: string | null; readonly at: string | null }
+  | { readonly state: "withdrawn"; readonly by: string; readonly reason: string | null };
+export type ReadQuestionEnd = (
+  runId: string,
+  name: string,
+) => Effect.Effect<QuestionEnd, WorkflowError>;
 export type ListRuns = (filter: RunFilter) => Effect.Effect<ReadonlyArray<RunSummary>>;
 export type ReadExperiment = (workflow: string, input: unknown) => Effect.Effect<ExperimentReading>;
 
@@ -140,6 +150,7 @@ export class Runs extends Context.Service<
       name: string,
       reason: string | undefined,
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
+    readonly questionEnd: ReadQuestionEnd;
     readonly list: ListRuns;
     readonly experiment: ReadExperiment;
   }
@@ -167,6 +178,7 @@ export class EngineLink extends Context.Service<
           readonly start: StartRun;
           readonly cancel: CancelRun;
           readonly withdraw: WithdrawQuestion;
+          readonly questionEnd: ReadQuestionEnd;
           readonly list: ListRuns;
           readonly experiment: ReadExperiment;
           /** Tell the run that invoked `runId`, if one did, how it ended. */
@@ -317,6 +329,10 @@ export const forStep = (
         withdraw: Effect.fn("Runs.withdraw")(function* (target, wait, reason) {
           const engine = yield* engineOf(link);
           return yield* engine.withdraw(target, wait, { by: `run ${runId}`, reason });
+        }),
+        questionEnd: Effect.fn("Runs.questionEnd")(function* (target, name) {
+          const engine = yield* engineOf(link);
+          return yield* engine.questionEnd(target, name);
         }),
         list: Effect.fn("Runs.list")(function* (filter) {
           const engine = yield* engineOf(link);
@@ -566,6 +582,17 @@ export const withdraw = (options: {
   Effect.flatMap(Runs, (runs) => {
     checkOptions("withdraw", options, ["run", "name", "reason"]);
     return runs.withdraw(options.run, options.name, options.reason);
+  });
+
+/**
+ * How a question of a run, this one's too, ended: `answered` with the choice and when, `expired`, or
+ * `withdrawn` with by whom and why; `open` while it waits, `none` when it was not asked yet or went
+ * with its run. All but `none` say when it was `asked`. Inside `step` or `onEnd` only.
+ */
+export const questionEnd = (options: { readonly run: string; readonly name: string }) =>
+  Effect.flatMap(Runs, (runs) => {
+    checkOptions("questionEnd", options, ["run", "name"]);
+    return runs.questionEnd(options.run, options.name);
   });
 
 /**

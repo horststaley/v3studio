@@ -13,14 +13,17 @@ import { aboutTicketOf, callingDispatcherProject } from "../../dispatcherProject
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
-import { aboutDispatcher, ask, oneLine, openQuestions, takeBack } from "./questions.ts";
+import { cardOf, openCards, replacing, takeBack } from "./cards.ts";
+import { aboutDispatcher, ask, oneLine } from "./questions.ts";
 import {
   ADVICE_LIMIT,
   closesKey,
   DispatchToolkit,
   experimentsKey,
   INPUT_LIMIT,
+  INSTRUCTION_LIMIT,
   proposalsKey,
+  QUESTION_TITLE_LIMIT,
   REASON_LIMIT,
   sitesKey,
   WAKE_LIMIT,
@@ -38,6 +41,8 @@ const dispatcherProject = callingDispatcherProject.pipe(
   ),
 );
 
+/** The actions whose card can take the place of an open one. */
+const PROPOSES: ReadonlySet<string> = new Set(["propose", "close", "site", "experiment"]);
 const ENDED: ReadonlySet<string> = new Set(["completed", "stopped", "skipped", "cancelled"]);
 /** How long a start is waited for, before the dispatcher is told to look again. */
 const START_WAITS = "1 minute";
@@ -50,6 +55,7 @@ interface ActInput {
   readonly body?: string | undefined;
   readonly ticket?: string | undefined;
   readonly runId?: string | undefined;
+  readonly replaces?: string | undefined;
 }
 
 /** Where a card's run stands: it asks the owner at once, unless it finds it has nothing to ask. */
@@ -81,9 +87,15 @@ const askedNow = Effect.fn("dispatch.askedNow")(function* (
 const propose = Effect.fn("dispatch.propose")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
-  input: ActInput,
+  input: ActInput & { readonly text?: string | undefined },
 ) {
   if (input.title === undefined) return yield* invalid("propose needs `title`.");
+  const what = input.ticket === undefined ? undefined : (input.text ?? "").trim();
+  if (what !== undefined && (what.length > QUESTION_TITLE_LIMIT || !oneLine(what))) {
+    return yield* invalid(
+      `To change a ticket, say in \`text\` what changes, in one line of at most ${QUESTION_TITLE_LIMIT} characters, none of them invisible: it is the card's title.`,
+    );
+  }
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-propose",
@@ -91,7 +103,8 @@ const propose = Effect.fn("dispatch.propose")(function* (
         projectId,
         title: input.title,
         body: input.body ?? "",
-        ...(input.ticket === undefined ? {} : { ticket: input.ticket }),
+        ...(input.ticket === undefined ? {} : { ticket: input.ticket, what }),
+        ...(yield* replacing(workflows, projectId, input.replaces)),
       },
       {
         idempotencyKey: yield* newKey(proposalsKey(projectId)),
@@ -131,7 +144,14 @@ const proposeExperiment = Effect.fn("dispatch.proposeExperiment")(function* (
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-experiment",
-      { projectId, workflow, title, body, input: given },
+      {
+        projectId,
+        workflow,
+        title,
+        body,
+        input: given,
+        ...(yield* replacing(workflows, projectId, input.replaces)),
+      },
       {
         idempotencyKey: yield* newKey(experimentsKey(projectId)),
         ...(yield* aboutDispatcher(projectId)),
@@ -180,7 +200,7 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-site",
-      { projectId, site, why },
+      { projectId, site, why, ...(yield* replacing(workflows, projectId, input.replaces)) },
       {
         idempotencyKey: yield* newKey(`${sitesKey(projectId)}${site}/`),
         ...(yield* aboutDispatcher(projectId)),
@@ -213,7 +233,13 @@ const close = Effect.fn("dispatch.close")(function* (
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-close",
-      { projectId, ticket: input.ticket, as: input.as, why },
+      {
+        projectId,
+        ticket: input.ticket,
+        as: input.as,
+        why,
+        ...(yield* replacing(workflows, projectId, input.replaces)),
+      },
       {
         idempotencyKey: yield* newKey(closesKey(projectId)),
         ...(yield* aboutDispatcher(projectId)),
@@ -426,7 +452,12 @@ const wake = Effect.fn("dispatch.wake")(function* (
   };
 });
 
-/** One line under an open question of a run of the project, as the dispatcher's own advice. */
+/** Whether a question names a choice its card can send the advice under it with (`data.advice`). */
+const sendsAdvice = (request: unknown) =>
+  typeof (request as { readonly data?: { readonly advice?: { readonly choice?: unknown } } } | null)
+    ?.data?.advice?.choice === "string";
+
+/** One line under an open question of a run of the project, or a card of the dispatcher's own. */
 const advise = Effect.fn("dispatch.advise")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
@@ -436,16 +467,20 @@ const advise = Effect.fn("dispatch.advise")(function* (
     return yield* invalid("advise needs `runId`, `question` and `text`.");
   }
   const text = input.text.trim();
-  if (text.length > ADVICE_LIMIT || !oneLine(text)) {
-    return yield* invalid(
-      `Advice is one line of at most ${ADVICE_LIMIT} characters, none of them invisible.`,
-    );
+  if (!oneLine(text)) {
+    return yield* invalid("Advice is one line, with no invisible characters.");
   }
   const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));
-  if (!aboutTicketOf(found.run, projectId)) {
-    return yield* invalid(`Run ${input.runId} is not about a ticket of your project.`);
+  if (!aboutTicketOf(found.run, projectId) && cardOf(found.run, projectId) === undefined) {
+    return yield* invalid(
+      `Run ${input.runId} is not about a ticket of your project, nor a card of yours.`,
+    );
   }
   const open = found.questions.find((question) => question.name === input.question);
+  const most = open !== undefined && sendsAdvice(open.request) ? INSTRUCTION_LIMIT : ADVICE_LIMIT;
+  if (text.length > most) {
+    return yield* invalid(`Advice under this question is at most ${most} characters.`);
+  }
   const advised =
     open?.asking === undefined
       ? "not_open"
@@ -467,6 +502,9 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
     Effect.gen(function* () {
       const projectId = yield* dispatcherProject;
       const workflows = yield* Workflows.Workflows;
+      if (input.replaces !== undefined && !PROPOSES.has(input.action)) {
+        return yield* invalid("Only propose, close, site and experiment take `replaces`.");
+      }
       if (input.action === "propose") return { done: yield* propose(workflows, projectId, input) };
       if (input.action === "experiment") {
         return { done: yield* proposeExperiment(workflows, projectId, input) };
@@ -482,7 +520,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       }
       return input.runId === undefined
         ? {
-            open: (yield* openQuestions(workflows, projectId)).map(({ runId, title }) => ({
+            open: (yield* openCards(workflows, projectId)).map(({ runId, title }) => ({
               runId,
               title,
             })),

@@ -228,9 +228,17 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
+const REASON_KEPT = 1_000;
 const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
+/** `value` with its `reason` cut, if the whole is too long to be kept as data. */
+export const reasonCut = (value: Schema.Json): Schema.Json => {
+  // With room for a key around it.
+  if (jsonText(value).length <= STEP_RESULT_KEPT - 100 || typeof value !== "object") return value;
+  if (value === null || !("reason" in value) || typeof value.reason !== "string") return value;
+  return { ...value, reason: `${graphemePrefix(value.reason, REASON_KEPT)}…` };
+};
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => graphemePrefix(text, DETAIL_KEPT);
 /**
@@ -1531,6 +1539,15 @@ export const make = Effect.gen(function* () {
               ON CONFLICT (run_id, name) DO NOTHING
               RETURNING name
             `;
+            if (wait.requestJson !== null) {
+              // Its step says from when it could be answered, also once its wait is gone.
+              yield* sql`
+                UPDATE workflow_steps SET started_at = waits.opened_at
+                FROM workflow_waits AS waits
+                WHERE workflow_steps.run_id = ${wait.runId} AND workflow_steps.name = ${wait.name}
+                  AND waits.run_id = workflow_steps.run_id AND waits.name = workflow_steps.name
+              `;
+            }
             if (rows.length === 0) return rows;
             // Kept with the step, as its wait is not: a reader sees what was asked beside the answer.
             // A question asked again under its name drops the earlier answer, so a read never pairs

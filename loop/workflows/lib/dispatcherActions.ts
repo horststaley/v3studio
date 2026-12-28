@@ -4,6 +4,7 @@
 // thread, naming its V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchesOf } from "./decide.ts";
+import { inPlace, Replaces, unanswered } from "./dispatcherCards.ts";
 import { dispatcherClose } from "./dispatcherClose.ts";
 import { dispatcherExperiments } from "./dispatcherExperiments.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
@@ -291,12 +292,16 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         body: Schema.String,
         /** The ticket to change, by its web address; none files a new one. */
         ticket: Schema.optional(Schema.String),
+        /** What a change changes, in a few words of the dispatcher's; one from before had none. */
+        what: Schema.optional(Schema.String),
+        replaces: Replaces,
       }),
       asks: PROPOSAL_ASKS,
       listed: "background",
     },
-    Effect.fn(function* (proposal) {
-      yield* T3.title(`Proposal: ${cut(spelled(proposal.title), 120)}`);
+    Effect.fn(function* (proposal, run) {
+      const what = proposal.what === undefined ? undefined : spelled(proposal.what);
+      yield* T3.title(`Proposal: ${cut(what ?? spelled(proposal.title), 120)}`);
       const who = yield* acting(proposal);
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");
@@ -317,6 +322,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   body: Schema.optional(Schema.String),
                   // Optional for the same reason; absent too when the ticket never ran.
                   ran: Schema.optional(Schema.Struct({ line: Schema.String, yes: Schema.String })),
+                  // Optional for the same reason.
+                  issue: Schema.optional(T3.Issue),
                 }),
                 label: { title: "Reading the ticket it would change", ...kept },
               },
@@ -328,6 +335,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   unfit: (yield* unfit(who, changing, detail)) ?? null,
                   title: detail.title,
                   body: detail.body,
+                  issue: yield* asIssue(detail),
                   ...(last === undefined
                     ? {}
                     : {
@@ -345,13 +353,15 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (before?.unfit != null) return yield* stop(before.unfit);
       // Trimmed before the card shows it, as a tracker keeps it: the owner approves what is filed.
       const text = { title: proposal.title.trim(), body: proposal.body.trim() };
-      const answer = yield* ask("proposal", {
+      const card = ask("proposal", {
         kind: "proposal",
         label: { title: "Asking the owner to approve it" },
         title: cut(
           before === null
             ? `File this ticket? ${spelled(text.title)}`
-            : `Change ${before.displayKey} to read like this?`,
+            : what === undefined
+              ? `Change ${before.displayKey} to read like this?`
+              : `Change ${before.displayKey}? ${what}`,
           200,
         ),
         choices: [
@@ -370,10 +380,27 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         },
         timeout: PROPOSAL_WAITS,
       });
+      // One open card to change a ticket at a time: a Yes to an older one would file words the
+      // dispatcher no longer stands by, and leave the newer one out of date.
+      const answer = yield* inPlace(run, "proposal", card, {
+        replaces: proposal.replaces,
+        // A run from before `issue` takes none back; a newer one still takes back its card.
+        ...(before?.issue === undefined
+          ? {}
+          : {
+              changes: {
+                ticket: before.issue,
+                workflow: PROPOSALS,
+                keyPrefix: keys.dispatcherProposals(proposal.projectId),
+              },
+            }),
+      });
       if (Option.isNone(answer)) {
-        return {
-          text: `The owner didn't answer within ${PROPOSAL_WAITS}, so nothing was ${changing === undefined ? "filed" : "changed"}`,
-        };
+        const nothing = `so nothing was ${changing === undefined ? "filed" : "changed"}`;
+        return yield* unanswered(run, "proposal", {
+          ranOut: `The owner didn't answer within ${PROPOSAL_WAITS}, ${nothing}`,
+          takenBack: `It was taken back before the owner answered, ${nothing}`,
+        });
       }
       // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
       // or a thread is no one's.
@@ -511,11 +538,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         site: Schema.String,
         /** Why the dispatcher wants it, in its own words. */
         why: Schema.String,
+        replaces: Replaces,
       }),
       asks: { site: "Allow a site" },
       listed: "background",
     },
-    Effect.fn(function* ({ projectId, site, why }, run) {
+    Effect.fn(function* ({ projectId, site, why, replaces }, run) {
       yield* T3.title(`Site: ${site}`);
       const who = yield* acting({ projectId });
       if (who === null) {
@@ -530,12 +558,15 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             keyPrefix: `${keys.dispatcherSites(projectId)}${site}/`,
             status: GOING,
           }),
-          // Newest first: the oldest going one asks.
-          (runs) => runs.length > 0 && runs[runs.length - 1]?.id !== run.id,
+          // Newest first: the oldest going one asks, but for the one this replaces.
+          (all) => {
+            const others = all.filter((one) => one.id !== replaces?.run);
+            return others.length > 0 && others[others.length - 1]?.id !== run.id;
+          },
         ),
       );
       if (another) return yield* stop(`The owner has a card for ${site} already`);
-      const answer = yield* ask("site", {
+      const card = ask("site", {
         kind: "site",
         label: { title: "Asking the owner to allow the site" },
         title: `Let ${who.name}'s dispatcher reach ${site}?`,
@@ -553,10 +584,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         },
         timeout: PROPOSAL_WAITS,
       });
+      const answer = yield* inPlace(run, "site", card, { replaces });
       if (Option.isNone(answer)) {
-        return {
-          text: `The owner didn't answer within ${PROPOSAL_WAITS}, so ${site} stays closed`,
-        };
+        return yield* unanswered(run, "site", {
+          ranOut: `The owner didn't answer within ${PROPOSAL_WAITS}, so ${site} stays closed`,
+          takenBack: `It was taken back before the owner answered, so ${site} stays closed`,
+        });
       }
       const by = answer.value;
       if (typeof by.answeredBySession !== "string" || by.answeredBySession === "") {

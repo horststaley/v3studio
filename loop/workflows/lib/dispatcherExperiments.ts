@@ -2,6 +2,7 @@
 // it stops and its whole input, as the experiment's own workflow reads them, and one Yes starts
 // one run of exactly that input. The workflow holds the run to its limits; nothing here does.
 import { spelled, written } from "./briefs.ts";
+import { inPlace, Replaces, unanswered } from "./dispatcherCards.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop } from "./projects.ts";
 import { GOING, ofAnotherProject } from "./wakes.ts";
@@ -139,6 +140,7 @@ export const dispatcherExperiments = (
         /** What it tries and why, in the dispatcher's words. */
         body: Schema.String,
         input: Schema.Json,
+        replaces: Replaces,
       }),
       asks: { experiment: "Approve an experiment" },
       listed: "background",
@@ -158,11 +160,12 @@ export const dispatcherExperiments = (
           label: { title: "Reading what the experiment may cost", ...kept },
         },
         Effect.gen(function* () {
-          const open = yield* T3.runs({
+          const all = yield* T3.runs({
             workflow: EXPERIMENTS,
             keyPrefix: keys.dispatcherExperimentProposals(asked.projectId),
             status: GOING,
           });
+          const open = all.filter((one) => one.id !== asked.replaces?.run);
           // Newest first: of two proposed at once, the later sees the earlier.
           const mine = open.findIndex((one) => one.id === run.id);
           const thread = (open[mine]?.subject?.address as { readonly threadId?: unknown } | null)
@@ -173,7 +176,7 @@ export const dispatcherExperiments = (
           if (mine !== open.length - 1) {
             return {
               refused:
-                "Another experiment you proposed is still open: wait for the owner's answer, or cancel it",
+                "Another experiment you proposed is still open: wait for the owner's answer, take it back, or name it in `replaces`",
             };
           }
           // Read after the open ones: one of those that ended meanwhile has started its run by now.
@@ -183,7 +186,7 @@ export const dispatcherExperiments = (
       );
       if ("refused" in ready) return yield* stop(ready.refused);
       const { threadId, ...card } = ready;
-      const answer = yield* ask("experiment", {
+      const question = ask("experiment", {
         kind: "experiment",
         label: { title: "Asking the owner to approve it" },
         title: cut(
@@ -197,8 +200,12 @@ export const dispatcherExperiments = (
         data: { body: experimentBody(asked, card) },
         timeout: WAITS,
       });
+      const answer = yield* inPlace(run, "experiment", question, { replaces: asked.replaces });
       if (Option.isNone(answer)) {
-        return { text: `The owner didn't answer within ${WAITS}, so nothing was started` };
+        return yield* unanswered(run, "experiment", {
+          ranOut: `The owner didn't answer within ${WAITS}, so nothing was started`,
+          takenBack: "It was taken back before the owner answered, so nothing was started",
+        });
       }
       if (answer.value.choice !== "Yes") return { text: "The owner said no" };
       // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client

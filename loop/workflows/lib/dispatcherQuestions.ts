@@ -4,6 +4,7 @@
 // nothing here starts, files, merges or permits anything.
 import { spelled, written } from "./briefs.ts";
 import { named } from "./cards.ts";
+import { unanswered } from "./dispatcherCards.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject, span } from "./projects.ts";
 import { Answered, GOING } from "./wakes.ts";
@@ -115,7 +116,6 @@ export const dispatcherQuestions = (
           returns: Schema.Union([
             Schema.Struct({ refused: Schema.String }),
             Schema.Struct({
-              at: Schema.Number,
               waits: Schema.String,
               about: Schema.NullOr(Schema.String),
               link: Schema.NullOr(Schema.Struct({ label: Schema.String, url: Schema.String })),
@@ -140,10 +140,8 @@ export const dispatcherQuestions = (
           }
           const p = yield* readProject(loop, who.name);
           const waits = p.timeouts.question;
-          // Read last, as the card goes up then: a slow ticket read isn't part of its wait.
-          const at = Effect.sync(Date.now);
           if (asked.ticket === undefined) {
-            return { at: yield* at, waits, about: asked.run ?? null, link: null };
+            return { waits, about: asked.run ?? null, link: null };
           }
           const ticket = { project: who.project, url: asked.ticket };
           const detail = yield* issues.read(ticket);
@@ -151,7 +149,6 @@ export const dispatcherQuestions = (
             return { refused: `${detail.displayKey} isn't one of your project's tickets` };
           }
           return {
-            at: yield* at,
             waits,
             about: `${detail.displayKey} ${detail.title}`,
             link: /^https?:\/\//.test(detail.url)
@@ -182,24 +179,10 @@ export const dispatcherQuestions = (
         timeout: span(ready.waits),
       });
       if (Option.isNone(answer)) {
-        // Taken back, a question ends as one that ran out does, only sooner.
-        const ranOut = yield* step(
-          "ran-out",
-          {
-            returns: Schema.Boolean,
-            label: { title: "Checking whether the question ran out", ...kept },
-          },
-          Effect.map(
-            Effect.sync(Date.now),
-            (now) =>
-              now >= ready.at + Duration.toMillis(Duration.fromInputUnsafe(span(ready.waits))),
-          ),
-        );
-        return {
-          text: ranOut
-            ? `The owner didn't answer within ${ready.waits}, which counts as no`
-            : "The question was taken back before the owner answered",
-        };
+        return yield* unanswered(run, QUESTION, {
+          ranOut: `The owner didn't answer within ${ready.waits}, which counts as no`,
+          takenBack: "The question was taken back before the owner answered",
+        });
       }
       const { choice, reason, answeredBySession: session } = answer.value;
       // Only an app the owner signed in to records a session: an answer from the CLI, an MCP
