@@ -120,6 +120,24 @@ const fixing: Agent = (turn, world) => {
   return undefined;
 };
 
+describe("a ticket changed before its proof", () => {
+  it("is reviewed again before a proof is offered, which then has the new text", async () => {
+    const ended = await runTicket(
+      proving({
+        rewrites: (at) =>
+          at === "review/1/reviewer-1" ? [{ body: "Bound the ring at 7." }] : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended).filter((name) => /^proof\/\d+\/offer$/.test(name))).toEqual([
+      "proof/2/offer",
+    ]);
+    const offer = ended.world.turns.find((turn) => turn.step === "proof/2/offer")?.prompt;
+    expect(offer).toContain("## The owner changed the ticket");
+    expect(offer).toContain("```text\nBound the ring at 7.\n```");
+  });
+});
+
 /** Nothing the run keeps, shows or sends anywhere shows the key. */
 const keyNowhere = (ended: Awaited<ReturnType<typeof runTicket>>) => {
   const kept = JSON.stringify({

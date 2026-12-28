@@ -81,7 +81,7 @@ interface Reads {
 }
 
 /** Whether two texts of a ticket read the same, but for how its tracker keeps Markdown. */
-const reads = (one: Omit<Reads, "url">, other: Omit<Reads, "url">) =>
+export const reads = (one: Omit<Reads, "url">, other: Omit<Reads, "url">) =>
   one.title === other.title && sameText(one.body, other.body);
 
 /**
@@ -93,6 +93,10 @@ export const matches = (approval: typeof Approval.Type, now: Reads) =>
 
 export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
   store.entry(keys.dispatcherApproval(name, issue), Approval);
+
+/** Whether run `runId` takes the owner's changes to its ticket: one from before it could has none. */
+export const followsTicket = (runId: string) =>
+  store.entry(keys.followsTicket(runId), Schema.Literal(true));
 
 /**
  * Whether a Yes covers the start of the run `key`, the ticket's last run being `last`: given after
@@ -129,11 +133,17 @@ const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
 /** What the card says of a ticket's last run: a line above its text, and what a Yes then does. */
-const ranBefore = (displayKey: string, last: Pick<Listed, "status" | "detail">) => {
+const ranBefore = (
+  displayKey: string,
+  last: Pick<Listed, "status" | "detail">,
+  follows: boolean,
+) => {
   if (going(last)) {
     return {
       line: `${displayKey}'s run is still going: a Yes given before it ends doesn't start it again.`,
-      yes: "Change it as written; the run going now keeps the text it began with.",
+      yes: follows
+        ? "Change it as written; the run going now gets it before its next review, fix or merge."
+        : "Change it as written; the run going now keeps the text it began with.",
     };
   }
   if (last.status === "completed") {
@@ -308,7 +318,15 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   unfit: (yield* unfit(who, changing, detail)) ?? null,
                   title: detail.title,
                   body: detail.body,
-                  ...(last === undefined ? {} : { ran: ranBefore(detail.displayKey, last) }),
+                  ...(last === undefined
+                    ? {}
+                    : {
+                        ran: ranBefore(
+                          detail.displayKey,
+                          last,
+                          Option.isSome(yield* followsTicket(last.id).get),
+                        ),
+                      }),
                 };
               }),
             );

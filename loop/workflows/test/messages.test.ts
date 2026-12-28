@@ -260,7 +260,7 @@ describe("a dispatcher's messages to a run whose builder isn't working", () => {
     });
     const source = NodeFS.readFileSync(TICKET, "utf8");
     const before = source.replace(
-      /Effect\.map\(\s*Effect\.tap\(ticketFacts\(issue\)[\s\S]*?as const \}\),\s*\),/,
+      /Effect\.gen\(function\* \(\) \{\s*\/\/ Read before the ticket[\s\S]*?\n {6}\}\),/,
       "ticketFacts(issue),",
     );
     if (before === source) throw new Error("ticket.ts no longer marks a run that keeps messages.");

@@ -125,8 +125,9 @@ export const Landed = Schema.Union([
 export type Landed = typeof Landed.Type;
 
 /**
- * The ticket as the run reads it once. `messages` marks a run that gives its builder what its
- * dispatcher told it between steps, so one from before that replays as it was.
+ * The ticket as the run first reads it. `messages` marks a run that gives its builder what its
+ * dispatcher told it between steps, and `approval` one that looks for the owner's changes to the
+ * ticket, so one from before either replays as it was.
  */
 export const TicketFacts = Schema.Struct({
   key: Schema.String,
@@ -136,6 +137,8 @@ export const TicketFacts = Schema.Struct({
   body: Schema.String,
   closed: Schema.Boolean,
   messages: Schema.optional(Schema.Literal(true)),
+  /** When the owner's last Yes to the ticket was kept, read just before it; null without one. */
+  approval: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TicketFacts = typeof TicketFacts.Type;
 

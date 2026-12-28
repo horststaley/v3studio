@@ -70,6 +70,8 @@ export const WakeEvent = Schema.Struct({
     "ready",
     "answered",
     "report",
+    "edited",
+    "again",
   ]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
@@ -302,6 +304,17 @@ export const watch = (
   };
 };
 
+/** `state` with `event`, of a run going, queued after whatever waits; as it is if it was before. */
+export const queueOnce = (state: Watched, event: WakeEvent): Watched =>
+  state.told.includes(event.id)
+    ? state
+    : {
+        ...state,
+        told: [...state.told, event.id],
+        next: state.next + 1,
+        queue: [...state.queue, { seq: state.next, event }],
+      };
+
 /** `state` with `report` queued, after whatever waits. */
 export const queueReport = (state: Watched, report: Report): Watched => ({
   ...state,
@@ -511,6 +524,10 @@ const line = (event: WakeEvent) => {
       return event.answer === undefined
         ? `${run} ended.${link}`
         : `${answerLine(event.answer)}${link}`;
+    case "edited":
+      return `The ticket of the run ${quote(event.title)} was edited in its tracker, and the owner hasn't approved it as it reads now. The run goes on with the text it has. If the edit should count, propose the ticket as it reads now: on the owner's Yes the run takes it.${link}`;
+    case "again":
+      return `The owner said to merge the pull request of the run ${quote(event.title)}, but had changed its ticket meanwhile, so it isn't merged yet. The same version is reviewed once more, against the new text, and merges if every reviewer approves it.${link}`;
     case "report":
       return "";
     case "idle":

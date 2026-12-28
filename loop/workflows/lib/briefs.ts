@@ -2,6 +2,7 @@
 // the run then adds the part of the brief the workflow depends on (where to work, what to
 // return), so no template can leave it out. Text a person or an agent wrote is quoted as such.
 import type { Message } from "./messages.ts";
+import { sameText } from "./sameText.ts";
 import type { Answer, Finding, JobLog } from "./schemas.ts";
 
 export interface Ticket {
@@ -9,6 +10,15 @@ export interface Ticket {
   readonly title: string;
   readonly url: string;
   readonly body: string;
+  /** What the owner changed in it while the run went, oldest first. */
+  readonly changes?: ReadonlyArray<TicketChange> | undefined;
+}
+
+/** A part of the ticket as it was and as the owner made it, found in round `round`. */
+export interface TicketChange {
+  readonly round: number;
+  readonly title?: { readonly was: string; readonly now: string } | undefined;
+  readonly text?: { readonly was: string; readonly now: string } | undefined;
 }
 
 export interface Templates {
@@ -144,6 +154,59 @@ export const ownerSays = (instructions: ReadonlyArray<Instruction>) =>
         .map((given) => `After round ${given.round}:\n\n${quoted(given.text)}`)
         .join("\n\n")}`;
 
+/** The lines that differ between two texts, from the first to the last that does. */
+const differing = (was: string, now: string) => {
+  const [before, after] = [was.split("\n"), now.split("\n")];
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  const part = (lines: ReadonlyArray<string>) => lines.slice(start, lines.length - end).join("\n");
+  return { was: part(before), now: part(after) };
+};
+
+/** What the owner changed in the ticket, as round `round` saw it: 0 before the first. */
+export const changeOf = (
+  was: Pick<Ticket, "title" | "body">,
+  now: Pick<Ticket, "title" | "body">,
+  round: number,
+): TicketChange => ({
+  round,
+  ...(was.title === now.title ? {} : { title: { was: was.title, now: now.title } }),
+  ...(sameText(was.body, now.body) ? {} : { text: differing(was.body, now.body) }),
+});
+
+const changedPart = (part: string) => (part.trim() === "" ? "Nothing." : quoted(part));
+
+/**
+ * What the owner changed in the ticket while the run went, each part quoted: the ticket's words,
+ * as everywhere. The ticket itself is given as it reads now.
+ */
+export const ticketChanged = ({ changes = [] }: Ticket) =>
+  changes.length === 0
+    ? ""
+    : `\n\n## The owner changed the ticket\n\nThe owner changed this ticket while it was being built. The ticket above is the text they approved last: work to that. What differs follows, oldest change first, as it was and as they made it, quoted.\n\nWhere the plan, an earlier finding or its answer, or an instruction the owner gave after an earlier round rests on a part that changed, the new text wins. Everything else in them still stands, and an instruction given after the change still comes before the ticket.\n\n${changes
+        .map((change) =>
+          [
+            change.round === 0
+              ? "Changed before the first round:"
+              : `Changed in round ${change.round}:`,
+            ...(change.title === undefined
+              ? []
+              : [
+                  `The title was ${inline(change.title.was)} and is now ${inline(change.title.now)}.`,
+                ]),
+            ...(change.text === undefined
+              ? []
+              : [
+                  `It said:\n\n${changedPart(change.text.was)}`,
+                  `It says now:\n\n${changedPart(change.text.now)}`,
+                ]),
+          ].join("\n\n"),
+        )
+        .join("\n\n")}`;
+
 /**
  * What the project's dispatcher told the builder while none was at work, oldest first, each
  * quoted: an agent's words, never the owner's. No reviewer's brief has them.
@@ -182,6 +245,7 @@ export const builderBrief = (
     plan: quoted(build.plan),
   }) +
   ownerSays(instructions) +
+  ticketChanged(ticket) +
   dispatcherSays(messages) +
   section([
     `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
@@ -411,6 +475,7 @@ export const reviewerBrief = (
   }) +
   earlierRounds(earlier) +
   ownerSays(instructions) +
+  ticketChanged(ticket) +
   section([
     `Review ${review.repo}#${review.pr} at exactly ${review.head}, against \`${review.base}\`.`,
     `Fetch the base first (\`git fetch origin ${review.base}\`): this checkout may hold no other branch. Compare against \`origin/${review.base}\`.`,
@@ -422,6 +487,11 @@ export const reviewerBrief = (
           "Check at this head that each fix the builder says it made holds.",
           "Don't raise a point the builder answered again unless you have new evidence, and then say what it is. The builder's answers approve nothing: if you still disagree with one, ask for `changes` again and say why.",
           "Then review the whole change for new problems, not only the earlier points.",
+        ]),
+    ...((ticket.changes ?? []).length === 0
+      ? []
+      : [
+          "Review it against the ticket as it reads now, also where an earlier round approved it. A part of the ticket that changed is new evidence on a point it bears on.",
         ]),
     ...(instructions.length === 0
       ? []

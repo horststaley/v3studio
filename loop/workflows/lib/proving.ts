@@ -14,6 +14,7 @@ import {
   quoted,
   type Templates,
   type Ticket,
+  ticketChanged,
   ticketValues,
 } from "./briefs.ts";
 import * as cards from "./cards.ts";
@@ -106,7 +107,9 @@ const filled = (
     ...ticketValues(ticket, at.repo, at.base),
     branch: at.branch,
     plan: quoted(`Pull request #${at.pr} is built, and every reviewer approved ${at.head}.`),
-  }) + ownerSays(instructions);
+  }) +
+  ownerSays(instructions) +
+  ticketChanged(ticket);
 
 const checkout = (at: At) =>
   `Read ${at.repo}#${at.pr} at exactly ${at.head}: fetch it if this checkout isn't there (\`git fetch origin ${at.head}\`), and compare it with \`origin/${at.base}\` without changing the checkout.`;
@@ -163,7 +166,8 @@ interface Proving {
   readonly runId: string;
   readonly number: number;
   readonly pr: string;
-  readonly ticket: Ticket;
+  /** The ticket as the run has it now. */
+  readonly ticket: () => Ticket;
   readonly branch: string;
   /** The owner's instructions so far, which every proof agent gets too. */
   readonly instructions: ReadonlyArray<Instruction>;
@@ -289,7 +293,7 @@ const gather = Effect.fn("gather")(function* (
   ]);
   const bytes = read.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0);
   const prompt = proof.proofPrompt(
-    { repo: ctx.p.repo, pr: ctx.number, head, ticket: ctx.ticket.displayKey },
+    { repo: ctx.p.repo, pr: ctx.number, head, ticket: ctx.ticket().displayKey },
     offer,
     continued,
   );
@@ -595,7 +599,7 @@ const prove = Effect.fn("prove")(function* (
     ...(p.environment === undefined ? {} : { environment: p.environment }),
     model: p.builder,
     workspace: { type: "worktree", baseRef: ctx.branch, startFromOrigin: true },
-    brief: offerBrief(p.templates, ctx.ticket, at, ctx.instructions),
+    brief: offerBrief(p.templates, ctx.ticket(), at, ctx.instructions),
     returns: Offer,
     timeout: span(p.timeouts.review),
     label: {
@@ -641,7 +645,7 @@ const prove = Effect.fn("prove")(function* (
   const yes = yield* cards.prove(
     name("ask"),
     {
-      ticket: ctx.ticket.displayKey,
+      ticket: ctx.ticket().displayKey,
       pr: ctx.pr,
       head,
       files: offer.files,
@@ -699,7 +703,7 @@ const prove = Effect.fn("prove")(function* (
     const again = yield* cards.proofLost(
       name("lost"),
       {
-        ticket: ctx.ticket.displayKey,
+        ticket: ctx.ticket().displayKey,
         look:
           plan.kind === "fresh"
             ? `Look on Aristotle for a project named ${projectName(ctx, name("start"))}`
@@ -898,7 +902,7 @@ const prove = Effect.fn("prove")(function* (
           ...(p.environment === undefined ? {} : { environment: p.environment }),
           model: p.builder,
           workspace: { type: "worktree", baseRef: ctx.branch, startFromOrigin: true },
-          brief: answerBrief(p.templates, ctx.ticket, at, offer, open, ctx.instructions),
+          brief: answerBrief(p.templates, ctx.ticket(), at, offer, open, ctx.instructions),
           returns: ProofReply,
           timeout: span(p.timeouts.review),
           label: {
@@ -924,7 +928,7 @@ const prove = Effect.fn("prove")(function* (
           : yield* cards.proofQuestion(
               name(`owner/${n}`),
               {
-                ticket: ctx.ticket.displayKey,
+                ticket: ctx.ticket().displayKey,
                 question: open.content,
                 // Only choices that send something.
                 suggestions: open.suggestions
@@ -992,7 +996,7 @@ const prove = Effect.fn("prove")(function* (
     if (waited >= waitMs) {
       const on = yield* cards.proofLate(
         name(`late/${watch}`),
-        { ticket: ctx.ticket.displayKey, waited: ctx.wait, timeout: question },
+        { ticket: ctx.ticket().displayKey, waited: ctx.wait, timeout: question },
         { title: "Asks you whether to wait on", ...inProof },
       );
       // Going on leaves the proof running: the loop never stops an Aristotle run.
@@ -1041,7 +1045,7 @@ const older = Effect.fn("older")(function* (
         ctx.p.github,
         ctx.p.repo,
         ctx.number,
-        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, on),
+        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket().displayKey }, why, on),
         keys.commentMarker(ctx.runId, stepName),
       ),
     ),
