@@ -502,6 +502,36 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
+  it.effect("finds a ticket by the key it got in Linear since, also when left as it is", () => {
+    const garden = world([linearIssue("DEMO-1"), linearIssue("DEMO-2")]);
+    return Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
+      yield* bind(GARDEN);
+      yield* lookAndBring;
+      yield* act({ _tag: "move" });
+      yield* comment("DEMO-1", "Changed here.");
+      const moved = (from: string, key: string, more = {}) =>
+        linearIssue(key, { id: linearIssue(from).id, previousIdentifiers: [from], ...more });
+      garden.projects[0]!.issues = [
+        moved("DEMO-1", "NEW-1"),
+        moved("DEMO-2", "NEW-2", { trashed: true }),
+      ];
+      expect((yield* lookAndBring).result).toMatchObject({
+        trash: 1,
+        left: [{ key: "NEW-1", reason: "changed-in-both" }],
+      });
+      for (const [key, here] of [
+        ["NEW-1", "DEMO-1"],
+        ["DEMO-1", "DEMO-1"],
+        ["NEW-2", "DEMO-2"],
+      ]) {
+        expect(
+          yield* issues.resolveUrl(`https://linear.app/demo/issue/${key}`, GARDEN),
+        ).toMatchObject({ tracker: V3, key: here });
+      }
+    }).pipe(Effect.provide(freshServer(linearStandIn(garden))));
+  });
+
   it.effect("leaves a ticket in the project here it came over to, and names it", () => {
     const garden = world([linearIssue("DEMO-1")]);
     const inMeadow = Effect.gen(function* () {

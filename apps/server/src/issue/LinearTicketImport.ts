@@ -323,6 +323,16 @@ const make = Effect.gen(function* () {
               ${toJson(ticket.trashed ? { formerKeys: ticket.formerKeys } : ticket)})
             ON CONFLICT (project_id, source_id) DO NOTHING
           `;
+          // One that is here is found by a key it got in Linear since, also when it is left as it is.
+          yield* sql`
+            UPDATE builtin_issue_sources SET keys_json = (
+              SELECT json_group_array(value) FROM (
+                SELECT value FROM json_each(keys_json)
+                UNION SELECT value FROM json_each(${toJson([ticket.key, ...ticket.formerKeys])})
+              )
+            )
+            WHERE source_id = ${ticket.id}
+          `;
         }
         yield* noteGivenOut(
           sql,
