@@ -89,39 +89,55 @@ describe("NAMED_SETTINGS", () => {
   });
 });
 
+// Every setting and choice that got a new name, by the old one and the new one.
 describe("settings that got a new name", () => {
-  it.each([
-    ["Pull request routing", "SettingsEnvironments"],
-    ["Preview tunnel", "SettingsAccess"],
-    ["Open local servers elsewhere", "SettingsAccess"],
-    ["Connect from any network", "SettingsAccess"],
-    ["Hold webhooks", "SettingsAccess"],
-    ["Static prefix", "SettingsWorktrees"],
-    ["Semantic prefix", "SettingsWorktrees"],
-    ["Check provider updates", "SettingsEnvironmentMaintenance"],
-    ["Provider update checks", "SettingsEnvironmentMaintenance"],
-    ["Read and act", "SettingsEnvironments"],
-    ["Connect from anywhere", "SettingsAccess"],
-    ["Open its local sites from other devices", "SettingsAccess"],
-    ["Keep webhooks while it's off", "SettingsAccess"],
-    ["Pull request sharing", "SettingsEnvironments"],
-    ["See pull requests", "SettingsEnvironments"],
-    ["See and change them", "SettingsEnvironments"],
-    ["Always the same prefix", "SettingsWorktrees"],
-    ["A prefix that fits the work", "SettingsWorktrees"],
-    ["As the repository says", "SettingsWorktrees"],
-    ["Only the repository's own", "SettingsWorktrees"],
-    ["Look for new agent versions", "SettingsEnvironmentMaintenance"],
-    ["All", "SettingsWorktrees"],
-    ["None", "SettingsWorktrees"],
-    ["Inherit", "SettingsWorktrees"],
-    ["Recursive", "SettingsWorktrees"],
-    ["Top level only", "SettingsWorktrees"],
-    ["Skip", "SettingsWorktrees"],
-    ["Read PRs", "SettingsEnvironments"],
-    ["Managed tunnel", "SettingsAccess"],
-  ])("finds the page by %s, an old name or the words on it", (query, id) => {
+  it.each(
+    Object.entries({
+      SettingsEnvironments: [
+        "Pull request routing",
+        "Pull request sharing",
+        "Read PRs",
+        "See pull requests",
+        "Read and act",
+        "See and change them",
+      ],
+      SettingsAccess: [
+        "Managed tunnel",
+        "Connect from any network",
+        "Connect from anywhere",
+        "From any network, through T3 Connect",
+        "Preview tunnel",
+        "Open local servers elsewhere",
+        "Open its local sites from other devices",
+        "Such as a page an agent is building",
+        "Hold webhooks",
+        "Keep webhooks while it's off",
+      ],
+      SettingsThreads: ["Inherit", "As the repository says"],
+      SettingsWorktrees: [
+        "Static prefix",
+        "Always the same prefix",
+        "Semantic prefix",
+        "A prefix that fits the work",
+        "Inherit",
+        "As the repository says",
+        "Recursive",
+        "All",
+        "Top level only",
+        "Only the repository's own",
+        "Skip",
+        "None",
+      ],
+      SettingsEnvironmentMaintenance: [
+        "Check provider updates",
+        "Provider update checks",
+        "Look for new agent versions",
+      ],
+      SettingsEnvironmentSourceControl: ["More code hosts"],
+      SettingsProviderAccounts: ["More agents"],
+    }).flatMap(([id, names]) => names.map((name) => ({ id, name }))),
+  )("finds $id by $name", ({ id, name }) => {
     const rows = [{ id, label: "Its page" }];
-    expect(filterSettingsSections([{ rows }], query)).toEqual([{ rows }]);
+    expect(filterSettingsSections([{ rows }], name)).toEqual([{ rows }]);
   });
 });

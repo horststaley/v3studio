@@ -43,7 +43,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
     msg("Connect from anywhere"),
+    msg("From any network, through T3 Connect"),
     msg("Open its local sites from other devices"),
+    msg("Such as a page an agent is building"),
     msg("Keep webhooks while it's off"),
     // What these were called before, so a remembered name still leads here.
     "preview tunnel",
@@ -203,6 +205,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`default workspace`,
+    msg("As the repository says"),
+    "inherit",
     msg({ context: "settings search keyword" })`default permissions`,
     msg({ context: "settings search keyword" })`access`,
     msg({ context: "settings search keyword" })`response streaming`,
@@ -245,6 +249,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
+    msg("More agents"),
     msg("Show in Usage"),
     msg("Native sessions"),
     msg("Automatic updates"),
@@ -271,6 +276,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsEnvironmentSourceControl: [
     msg("Source control providers"),
+    msg("More code hosts"),
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
     msg({ context: "settings search keyword" })`co-authors`,

@@ -256,43 +256,59 @@ describe("searchSettings", () => {
     }
   });
 
-  it.each([
-    ["provider update checks", "provider-update-checks"],
-    ["hold webhooks while offline", "hold-webhooks-while-offline"],
-    ["preview tunnel", "preview-tunnel"],
-    ["open local servers elsewhere", "preview-tunnel"],
-    ["connect from any network", "t3-connect"],
-    ["read and act", "pull-request-routing"],
-    ["static prefix", "worktree-branch-naming"],
-    ["Connect from anywhere", "t3-connect"],
-    ["See pull requests", "pull-request-routing"],
-    ["See and change them", "pull-request-routing"],
-    ["Always the same prefix", "worktree-branch-naming"],
-    ["A prefix that fits the work", "worktree-branch-naming"],
-    ["As the repository says", "worktree-submodules"],
-    ["Only the repository's own", "worktree-submodules"],
-  ])("finds a renamed setting by its old name and by the words on it: %s", (query, id) => {
+  // Every setting and choice that got a new name, by the old one and the new one.
+  it.each(
+    Object.entries({
+      "provider-update-checks": ["Provider update checks", "Look for new agent versions"],
+      "hold-webhooks-while-offline": [
+        "Hold webhooks while offline",
+        "Keep webhooks while it's off",
+      ],
+      "t3-connect": [
+        "Managed tunnel",
+        "Connect from any network",
+        "Connect from anywhere",
+        "From any network, through T3 Connect",
+      ],
+      "preview-tunnel": [
+        "Preview tunnel",
+        "Open local servers elsewhere",
+        "Open its local sites from other devices",
+        "Such as a page an agent is building",
+      ],
+      "storage-artifacts": ["Delete old rotated logs", "Delete old logs"],
+      "storage-worktrees": ["Inherit", "Same as other projects"],
+      "new-threads": ["Inherit", "As the repository says"],
+      "worktree-submodules": [
+        "Inherit",
+        "As the repository says",
+        "Recursive",
+        "All",
+        "Top level only",
+        "Only the repository's own",
+        "Skip",
+        "None",
+      ],
+      "worktree-branch-naming": [
+        "Static prefix",
+        "Always the same prefix",
+        "Semantic prefix",
+        "A prefix that fits the work",
+      ],
+      "pull-request-routing": [
+        "Pull request routing",
+        "Pull request sharing",
+        "Read PRs",
+        "See pull requests",
+        "Read and act",
+        "See and change them",
+      ],
+      "source-control": ["Other hosts", "More code hosts"],
+      providers: ["More agents"],
+    }).flatMap(([id, names]) => names.map((name) => ({ id, name }))),
+  )("finds $id by $name", ({ id, name }) => {
     // T3 Connect's own row is in the desktop app only.
     env.isElectron = true;
-    expect(searchSettings(query)[0]?.id).toBe(id);
-  });
-
-  it.each([
-    ["Same as other projects", "storage-worktrees"],
-    ["Inherit", "storage-worktrees"],
-    ["All", "worktree-submodules"],
-    ["None", "worktree-submodules"],
-    ["Inherit", "worktree-submodules"],
-    ["Recursive", "worktree-submodules"],
-    ["Top level only", "worktree-submodules"],
-    ["Skip", "worktree-submodules"],
-    ["Semantic prefix", "worktree-branch-naming"],
-    ["Read PRs", "pull-request-routing"],
-    ["Pull request routing", "pull-request-routing"],
-    ["Managed tunnel", "t3-connect"],
-    ["Delete old rotated logs", "storage-artifacts"],
-  ])("finds a setting by the old and new names of its choices: %s", (query, id) => {
-    env.isElectron = true;
-    expect(searchSettings(query).map((item) => item.id)).toContain(id);
+    expect(searchSettings(name).map((item) => item.id)).toContain(id);
   });
 });

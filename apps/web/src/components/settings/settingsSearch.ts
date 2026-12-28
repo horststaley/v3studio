@@ -1168,7 +1168,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [
+      msg("default workspace mode draft local worktree"),
+      msg("As the repository says"),
+      "inherit",
+    ],
   },
   {
     id: "worktree-submodules",
@@ -1415,6 +1419,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
+      msg("More agents"),
       msg("Show in Usage"),
       msg("Native sessions"),
       msg({ context: "settings field, the program a provider runs" })`Command`,
@@ -1668,6 +1673,8 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg("Source control providers"),
+      msg("More code hosts"),
+      "other hosts",
       msg("Version Control"),
       msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
@@ -1837,6 +1844,7 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "access-settings",
     searchTerms: [
       msg("Connect from anywhere"),
+      msg("From any network, through T3 Connect"),
       "connect from any network",
       msg("managed tunnel cloud other devices remote tunnels limit t3 chat"),
     ],
@@ -1890,6 +1898,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [
+      msg("Such as a page an agent is building"),
       "preview tunnel",
       "open local servers elsewhere",
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
