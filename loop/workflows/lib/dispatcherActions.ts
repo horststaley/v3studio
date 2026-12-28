@@ -253,7 +253,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   dispatcherClose(loop, acting, {
     actingNow,
     ownTicket,
-    isGoing: (name, issue) => Effect.map(triesOf(name, issue), (tries) => tries.some(going)),
+    // By the ticket it is about, so also one started by hand, or under another entry's name.
+    isGoing: (issue) =>
+      Effect.map(
+        T3.runs({ workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 }),
+        (runs) => runs.length > 0,
+      ),
     off: OFF,
   });
 

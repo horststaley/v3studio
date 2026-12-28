@@ -361,8 +361,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
   that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
-  Inside a code block those count too, and any other difference is refused, as is a text with HTML
-  or where it can't be told what is code.
+  Any other difference is refused, and so is any inside a code block, even one of those. A text with
+  HTML, or where it can't be told what is code, gets no such leeway.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -423,7 +423,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
     message, and the answer says to put advice on the merge card instead.
   - A run keeps at most 20 messages at once, 40,000 characters in all, each until the builder step
     it was given to is done. If the run ends before that, the watcher says so, with their text, when
-    it tells the dispatcher of the end.
+    it tells the dispatcher of the end: whole, up to 50,000 characters as quoted, where a quote mark
+    counts double.
   - A run that had read its ticket before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's

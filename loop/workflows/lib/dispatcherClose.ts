@@ -57,7 +57,7 @@ export const dispatcherClose = (
       detail: IssueDetail,
     ) => ReturnType<typeof issues.bound>;
     /** Whether a run of the ticket is going. */
-    readonly isGoing: (name: string, issue: IssueDetail) => Effect.Effect<boolean, never, InStep>;
+    readonly isGoing: (issue: IssueDetail) => Effect.Effect<boolean, never, InStep>;
     /** Said when the dispatcher was turned off since the run began. */
     readonly off: string;
   },
@@ -86,7 +86,7 @@ export const dispatcherClose = (
       return { refused: `${detail.displayKey}'s tracker has no closed state for ${as}` };
     }
     // Its run would move it again, to started or to done.
-    if (yield* the.isGoing(who.name, detail)) {
+    if (yield* the.isGoing(detail)) {
       return { refused: `${detail.displayKey}'s run is still going: end the run first` };
     }
     return { detail, state };
