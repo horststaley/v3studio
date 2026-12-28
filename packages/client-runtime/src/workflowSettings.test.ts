@@ -622,6 +622,7 @@ describe('what stands under "More"', () => {
       }),
       field("sites", "text", { optional: true, ...more }),
       field("wait", "span", { default: "1 hour", ...more }),
+      field("looks", "number", { default: 60, ...more }),
       field("report", "switch", { default: false, ...more }),
       field("own", "long-text", { optional: true, ...more }),
       field("files", "long-text", { confirm: true, ...more }),
@@ -632,7 +633,10 @@ describe('what stands under "More"', () => {
     ({
       shared: { poll },
       entries: {
-        garden: { on: true, values: { ...standard, wait: "1 hour", report: false, ...garden } },
+        garden: {
+          on: true,
+          values: { ...standard, wait: "1 hour", looks: 60, report: false, ...garden },
+        },
       },
     }) as WorkflowSettingsGroup["values"];
   const under = placedFields(declaration, "garden").more;
@@ -681,34 +685,35 @@ describe('what stands under "More"', () => {
   });
 
   it("names at most four changed values and counts the rest, but never an edit away", () => {
-    const changed = values({
-      rounds: 5,
-      method: "rebase",
-      sites: "docs.example.com",
-      wait: "2 hours",
-      report: true,
-      own: "Be kind.",
-    });
-    expect(said(changed)).toEqual(["rounds", "method", "sites", "wait", "and 2 more"]);
-    expect(
-      said(
-        changed,
-        values({
-          rounds: 6,
-          method: "squash",
-          sites: "docs.example.org",
-          wait: "3 hours",
-          report: false,
-          own: "Be kind.",
-        }),
-      ),
-    ).toEqual([
+    const changed = values(
+      {
+        rounds: 5,
+        method: "rebase",
+        // Set, with no default that it could differ from.
+        sites: "docs.example.com",
+        wait: "2 hours",
+        looks: 90,
+        report: true,
+      },
+      "5 minutes",
+    );
+    expect(said(changed)).toEqual(["rounds", "method", "wait", "looks", "and 2 more"]);
+    const edited = {
+      rounds: 6,
+      method: "squash",
+      sites: "docs.example.org",
+      wait: "3 hours",
+      looks: 90,
+      report: false,
+    };
+    expect(said(changed, values(edited, "5 minutes"))).toEqual([
       "rounds unsaved",
       "method unsaved",
       "sites unsaved",
       "wait unsaved",
       "report unsaved",
-      "own",
+      "looks",
+      "poll",
     ]);
   });
 

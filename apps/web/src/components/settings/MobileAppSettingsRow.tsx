@@ -1,5 +1,6 @@
+import { UPSTREAM_DISPLAY_NAME } from "@t3tools/shared/brand";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
-import { T } from "gt-react";
+import { T, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import { InlineButton } from "../ui/button";
@@ -19,9 +20,9 @@ export function MobileAppSettingsRow() {
       description={
         <>
           <T>
-            V3 Studio&apos;s phone app isn&apos;t in the app stores: the T3 Code apps there are a
-            different app. Build it from source or, on Android, install the APK when a release has
-            one.
+            V3 Studio&apos;s phone app isn&apos;t in the app stores: the{" "}
+            <Var>{UPSTREAM_DISPLAY_NAME}</Var> apps there are a different app. Build it from source
+            or, on Android, install the APK when a release has one.
           </T>{" "}
           <InlineButton
             render={<a href={CLI_RELEASES_PAGE_URL} target="_blank" rel="noreferrer noopener" />}

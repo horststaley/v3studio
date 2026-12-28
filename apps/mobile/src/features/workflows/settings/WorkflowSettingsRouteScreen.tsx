@@ -630,7 +630,10 @@ function BeforeItRuns({
   const items = (outside.entries[entry]?.checklist ?? []).filter((item) => item.done !== true);
   if (items.length === 0 && saved) return null;
   return (
-    <SettingsSection title={gt`Before it can run`}>
+    <SettingsSection
+      title={gt`Before it can run`}
+      {...(items.length === 0 || outside.change === "" ? {} : { footer: outside.change })}
+    >
       {items.length === 0 ? (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
           <T>Save it to see what it needs on the server.</T>

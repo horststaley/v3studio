@@ -2647,6 +2647,7 @@
   "5fb7b509968fc936": "Llama a esta ruta en la dirección de este entorno.",
   "7f0e9cdaa3da0311": "Solo este equipo puede llamar a esta dirección.",
   "37c44c4a7d92c39f": "Funciona donde se pueda acceder a la dirección de este entorno, por ejemplo a través de Tailscale o de tu propio proxy.",
+  "3b08b98de3ad1e13": ["Hora de ", ["place"]],
   "50bf2c8a1914d74d": "Ya no está registrado en este servidor",
   "ff740b9a85183f7a": "Se ejecuta como parte de otros flujos de trabajo",
   "3a22d6e521b377c5": "Se inicia a mano",
@@ -17865,7 +17866,14 @@
   "0be6b2546df12f66": "Detener",
   "7dbd7e8943e8931f": "Abriendo micrófono…",
   "efa31f38b611e912": "No se pudo reproducir esta grabación. Vuelve a grabar.",
-  "5f56cee023fcab39": "La app de Android llegará como APK con las versiones de este fork cuando el fork tenga su clave de firma de Android. Hasta entonces, y para iPhone, compila la app desde el código fuente.",
+  "579c98b773b7919c": [
+    "La app de teléfono de V3 Studio no está en las tiendas de apps: las apps de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " que hay allí son otra app. Compílala desde el código fuente o, en Android, instala el APK cuando una versión lo incluya."
+  ],
   "72d72a452aed7f1d": "Versiones",
   "3f2d35c74165d3fb": [
     "No recomendamos gestionar varias cuentas de ",
@@ -20016,6 +20024,7 @@
   "e66ec0ee0c0d48bf": "Instala Git en el servidor, añade las integraciones de hosting opcionales o las credenciales que necesite tu espacio de trabajo y vuelve a escanear.",
   "9f34376031ff77dd": "Volver a escanear el entorno del servidor",
   "3de25d9875977472": "Proveedores de control de versiones",
+  "1f30068393085e2c": "Otros servicios",
   "b1341a2ae07d83d1": [
     "La compatibilidad con ",
     {
@@ -21452,6 +21461,19 @@
           ["minutes"],
           " min"
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", en ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proyecto"],
+        "many": [["count"], " proyectos"],
+        "other": [["count"], " proyectos"]
       }
     ]
   ],
@@ -23868,8 +23890,8 @@
   "27dbf61897f2a0f6": "Ningún flujo de trabajo tiene ajustes",
   "ad22a0e4e5000e69": "Un archivo de flujo de trabajo que declara ajustes con T3.settings tiene aquí su formulario.",
   "1ce275e97ca6fa95": "No se guardó nada",
+  "137fd644cd5fb342": "Común a todos",
   "985af7dd147add05": "Ajustes que mostrar",
-  "cc059f86f0920d11": "Compartido",
   "2ca81cf2edfbd163": "Inicia ejecuciones",
   "b7e4ca98517d552d": [
     [
@@ -23909,7 +23931,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "Historial",
   "2975b2af3046e1bc": "Cargando ajustes del flujo de trabajo…",
-  "012f2f5b52c0cbed": "Compartido",
   "d7b0942fd3dc9dd3": "Desactivado",
   "3c3c91aede4cf36f": "Activado",
   "645cda4bd651e224": [
@@ -23920,6 +23941,7 @@
     },
     ") conservan los ajustes con los que empezaron. Un cambio se aplica a las ejecuciones que empiecen después de guardar."
   ],
+  "f60190257ddc368b": "Sigue desactivado hasta que el servidor lo tenga en su lista. Sus ajustes de solo lectura también vienen de ahí.",
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
   "b0497bc15c4ddd4e": [
     {
@@ -23930,13 +23952,26 @@
   ],
   "9c0c1f026274ec40": "Este texto cambió en el servidor mientras lo editabas. Guardar reemplaza ese cambio; Cancelar lo muestra.",
   "3e8b97d38d2c6ced": "Vacío",
+  "1ef166ebf7929f74": "Más ajustes",
+  "e7ad0cdfaa1ec346": "aún sin definir",
+  "f0fd7f5cba25f987": "Aún sin guardar",
+  "95f71096521028ad": "Más",
+  "8c2331d5d2bac8eb": "Cambiado",
+  "68e98822fcd528b3": [
+    "y ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " más"
+  ],
   "d0c9adcdd0c84f44": "Guardando los ajustes",
   "cdfa2c6d628d2e67": "Espera a que se terminen de guardar los ajustes antes de salir.",
   "f5d18d40a77209f1": "¿Salir sin guardar? Se perderán tus cambios en este texto.",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
+  "2267422e15fe594f": "Empieza desactivado. Elige sus ajustes y guarda: después la página dice qué le falta para poder ejecutarse. Los ajustes de solo lectura nunca se copian.",
   "05f187fb9e8beda0": "Cambiado",
   "58eedc0166d16a3e": "Solo lectura",
-  "dfed4e8836eb9516": "Un cambio aquí relaja una comprobación, así que espera tu confirmación en el warden. Hasta que la app pueda pedirla, cámbialo en los archivos del flujo de trabajo en el servidor.",
   "ff2b1b3f373a3e9e": [
     "Predeterminado: ",
     {
@@ -23976,6 +24011,13 @@
     ". Añade uno para quitar otro."
   ],
   "52907942889a7b58": "No hay ningún modelo definido.",
+  "fb57cc2c1aaae1de": [
+    "Con ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Este servidor no tiene ningún modelo que pueda ejecutarse en este rol (",
     {
@@ -24023,6 +24065,7 @@
   "89f3894a3a93c33b": "Una opción guardada que este campo ya no ofrece se mantiene hasta que la quites.",
   "4bdcd7a7e0a60909": "activado",
   "709c52f644d0a54d": "desactivado",
+  "cb3b5107a2e9fba1": "editado",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "predeterminado",
   "ddbf806b057f4ca2": [["where"], ["who"], ": razonamiento ", ["before"], " → ", ["after"]],
@@ -24093,6 +24136,8 @@
   "8f884f76c9a89ee7": "Empezar desde",
   "154e77071bbb9c81": "Los valores predeterminados",
   "89e9e7823936e2fb": ["Una copia de ", ["from"]],
+  "b8240c516f869da0": "Antes de que pueda ejecutarse",
+  "665730c30cdbd147": [["label"], ", último uso ", ["ago"]],
   "a618e5a51b11adb5": [
     "Añadir ",
     {
@@ -24102,25 +24147,15 @@
   ],
   "5b564b208fc73c46": "En espera",
   "60bd4635e6f42da1": "Quitar",
-  "13ce14553c9d0094": [
-    "Desactivado hasta que ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " en el servidor lo incluya. Sus ajustes de solo lectura también vienen de ahí."
-  ],
-  "c984810134fa98b2": "Empieza desactivado. Elige sus ajustes y guarda; luego sigue su lista de comprobación en el servidor. Los ajustes de solo lectura nunca se copian.",
   "a437672b1e4954c5": "Ese nombre ya está en uso.",
   "54464d1b8a840457": "Letras, dígitos, guiones y guiones bajos, empezando por una letra o un dígito.",
   "b886153a3cdc90e4": "Empezar desde",
   "07e218b0d6c395f7": "Los valores predeterminados",
   "1f3ba9d930ec9dd9": "Añadir",
   "4c069cfee965a908": "Guárdalo para ver lo que necesita en el servidor.",
-  "d8007cf19d4f0a9e": "Antes de que pueda ejecutarse",
-  "36fd0d2015ef155d": "Hecho",
   "529164e82fbd355e": "Pendiente",
-  "c960fec0d47e6536": "Comprobar en el servidor",
+  "33e4883bcc6b378a": "No se puede comprobar desde aquí",
+  "539477b1a56f94e7": "Un cambio aquí relaja una comprobación, así que necesita tu confirmación. Hasta que la app pueda pedirla, cámbialo en los archivos del flujo de trabajo en el servidor.",
   "985cb9b4cadc73c1": "Abrir Te necesitan",
   "a069b8e067b76254": "Esperándote",
   "e52ff4d88ae278ab": "La tarjeta abierta",

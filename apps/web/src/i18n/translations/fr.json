@@ -2656,6 +2656,7 @@
   "5fb7b509968fc936": "Appelez ce chemin à l’adresse de cet environnement.",
   "7f0e9cdaa3da0311": "Seul cet ordinateur peut appeler cette adresse.",
   "37c44c4a7d92c39f": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy.",
+  "3b08b98de3ad1e13": ["Heure de ", ["place"]],
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -17956,7 +17957,14 @@
   "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
-  "5f56cee023fcab39": "L’app Android sera fournie en APK avec les versions de ce fork dès que le fork aura sa clé de signature Android. D’ici là, et pour l’iPhone, compilez l’app depuis le code source.",
+  "579c98b773b7919c": [
+    "L'app de téléphone de V3 Studio n'est pas dans les boutiques d'apps : les apps ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " qui s'y trouvent sont une autre app. Compilez-la depuis le code source ou, sur Android, installez l'APK lorsqu'une version en propose un."
+  ],
   "72d72a452aed7f1d": "Versions",
   "3f2d35c74165d3fb": [
     "Nous déconseillons de gérer plusieurs comptes ",
@@ -20116,6 +20124,7 @@
   "e66ec0ee0c0d48bf": "Installez Git sur le serveur, ajoutez les intégrations d’hébergement ou identifiants facultatifs dont votre espace de travail a besoin, puis relancez l’analyse.",
   "9f34376031ff77dd": "Analyser à nouveau l’environnement serveur",
   "3de25d9875977472": "Fournisseurs de gestion de versions",
+  "1f30068393085e2c": "Autres hébergeurs",
   "b1341a2ae07d83d1": [
     "La prise en charge de ",
     {
@@ -21574,6 +21583,19 @@
           ["minutes"],
           " min"
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", dans ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projet"],
+        "many": [["count"], " projets"],
+        "other": [["count"], " projets"]
       }
     ]
   ],
@@ -23973,8 +23995,8 @@
   "27dbf61897f2a0f6": "Aucun workflow n'a de paramètres",
   "ad22a0e4e5000e69": "Un fichier de workflow qui déclare des paramètres avec T3.settings a son formulaire ici.",
   "1ce275e97ca6fa95": "Rien n'a été enregistré",
+  "137fd644cd5fb342": "Commun à tous",
   "985af7dd147add05": "Paramètres à afficher",
-  "cc059f86f0920d11": "Partagé",
   "2ca81cf2edfbd163": "Lance des exécutions",
   "b7e4ca98517d552d": [
     [
@@ -24014,7 +24036,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "Historique",
   "2975b2af3046e1bc": "Chargement des paramètres du workflow…",
-  "012f2f5b52c0cbed": "Partagé",
   "d7b0942fd3dc9dd3": "Désactivé",
   "3c3c91aede4cf36f": "Activé",
   "645cda4bd651e224": [
@@ -24025,6 +24046,7 @@
     },
     ") gardent les paramètres avec lesquels elles ont démarré. Une modification s'applique aux exécutions lancées après l'enregistrement."
   ],
+  "f60190257ddc368b": "Il reste désactivé tant que le serveur ne l'a pas dans sa liste. Ses paramètres en lecture seule viennent aussi de là.",
   "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
   "b0497bc15c4ddd4e": [
     {
@@ -24035,13 +24057,26 @@
   ],
   "9c0c1f026274ec40": "Ce texte a été modifié sur le serveur pendant que vous l'éditiez. Enregistrer remplace cette modification ; Annuler l'affiche.",
   "3e8b97d38d2c6ced": "Vide",
+  "1ef166ebf7929f74": "Plus de paramètres",
+  "e7ad0cdfaa1ec346": "pas encore défini",
+  "f0fd7f5cba25f987": "Pas encore enregistré",
+  "95f71096521028ad": "Plus",
+  "8c2331d5d2bac8eb": "Modifié",
+  "68e98822fcd528b3": [
+    "et ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de plus"
+  ],
   "d0c9adcdd0c84f44": "Enregistrement des paramètres",
   "cdfa2c6d628d2e67": "Attendez la fin de l'enregistrement des paramètres avant de quitter.",
   "f5d18d40a77209f1": "Quitter sans enregistrer ? Vos modifications de ce texte seront perdues.",
   "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
+  "2267422e15fe594f": "Il démarre désactivé. Choisissez ses paramètres et enregistrez : la page indique ensuite ce qui lui manque pour pouvoir s'exécuter. Les paramètres en lecture seule ne sont jamais copiés.",
   "05f187fb9e8beda0": "Modifié",
   "58eedc0166d16a3e": "Lecture seule",
-  "dfed4e8836eb9516": "Une modification ici assouplit une vérification : elle attend donc votre confirmation auprès du warden. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
   "ff2b1b3f373a3e9e": [
     "Par défaut : ",
     {
@@ -24081,6 +24116,13 @@
     ". Ajoutez-en un pour en retirer un autre."
   ],
   "52907942889a7b58": "Aucun modèle n'est défini.",
+  "fb57cc2c1aaae1de": [
+    "Avec ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Ce serveur n'a aucun modèle pouvant tourner dans ce rôle (",
     {
@@ -24128,6 +24170,7 @@
   "89f3894a3a93c33b": "Un choix enregistré que ce champ ne propose plus reste jusqu'à ce que vous le retiriez.",
   "4bdcd7a7e0a60909": "activé",
   "709c52f644d0a54d": "désactivé",
+  "cb3b5107a2e9fba1": "modifié",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "par défaut",
   "ddbf806b057f4ca2": [["where"], ["who"], " : raisonnement ", ["before"], " → ", ["after"]],
@@ -24198,6 +24241,8 @@
   "8f884f76c9a89ee7": "Partir de",
   "154e77071bbb9c81": "Les valeurs par défaut",
   "89e9e7823936e2fb": ["Une copie de ", ["from"]],
+  "b8240c516f869da0": "Avant de pouvoir s'exécuter",
+  "665730c30cdbd147": [["label"], ", dernière utilisation ", ["ago"]],
   "a618e5a51b11adb5": [
     "Ajouter ",
     {
@@ -24207,25 +24252,15 @@
   ],
   "5b564b208fc73c46": "En attente",
   "60bd4635e6f42da1": "Retirer",
-  "13ce14553c9d0094": [
-    "Désactivé jusqu'à ce que ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
-  ],
-  "c984810134fa98b2": "Il démarre désactivé. Choisissez ses paramètres et enregistrez, puis suivez sa liste de vérification sur le serveur. Les paramètres en lecture seule ne sont jamais copiés.",
   "a437672b1e4954c5": "Ce nom est déjà pris.",
   "54464d1b8a840457": "Lettres, chiffres, tirets et tirets bas, en commençant par une lettre ou un chiffre.",
   "b886153a3cdc90e4": "Partir de",
   "07e218b0d6c395f7": "Les valeurs par défaut",
   "1f3ba9d930ec9dd9": "Ajouter",
   "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur.",
-  "d8007cf19d4f0a9e": "Avant de pouvoir s'exécuter",
-  "36fd0d2015ef155d": "Fait",
   "529164e82fbd355e": "À faire",
-  "c960fec0d47e6536": "À vérifier sur le serveur",
+  "33e4883bcc6b378a": "Impossible à vérifier d'ici",
+  "539477b1a56f94e7": "Une modification ici assouplit une vérification : elle nécessite donc votre confirmation. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
   "985cb9b4cadc73c1": "Ouvrir Vous attendent",
   "a069b8e067b76254": "En attente de vous",
   "e52ff4d88ae278ab": "La carte ouverte",

@@ -983,6 +983,9 @@ function BeforeItRuns({
               </div>
             </li>
           ))}
+          {outside.change === "" ? null : (
+            <li className="text-xs text-muted-foreground">{outside.change}</li>
+          )}
         </ul>
       )}
     </SettingsSection>

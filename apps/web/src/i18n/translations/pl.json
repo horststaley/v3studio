@@ -3289,6 +3289,7 @@
   "5fb7b509968fc936": "Wywołaj tę ścieżkę pod adresem tego środowiska.",
   "7f0e9cdaa3da0311": "Tylko ten komputer może wywołać ten adres.",
   "37c44c4a7d92c39f": "Działa wszędzie tam, gdzie dostępny jest adres tego środowiska, na przykład przez Tailscale lub własne proxy.",
+  "3b08b98de3ad1e13": ["Czas: ", ["place"]],
   "50bf2c8a1914d74d": "Nie jest już zarejestrowane na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się w ramach innych przepływów pracy",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -19321,7 +19322,14 @@
   "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
-  "5f56cee023fcab39": "Aplikacja na Androida będzie dostępna jako plik APK w wydaniach tego forka, gdy fork otrzyma swój klucz podpisywania Androida. Do tego czasu, a także na iPhone’a, zbuduj aplikację ze źródeł.",
+  "579c98b773b7919c": [
+    "Aplikacji V3 Studio na telefon nie ma w sklepach z aplikacjami: dostępne tam aplikacje ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to inna aplikacja. Zbuduj ją ze źródeł albo, na Androidzie, zainstaluj plik APK, gdy wydanie go zawiera."
+  ],
   "72d72a452aed7f1d": "Wydania",
   "3f2d35c74165d3fb": [
     "Nie zalecamy zarządzania wieloma kontami ",
@@ -21494,6 +21502,7 @@
   "e66ec0ee0c0d48bf": "Zainstaluj Git na serwerze, dodaj opcjonalne integracje hostingowe lub poświadczenia, których potrzebuje Twój workspace, a następnie przeskanuj ponownie.",
   "9f34376031ff77dd": "Przeskanuj ponownie środowisko serwera",
   "3de25d9875977472": "Dostawcy kontroli wersji",
+  "1f30068393085e2c": "Inne hosty",
   "b1341a2ae07d83d1": [
     "Obsługa ",
     {
@@ -23008,6 +23017,20 @@
           ["minutes"],
           " min"
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", w ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projekcie"],
+        "few": [["count"], " projektach"],
+        "many": [["count"], " projektach"],
+        "other": [["count"], " projektach"]
       }
     ]
   ],
@@ -25548,8 +25571,8 @@
   "27dbf61897f2a0f6": "Żaden przepływ pracy nie ma ustawień",
   "ad22a0e4e5000e69": "Plik przepływu pracy, który deklaruje ustawienia przez T3.settings, ma tutaj swój formularz.",
   "1ce275e97ca6fa95": "Nic nie zostało zapisane",
+  "137fd644cd5fb342": "Wspólne dla wszystkich",
   "985af7dd147add05": "Ustawienia do pokazania",
-  "cc059f86f0920d11": "Wspólne",
   "2ca81cf2edfbd163": "Uruchamia przebiegi",
   "b7e4ca98517d552d": [
     [
@@ -25591,7 +25614,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "Historia",
   "2975b2af3046e1bc": "Wczytywanie ustawień przepływu pracy…",
-  "012f2f5b52c0cbed": "Wspólne",
   "d7b0942fd3dc9dd3": "Wyłączone",
   "3c3c91aede4cf36f": "Włączone",
   "645cda4bd651e224": [
@@ -25602,6 +25624,7 @@
     },
     ") zachowują ustawienia, z którymi wystartowały. Zmiana dotyczy przebiegów uruchomionych po zapisaniu."
   ],
+  "f60190257ddc368b": "Pozostaje wyłączony, dopóki serwer nie ma go na swojej liście. Jego ustawienia tylko do odczytu też pochodzą stamtąd.",
   "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
   "b0497bc15c4ddd4e": [
     {
@@ -25612,13 +25635,25 @@
   ],
   "9c0c1f026274ec40": "Ten tekst zmieniono na serwerze, gdy go edytowano. Zapisanie zastąpi tamtą zmianę, a „Anuluj” ją pokaże.",
   "3e8b97d38d2c6ced": "Pusty",
+  "1ef166ebf7929f74": "Więcej ustawień",
+  "e7ad0cdfaa1ec346": "jeszcze nie ustawiono",
+  "f0fd7f5cba25f987": "Jeszcze nie zapisano",
+  "95f71096521028ad": "Więcej",
+  "8c2331d5d2bac8eb": "Zmienione",
+  "68e98822fcd528b3": [
+    "i jeszcze ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0c9adcdd0c84f44": "Zapisywanie ustawień",
   "cdfa2c6d628d2e67": "Zaczekaj, aż ustawienia się zapiszą, zanim wyjdziesz.",
   "f5d18d40a77209f1": "Wyjść bez zapisywania? Zmiany w tym tekście zostaną utracone.",
   "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
+  "2267422e15fe594f": "Zaczyna jako wyłączony. Wybierz jego ustawienia i zapisz: strona pokaże potem, czego jeszcze potrzebuje, zanim będzie mógł działać. Ustawienia tylko do odczytu nigdy nie są kopiowane.",
   "05f187fb9e8beda0": "Zmienione",
   "58eedc0166d16a3e": "Tylko odczyt",
-  "dfed4e8836eb9516": "Zmiana tutaj łagodzi kontrolę, więc czeka na Twoje potwierdzenie w wardenie. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
   "ff2b1b3f373a3e9e": [
     "Domyślnie: ",
     {
@@ -25658,6 +25693,13 @@
     ". Dodaj nowego, aby usunąć innego."
   ],
   "52907942889a7b58": "Nie ustawiono modelu.",
+  "fb57cc2c1aaae1de": [
+    "Przez ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Ten serwer nie ma modelu, który może działać w tej roli (",
     {
@@ -25705,6 +25747,7 @@
   "89f3894a3a93c33b": "Zapisany wybór, którego to pole już nie oferuje, zostaje, dopóki go nie usuniesz.",
   "4bdcd7a7e0a60909": "włączone",
   "709c52f644d0a54d": "wyłączone",
+  "cb3b5107a2e9fba1": "edytowano",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "domyślne",
   "ddbf806b057f4ca2": [["where"], ["who"], ": rozumowanie ", ["before"], " → ", ["after"]],
@@ -25787,6 +25830,8 @@
   "8f884f76c9a89ee7": "Zacznij od",
   "154e77071bbb9c81": "Wartości domyślne",
   "89e9e7823936e2fb": ["Kopia ", ["from"]],
+  "b8240c516f869da0": "Zanim będzie mógł działać",
+  "665730c30cdbd147": [["label"], ", ostatnio używany ", ["ago"]],
   "a618e5a51b11adb5": [
     "Dodaj ",
     {
@@ -25796,25 +25841,15 @@
   ],
   "5b564b208fc73c46": "Oczekuje",
   "60bd4635e6f42da1": "Usuń",
-  "13ce14553c9d0094": [
-    "Wyłączone, dopóki ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
-  ],
-  "c984810134fa98b2": "Zaczyna jako wyłączony. Wybierz jego ustawienia i zapisz, a potem wykonaj jego listę kontrolną na serwerze. Ustawienia tylko do odczytu nigdy nie są kopiowane.",
   "a437672b1e4954c5": "Ta nazwa jest zajęta.",
   "54464d1b8a840457": "Litery, cyfry, myślniki i podkreślenia, zaczynając od litery lub cyfry.",
   "b886153a3cdc90e4": "Zacznij od",
   "07e218b0d6c395f7": "Wartości domyślne",
   "1f3ba9d930ec9dd9": "Dodaj",
   "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze.",
-  "d8007cf19d4f0a9e": "Zanim będzie mógł działać",
-  "36fd0d2015ef155d": "Gotowe",
   "529164e82fbd355e": "Do zrobienia",
-  "c960fec0d47e6536": "Sprawdź na serwerze",
+  "33e4883bcc6b378a": "Nie da się tego stąd sprawdzić",
+  "539477b1a56f94e7": "Zmiana tutaj łagodzi kontrolę, więc wymaga Twojego potwierdzenia. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
   "985cb9b4cadc73c1": "Otwórz Potrzebuje Ciebie",
   "a069b8e067b76254": "Czeka na Ciebie",
   "e52ff4d88ae278ab": "Otwarta karta",

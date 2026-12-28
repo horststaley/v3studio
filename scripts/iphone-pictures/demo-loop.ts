@@ -71,8 +71,8 @@ export const serverSettings = Effect.map(Path.Path, (path) => {
 
 /**
  * A project "garden" whose loop settings use every kind of field, declared by the commit's own
- * loop. Its workflows are not there, so nothing can start a run from them. It and two more
- * projects are on the server's own tracker.
+ * loop, and "workshop", which isn't ready for it yet. The loop's workflows are not there, so
+ * nothing can start a run from them. These and one more project are on the server's own tracker.
  */
 export const placeLoop = Effect.fn("placeLoop")(function* (
   baseDir: string,
@@ -108,16 +108,40 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* git("branch", "spring");
   yield* git("remote", "add", "origin", "https://github.com/demo/garden.git");
   const project = yield* addProject("Garden", checkout);
+  const addEmpty = Effect.fnUntraced(function* (title: string) {
+    const workspace = path.join(baseDir, "workspace", title.toLowerCase());
+    yield* fs.makeDirectory(workspace);
+    return yield* addProject(title, workspace);
+  });
+  const workshop = yield* addEmpty("Workshop");
+  const attic = yield* addEmpty("Attic");
 
   const loop = path.join(import.meta.dirname, "..", "..", "loop", "workflows");
   const placed = path.join(baseDir, "workflows", "loop");
   yield* fs.makeDirectory(placed);
   yield* fs.copy(path.join(loop, "lib"), path.join(placed, "lib"));
   yield* fs.copy(path.join(loop, "briefs.example"), path.join(placed, "briefs"));
+  const shared = {
+    base: "main",
+    labels: ["loop"],
+    started: "In Progress",
+    done: "Done",
+    briefs: path.join(placed, "briefs"),
+    dispatch: model("claude-sonnet-5-6", "high"),
+    builder: model("claude-opus-5-6", "high"),
+    reviewers: [
+      { name: "first", model: model(KIMI, "high") },
+      { name: "second", model: model(DEEPSEEK) },
+    ],
+    rounds: 3,
+    merge_method: "squash",
+    timeouts: { dispatch: "30 minutes", build: "4 hours", review: "1 hour", question: "7 days" },
+    ci: { poll: "2 minutes", polls: 60 },
+  };
   yield* fs.writeFileString(
     path.join(placed, "projects.json"),
     yield* encodeJson({
-      // Nothing listens there, so the page says that the warden didn't answer.
+      // Nothing listens there, so the page says that the spending limit couldn't be read.
       warden: { path: path.join(placed, "no-warden.sock") },
       github: {
         api: "https://api.github.com",
@@ -126,32 +150,18 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
       aristotle: { cli: path.join(placed, "aristotle"), config: path.join(placed, "aristotle.d") },
       projects: {
+        // Two values other than the defaults, which "More" names while it is folded.
         garden: {
+          ...shared,
           project,
           repo: "demo/garden",
-          base: "main",
-          labels: ["loop"],
-          started: "In Progress",
-          done: "Done",
-          briefs: path.join(placed, "briefs"),
-          dispatch: model("claude-sonnet-5-6", "high"),
-          builder: model("claude-opus-5-6", "high"),
-          reviewers: [
-            { name: "first", model: model(KIMI, "high") },
-            { name: "second", model: model(DEEPSEEK) },
-          ],
-          rounds: 3,
-          merge_method: "squash",
-          timeouts: {
-            dispatch: "30 minutes",
-            build: "4 hours",
-            review: "1 hour",
-            question: "7 days",
-          },
-          ci: { poll: "2 minutes", polls: 60 },
+          rounds: 5,
+          merge_method: "rebase",
           checkout,
           worktrees: path.join(baseDir, "worktrees"),
         },
+        // Not ready yet: its folders are missing.
+        workshop: { ...shared, project: workshop, repo: "demo/workshop" },
       },
     }),
   );
@@ -163,15 +173,11 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   );
 
   // Two projects with tickets of the server's own tracker, and one that has none yet.
-  const projects = [{ id: project, prefix: "GEN" }];
-  for (const [title, prefix] of [
-    ["Workshop", "SHOP"],
-    ["Attic", "ATT"],
-  ] as const) {
-    const workspace = path.join(baseDir, "workspace", title.toLowerCase());
-    yield* fs.makeDirectory(workspace);
-    projects.push({ id: yield* addProject(title, workspace), prefix });
-  }
+  const projects = [
+    { id: project, prefix: "GEN" },
+    { id: workshop, prefix: "SHOP" },
+    { id: attic, prefix: "ATT" },
+  ];
   yield* Effect.try({
     try: () => {
       const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
@@ -196,7 +202,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   const tickets = path.join(baseDir, "tickets.json");
   yield* fs.writeFileString(
     tickets,
-    yield* encodeJson(yield* demoTickets({ garden: project, workshop: projects[1]!.id })),
+    yield* encodeJson(yield* demoTickets({ garden: project, workshop })),
   );
   yield* cli("tickets", "import", "--base-dir", baseDir, tickets);
   return { garden: project };

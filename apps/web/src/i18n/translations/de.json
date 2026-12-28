@@ -2662,6 +2662,7 @@
   "5fb7b509968fc936": "Rufe diesen Pfad unter der Adresse dieser Umgebung auf.",
   "7f0e9cdaa3da0311": "Nur dieser Computer kann diese Adresse aufrufen.",
   "37c44c4a7d92c39f": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy.",
+  "3b08b98de3ad1e13": ["Zeit in ", ["place"]],
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -17945,7 +17946,14 @@
   "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
-  "5f56cee023fcab39": "Die Android-App gibt es als APK mit den Releases dieses Forks, sobald der Fork seinen Android-Signaturschlüssel hat. Bis dahin, und für das iPhone, erstelle die App aus dem Quellcode.",
+  "579c98b773b7919c": [
+    "Die Telefon-App von V3 Studio ist nicht in den App-Stores: Die Apps von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dort sind eine andere App. Erstelle sie aus dem Quellcode oder installiere auf Android die APK, wenn ein Release eine enthält."
+  ],
   "72d72a452aed7f1d": "Releases",
   "3f2d35c74165d3fb": [
     "Wir raten davon ab, mehrere ",
@@ -20085,6 +20093,7 @@
   "e66ec0ee0c0d48bf": "Installiere Git auf dem Server, füge optionale Hosting-Integrationen oder Anmeldedaten hinzu, die dein Arbeitsbereich braucht, und scanne dann erneut.",
   "9f34376031ff77dd": "Server-Umgebung erneut scannen",
   "3de25d9875977472": "Versionskontrollanbieter",
+  "1f30068393085e2c": "Andere Hosts",
   "b1341a2ae07d83d1": [
     "Unterstützung für ",
     {
@@ -21537,6 +21546,18 @@
           ["minutes"],
           " Min."
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", in ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt"],
+        "other": [["count"], " Projekten"]
       }
     ]
   ],
@@ -23931,8 +23952,8 @@
   "27dbf61897f2a0f6": "Kein Workflow hat Einstellungen",
   "ad22a0e4e5000e69": "Eine Workflow-Datei, die mit T3.settings Einstellungen deklariert, bekommt hier ihr Formular.",
   "1ce275e97ca6fa95": "Nichts wurde gespeichert",
+  "137fd644cd5fb342": "Für alle gemeinsam",
   "985af7dd147add05": "Anzuzeigende Einstellungen",
-  "cc059f86f0920d11": "Gemeinsam",
   "2ca81cf2edfbd163": "Startet Läufe",
   "b7e4ca98517d552d": [
     [
@@ -23972,7 +23993,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "Verlauf",
   "2975b2af3046e1bc": "Workflow-Einstellungen werden geladen…",
-  "012f2f5b52c0cbed": "Gemeinsam",
   "d7b0942fd3dc9dd3": "Aus",
   "3c3c91aede4cf36f": "An",
   "645cda4bd651e224": [
@@ -23983,6 +24003,7 @@
     },
     ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
   ],
+  "f60190257ddc368b": "Es bleibt aus, bis der Server es auf seiner Liste hat. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort.",
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
   "b0497bc15c4ddd4e": [
     {
@@ -23993,13 +24014,26 @@
   ],
   "9c0c1f026274ec40": "Dieser Text wurde auf dem Server geändert, während du ihn bearbeitet hast. Speichern ersetzt diese Änderung, „Abbrechen“ zeigt sie.",
   "3e8b97d38d2c6ced": "Leer",
+  "1ef166ebf7929f74": "Weitere Einstellungen",
+  "e7ad0cdfaa1ec346": "noch nicht festgelegt",
+  "f0fd7f5cba25f987": "Noch nicht gespeichert",
+  "95f71096521028ad": "Mehr",
+  "8c2331d5d2bac8eb": "Geändert",
+  "68e98822fcd528b3": [
+    "und ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " weitere"
+  ],
   "d0c9adcdd0c84f44": "Einstellungen werden gespeichert",
   "cdfa2c6d628d2e67": "Warte, bis die Einstellungen gespeichert sind, bevor du gehst.",
   "f5d18d40a77209f1": "Ohne Speichern verlassen? Deine Änderungen an diesem Text gehen verloren.",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
+  "2267422e15fe594f": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere: Danach zeigt die Seite, was noch fehlt, bevor es laufen kann. Schreibgeschützte Einstellungen werden nie kopiert.",
   "05f187fb9e8beda0": "Geändert",
   "58eedc0166d16a3e": "Nur lesen",
-  "dfed4e8836eb9516": "Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
   "ff2b1b3f373a3e9e": [
     "Standard: ",
     {
@@ -24039,6 +24073,13 @@
     " bleiben. Füge einen hinzu, um einen anderen zu entfernen."
   ],
   "52907942889a7b58": "Kein Modell festgelegt.",
+  "fb57cc2c1aaae1de": [
+    "Mit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Dieser Server hat kein Modell, das in dieser Rolle laufen kann (",
     {
@@ -24086,6 +24127,7 @@
   "89f3894a3a93c33b": "Eine gespeicherte Auswahl, die dieses Feld nicht mehr anbietet, bleibt, bis du sie entfernst.",
   "4bdcd7a7e0a60909": "an",
   "709c52f644d0a54d": "aus",
+  "cb3b5107a2e9fba1": "bearbeitet",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "Standard",
   "ddbf806b057f4ca2": [["where"], ["who"], ": Reasoning ", ["before"], " → ", ["after"]],
@@ -24164,6 +24206,8 @@
   "8f884f76c9a89ee7": "Ausgehen von",
   "154e77071bbb9c81": "Standardwerte",
   "89e9e7823936e2fb": ["Eine Kopie von ", ["from"]],
+  "b8240c516f869da0": "Bevor es laufen kann",
+  "665730c30cdbd147": [["label"], ", zuletzt verwendet ", ["ago"]],
   "a618e5a51b11adb5": [
     {
       "i": 1,
@@ -24173,25 +24217,15 @@
   ],
   "5b564b208fc73c46": "Wartet",
   "60bd4635e6f42da1": "Entfernen",
-  "13ce14553c9d0094": [
-    "Aus, bis ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
-  ],
-  "c984810134fa98b2": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere, dann folge seiner Checkliste auf dem Server. Schreibgeschützte Einstellungen werden nie kopiert.",
   "a437672b1e4954c5": "Dieser Name ist vergeben.",
   "54464d1b8a840457": "Buchstaben, Ziffern, Bindestriche und Unterstriche, beginnend mit einem Buchstaben oder einer Ziffer.",
   "b886153a3cdc90e4": "Ausgehen von",
   "07e218b0d6c395f7": "Standardwerte",
   "1f3ba9d930ec9dd9": "Hinzufügen",
   "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
-  "d8007cf19d4f0a9e": "Bevor es laufen kann",
-  "36fd0d2015ef155d": "Erledigt",
   "529164e82fbd355e": "Offen",
-  "c960fec0d47e6536": "Auf dem Server prüfen",
+  "33e4883bcc6b378a": "Kann von hier aus nicht geprüft werden",
+  "539477b1a56f94e7": "Eine Änderung hier lockert eine Prüfung und braucht deshalb deine Bestätigung. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
   "985cb9b4cadc73c1": "„Braucht dich“ öffnen",
   "a069b8e067b76254": "Wartet auf dich",
   "e52ff4d88ae278ab": "Die geöffnete Karte",

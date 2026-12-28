@@ -245,7 +245,7 @@ const FOLDED_SHOWN = 4;
  * What stands under "More" while it is folded: each field with a problem, with no value where it
  * needs one, or with an edit not saved yet, all of them, and then the first few whose saved value
  * isn't the default, with how many `others` there are. A field with no default has none to differ
- * from, unless it may be left empty.
+ * from.
  */
 export const foldedNotes = (
   more: ReadonlyArray<PlacedField>,
@@ -268,10 +268,7 @@ export const foldedNotes = (
       missing: !field.optional && !field.confirm && isUnset(value),
       unsaved: !sameValue(value, was),
       problems: problemsAt(problems, entry, field.key).map((problem) => problem.message),
-      changed:
-        field.default === undefined
-          ? field.optional && !isUnset(value)
-          : !sameValue(value, field.default),
+      changed: field.default !== undefined && !sameValue(value, field.default),
     };
   });
   const always = (note: FoldedNote) => note.missing || note.unsaved || note.problems.length > 0;

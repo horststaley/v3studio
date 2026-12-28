@@ -2613,6 +2613,7 @@
   "5fb7b509968fc936": "Call this path at this environment's address.",
   "7f0e9cdaa3da0311": "Only this computer can call this address.",
   "37c44c4a7d92c39f": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy.",
+  "3b08b98de3ad1e13": [["place"], " time"],
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -17656,7 +17657,15 @@
   "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
-  "5f56cee023fcab39": "The Android app comes as an APK with this fork's releases once the fork has its Android signing key. Until then, and for iPhone, build the app from source.",
+  "579c98b773b7919c": [
+    "V3 Studio's phone app isn't in the app stores: the",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " apps there are a different app. Build it from source or, on Android, install the APK when a release has one."
+  ],
   "72d72a452aed7f1d": "Releases",
   "3f2d35c74165d3fb": [
     "We do not recommend managing multiple ",
@@ -19794,6 +19803,7 @@
   "e66ec0ee0c0d48bf": "Install Git on the server, add optional hosting integrations or credentials your workspace needs, then rescan.",
   "9f34376031ff77dd": "Rescan server environment",
   "3de25d9875977472": "Source control providers",
+  "1f30068393085e2c": "Other hosts",
   "b1341a2ae07d83d1": [
     "Support for ",
     {
@@ -21196,6 +21206,18 @@
           ["minutes"],
           " min"
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", in ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " project"],
+        "other": [["count"], " projects"]
       }
     ]
   ],
@@ -23561,8 +23583,8 @@
   "27dbf61897f2a0f6": "No workflow has settings",
   "ad22a0e4e5000e69": "A workflow file that declares settings with T3.settings gets its form here.",
   "1ce275e97ca6fa95": "Nothing was saved",
+  "137fd644cd5fb342": "Shared by all",
   "985af7dd147add05": "Settings to show",
-  "cc059f86f0920d11": "Shared",
   "2ca81cf2edfbd163": "Starts runs",
   "b7e4ca98517d552d": [
     [
@@ -23602,7 +23624,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "History",
   "2975b2af3046e1bc": "Loading workflow settings…",
-  "012f2f5b52c0cbed": "Shared",
   "d7b0942fd3dc9dd3": "Off",
   "3c3c91aede4cf36f": "On",
   "645cda4bd651e224": [
@@ -23613,6 +23634,7 @@
     },
     ") keep the settings they started with. A change applies to runs that start after you save."
   ],
+  "f60190257ddc368b": "It stays off until the server has it on its list. Its read-only settings come from there too.",
   "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
   "b0497bc15c4ddd4e": [
     {
@@ -23623,13 +23645,26 @@
   ],
   "9c0c1f026274ec40": "This text was changed on the server while you were editing. Saving replaces that change; Cancel shows it.",
   "3e8b97d38d2c6ced": "Empty",
+  "1ef166ebf7929f74": "More settings",
+  "e7ad0cdfaa1ec346": "not set yet",
+  "f0fd7f5cba25f987": "Not saved yet",
+  "95f71096521028ad": "More",
+  "8c2331d5d2bac8eb": "Changed",
+  "68e98822fcd528b3": [
+    "and ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
+  ],
   "d0c9adcdd0c84f44": "Saving settings",
   "cdfa2c6d628d2e67": "Wait for the settings to finish saving before leaving.",
   "f5d18d40a77209f1": "Leave without saving? Your changes to this text are lost.",
   "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
+  "2267422e15fe594f": "It starts off. Pick its settings and save: the page then says what it still needs before it can run. Read-only settings are never copied.",
   "05f187fb9e8beda0": "Changed",
   "58eedc0166d16a3e": "Read only",
-  "dfed4e8836eb9516": "A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.",
   "ff2b1b3f373a3e9e": [
     "Default: ",
     {
@@ -23669,6 +23704,13 @@
     " stay. Add one to remove another."
   ],
   "52907942889a7b58": "No model is set.",
+  "fb57cc2c1aaae1de": [
+    "With ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "This server has no model that can run in this role (",
     {
@@ -23717,6 +23759,7 @@
   "89f3894a3a93c33b": "A saved choice this field no longer offers stays until you take it off.",
   "4bdcd7a7e0a60909": "on",
   "709c52f644d0a54d": "off",
+  "cb3b5107a2e9fba1": "edited",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "default",
   "ddbf806b057f4ca2": [["where"], ["who"], ": reasoning ", ["before"], " → ", ["after"]],
@@ -23787,6 +23830,8 @@
   "8f884f76c9a89ee7": "Start from",
   "154e77071bbb9c81": "The defaults",
   "89e9e7823936e2fb": ["A copy of ", ["from"]],
+  "b8240c516f869da0": "Before it can run",
+  "665730c30cdbd147": [["label"], ", last used ", ["ago"]],
   "a618e5a51b11adb5": [
     "Add ",
     {
@@ -23796,25 +23841,15 @@
   ],
   "5b564b208fc73c46": "Waiting",
   "60bd4635e6f42da1": "Remove",
-  "13ce14553c9d0094": [
-    "Off until ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " on the server lists it. Its read-only settings come from there too."
-  ],
-  "c984810134fa98b2": "It starts off. Pick its settings and save, then follow its checklist on the server. Read-only settings are never copied.",
   "a437672b1e4954c5": "That name is taken.",
   "54464d1b8a840457": "Letters, digits, dashes and underscores, starting with a letter or digit.",
   "b886153a3cdc90e4": "Start from",
   "07e218b0d6c395f7": "The defaults",
   "1f3ba9d930ec9dd9": "Add",
   "4c069cfee965a908": "Save it to see what it needs on the server.",
-  "d8007cf19d4f0a9e": "Before it can run",
-  "36fd0d2015ef155d": "Done",
   "529164e82fbd355e": "To do",
-  "c960fec0d47e6536": "Check on the server",
+  "33e4883bcc6b378a": "Can't be checked from here",
+  "539477b1a56f94e7": "A change here loosens a check, so it needs your confirmation. Until the app can ask for that, change it in the workflow's files on the server.",
   "985cb9b4cadc73c1": "Open Needs you",
   "a069b8e067b76254": "Waiting for you",
   "e52ff4d88ae278ab": "The open card",

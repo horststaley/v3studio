@@ -12,8 +12,8 @@ import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";
 
 const TITLE = "Set on the server";
-const GUIDE = "“What a project needs on the server” in the loop's guide";
-const CHANGE = `These change only on the server: see ${GUIDE} (loop/workflows/README.md).`;
+const CHANGE =
+  "What is on the server is changed there, not here. “What a project needs on the server” in the loop's guide (loop/workflows/README.md) has the steps.";
 const UNREAD = "Couldn't be read";
 
 /** What the warden answered: its settings, null from one too old to say, or why it couldn't. */
@@ -124,17 +124,17 @@ export const wardenView = (input: {
         {
           label: `Merging is set up for ${repo ?? "its repository"}`,
           done: read === null ? null : gated !== undefined,
-          how: `Add the repository there, with the checks that must pass: see ${GUIDE}.`,
+          how: "Add the repository on the server, with the checks that must pass.",
         },
         {
           label: "It has a daily spending limit",
           done: read === null ? null : floor !== undefined,
-          how: `Without one it may spend nothing. Set it there: see ${GUIDE}.`,
+          how: "Without one it may spend nothing. Set it on the server.",
         },
         {
           label: "The server has this project on its list",
           done: machine === undefined ? null : file !== undefined,
-          how: `Until then the project stays off. Add it there: see ${GUIDE}.`,
+          how: `Until then the project stays off. Add it on the server under the name “${name}”.`,
         },
         ...(gate === null
           ? []
@@ -148,7 +148,7 @@ export const wardenView = (input: {
                 : {
                     label: "The server accepts these reviewers",
                     done: false,
-                    how: `It merges nothing they approve until it is updated: see ${GUIDE}.`,
+                    how: "Nothing they approve merges until the server is updated.",
                   },
             ]),
         {
@@ -160,17 +160,17 @@ export const wardenView = (input: {
                 file.worktrees !== undefined &&
                 input.exists(file.checkout) &&
                 input.exists(file.worktrees),
-          how: `It needs one for the code and one for the work under way. Make both there and name them: see ${GUIDE}.`,
+          how: "One holds the code and one the work under way. Make both on the server and name them there.",
         },
         {
           label: `GitHub lets only approved changes into ${base ?? "its branch"}`,
           done: null,
-          how: `Only GitHub shows this. Nothing merges until its rule is set there: see ${GUIDE}.`,
+          how: "Only GitHub shows this. Nothing merges until the rule for it is set there.",
         },
         {
           label: `Its agents can reach ${repo ?? "its repository"}`,
           done: null,
-          how: `Only the server shows this: see ${GUIDE}.`,
+          how: "Only the server shows this. Allow the repository there.",
         },
       ];
       const record = input.records?.[name];

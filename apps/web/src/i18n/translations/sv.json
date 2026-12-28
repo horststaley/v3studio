@@ -2648,6 +2648,7 @@
   "5fb7b509968fc936": "Anropa den här sökvägen på den här miljöns adress.",
   "7f0e9cdaa3da0311": "Bara den här datorn kan anropa den här adressen.",
   "37c44c4a7d92c39f": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy.",
+  "3b08b98de3ad1e13": ["Tid i ", ["place"]],
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -17765,7 +17766,14 @@
   "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
-  "5f56cee023fcab39": "Android-appen kommer som en APK med den här forkens releaser när forken har sin Android-signeringsnyckel. Fram till dess, och för iPhone, bygg appen från källkoden.",
+  "579c98b773b7919c": [
+    "V3 Studios telefonapp finns inte i appbutikerna: apparna från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " där är en annan app. Bygg den från källkoden eller, på Android, installera APK-filen när en release har en."
+  ],
   "72d72a452aed7f1d": "Releaser",
   "3f2d35c74165d3fb": [
     "Vi rekommenderar inte att du hanterar flera ",
@@ -19909,6 +19917,7 @@
   "e66ec0ee0c0d48bf": "Installera Git på servern, lägg till valfria värdintegrationer eller autentiseringsuppgifter som din arbetsyta behöver och sök sedan igen.",
   "9f34376031ff77dd": "Genomsök servermiljön igen",
   "3de25d9875977472": "Leverantörer av versionshantering",
+  "1f30068393085e2c": "Andra värdar",
   "b1341a2ae07d83d1": [
     "Stöd för ",
     {
@@ -21353,6 +21362,18 @@
           ["minutes"],
           " min"
         ]
+      }
+    ]
+  ],
+  "c9011b2a807d3113": [
+    ["agent"],
+    ", i ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projekt"],
+        "other": [["count"], " projekt"]
       }
     ]
   ],
@@ -23701,8 +23722,8 @@
   "27dbf61897f2a0f6": "Inget arbetsflöde har inställningar",
   "ad22a0e4e5000e69": "En arbetsflödesfil som deklarerar inställningar med T3.settings får sitt formulär här.",
   "1ce275e97ca6fa95": "Inget sparades",
+  "137fd644cd5fb342": "Gemensamt för alla",
   "985af7dd147add05": "Inställningar att visa",
-  "cc059f86f0920d11": "Gemensamt",
   "2ca81cf2edfbd163": "Startar körningar",
   "b7e4ca98517d552d": [
     [
@@ -23742,7 +23763,6 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "297f415036fbc412": "Historik",
   "2975b2af3046e1bc": "Läser in arbetsflödets inställningar…",
-  "012f2f5b52c0cbed": "Gemensamt",
   "d7b0942fd3dc9dd3": "Av",
   "3c3c91aede4cf36f": "På",
   "645cda4bd651e224": [
@@ -23753,6 +23773,7 @@
     },
     ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
   ],
+  "f60190257ddc368b": "Den förblir av tills servern har den på sin lista. Dess skrivskyddade inställningar kommer också därifrån.",
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
   "b0497bc15c4ddd4e": [
     {
@@ -23763,13 +23784,26 @@
   ],
   "9c0c1f026274ec40": "Den här texten ändrades på servern medan du redigerade. Spara ersätter den ändringen, Avbryt visar den.",
   "3e8b97d38d2c6ced": "Tom",
+  "1ef166ebf7929f74": "Fler inställningar",
+  "e7ad0cdfaa1ec346": "inte angett än",
+  "f0fd7f5cba25f987": "Inte sparat än",
+  "95f71096521028ad": "Mer",
+  "8c2331d5d2bac8eb": "Ändrat",
+  "68e98822fcd528b3": [
+    "och ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " till"
+  ],
   "d0c9adcdd0c84f44": "Sparar inställningarna",
   "cdfa2c6d628d2e67": "Vänta tills inställningarna har sparats innan du lämnar.",
   "f5d18d40a77209f1": "Lämna utan att spara? Dina ändringar i den här texten går förlorade.",
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
+  "2267422e15fe594f": "Den börjar avstängd. Välj dess inställningar och spara: sidan visar sedan vad som fortfarande saknas innan den kan köras. Skrivskyddade inställningar kopieras aldrig.",
   "05f187fb9e8beda0": "Ändrad",
   "58eedc0166d16a3e": "Endast läsning",
-  "dfed4e8836eb9516": "En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
   "ff2b1b3f373a3e9e": [
     "Standard: ",
     {
@@ -23809,6 +23843,13 @@
     " är kvar. Lägg till en för att ta bort en annan."
   ],
   "52907942889a7b58": "Ingen modell är vald.",
+  "fb57cc2c1aaae1de": [
+    "Med ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Den här servern har ingen modell som kan köras i den här rollen (",
     {
@@ -23856,6 +23897,7 @@
   "89f3894a3a93c33b": "Ett sparat val som fältet inte längre erbjuder står kvar tills du tar bort det.",
   "4bdcd7a7e0a60909": "på",
   "709c52f644d0a54d": "av",
+  "cb3b5107a2e9fba1": "redigerad",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "standard",
   "ddbf806b057f4ca2": [["where"], ["who"], ": resonemang ", ["before"], " → ", ["after"]],
@@ -23926,6 +23968,8 @@
   "8f884f76c9a89ee7": "Utgå från",
   "154e77071bbb9c81": "Standardvärdena",
   "89e9e7823936e2fb": ["En kopia av ", ["from"]],
+  "b8240c516f869da0": "Innan den kan köras",
+  "665730c30cdbd147": [["label"], ", senast använd ", ["ago"]],
   "a618e5a51b11adb5": [
     "Lägg till ",
     {
@@ -23935,25 +23979,15 @@
   ],
   "5b564b208fc73c46": "Väntar",
   "60bd4635e6f42da1": "Ta bort",
-  "13ce14553c9d0094": [
-    "Av tills ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
-  ],
-  "c984810134fa98b2": "Den börjar avstängd. Välj dess inställningar och spara, följ sedan dess checklista på servern. Skrivskyddade inställningar kopieras aldrig.",
   "a437672b1e4954c5": "Namnet är upptaget.",
   "54464d1b8a840457": "Bokstäver, siffror, bindestreck och understreck, med en bokstav eller siffra först.",
   "b886153a3cdc90e4": "Utgå från",
   "07e218b0d6c395f7": "Standardvärdena",
   "1f3ba9d930ec9dd9": "Lägg till",
   "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
-  "d8007cf19d4f0a9e": "Innan den kan köras",
-  "36fd0d2015ef155d": "Klart",
   "529164e82fbd355e": "Att göra",
-  "c960fec0d47e6536": "Kontrollera på servern",
+  "33e4883bcc6b378a": "Kan inte kontrolleras härifrån",
+  "539477b1a56f94e7": "En ändring här lättar på en kontroll, så den kräver din bekräftelse. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
   "985cb9b4cadc73c1": "Öppna Behöver dig",
   "a069b8e067b76254": "Väntar på dig",
   "e52ff4d88ae278ab": "Det öppna kortet",

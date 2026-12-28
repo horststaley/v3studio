@@ -335,8 +335,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   question, and two to four choices, the recommended one first, each with a line on what happens.
   It may name one of the project's tickets, or a run about one. The owner taps a choice or types an
   answer, in an app they signed in to; an answer from anywhere else counts as no, and its words
-  are told to no one. The card waits as long as the project's other questions ("Your answer" in its
-  settings), and no answer counts as no. At most five are open at once: each run counts those
+  are told to no one. The card waits as long as the project's other questions ("Time for your
+  answer" in its settings), and no answer counts as no. At most five are open at once: each run counts those
   started before it, so two asked together can't both take the last place. One that fails before
   its card is up, as when the tracker can't be read, ends and says why, so it holds no place. The
   dispatcher can take one back. One whose project has no dispatcher on any more (turned off, or its
@@ -552,8 +552,8 @@ One thing still comes from the files each time `ticket.ts` loads: a project's re
 (`reviewer.md`), which is read only in the app. Change it in the briefs folder, then touch
 `ticket.ts`.
 
-Proving with Aristotle is turned on per project in the app too (its "Proving" fields), off
-unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
+Proving with Aristotle is turned on per project in the app too ("Prove with Aristotle", under
+"More"), off unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
 with Aristotle").
 
 `projects.example.json` shows every field but proving's. Copy it and fill it in. Keep the real file, the
@@ -601,6 +601,48 @@ principal for this workflow is `Loop::Agent::"loop-ticket"`.
 Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`
 again, so intake follows it. After editing `projects.json`, touch `ticket.ts` so the server
 loads it again.
+
+### How the settings page is laid out
+
+`LOOP` in `lib/projects.ts` says how the page is drawn; neither app keeps a list of names. A field
+with `more: true` stands under the folded "More", which names the values that differ from their
+defaults while it is closed. A field all projects share stands there too, marked so. An app from
+before `more` shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
+person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
+
+### What a project needs on the server
+
+The settings page lists under "Before it can run" what a project still lacks, and what can't be
+checked from there until its first merge. All of it is set by the owner on the server's machine or on
+GitHub, never in the app. For a project `owner/repo`:
+
+1. **Merging is set up.** In the warden's config, `/var/lib/loop-warden/config.json`, add the
+   repository in lower case to `gate.repos`, with its `required_checks`, and the account's
+   installation of the warden's App to `github.installations`. Its policies must allow the
+   repository too (`loop/warden/README.md`, "The config" and "Policy").
+2. **It has a daily spending limit.** In the same file, add the project's V3 Studio id
+   (`v3studio project list`) to `daily_floors`, in millionths of a dollar a UTC day: `20000000` is
+   $20. Without an entry it may spend nothing. `builders_change_ci` there is "The builder may change
+   the checks".
+3. **The server has it on its list.** In `projects.json`, add an entry to `projects` under the name
+   that the page asks for, with `briefs`, the folder of its briefs. Until then it stays off.
+4. **Its folders are there.** In that entry, `checkout` is the repository's clone and `worktrees` the
+   folder that V3 Studio makes its worktrees in. Both must exist.
+5. **Its agents can reach the repository.** Name it, with its folders and images, in the box config's
+   `projects`, and with its allowlist in the proxy config's `projects`
+   (`loop/boxes/README.md`, "The config" and "The proxy's config").
+6. **GitHub lets only approved changes in.** Set the branch rules in `loop/warden/README.md`, "The
+   rules the owner sets on GitHub".
+
+Two more are for every project: `gate.reviewers` is the fewest reviewers to merge, and
+`gate.confirmed_sessions` your devices that can confirm. "The server accepts these reviewers" is
+missing while the warden is from before it counted reviewers: install this version's
+(`loop/warden/README.md`, "Running it"). The experiments a project's dispatcher may start are the
+workflow names in its `projects.json` entry's `experiments`.
+
+After a change to the warden's config or policies, `sudo systemctl restart loop-warden`; after one to
+`projects.json`, touch `ticket.ts`. If the page says that the spending limit couldn't be read,
+`systemctl status loop-warden` says whether the warden runs, and V3 Studio's output has the reason.
 
 ## Not yet
 

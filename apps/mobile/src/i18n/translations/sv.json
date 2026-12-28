@@ -6579,6 +6579,7 @@
   "5fb7b509968fc936": "Anropa den här sökvägen på den här miljöns adress.",
   "7f0e9cdaa3da0311": "Bara den här datorn kan anropa den här adressen.",
   "37c44c4a7d92c39f": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy.",
+  "3b08b98de3ad1e13": ["Tid i ", ["place"]],
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -13957,6 +13958,13 @@
     " är kvar. Lägg till en för att ta bort en annan."
   ],
   "52907942889a7b58": "Ingen modell är vald.",
+  "fb57cc2c1aaae1de": [
+    "Med ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Den här servern har ingen modell som kan köras i den här rollen (",
     {
@@ -13981,6 +13989,19 @@
     " finns inte på den här servern (hittades inte)"
   ],
   "764e4eda5359cb6c": "Använd serverns standard",
+  "566c22dbff7fd8e6": "inte angett än",
+  "1ef166ebf7929f74": "Fler inställningar",
+  "f0fd7f5cba25f987": "Inte sparat än",
+  "95f71096521028ad": "Mer",
+  "8c2331d5d2bac8eb": "Ändrat",
+  "68e98822fcd528b3": [
+    "och ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " till"
+  ],
   "4573ce0bfd2c892f": "Projektet finns inte på den här servern, så dess grenar kan inte listas.",
   "7fcc3b301aa41510": "Den här inställningen finns inte längre i formuläret. Gå tillbaka till inställningarna.",
   "99425b3c1e3bc56c": "En sparad etikett som trackern inte längre listar står kvar tills du tar bort den.",
@@ -14008,8 +14029,8 @@
   "482a43e2349044b5": "Spara ändå",
   "b92d2b0e82ff4001": "Behåll texten",
   "9997e7130ebb9b78": "Spara",
+  "aba7a21e841deddf": "Endast läsning. En ändring här lättar på en kontroll, så den kräver din bekräftelse. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
   "ffff0edf7a09cc98": "Inställningar för",
-  "cc059f86f0920d11": "Gemensamt",
   "d2ed399c49f37145": [["name"], " (av)"],
   "2ca81cf2edfbd163": "Startar körningar",
   "b7e4ca98517d552d": [
@@ -14026,8 +14047,8 @@
   "8da2cb2319c96a81": "Kasta",
   "59366e6830d55dbe": ["Ångra version ", ["version"], "?"],
   "0d090926f151eed5": "Ångra",
+  "b8240c516f869da0": "Innan den kan köras",
   "f2b33d6152a1e2bb": "Ändrad",
-  "af2c9663141e8b97": "Endast läsning. En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
   "f480d45a2686f5a3": "Redigera",
   "12385de315b73dba": "Platshållare som appen fyller i",
   "58fea0f43e194bb3": "Skriv en i texten så sätter varje körning in sitt eget innehåll där.",
@@ -14057,6 +14078,7 @@
   "a81c3a40131de70c": [["where"], ["title"], " redigerad"],
   "4bdcd7a7e0a60909": "på",
   "709c52f644d0a54d": "av",
+  "cb3b5107a2e9fba1": "redigerad",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "standard",
   "ddbf806b057f4ca2": [["where"], ["who"], ": resonemang ", ["before"], " → ", ["after"]],
@@ -14077,8 +14099,10 @@
     },
     ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
   ],
+  "f60190257ddc368b": "Den förblir av tills servern har den på sin lista. Dess skrivskyddade inställningar kommer också därifrån.",
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
   "3e8b97d38d2c6ced": "Tom",
+  "665730c30cdbd147": [["label"], ", senast använd ", ["ago"]],
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
   "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
   "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
@@ -14131,24 +14155,16 @@
   "154e77071bbb9c81": "Standardvärdena",
   "89e9e7823936e2fb": ["En kopia av ", ["from"]],
   "ac600c025dc89e93": ["Lägg till ", ["noun"]],
-  "80a4dbed28cc2918": "Den börjar avstängd. Välj dess inställningar och spara, följ sedan dess checklista på servern. Skrivskyddade inställningar kopieras aldrig.",
+  "04a5314328fb54be": "Den börjar avstängd. Välj dess inställningar och spara: sidan visar sedan vad som fortfarande saknas innan den kan köras. Skrivskyddade inställningar kopieras aldrig.",
   "023d555ef386a936": "Lägg till",
   "2538513ad30fee21": "Namnet är upptaget.",
   "d7c08994b7c63ee2": "Bokstäver, siffror, bindestreck och understreck, med en bokstav eller siffra först.",
+  "137fd644cd5fb342": "Gemensamt för alla",
   "a39ff22bb3732462": [["name"], " (väntar)"],
   "464ebe70e7bc0774": "Ta bort",
   "08c41792a9c2ba89": "Varje inställning som den versionen ändrade återgår till vad den var före, även om en senare version också ändrade den. Senare ändringar av andra inställningar står kvar. Ångrandet sparas som en ny version.",
-  "f21c9317e60199ad": "Klart",
   "b05898a627ef4f87": "Att göra",
-  "8a1e373581f2cdd8": "Kontrollera på servern",
-  "13ce14553c9d0094": [
-    "Av tills ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
-  ],
+  "d6db9cf24cb2c020": "Kan inte kontrolleras härifrån",
   "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
   "05f187fb9e8beda0": "Ändrad",
   "58eedc0166d16a3e": "Endast läsning",

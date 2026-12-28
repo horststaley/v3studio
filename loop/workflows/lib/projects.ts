@@ -921,6 +921,8 @@ export const LOOP = {
         : Effect.runPromise(
             wardenSettings(machine.warden).pipe(
               Effect.map((settings): WardenRead => ({ settings })),
+              // The page says it in plain words, without the path or code in here.
+              Effect.tapError((error) => Effect.logWarning("Loop settings:", error.message)),
               Effect.catch((error) => Effect.succeed<WardenRead>({ problem: error.message })),
             ),
           );

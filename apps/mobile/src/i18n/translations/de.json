@@ -6605,6 +6605,7 @@
   "5fb7b509968fc936": "Rufe diesen Pfad unter der Adresse dieser Umgebung auf.",
   "7f0e9cdaa3da0311": "Nur dieser Computer kann diese Adresse aufrufen.",
   "37c44c4a7d92c39f": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy.",
+  "3b08b98de3ad1e13": ["Zeit in ", ["place"]],
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -14134,6 +14135,13 @@
     " bleiben. Füge einen hinzu, um einen anderen zu entfernen."
   ],
   "52907942889a7b58": "Kein Modell festgelegt.",
+  "fb57cc2c1aaae1de": [
+    "Mit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "bb5ccefddbd77421": [
     "Dieser Server hat kein Modell, das in dieser Rolle laufen kann (",
     {
@@ -14158,6 +14166,19 @@
     " ist nicht auf diesem Server (nicht gefunden)"
   ],
   "764e4eda5359cb6c": "Standard des Servers verwenden",
+  "566c22dbff7fd8e6": "noch nicht festgelegt",
+  "1ef166ebf7929f74": "Weitere Einstellungen",
+  "f0fd7f5cba25f987": "Noch nicht gespeichert",
+  "95f71096521028ad": "Mehr",
+  "8c2331d5d2bac8eb": "Geändert",
+  "68e98822fcd528b3": [
+    "und ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " weitere"
+  ],
   "4573ce0bfd2c892f": "Das Projekt ist nicht auf diesem Server, daher können seine Branches nicht aufgelistet werden.",
   "7fcc3b301aa41510": "Diese Einstellung ist nicht mehr im Formular. Geh zurück zu den Einstellungen.",
   "99425b3c1e3bc56c": "Ein gespeichertes Label, das der Tracker nicht mehr führt, bleibt, bis du es entfernst.",
@@ -14185,8 +14206,8 @@
   "482a43e2349044b5": "Trotzdem speichern",
   "b92d2b0e82ff4001": "Text behalten",
   "9997e7130ebb9b78": "Speichern",
+  "aba7a21e841deddf": "Nur lesen. Eine Änderung hier lockert eine Prüfung und braucht deshalb deine Bestätigung. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
   "ffff0edf7a09cc98": "Einstellungen für",
-  "cc059f86f0920d11": "Gemeinsam",
   "d2ed399c49f37145": [["name"], " (aus)"],
   "2ca81cf2edfbd163": "Startet Läufe",
   "b7e4ca98517d552d": [
@@ -14203,8 +14224,8 @@
   "8da2cb2319c96a81": "Verwerfen",
   "59366e6830d55dbe": ["Version ", ["version"], " rückgängig machen?"],
   "0d090926f151eed5": "Rückgängig",
+  "b8240c516f869da0": "Bevor es laufen kann",
   "f2b33d6152a1e2bb": "Geändert",
-  "af2c9663141e8b97": "Nur lesen. Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
   "f480d45a2686f5a3": "Bearbeiten",
   "12385de315b73dba": "Platzhalter, die die App ausfüllt",
   "58fea0f43e194bb3": "Schreib einen in den Text, und jeder Lauf setzt dort seinen eigenen Inhalt ein.",
@@ -14234,6 +14255,7 @@
   "a81c3a40131de70c": [["where"], ["title"], " bearbeitet"],
   "4bdcd7a7e0a60909": "an",
   "709c52f644d0a54d": "aus",
+  "cb3b5107a2e9fba1": "bearbeitet",
   "88366dca7795ec63": [["where"], ["who"], ": ", ["before"], " → ", ["after"]],
   "8c6b6554b00ce27d": "Standard",
   "ddbf806b057f4ca2": [["where"], ["who"], ": Reasoning ", ["before"], " → ", ["after"]],
@@ -14254,8 +14276,10 @@
     },
     ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
   ],
+  "f60190257ddc368b": "Es bleibt aus, bis der Server es auf seiner Liste hat. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort.",
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
   "3e8b97d38d2c6ced": "Leer",
+  "665730c30cdbd147": [["label"], ", zuletzt verwendet ", ["ago"]],
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
   "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
@@ -14308,24 +14332,16 @@
   "154e77071bbb9c81": "Standardwerte",
   "89e9e7823936e2fb": ["Eine Kopie von ", ["from"]],
   "ac600c025dc89e93": [["noun"], " hinzufügen"],
-  "80a4dbed28cc2918": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere, dann folge seiner Checkliste auf dem Server. Schreibgeschützte Einstellungen werden nie kopiert.",
+  "04a5314328fb54be": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere: Danach zeigt die Seite, was noch fehlt, bevor es laufen kann. Schreibgeschützte Einstellungen werden nie kopiert.",
   "023d555ef386a936": "Hinzufügen",
   "2538513ad30fee21": "Dieser Name ist vergeben.",
   "d7c08994b7c63ee2": "Buchstaben, Ziffern, Bindestriche und Unterstriche, beginnend mit einem Buchstaben oder einer Ziffer.",
+  "137fd644cd5fb342": "Für alle gemeinsam",
   "a39ff22bb3732462": [["name"], " (wartet)"],
   "464ebe70e7bc0774": "Entfernen",
   "08c41792a9c2ba89": "Jede Einstellung, die diese Version geändert hat, kehrt zu ihrem vorherigen Wert zurück, auch wenn eine spätere Version sie ebenfalls geändert hat. Spätere Änderungen an anderen Einstellungen bleiben. Das Rückgängigmachen wird als neue Version gespeichert.",
-  "f21c9317e60199ad": "Erledigt",
   "b05898a627ef4f87": "Offen",
-  "8a1e373581f2cdd8": "Auf dem Server prüfen",
-  "13ce14553c9d0094": [
-    "Aus, bis ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
-  ],
+  "d6db9cf24cb2c020": "Kann von hier aus nicht geprüft werden",
   "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
   "05f187fb9e8beda0": "Geändert",
   "58eedc0166d16a3e": "Nur lesen",
