@@ -197,4 +197,84 @@ describe("a project's digest", () => {
     expect(slots[1]).toBeGreaterThan((slots[0] ?? 0) + 0.9 * DAY);
     expect(reports(w)).toEqual([]);
   });
+
+  it("lists an experiment's card, then the experiment's own question, as waiting for the owner", async () => {
+    const w = world(
+      { runs: 1, wakes: 60 },
+      {
+        saves: true,
+        experiments: ["stand-in-experiment"],
+        replies: (prompt) => `Hello.\n\n${factsIn(prompt)}`,
+      },
+    );
+    await w.run(
+      Effect.gen(function* () {
+        yield* turnedOn(w, ON);
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const input = {
+              project: "example",
+              tries: 1,
+              each: 10_000,
+              limit: 50_000,
+              hold: "ask",
+            };
+            const { runId } = yield* workflows.start(
+              "loop-dispatcher-experiment",
+              {
+                projectId: "project-1",
+                workflow: "stand-in-experiment",
+                title: "Try the cheap arm first",
+                body: "It may win sooner.",
+                input,
+              },
+              {
+                idempotencyKey: `${keys.dispatcherExperimentProposals("project-1")}1/`,
+                subject: {
+                  kind: "thread",
+                  key: "thread-1",
+                  address: { threadId: "thread-1", projectId: "project-1" },
+                  title: "",
+                },
+              },
+            );
+            const asks = (id: string) =>
+              workflows
+                .waitFor(id, (run) => run.status === "waiting")
+                .pipe(Effect.timeout("30 seconds"));
+            yield* w.watch;
+            yield* asks(runId);
+            yield* backdate(1.5);
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            const { questions } = yield* workflows.get(runId);
+            yield* workflows.answer(
+              runId,
+              "experiment",
+              { choice: "Yes", asking: questions[0]?.asking ?? "" },
+              { label: "test", sessionId: "owner-session" },
+            );
+            yield* workflows
+              .waitFor(runId, (run) => run.status === "completed")
+              .pipe(Effect.timeout("30 seconds"));
+            const [run] = (yield* workflows.list({ limit: 100 })).filter(
+              (one) => one.workflow === "stand-in-experiment",
+            );
+            yield* asks(run!.runId);
+            yield* backdate(1.5);
+            yield* w.watch;
+            yield* w.restsAt("events/5");
+          }),
+        );
+      }),
+    );
+    const [first, second, ...more] = reports(w).map((turn) => factsIn(turn.prompt));
+    expect(more).toEqual([]);
+    expect(first).toContain(
+      '**Waiting for you**\n- "Spend at most $0.05 on this experiment? Try the cheap arm first" [Open the run]',
+    );
+    expect(second).toContain('**Waiting for you**\n- "Go on?" [Open the run]');
+    expect(second).not.toContain("Spend at most");
+  });
 });

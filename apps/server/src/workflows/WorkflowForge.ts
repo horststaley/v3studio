@@ -229,7 +229,8 @@ export type SubjectInput =
       readonly title?: string;
       readonly url?: string;
     })
-  | { readonly threadId: string };
+  /** A project's own run about its dispatcher's thread names the project too. */
+  | { readonly threadId: string; readonly projectId?: string };
 
 const SUBJECT_EXAMPLE =
   "an issue or pull request a trigger or listing gave, { threadId }, or a web address";
@@ -297,7 +298,12 @@ export const subjectReference = (what: string, subject: SubjectInput) => {
     return {
       kind: WorkflowReferenceKind.thread,
       key: subject.threadId,
-      address: { threadId: subject.threadId },
+      address: {
+        threadId: subject.threadId,
+        ...("projectId" in subject && nonEmpty(subject.projectId)
+          ? { projectId: subject.projectId }
+          : {}),
+      },
       title: "",
     } satisfies ReferenceInput;
   }

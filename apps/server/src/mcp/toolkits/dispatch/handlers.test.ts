@@ -23,6 +23,8 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as DispatchHandlers from "./handlers.ts";
 import {
   DispatchToolkit,
+  experimentsKey,
+  INPUT_LIMIT,
   proposalsKey,
   questionsKey,
   REASON_LIMIT,
@@ -343,6 +345,55 @@ it.effect("sets itself a wake-up, a run about its own thread", () =>
     expect(yield* Fiber.join(slow)).toMatchObject({
       done: { status: "running", text: expect.stringMatching(/^Not set yet/) },
     });
+  }),
+);
+
+it.effect("proposes an experiment for its own project, about its own thread", () =>
+  Effect.gen(function* () {
+    const started: Array<unknown> = [];
+    const layer = handlersWith(
+      {
+        start: (workflow, input, options) =>
+          Effect.sync(() => {
+            started.push({ workflow, input, ...options });
+            return { runId: "asked", created: true };
+          }),
+        waitFor: () =>
+          Effect.succeed({
+            ...runOf("asked", undefined),
+            status: "waiting" as const,
+            detail: "experiment",
+          }),
+      },
+      "dispatcher",
+    );
+    const asked = {
+      action: "experiment",
+      workflow: "made-up-experiment",
+      title: "Try the cheap arm",
+      body: "It may win sooner.",
+      input: { limit: 50_000 },
+    };
+    expect(yield* call(asked).pipe(Effect.provide(layer))).toMatchObject({
+      done: { runId: "asked", status: "waiting" },
+    });
+    const { action: _, ...given } = asked;
+    expect(started).toMatchObject([
+      {
+        workflow: "loop-dispatcher-experiment",
+        input: { ...given, projectId: OWN },
+        idempotencyKey: expect.stringContaining(experimentsKey(OWN)),
+        subject: { kind: "thread", address: { threadId: "thread-dispatcher", projectId: OWN } },
+      },
+    ]);
+    for (const wrong of [
+      { action: "experiment", workflow: asked.workflow, title: asked.title, body: asked.body },
+      { ...asked, body: " " },
+      { ...asked, input: "x".repeat(INPUT_LIMIT) },
+    ]) {
+      expect(yield* call(wrong).pipe(Effect.provide(layer))).toBeInstanceOf(OrchestratorMcpFailure);
+    }
+    expect(started).toHaveLength(1);
   }),
 );
 

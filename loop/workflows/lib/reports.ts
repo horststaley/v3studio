@@ -130,7 +130,7 @@ export interface Held {
   readonly project: string;
   /** Its ticket runs: every one going, and those that ended. */
   readonly runs: ReadonlyArray<Listed>;
-  /** Its dispatcher's own cards that are going. */
+  /** Its dispatcher's own cards that are going, and the experiments it proposed. */
   readonly cards: ReadonlyArray<Listed>;
   /** The titles of the open tickets a run could take; undefined when they couldn't be read. */
   readonly ready: ReadonlyArray<string> | undefined;

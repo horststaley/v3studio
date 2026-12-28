@@ -84,6 +84,19 @@ export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${p
  */
 export const phoneNotice = (id: string) => `phone-notices/${id}`;
 
+/**
+ * The experiments a dispatcher proposed in V3 Studio project `projectId`, which the server's
+ * `t3_dispatch` starts: the watcher tells the dispatcher how each ends.
+ */
+export const dispatcherExperimentProposals = (projectId: string) =>
+  `loop/dispatcher-experiment-proposals/${projectId}/`;
+
+const EXPERIMENT_RUNS = "loop/dispatcher-experiments/";
+/** The experiments the owner said yes to, by their proposals' runs: the watcher follows each. */
+export const dispatcherExperiments = (projectId: string) => `${EXPERIMENT_RUNS}${projectId}/`;
+/** Whether a run's `key` is one of those. */
+export const isExperiment = (key: string) => key.startsWith(EXPERIMENT_RUNS);
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
 

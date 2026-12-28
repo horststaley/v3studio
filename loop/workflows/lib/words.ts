@@ -69,6 +69,18 @@ export const round = (number: number) => `Round ${number}`;
 export const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
+/** Millionths of a dollar as dollars, never rounded: "$0.05", "$0.00025". */
+export const dollars = (micros: number) =>
+  `$${Math.floor(micros / 1_000_000).toLocaleString("en-US")}.${`${micros % 1_000_000}`.padStart(6, "0").replace(/0{1,4}$/, "")}`;
+
+/** Seconds in the largest unit they fill evenly: "1 hour", "90 minutes". */
+export const lasting = (seconds: number) =>
+  seconds % 3600 === 0
+    ? count(seconds / 3600, "hour", "hours")
+    : seconds % 60 === 0
+      ? count(seconds / 60, "minute", "minutes")
+      : count(seconds, "second", "seconds");
+
 /**
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.

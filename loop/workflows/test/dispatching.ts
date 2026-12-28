@@ -74,3 +74,60 @@ const picked = T3.workflow(
   }),
 );
 dispatcherActions(loop, picked);
+
+// A stand-in for a project's experiment: each try costs `each`, kept in the store as spent, and it
+// stops before one that would pass its limit. `hold` has it wait, fail or ask before the tries.
+T3.workflow(
+  "stand-in-experiment",
+  {
+    version: 1,
+    title: "Stand-in experiment",
+    payload: Schema.Struct({
+      project: Schema.String,
+      tries: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+      each: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+      limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+      hold: Schema.optional(Schema.Literals(["wait", "fail", "ask"])),
+    }),
+    asks: { go: "Go on?" },
+    outcome: (done: { readonly stopped: string }) => `Stopped: ${done.stopped}`,
+    // A later version of the file may read the same input as more.
+    experiment: ({ project, tries, limit }) => ({
+      project,
+      micros: limit * Number(process.env["LOOP_TEST_PRICE"] ?? "1"),
+      stops: [`after ${tries} tries`, "once that is spent"],
+      note: "A made-up price.",
+    }),
+  },
+  Effect.fn(function* ({ tries, each, limit, hold }, run) {
+    if (hold === "wait") {
+      yield* T3.wait("hold", { channel: "hold", returns: Schema.String, timeout: "1 day" });
+    }
+    if (hold === "ask")
+      yield* T3.ask("go", { title: "Go on?", choices: ["Yes", "No"], kind: "go" });
+    const spent = T3.store.entry(`test/spent/${run.id}/`, Schema.Number);
+    for (let n = 1; n <= tries; n++) {
+      const left = yield* T3.step(
+        `try/${n}`,
+        { returns: Schema.Boolean },
+        Effect.gen(function* () {
+          const before = Option.getOrElse(yield* spent.get, () => 0);
+          if (before + each > limit) return false;
+          if (hold === "fail") return yield* Effect.fail(new Error("the disk is full"));
+          yield* spent.set(before + each);
+          return true;
+        }),
+      );
+      if (!left) return { stopped: "the spending limit" };
+    }
+    return { stopped: "every try is done" };
+  }),
+);
+// One that takes no limit, which no dispatcher may propose though it is listed.
+T3.workflow(
+  "stand-in-unbounded",
+  { version: 1, payload: Schema.Struct({}) },
+  Effect.fn(function* () {
+    return yield* Effect.succeed("ran");
+  }),
+);
