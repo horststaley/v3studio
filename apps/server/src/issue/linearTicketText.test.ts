@@ -97,6 +97,13 @@ describe("the addresses in a ticket's text", () => {
     );
   });
 
+  it("cuts a long name without leaving half a character, which no address can hold", () => {
+    const text = `![${"a".repeat(199)}\u{1f331}](${AT}/plan)`;
+    const fileName = "a".repeat(199);
+    expect([...filesOf([text], () => true).values()]).toEqual([fileName]);
+    expect(withFiles(text, new Map([[`${AT}/plan`, { ...FILE, fileName }]]))).toContain(fileName);
+  });
+
   it("reads each of two addresses with only a mark or a link between them", () => {
     expect([...filesOf([`${AT}/one、${AT}/two`], () => true).keys()]).toEqual([
       `${AT}/one`,

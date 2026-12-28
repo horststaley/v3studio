@@ -127,6 +127,14 @@ export const contentOf = (ticket: LinearTicket) =>
     )
     .digest("hex");
 
+/** A file's name of at most 200 characters, without half of one that the cut goes through. */
+const nameOf = (text: string) =>
+  text
+    .replace(/[/\\\p{Cc}]/gu, " ")
+    .slice(0, 200)
+    .replace(/\p{Cs}/gu, "")
+    .trim();
+
 /** The files a ticket's text shows, with what the text calls each. */
 export function filesOf(texts: ReadonlyArray<string>, isFile: (address: string) => boolean) {
   const files = new Map<string, string>();
@@ -134,10 +142,7 @@ export function filesOf(texts: ReadonlyArray<string>, isFile: (address: string) 
     for (const { label, address } of addressesIn(text)) {
       if (!isFile(address) || files.has(address)) continue;
       const last = new URL(address).pathname.split("/").at(-1) ?? "";
-      files.set(
-        address,
-        (label?.trim() || last || "file").replace(/[/\\\p{Cc}]/gu, " ").slice(0, 200),
-      );
+      files.set(address, nameOf(label ?? "") || nameOf(last) || "file");
     }
   }
   return files;

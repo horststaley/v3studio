@@ -779,6 +779,68 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, (account) => keys.get(account) ?? null)));
   });
 
+  it.effect("asks the workspace of a look that stopped halfway too", () => {
+    const second = IssueTrackerAccountId.make("second");
+    const ours = world([linearIssue("GEN-1000"), ...many(14)]);
+    let pages = 0;
+    const first = linearStandIn(ours, ({ operation }) =>
+      operation === "query T3ImportIssues" && ++pages > 1
+        ? Response.json({ errors: [{ message: "Out for a moment." }] })
+        : undefined,
+    );
+    const other = linearStandIn({
+      workspace: "other",
+      projects: [
+        { id: "p-other", name: "Other", issues: [linearIssue("GEN-20", { id: "other-20" })] },
+      ],
+      files: {},
+    });
+    const linear = {
+      answer: (request: Request) =>
+        (request.headers.get("authorization") === KEY ? first : other).answer(request),
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* look).toMatchObject({ step: "looking", read: 10 });
+      yield* act({ _tag: "look", sourceId: "p-other", accountId: second });
+      yield* settled;
+      yield* bring;
+      ours.projects[0]!.issues = [...ours.projects[0]!.issues, linearIssue("GEN-2000")];
+      yield* act({ _tag: "move" });
+      expect(yield* sql`SELECT next_number FROM builtin_issue_scopes WHERE prefix = 'GEN'`).toEqual(
+        [{ next_number: 3000 }],
+      );
+    }).pipe(
+      Effect.provide(
+        freshServer(linear, (account) => (account === second ? "lin_api_second" : KEY)),
+      ),
+    );
+  });
+
+  it.effect("asks Linear about a former prefix of a ticket in the trash, too", () => {
+    const linear: LinearWorld = {
+      projects: [
+        {
+          id: "p-garden",
+          name: "Garden",
+          issues: [
+            linearIssue("DEMO-1"),
+            linearIssue("DEMO-2", { trashed: true, previousIdentifiers: ["GEN-1000"] }),
+          ],
+        },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("GEN-4500")] },
+      ],
+      files: {},
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* look;
+      expect(yield* sql`SELECT next_number FROM builtin_issue_scopes`).toEqual([
+        { next_number: 5000 },
+      ]);
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
   it.effect("goes on with a look only in the workspace it began in", () => {
     let key = KEY;
     let out = true;

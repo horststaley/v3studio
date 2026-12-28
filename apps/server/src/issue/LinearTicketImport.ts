@@ -301,7 +301,7 @@ const make = Effect.gen(function* () {
     `;
 
   const keepPage = Effect.fn("LinearTicketImport.keepPage")(function* (
-    { project_id: projectId, workspace }: JobRow,
+    { project_id: projectId, workspace, account_id: accountId, readers }: JobRow,
     linear: LinearImport,
     page: Effect.Success<ReturnType<LinearImport["page"]>>,
   ) {
@@ -321,7 +321,7 @@ const make = Effect.gen(function* () {
               ${key === null ? null : Number(key[2])}, ${ticket.title}, ${ticket.state.name},
               ${contentOf(read)}, ${ticket.trashed ? 1 : 0}, ${ticket.cutShort ? 1 : 0},
               ${read.comments.length}, ${files.size}, ${toJson(ticket.lost)},
-              ${ticket.trashed ? "" : toJson(ticket)})
+              ${toJson(ticket.trashed ? { formerKeys: ticket.formerKeys } : ticket)})
             ON CONFLICT (project_id, source_id) DO NOTHING
           `;
         }
@@ -331,7 +331,8 @@ const make = Effect.gen(function* () {
           page.tickets.flatMap(({ key, formerKeys }) => [key, ...formerKeys]),
         );
         yield* sql`
-          UPDATE ticket_imports SET cursor = ${page.next}, read_all = ${page.next === null ? 1 : 0}
+          UPDATE ticket_imports SET cursor = ${page.next}, read_all = ${page.next === null ? 1 : 0},
+            readers = ${toJson({ ...fromJson<Readers>(readers), [workspace]: accountId })}
           WHERE project_id = ${projectId}
         `;
       }),
@@ -355,12 +356,15 @@ const make = Effect.gen(function* () {
       SELECT DISTINCT prefix FROM ticket_import_tickets
       WHERE project_id = ${job.project_id} AND prefix IS NOT NULL ORDER BY prefix
     `;
-    // Under their keys from before they changed teams Linear goes on giving out numbers too.
-    const former = yield* sql<{ readonly prefix: string }>`
-      SELECT DISTINCT s.prefix FROM ticket_import_tickets t
-      JOIN json_each(
-        CASE t.ticket_json WHEN '' THEN '{}' ELSE t.ticket_json END, '$.formerKeys') old
-      JOIN builtin_issue_scopes s ON old.value LIKE s.prefix || '-%'
+    // Under their keys from before they changed teams Linear goes on giving out numbers too, also
+    // when the ticket is in the trash. Such a prefix gets no counter here, but a restore may bring one.
+    const former = yield* sql<{ readonly prefix: string; readonly counts: number }>`
+      SELECT DISTINCT substr(old.value, 1, instr(old.value, '-') - 1) AS prefix,
+        EXISTS (
+          SELECT 1 FROM builtin_issue_scopes s
+          WHERE s.prefix = substr(old.value, 1, instr(old.value, '-') - 1)
+        ) AS counts
+      FROM ticket_import_tickets t, json_each(t.ticket_json, '$.formerKeys') old
       WHERE t.project_id = ${job.project_id}
     `;
     const known = new Map(
@@ -368,18 +372,18 @@ const make = Effect.gen(function* () {
         SELECT prefix, MAX(highest) AS highest FROM ticket_import_numbers GROUP BY prefix
       `).map(({ prefix, highest }) => [prefix, highest]),
     );
-    const wanted = new Set([...prefixes, ...former].map(({ prefix }) => prefix));
+    const shown = new Set(
+      [...prefixes, ...former.filter(({ counts }) => counts === 1)].map(({ prefix }) => prefix),
+    );
     const firstNumbers: Record<string, number> = {};
-    for (const prefix of wanted) {
+    for (const prefix of shown.union(new Set(former.map((one) => one.prefix)))) {
       const first = yield* linear.firstFreeNumber(prefix, known.get(prefix));
       // Now, not when its tickets come over: one may be made here before that, or they never come.
       yield* noteFirstFree(sql, job.workspace, prefix, first);
-      firstNumbers[prefix] = first;
+      if (shown.has(prefix)) firstNumbers[prefix] = first;
     }
-    const readers = { ...fromJson<Readers>(job.readers), [job.workspace]: job.account_id };
     yield* sql`
-      UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)},
-        readers = ${toJson(readers)}
+      UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)}
       WHERE project_id = ${job.project_id}
     `;
   });
