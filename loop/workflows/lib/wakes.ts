@@ -249,7 +249,7 @@ export const watch = (
     !wasGoing.has(run.key) &&
     run.endedAt !== null &&
     Date.parse(run.endedAt) < before.looked;
-  // While messages are left with a run that ended, its end isn't told yet: telling it drops them.
+  // Messages are left with a run that ended only until its end was sent, so it is news if not told.
   const fresher = new Set(
     [...runs, ...ended]
       .filter((run) => undone.has(run.id) || !endedBefore(run))

@@ -373,7 +373,7 @@ const message = Effect.fn("dispatch.message")(function* (
         `${
           found.questions.some((question) => question.name.startsWith("merge/"))
             ? atMerge(runId, found.questions)
-            : `Not kept: run ${runId} keeps no messages, as it began before runs did, or only just now. Its builder takes one only while its step runs, and none is at work now.`
+            : `Not kept: run ${runId} keeps no messages, as it began before runs did, or only just now. Its builder takes one only while its step runs on this server, and none does now.`
         }${unkept}`,
       );
   }

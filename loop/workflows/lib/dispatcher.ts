@@ -97,6 +97,8 @@ const Batch = Schema.Struct({
   more: Schema.optional(Schema.Boolean),
   /** The digest or report the message asks for, and the facts its reply must hold. */
   report: Schema.optional(Schema.Struct({ asked: Report, facts: Schema.String })),
+  /** The runs whose messages left it tells of, which are kept until it is sent. */
+  undone: Schema.optional(Schema.Array(Schema.String)),
 });
 /** What `PushNotifier.ts` reads to tell the owner's phones. */
 const PhoneNotice = Schema.Struct({
@@ -363,6 +365,7 @@ export const dispatcherWorkflow = (
         stepName: string,
         n?: number,
         about?: { readonly asked: Report; readonly rest: Report | undefined },
+        undone: ReadonlyArray<string> = [],
       ) =>
         step(
           stepName,
@@ -371,6 +374,7 @@ export const dispatcherWorkflow = (
             const at = yield* Effect.sync(Date.now);
             yield* store.transaction(
               Effect.gen(function* () {
+                yield* Effect.forEach(undone, messages.forget, { discard: true });
                 let first = false;
                 yield* watched.update((state) =>
                   Option.getOrUndefined(
@@ -567,6 +571,9 @@ export const dispatcherWorkflow = (
               count: events.length,
               text: wakeText(name, events, { going: listed.filter(going).length, number: d.runs }),
               more: left,
+              undone: events.flatMap((event) =>
+                event.undone === undefined || event.runId === null ? [] : [event.runId],
+              ),
             };
           }),
         );
@@ -615,6 +622,7 @@ export const dispatcherWorkflow = (
           `sent/${n}`,
           n,
           report === undefined ? undefined : { asked: report.asked, rest },
+          batch.undone,
         );
       }
       return { threadId, ended: "handed on" as const };
@@ -749,9 +757,14 @@ export const dispatcherWorkflow = (
               const answer = yield* store.entry(keys.dispatcherAnswer(one.id), Answered).get;
               if (Option.isSome(answer)) answers.set(one.id, answer.value);
             }
+            // Moved to another V3 Studio project: a first look there, which tells nothing of
+            // the old project's runs and drops what was queued about them.
+            const moved =
+              before !== undefined && before.project !== null && before.project !== entry.project;
             const undone = new Map<string, ReadonlyArray<string>>();
             for (const one of listed) {
-              if (going(one) || before?.told.includes(`${one.id}/ended`) === true) continue;
+              const toldBefore = !moved && before?.told.includes(`${one.id}/ended`) === true;
+              if (going(one) || toldBefore) continue;
               const waits = yield* messages.undone(one.id);
               if (waits.length > 0) undone.set(one.id, waits);
             }
@@ -776,10 +789,6 @@ export const dispatcherWorkflow = (
                         },
                   )
                 : undefined;
-            // Moved to another V3 Studio project: a first look there, which tells nothing of
-            // the old project's runs and drops what was queued about them.
-            const moved =
-              before !== undefined && before.project !== null && before.project !== entry.project;
             const reports: Array<{
               readonly kind: Kind;
               readonly now: Mark | undefined;
@@ -818,12 +827,7 @@ export const dispatcherWorkflow = (
                 project: entry.project,
               };
             });
-            // In one write: what is told of a run's messages is kept no longer.
-            const after = yield* store.transaction(
-              Effect.tap(update, () =>
-                Effect.forEach(undone.keys(), messages.forget, { discard: true }),
-              ),
-            );
+            const after = yield* update;
             told += queuedHere;
             // A run that handed its thread on, or ended itself, is followed by the next. One
             // cancelled, stopped or paused stays so until the loop's settings are next saved or

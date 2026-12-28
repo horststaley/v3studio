@@ -110,7 +110,7 @@ export const unfinished = Effect.map(store.entries(keys.RUN_MESSAGES, Kept), (al
   ),
 );
 
-/** At a run's end: its entry stays only for what is undone, until the dispatcher is told. */
+/** At a run's end: its entry stays only for what is undone, until the dispatcher was sent it. */
 export const atEnd = (runId: string) =>
   change(runId, (kept) => (kept.messages.length === 0 ? undefined : kept));
 

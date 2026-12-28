@@ -360,13 +360,15 @@ describe("a project's dispatcher", () => {
             // A first look in the new project, which tells nothing of what was before but
             // messages left there.
             yield* w.watch;
-            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
             yield* w.ticket("end", "GEN-1700 Add a search box");
             yield* w.watch;
             // Woken, the run finds its entry moved and ends without sending.
             yield* workflows.waitFor(first?.runId ?? "", (now) => now.status === "completed");
+            // Kept until it is sent.
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
             yield* w.watch;
             yield* w.restsAt("events/2");
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
           }),
         );
       }),
@@ -386,6 +388,53 @@ describe("a project's dispatcher", () => {
     expect(after?.[1]?.prompt).toContain('The run "GEN-1700 Add a search box" ended.');
     expect(after?.[1]?.prompt).toContain('this message of yours: "Left".');
   });
+
+  it("keeps a run's messages not sent yet over a move, and tells them once its entry is back", async () => {
+    // One an hour, which the first brief uses up.
+    const w = world({ runs: 1, wakes: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        const runId = yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const { runId } = yield* w.ticket("keep", "GEN-1701 Sort the list");
+            yield* w.watch;
+            yield* w.restsAt("events/1");
+            yield* workflows.keepMessage(runId, { text: "Left", beforeMerge: false });
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            // Queued, but held by the cap.
+            yield* w.watch;
+            yield* w.restsAt("sleep held/1/cap");
+            return runId;
+          }),
+        );
+        w.write({ runs: 1, wakes: 1 }, "project-2");
+        yield* w.serve(w.watch);
+        w.write({ runs: 1, wakes: 6 });
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
+            yield* w.watch;
+          }),
+        );
+        // The hour is over.
+        yield* w.wakeSleepers;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.restsAt("events/2");
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+          }),
+        );
+      }),
+    );
+    const told = w.turns.filter((turn) => turn.prompt.includes('this message of yours: "Left".'));
+    expect(told).toHaveLength(1);
+  });
+
   it("doesn't send again a wake whose started turn failed, even with words a busy thread's have", async () => {
     const w = world(
       { runs: 1, wakes: 6 },
