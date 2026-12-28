@@ -83,6 +83,9 @@ export const notOurs = (
 };
 
 export interface CheckRun {
+  /** For a GitHub Actions job, the job's id too. */
+  readonly id?: number;
+  readonly app?: { readonly slug?: string } | null;
   readonly name: string;
   readonly status: string;
   readonly conclusion: string | null;
@@ -94,6 +97,22 @@ export interface CommitStatus {
 
 // Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
 const PASSED = new Set(["success", "neutral", "skipped"]);
+const runFailed = (run: CheckRun) =>
+  run.status === "completed" && !PASSED.has(run.conclusion ?? "");
+const statusFailed = (status: CommitStatus) =>
+  status.context !== GATE_CONTEXT && (status.state === "failure" || status.state === "error");
+
+/** Each failed check, with the GitHub Actions job whose log says why, or null when it is none. */
+export const failedJobs = (
+  runs: ReadonlyArray<CheckRun>,
+  statuses: ReadonlyArray<CommitStatus>,
+): ReadonlyArray<{ readonly name: string; readonly job: number | null }> => [
+  ...runs.filter(runFailed).map((run) => ({
+    name: run.name,
+    job: run.app?.slug === "github-actions" ? (run.id ?? null) : null,
+  })),
+  ...statuses.filter(statusFailed).map((status) => ({ name: status.context, job: null })),
+];
 
 /**
  * Where CI stands from a head's check runs and the latest status of each context. Anything still
@@ -110,12 +129,8 @@ export const ciOf = (
     runs.some((run) => run.status !== "completed") ||
     counted.some((status) => status.state === "pending");
   const failing = [
-    ...runs
-      .filter((run) => run.status === "completed" && !PASSED.has(run.conclusion ?? ""))
-      .map((run) => `${run.name}: ${run.conclusion}`),
-    ...counted
-      .filter((status) => status.state === "failure" || status.state === "error")
-      .map((status) => `${status.context}: ${status.state}`),
+    ...runs.filter(runFailed).map((run) => `${run.name}: ${run.conclusion}`),
+    ...counted.filter(statusFailed).map((status) => `${status.context}: ${status.state}`),
   ];
   const nothing = runs.length === 0 && counted.length === 0;
   const state = pending || nothing ? "pending" : failing.length > 0 ? "failing" : "passing";

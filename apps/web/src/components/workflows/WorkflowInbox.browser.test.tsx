@@ -255,4 +255,51 @@ describe("WorkflowInbox", () => {
       { runId: "b", name: "triage", asking: "asking-b", choice: "Intended" },
     ]);
   });
+
+  it("sends each question back with the advice shown under it", async () => {
+    setup();
+    await using _ = await desktop();
+    const advised = (runId: string, minute: number, text: string): WorkflowQuestion => ({
+      ...question(runId, minute),
+      request: {
+        title: `Merge ${runId}?`,
+        choices: ["Merge", "Send it back"],
+        choiceDetails: [{ value: "Send it back", requireReason: true }],
+        data: { advice: { choice: "Send it back" } },
+      },
+      advice: { text, at: at(minute) },
+    });
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [advised("a", 1, "Name the days."), advised("b", 2, "Drop the chart.")],
+    };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    const send = screen.getByRole("button", { name: "Send it back with this advice" });
+    await expect.element(screen.getByText("Name the days.", { exact: false })).toBeVisible();
+    await send.click();
+    await expect.element(screen.getByText("Drop the chart.", { exact: false })).toBeVisible();
+    await send.click();
+    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
+    const back = { name: "triage", choice: "Send it back" };
+    expect(state.commands).toEqual([
+      { ...back, runId: "a", asking: "asking-a", reason: "Name the days." },
+      { ...back, runId: "b", asking: "asking-b", reason: "Drop the chart." },
+    ]);
+  });
 });

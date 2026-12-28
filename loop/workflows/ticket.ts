@@ -15,6 +15,7 @@ import {
   point,
   reviewerBrief,
   type SendBack,
+  written,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
 import {
@@ -616,7 +617,10 @@ export const ticket = workflow(
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
-    /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
+    /**
+     * Asks the owner whether to merge `head`, once a head: null once they say merge, what to
+     * change when they send it back, and otherwise the run stops.
+     */
     const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
       askedHeads.add(head);
       const answer = yield* cards.merge(
@@ -639,6 +643,13 @@ export const ticket = workflow(
         );
       }
       if (answer === "hold") return yield* stopWith("the owner held the merge", `merge/${round}`);
+      if (answer === "unsigned") {
+        return yield* stopWith(
+          "the answer that sent it back came from no app the owner signed in to, so it doesn't count",
+          `merge/${round}`,
+        );
+      }
+      return answer === "merge" ? null : answer;
     });
     /**
      * Whether the head's screens were seen, for a project that names its screens: why the owner
@@ -709,8 +720,8 @@ export const ticket = workflow(
     });
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
-     * stops.
+     * head), `conflict`, the checks that failed on it after all or what the owner sent it back for
+     * (the builder fixes each), or stops.
      */
     const gateAndLand = Effect.fn(function* (
       round: number,
@@ -723,7 +734,8 @@ export const ticket = workflow(
         if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
         }
-        yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
+        const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
+        if (back !== null) return back;
       }
       for (let attempt = 1; ; attempt++) {
         const askGate = warden.gate(p.warden, { run: run.id, pr, head });
@@ -789,7 +801,7 @@ export const ticket = workflow(
             const ci = yield* ciOf(`checks/${round}/${attempt}`, round);
             if (ci.state === "closed") return yield* stop(`${pr} was closed`);
             if (ci.head !== head) return "moved" as const;
-            if (ci.state === "failing") return { failing: ci.failing };
+            if (ci.state === "failing") return { failing: ci.failing, logs: ci.logs };
             if (ci.state === "conflict") {
               // The poll read the PR before its checks: a push or retarget since isn't the builder's.
               return (
@@ -812,12 +824,13 @@ export const ticket = workflow(
         }
         if (refusedByGate && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
-          yield* askMerge(
+          const back = yield* askMerge(
             round,
             head,
             proving.mergeWhy(proofs, head, "The gate needs your answer."),
             small,
           );
+          if (back !== null) return back;
           continue;
         }
         const again = yield* cards.refused(
@@ -839,6 +852,31 @@ export const ticket = workflow(
     // to go on in.
     const tally: Array<{ round: number; points: number }> = [];
     let asked: number | undefined;
+    // The heads the owner sent back, none of which is reviewed, gated or merged again, and what
+    // they last asked to change.
+    const returned = new Set<string>();
+    let wanted = "";
+    /**
+     * Sends `head` back to the builder for what the owner wants changed, an instruction every
+     * later agent gets too. The round that follows is over the settings' own.
+     */
+    const sendBackForOwner = Effect.fn("sendBackForOwner")(function* (
+      round: number,
+      head: string,
+      reason: string | undefined,
+    ) {
+      if (reason !== undefined) {
+        instructions.push({ round, text: reason });
+        wanted = reason;
+      }
+      returned.add(head);
+      budget++;
+      last = `You sent it back: ${wanted}`;
+      // The points so far were about the version before what the owner asked for.
+      tally.length = 0;
+      yield* sendBack(`fix/${round}`, { kind: "owner", reason: wanted }, words.round(round), head);
+      pending = "fix";
+    });
     for (let round = 1; ; round++) {
       if (round > budget) {
         asked = round;
@@ -868,7 +906,7 @@ export const ticket = workflow(
         last = `CI failed: ${ci.failing.join("; ")}`;
         yield* sendBack(
           `fix/${round}`,
-          { kind: "ci", failing: ci.failing },
+          { kind: "ci", failing: ci.failing, logs: ci.logs },
           words.round(round),
           ci.head,
         );
@@ -892,6 +930,30 @@ export const ticket = workflow(
         continue;
       }
       const head = ci.head;
+      if (returned.has(head)) {
+        // The builder pushed nothing for it, and the head's own merge question is answered.
+        const said = yield* cards.stuck(
+          `unchanged/${round}`,
+          {
+            title: `Nothing new came for ${facts.displayKey} since you sent it back. Go on?`,
+            go: "Try again",
+            goes: "Ask the builder again for what you sent it back for.",
+            body: `You sent it back for:\n\n${written(wanted)}`,
+            timeout: span(p.timeouts.question),
+          },
+          { title: "Nothing new since you sent it back", group: words.round(round) },
+        );
+        if (said.kind === "stop") {
+          return yield* stopWith(
+            said.unanswered === true
+              ? "no answer after the builder pushed nothing for a version the owner sent back"
+              : "the owner stopped it after sending it back",
+            `unchanged/${round}`,
+          );
+        }
+        yield* sendBackForOwner(round, head, said.instruction);
+        continue;
+      }
       const verdicts = yield* Effect.forEach(
         p.reviewers,
         (reviewer) =>
@@ -1064,11 +1126,15 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
+      if (typeof landed === "object" && "sentBack" in landed) {
+        yield* sendBackForOwner(round, head, landed.sentBack);
+        continue;
+      }
       if (typeof landed === "object") {
         last = `CI failed: ${landed.failing.join("; ")}`;
         yield* sendBack(
           `fix/${round}`,
-          { kind: "ci", failing: landed.failing },
+          { kind: "ci", failing: landed.failing, logs: landed.logs },
           words.round(round),
           head,
         );

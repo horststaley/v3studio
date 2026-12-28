@@ -418,6 +418,7 @@ describe("readWorkflowQuestion", () => {
       body: "Diff is small.",
       links: [],
       pictures: null,
+      adviceChoice: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
@@ -425,6 +426,7 @@ describe("readWorkflowQuestion", () => {
       body: null,
       links: [],
       pictures: null,
+      adviceChoice: null,
     });
   });
 
@@ -437,6 +439,16 @@ describe("readWorkflowQuestion", () => {
     expect(read({})).toEqual({ at: null });
     expect(read(["abc123"])).toBeNull();
     expect(read("abc123")).toBeNull();
+    expect(read(undefined)).toBeNull();
+  });
+
+  it("reads the choice that takes the dispatcher's advice, when it is one of the question's", () => {
+    const read = (advice: unknown) =>
+      readWorkflowQuestion(question("r", { choices: ["Merge", "Send it back"], data: { advice } }))
+        .adviceChoice;
+    expect(read({ choice: "Send it back" })).toBe("Send it back");
+    expect(read({ choice: "Something else" })).toBeNull();
+    expect(read("Merge")).toBeNull();
     expect(read(undefined)).toBeNull();
   });
 
@@ -467,6 +479,7 @@ describe("readWorkflowQuestion", () => {
         body: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
         pictures: null,
+        adviceChoice: null,
       });
     } finally {
       URL.parse = parse;

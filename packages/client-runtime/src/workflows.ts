@@ -54,6 +54,11 @@ export interface WorkflowQuestionView {
    * workflow asked for them with `data.pictures`. Null when it didn't.
    */
   readonly pictures: { readonly at: string | null } | null;
+  /**
+   * The choice a dispatcher's advice under it can be sent as the reason of: the workflow named it
+   * with `data.advice`. Null when it named none.
+   */
+  readonly adviceChoice: string | null;
 }
 
 function field(value: unknown, key: string): unknown {
@@ -79,6 +84,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
   const pictures = field(field(question.request, "data"), "pictures");
+  const adviceChoice = field(field(field(question.request, "data"), "advice"), "choice");
   const detailOf = (value: string) =>
     Array.isArray(details) ? details.find((detail) => field(detail, "value") === value) : undefined;
   return {
@@ -110,6 +116,8 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
       typeof pictures === "object" && pictures !== null && !Array.isArray(pictures)
         ? { at: text(field(pictures, "at")) }
         : null,
+    adviceChoice:
+      Array.isArray(choices) && choices.includes(adviceChoice) ? text(adviceChoice) : null,
   };
 }
 

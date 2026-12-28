@@ -47,6 +47,59 @@ const landed = (
   gate: Parameters<typeof land>[2] = Effect.succeed(allowed),
 ) => land(github.config, { ...at, method: "squash" }, gate, holds);
 
+describe("the logs of failed checks", () => {
+  const failing = (id: number, name = "Test") => ({
+    id,
+    name,
+    status: "completed",
+    conclusion: "failure",
+    app: { slug: "github-actions" },
+  });
+
+  it.live("come with the read that found them failed, however long, and only then", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      expect(yield* ciOn(github.config, REPO, 7)).not.toHaveProperty("logs");
+      github.state.checks.set(HEAD, [
+        failing(11),
+        { ...failing(12, "Lint"), conclusion: "success" },
+        { ...failing(13, "Other"), app: { slug: "another-app" } },
+      ]);
+      const line = `2026-12-16T00:00:00.1234567Z ${"x".repeat(200)}\n`;
+      github.state.logs.set(11, `${line.repeat(50_000)}the error`);
+      const { logs } = yield* ciOn(github.config, REPO, 7);
+      expect(logs).toEqual([
+        { name: "Test", end: expect.stringMatching(/^x{200}\n[x\n]*\nthe error$/), cut: true },
+        { name: "Other", why: "it isn't a GitHub Actions job" },
+      ]);
+      const [test] = logs!;
+      expect("end" in test! && test.end.length).toBeLessThanOrEqual(10_000);
+      expect(github.state.calls.filter((call) => call.includes("/actions/"))).toHaveLength(1);
+    }),
+  );
+
+  it.live("say why when they can't be read, and CI still reads as failing", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.checks.set(HEAD, [failing(11), failing(12, "Lint")]);
+      github.state.logs.set(12, "");
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        head: HEAD,
+        state: "failing",
+        failing: ["Test: failure", "Lint: failure"],
+        logs: [
+          { name: "Test", why: "GitHub answered HTTP 404 for it" },
+          { name: "Lint", why: "it is empty" },
+        ],
+      });
+      github.state.readsActions = false;
+      const read = yield* ciOn(github.config, REPO, 7);
+      expect(read.state).toBe("failing");
+      expect(read.logs?.[0]).toMatchObject({ why: expect.stringContaining("Actions: read-only") });
+    }),
+  );
+});
+
 describe("pullsFrom", () => {
   it.live(
     "gives the PRs from the repo's own branch, however the settings spell it, and no fork's",
@@ -124,6 +177,7 @@ describe("ciOn", () => {
         head: HEAD,
         state: "failing",
         failing: ["ci/build: failure"],
+        logs: [{ name: "ci/build", why: "it isn't a GitHub Actions job" }],
       });
     }),
   );

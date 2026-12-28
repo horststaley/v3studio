@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
-import { encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 
 export interface Demo {
   readonly address: string;
@@ -19,7 +19,7 @@ export interface Demo {
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
 }
 
-/** A server with made-up projects and threads and three questions waiting, until the scope closes. */
+/** A server with made-up projects and threads and five questions waiting, until the scope closes. */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
     const fs = yield* FileSystem.FileSystem;
@@ -96,7 +96,14 @@ export const startDemo = Effect.fn("startDemo")(
       ),
     );
     yield* serve;
-    for (const kind of ["merge", "design", "naming"]) yield* ask(kind, kind);
+    for (const kind of ["merge", "design", "naming", "sent-back", "advised"])
+      yield* ask(kind, kind);
+    // A command returns once its run is there, which may be before its question.
+    yield* adviseOn(
+      dbPath,
+      "advised",
+      "The reminder names no plant, so a bed with three kinds gets the same line three times.",
+    ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
     return {
       address: `127.0.0.1:${port}`,

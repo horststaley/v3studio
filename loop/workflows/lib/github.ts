@@ -9,11 +9,13 @@ import {
   type CheckRun,
   type CommitStatus,
   ciOf,
+  failedJobs,
   gateStatusProblem,
   type GateStatus,
   prName,
 } from "./decide.ts";
-import type { Ci, Gate, Landed, Pull } from "./schemas.ts";
+import { LOG_READ_BYTES, logEnd, logShare } from "./logs.ts";
+import type { Ci, Gate, JobLog, Landed, Pull } from "./schemas.ts";
 import { gateRefusal } from "./words.ts";
 
 export interface GitHubConfig {
@@ -30,6 +32,8 @@ export interface GitHubConfig {
 }
 
 const CALL_MS = 30_000;
+/** How long all of a head's failed jobs' logs may take to read. */
+const LOGS_MS = 120_000;
 // What the run asks GitHub to do and read, and nothing more. Taking a PR out of draft is a
 // write to the pull request.
 const PERMISSIONS = {
@@ -38,6 +42,9 @@ const PERMISSIONS = {
   checks: "read",
   statuses: "read",
 } as const;
+// Asked for in a token of its own, as GitHub refuses a whole token over one permission the App
+// lacks, and only a fix step's brief needs it.
+const LOG_PERMISSIONS = { actions: "read" } as const;
 
 const base64url = (data: Buffer | string) => Buffer.from(data).toString("base64url");
 
@@ -108,14 +115,18 @@ const failed = (method: string, path: string, answer: { status: number; json: un
 };
 
 /** A token of the loop's App for `repo` alone, with only what the run needs. */
-const repoToken = async (config: GitHubConfig, repo: string) => {
+const repoToken = async (
+  config: GitHubConfig,
+  repo: string,
+  permissions: Readonly<Record<string, string>> = PERMISSIONS,
+) => {
   const key = await NodeFSP.readFile(config.app.private_key, "utf8");
   const jwt = appJwt(config.app, key, Math.floor(Date.now() / 1000));
   const path = `/app/installations/${config.app.installation}/access_tokens`;
   const name = repo.split("/")[1] ?? repo;
   const answer = await send(config, `Bearer ${jwt}`, "POST", path, {
     repositories: [name],
-    permissions: PERMISSIONS,
+    permissions,
   });
   const token = (answer.json as { token?: unknown } | null)?.token;
   if (answer.status !== 201 || typeof token !== "string" || token === "") {
@@ -227,21 +238,35 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
  * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.
  * GitHub works that out a moment after a push: until it has, CI just reads as pending.
  */
-export const ciOn = (config: GitHubConfig, repo: string, number: number) =>
-  withRepo(config, repo, async (call): Promise<Ci> => {
+export const ciOn = Effect.fn("ciOn")(function* (
+  config: GitHubConfig,
+  repo: string,
+  number: number,
+) {
+  const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
     const pull = pullOf(json);
-    if (pull.state !== "open") return { head: pull.head, state: "closed", failing: [] };
-    const ci = await ciAt(call, pull.head);
-    return ci.state === "pending" && json.mergeable_state === "dirty"
-      ? { ...ci, state: "conflict" }
-      : ci;
+    if (pull.state !== "open") {
+      return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
+    }
+    const at = await ciAt(call, pull.head);
+    return at.ci.state === "pending" && json.mergeable_state === "dirty"
+      ? { ...at, ci: { ...at.ci, state: "conflict" } }
+      : at;
   });
+  if (read.ci.state !== "failing" || read.failed.length === 0) return read.ci;
+  return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
+});
+
+interface CiRead {
+  readonly ci: Ci;
+  readonly failed: ReturnType<typeof failedJobs>;
+}
 
 const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
-): Promise<Ci> => {
+): Promise<CiRead> => {
   const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
     readonly total_count: number;
     readonly check_runs: ReadonlyArray<CheckRun>;
@@ -255,13 +280,96 @@ const ciAt = async (
     combined.total_count > combined.statuses.length
   ) {
     return {
-      head,
-      state: "failing",
-      failing: ["more checks than one page of 100 holds"],
+      ci: { head, state: "failing", failing: ["more checks than one page of 100 holds"] },
+      failed: [],
     };
   }
-  return ciOf(head, runs.check_runs, combined.statuses);
+  return {
+    ci: ciOf(head, runs.check_runs, combined.statuses),
+    failed: failedJobs(runs.check_runs, combined.statuses),
+  };
 };
+
+/** The last `LOG_READ_BYTES` of `response`, however long it is, and whether that is all of it. */
+const endOfBody = async (response: Response) => {
+  const chunks: Array<Uint8Array> = [];
+  let read = 0;
+  let held = 0;
+  for await (const chunk of response.body ?? []) {
+    chunks.push(chunk);
+    read += chunk.length;
+    held += chunk.length;
+    while (held - chunks[0]!.length >= LOG_READ_BYTES) held -= chunks.shift()!.length;
+  }
+  const end = Buffer.concat(chunks).subarray(-LOG_READ_BYTES);
+  return { text: end.toString("utf8"), whole: read <= LOG_READ_BYTES };
+};
+
+/** The end of one GitHub Actions job's log, or why it can't be read, in the loop's own words. */
+const jobLog = async (
+  config: GitHubConfig,
+  token: string,
+  repo: string,
+  job: number,
+  limit: number,
+  signal: AbortSignal,
+) => {
+  const answer = await fetch(`${checkApi(config.api)}/repos/${repo}/actions/jobs/${job}/logs`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+    },
+    redirect: "manual",
+    signal,
+  });
+  await answer.body?.cancel();
+  const location = answer.headers.get("location");
+  if (answer.status !== 302 || location === null) {
+    return { why: `GitHub answered HTTP ${answer.status} for it` };
+  }
+  // The log is on another host, under an address good for a minute: the token never goes there.
+  checkApi(location);
+  const log = await fetch(location, { redirect: "error", signal });
+  if (log.status !== 200) {
+    await log.body?.cancel();
+    return { why: `its storage answered HTTP ${log.status}` };
+  }
+  const { text, whole } = await endOfBody(log);
+  const read = logEnd(text, whole, limit);
+  return read.end === "" ? { why: "it is empty" } : read;
+};
+
+/** The end of each failed check's log. One that can't be read says why, and never fails the step. */
+const logsOf = Effect.fn("logsOf")(function* (
+  config: GitHubConfig,
+  repo: string,
+  failed: CiRead["failed"],
+) {
+  const jobs = failed.filter(({ job }) => job !== null).length;
+  const signal = AbortSignal.timeout(LOGS_MS);
+  const token =
+    jobs === 0
+      ? undefined
+      : yield* Effect.option(attempt(() => repoToken(config, repo, LOG_PERMISSIONS)));
+  return yield* Effect.forEach(
+    failed,
+    ({ name, job }): Effect.Effect<JobLog> => {
+      if (job === null) return Effect.succeed({ name, why: "it isn't a GitHub Actions job" });
+      if (token === undefined || Option.isNone(token)) {
+        return Effect.succeed({
+          name,
+          why: "GitHub gave the loop's App no token to read it, which “Actions: read-only” would allow",
+        });
+      }
+      return attempt(() => jobLog(config, token.value, repo, job, logShare(jobs), signal)).pipe(
+        Effect.orElseSucceed(() => ({ why: "it didn't come through" })),
+        Effect.map((read) => ({ name, ...read })),
+      );
+    },
+    { concurrency: 5 },
+  );
+});
 
 /**
  * The paths the PR changes, as GitHub has them at `head`; `moved` when the PR's head is no longer
@@ -619,7 +727,7 @@ export const land = Effect.fn("land")(function* (
     if (now.mergeable_state === "dirty") return { outcome: "conflict" } satisfies Landed;
     const why = failed("PUT", path, answer).message;
     if (WAITING_ON_CHECKS.test(why)) return { outcome: "checks", why } satisfies Landed;
-    if (draft && (yield* attempt(() => ciAt(call, gated.head))).state === "pending") {
+    if (draft && (yield* attempt(() => ciAt(call, gated.head))).ci.state === "pending") {
       return { outcome: "checks", why } satisfies Landed;
     }
     return { outcome: "refused", why } satisfies Landed;

@@ -23,6 +23,51 @@ import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 export type WorkflowQuestionReason = { readonly for: string; readonly text: string };
 
+/**
+ * The dispatcher's advice under a question, with a button to answer `choice` with it as the
+ * reason. It stays as first shown until the person asks for a newer one, so what they send is
+ * always what they read.
+ */
+function WorkflowAdvice(props: {
+  readonly advice: NonNullable<WorkflowQuestion["advice"]>;
+  /** Null when the question takes no advice as a reason. */
+  readonly choice: string | null;
+  readonly disabled: boolean;
+  readonly loading: boolean;
+  readonly onSend: (advice: string) => void;
+}) {
+  const gt = useGT();
+  const { choice } = props;
+  const [shown, setShown] = useState(props.advice.text);
+  return (
+    <View className="gap-2 rounded-lg border border-dashed border-border px-3 py-2">
+      <Text className="text-xs text-foreground-muted">
+        <Text className="font-t3-medium text-xs text-foreground">
+          <T>The project's dispatcher advises:</T>
+        </Text>{" "}
+        {shown}
+      </Text>
+      {props.advice.text === shown ? null : (
+        <Button
+          tone="text"
+          label={gt`Show its newer advice`}
+          onPress={() => setShown(props.advice.text)}
+        />
+      )}
+      {choice === null ? null : (
+        <Button
+          tone="secondary"
+          fullWidth
+          label={gt`${{ choice }} with this advice`}
+          disabled={props.disabled}
+          loading={props.loading}
+          onPress={() => props.onSend(shown)}
+        />
+      )}
+    </View>
+  );
+}
+
 /** A workflow question answered in place: on its run's page, and in Needs you. */
 export function WorkflowQuestionCard(props: {
   readonly environmentId: EnvironmentId;
@@ -62,6 +107,10 @@ export function WorkflowQuestionCard(props: {
       setReason({ for: choice, text: reason?.text ?? "" });
       return;
     }
+    await send(choice, given);
+  };
+  const send = async (choice: string, given: string) => {
+    if (answering.current) return;
     answering.current = true;
     setBusy(choice);
     const result = await answer({
@@ -116,14 +165,16 @@ export function WorkflowQuestionCard(props: {
         />
       ))}
       {question.advice === undefined ? null : (
-        <View className="rounded-lg border border-dashed border-border px-3 py-2">
-          <Text className="text-xs text-foreground-muted">
-            <Text className="font-t3-medium text-xs text-foreground">
-              <T>The project's dispatcher advises:</T>
-            </Text>{" "}
-            {question.advice.text}
-          </Text>
-        </View>
+        <WorkflowAdvice
+          key={`${question.runId}:${question.name}:${question.askedAt}`}
+          advice={question.advice}
+          choice={view.adviceChoice}
+          disabled={!props.canAnswer || busy !== null}
+          loading={busy !== null && busy === view.adviceChoice}
+          onSend={(advice) =>
+            view.adviceChoice === null ? undefined : void send(view.adviceChoice, advice)
+          }
+        />
       )}
       <View className="gap-2 pt-1">
         {view.choices.map((choice, index) => (
