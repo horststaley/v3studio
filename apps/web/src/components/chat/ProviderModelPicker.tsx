@@ -303,7 +303,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
-    props.namesInstances && oneOfSeveral ? activeEntry?.displayName : undefined,
+    // With no model set, the picker only opens on this account; what runs may be another's.
+    props.namesInstances && oneOfSeveral && props.model ? activeEntry?.displayName : undefined,
     shortcutLabel,
   ]
     .filter(Boolean)
