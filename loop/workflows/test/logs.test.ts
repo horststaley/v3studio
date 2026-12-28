@@ -66,14 +66,36 @@ describe("the end of a job's log", () => {
     expect(logEnd(`cut\n${body}\n${TIME}${close}\nafter`, false, LOG_LIMIT).end).toBe(
       "[removed]\nafter",
     );
-    // One that was never printed to its last line, before output so short that all of it is kept.
-    const blank = `${TIME}\n`.repeat(100);
-    expect(logEnd(`cut\n${body}\n${blank}${TIME}after`, false, LOG_LIMIT).end).toMatch(
-      /^\[removed\]\n+after$/,
-    );
-    expect(logEnd(`cut\n${body}\n`, false, LOG_LIMIT).end).toBe("[removed]");
     // A test that only prints a key's last line hides nothing before it.
     expect(end(`failed\n${close}\nafter`)).toBe(`failed\n${close}\nafter`);
+  });
+
+  it("leaves out every line that is only long base64, wherever it stands", () => {
+    const long = letters.repeat(2).slice(0, 64);
+    // A key whose first line wasn't read and whose last was never printed.
+    const body = Array.from({ length: 5 }, () => `${TIME}${long}`).join("\n");
+    const blank = `${TIME}\n`.repeat(100);
+    expect(logEnd(`cut\n${body}\n${blank}${TIME}after`, false, LOG_LIMIT).end).toMatch(
+      /^(\[removed\]\n){5}\n+after$/,
+    );
+    // One whose line holds the shape of another secret.
+    const shaped = `${["AK", "IAABCDEFGHIJKLMNOP"].join("")}+${letters}`;
+    expect(logEnd(`cut\n${shaped}\n${long}\nafter`, false, LOG_LIMIT).end).toBe(
+      "[removed]\n[removed]\nafter",
+    );
+    expect(end(`before\n  "${long}==",\nbetween\n+ ${long}\nafter`)).toBe(
+      "before\n[removed]\nbetween\n[removed]\nafter",
+    );
+  });
+
+  it("keeps a commit, a path in an error and a line of marks", () => {
+    const kept = [
+      "a9".repeat(20),
+      "    at run (/home/runner/work/studio/studio/packages/server/src/workflows/engine.ts:50:3)",
+      "    at /home/runner/work/studio/studio/packages/server/src/workflows/engine.ts:50:3",
+      "=".repeat(80),
+    ].join("\n");
+    expect(end(kept)).toBe(kept);
   });
 
   it("removes a secret before it cuts, so the cut never leaves half of one", () => {

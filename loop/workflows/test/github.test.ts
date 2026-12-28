@@ -65,11 +65,11 @@ describe("the logs of failed checks", () => {
         { ...failing(12, "Lint"), conclusion: "success" },
         { ...failing(13, "Other"), app: { slug: "another-app" } },
       ]);
-      const line = `2026-12-16T00:00:00.1234567Z ${"x".repeat(200)}\n`;
+      const line = `2026-12-16T00:00:00.1234567Z ${"x ".repeat(100)}\n`;
       github.state.logs.set(11, `${line.repeat(50_000)}the error`);
       const { logs } = yield* ciOn(github.config, REPO, 7);
       expect(logs).toEqual([
-        { name: "Test", end: expect.stringMatching(/^x{200}\n[x\n]*\nthe error$/), cut: true },
+        { name: "Test", end: expect.stringMatching(/^(x ){100}\n[x \n]*\nthe error$/), cut: true },
         { name: "Other", why: "it isn't a GitHub Actions job" },
       ]);
       const [test] = logs!;

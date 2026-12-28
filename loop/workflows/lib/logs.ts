@@ -2,7 +2,7 @@
 // can print anything into it, so it is cleaned and cut here, and only ever quoted.
 import * as NodeUtil from "node:util";
 
-import { scrub } from "./proof.ts";
+import { scrub, sendable } from "./proof.ts";
 
 /** How much of a log's end is read, before what looks like a secret is taken out and it is cut. */
 export const LOG_READ_BYTES = 64 * 1024;
@@ -13,10 +13,16 @@ export const LOGS_LIMIT = 60_000;
 /** Each job's share of `LOGS_LIMIT` when `jobs` of them failed. */
 export const logShare = (jobs: number) => Math.min(LOG_LIMIT, Math.floor(LOGS_LIMIT / jobs));
 
-// The rest of a key whose first line was before what was read: up to its last line or, when that
-// was never printed, the lines at the start that look like a key's.
-const KEY_REST =
-  /^(?:[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|[ \t]{0,20}[A-Za-z0-9+/=]{16,76}(?:\n[ \t]{0,20}[A-Za-z0-9+/=]{16,76})*(?![^\n]))/;
+const BASE64 = /[A-Za-z0-9+/]{41,}/g;
+/** `text` without each line that has long base64 and no other letter or digit: most likely a key's. */
+const dropBase64 = (text: string) =>
+  text.replace(/^.+$/gm, (line) => {
+    const rest = line.replace(BASE64, "");
+    return rest === line || /[A-Za-z0-9]/.test(rest) ? line : "[removed]";
+  });
+
+// The rest of a key whose first line was before what was read.
+const KEY_END = /^[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
 
 // Shapes a log prints that a file sent to Aristotle isn't refused for. Each repeat is bounded, so
 // no log can make one slow.
@@ -38,8 +44,8 @@ const PRINTED: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /**
- * The last `limit` characters of `read`, the end of a job's log, from a line's start: without
- * colours, GitHub's time on each line, or anything shaped like a secret. `whole` says nothing
+ * The last `limit` characters of `read`, a job's log's end, from a line's start, without colours,
+ * times and, as a best effort, secrets: GitHub's own masking is the real guard. `whole` says nothing
  * came before `read`; `cut`, whether something was left out. The line `read` starts in the middle
  * of goes, since a secret without its start isn't known as one: `end` is empty if it is the only one.
  */
@@ -50,10 +56,11 @@ export const logEnd = (read: string, whole: boolean, limit: number) => {
   const lines = NodeUtil.stripVTControlCharacters(read.slice(from))
     .replace(/\r\n?/g, "\n")
     .replace(/^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ?/gm, "");
-  const scrubbed = scrub(lines);
+  // Before `scrub`, which could take a secret's shape out of such a line and leave the rest.
+  const scrubbed = scrub(dropBase64(sendable(lines)));
   const clean = PRINTED.reduce(
     (left, [pattern, by]) => left.replace(pattern, by),
-    whole ? scrubbed : scrubbed.replace(KEY_REST, "[removed]"),
+    whole ? scrubbed : scrubbed.replace(KEY_END, "[removed]"),
   ).trimEnd();
   if (clean.length <= limit) return { end: clean, cut: !whole };
   const last = clean.slice(-limit).replace(/^[\udc00-\udfff]/, "");
