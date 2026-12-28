@@ -8,8 +8,6 @@ import type {
   WorkflowSettingsValues,
 } from "@t3tools/contracts/workflowSettings";
 
-import * as Schema from "effect/Schema";
-
 import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";
 
