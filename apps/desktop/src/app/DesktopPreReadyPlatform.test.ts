@@ -211,7 +211,7 @@ describe("DesktopPreReadyPlatform", () => {
           ),
         );
         const entry = writeFileSyncMock.mock.calls.find(([path]) => path.endsWith(".desktop"))?.[1];
-        assert.include(String(entry), "Exec=/xdg/io.github.horststaley.v3studio/t3code %U");
+        assert.include(String(entry), "Exec=/xdg/io.github.horststaley.v3studio/v3studio %U");
       }),
     ).pipe(
       Effect.ensuring(

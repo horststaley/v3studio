@@ -4385,7 +4385,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
     // Only the file name carries the archive's version.
-    const expectedName = `t3-${appVersion}-linux-${options.arch}.tar.gz`;
+    const expectedName = `${CLI_NAME}-${appVersion}-linux-${options.arch}.tar.gz`;
     if (path.basename(options.wslRuntime) !== expectedName) {
       return yield* new WslRuntimeArchiveNameError({
         archivePath: options.wslRuntime,

@@ -1,3 +1,4 @@
+import { CLI_NAME } from "@t3tools/shared/brand";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -122,7 +123,7 @@ export const executableLinkPath = (
   applicationsDir: string,
   desktopEntryName: string,
   join: (...segments: ReadonlyArray<string>) => string,
-): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "t3code");
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), CLI_NAME);
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
