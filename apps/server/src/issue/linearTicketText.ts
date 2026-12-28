@@ -5,11 +5,21 @@ import { literalTextLookup } from "@t3tools/shared/markdownLiteralText";
 import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
-// Brackets are part of an address in pairs, and a link's also when they are escaped.
-const LINKED = /https?:\/\/(?:\\[!-/:-@[-`{-~]|[^\s<>()\\]|\((?:\\[!-/:-@[-`{-~]|[^\s<>()\\])*\))+/
-  .source;
-const bare = (character: string) =>
-  `https?:\\/\\/(?:${character}|\\(${character}*\\)|\\[${character}*\\](?!\\())+`;
+/** Some of an address: brackets are part of it in pairs, also up to three pairs in one another. */
+const inPairs = (character: string, pairs: ReadonlyArray<readonly [string, string]>) => {
+  let some = character;
+  for (let depth = 0; depth < 3; depth++) {
+    const within = pairs.map(([open, close]) => `${open}(?:${some})*${close}`);
+    some = [character, ...within].join("|");
+  }
+  return `https?:\\/\\/(?:${some})+`;
+};
+const ROUND = ["\\(", "\\)"] as const;
+// Not where a Markdown link begins.
+const SQUARE = ["\\[", "\\](?!\\()"] as const;
+// A link's address also has brackets that are escaped.
+const LINKED = inPairs(/\\[!-/:-@[-`{-~]|[^\s<>()\\]/.source, [ROUND]);
+const bare = (character: string) => inPairs(character, [ROUND, SQUARE]);
 const BARE = /[^\s<>()"'`[\]\\]/.source;
 
 /**
