@@ -22,7 +22,7 @@ const QUOTED_CODE = new RegExp(
 const UNDERLINE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*(?:=+|--)[ \t]*(?:\r|$)/m;
 
 /** The line under a table's head: a blank line that comes or goes makes or ends the table. */
-const TABLE = /^(?=.*[|:])(?=.*-)[ \t>*+\-\d.)|:]+$/m;
+const TABLE = /^(?=.*[|:])(?=.*-)(?:[ \t>*+\-|:]|\d{1,9}[.)])+$/m;
 
 /** The column `space` ends at when it starts at column `from`: a tab goes to the next fourth. */
 const column = (space: string, from: number) =>

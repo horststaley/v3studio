@@ -23,6 +23,7 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["line endings in a code block", "```\r\nx\r\n```", "```\nx\n```"],
     ["spaces after a code block's last line", "```\nx\n```  ", "```\nx\n```"],
     ["spaces at the end of a quote", "> a  ", "> a"],
+    ["the mark before a time", "- 10:30\n- 11:00 - 11:30", "* 10:30\n* 11:00 - 11:30"],
     ["a list after a code block", "```\nx\n```\n- one", "```\nx\n```\n* one"],
   ])("takes a difference only in %s", (_, seen, kept) => {
     expect(sameText(seen, kept)).toBe(true);
@@ -100,6 +101,7 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["the blank line that ends a table", "A | B\n--- | ---\n1 | 2", "A | B\n\n--- | ---\n1 | 2"],
     ["the blank line before a row", "|A|\n|-|\n|1|2|", "|A|\n|-|\n\n|1|2|"],
     ["the blank line in a table in an item", "- A\n  :-\n  b", "- A\n\n  :-\n  b"],
+    ["the blank line in a table in a numbered item", "1. A\n   -:\n   b", "1. A\n\n   -:\n   b"],
     ["a sign in HTML", "<pre>\n- keep\n</pre>", "<pre>\n+ keep\n</pre>"],
     ["a sign after a shorter fence", "````\n```\n- a\n````", "````\n```\n+ a\n````"],
     ["a sign in a block never closed", "~~~\n- a", "~~~\n+ a"],
