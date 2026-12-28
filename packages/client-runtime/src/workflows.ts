@@ -284,9 +284,18 @@ export function withWorkflowRun(
   if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
     return snapshot;
   }
+  // The server gives a run's chat with its lists alone; read on its own, its steps tell it.
+  const chat = detail.steps.findLast((step) => step.kind === "agent" && step.threadId !== null);
+  const run =
+    detail.run.thread !== undefined || chat?.threadId == null
+      ? detail.run
+      : {
+          ...detail.run,
+          thread: { threadId: chat.threadId, environmentId: chat.environmentId },
+        };
   return {
     ...snapshot,
-    runs: [...snapshot.runs, detail.run],
+    runs: [...snapshot.runs, run],
     questions: [...snapshot.questions, ...(detail.questions ?? [])],
   };
 }
@@ -331,8 +340,16 @@ export interface WorkflowRunGroups {
   readonly workflows: ReadonlyArray<WorkflowSection>;
 }
 
-const needsPerson = (node: WorkflowRunNode): boolean =>
-  node.questions.length > 0 || node.run.status === "paused" || node.children.some(needsPerson);
+/** Whether a run, or one it invoked, waits on a person: a question open, or paused. */
+export const workflowNeedsPerson = (node: WorkflowRunNode): boolean =>
+  node.questions.length > 0 ||
+  node.run.status === "paused" ||
+  node.children.some(workflowNeedsPerson);
+
+/** The first question open on a run or one it invoked. */
+export const workflowFirstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
+  node.questions[0] ??
+  node.children.map(workflowFirstQuestion).find((question) => question !== undefined);
 
 /**
  * The list a person reads: what waits on them first, then each workflow with its runs. A run
@@ -340,19 +357,6 @@ const needsPerson = (node: WorkflowRunNode): boolean =>
  * has not run yet is still listed, since the list is also how one learns what exists. `runs` is
  * newest first and that order is kept.
  */
-/**
- * The runs a list shows: without those a workflow skipped as not its to do, unless asked for
- * them. A skipped run that another run invoked stays, as a step of that one.
- */
-export function listedWorkflowRuns(
-  runs: ReadonlyArray<WorkflowRun>,
-  showSkipped: boolean,
-): { readonly runs: ReadonlyArray<WorkflowRun>; readonly skipped: number } {
-  const hidden = (run: WorkflowRun) => run.status === "skipped" && run.parentRunId === null;
-  const skipped = runs.filter(hidden).length;
-  return { runs: showSkipped ? runs : runs.filter((run) => !hidden(run)), skipped };
-}
-
 export function groupWorkflowRuns(
   workflows: ReadonlyArray<WorkflowSummary>,
   runs: ReadonlyArray<WorkflowRun>,
@@ -388,7 +392,7 @@ export function groupWorkflowRuns(
     return made;
   };
   for (const root of roots.map(node)) {
-    if (needsPerson(root)) needsYou.push(root);
+    if (workflowNeedsPerson(root)) needsYou.push(root);
     else if (root.run.endedAt === null) sectionOf(root.run.workflow).active.push(root);
     else sectionOf(root.run.workflow).finished.push(root);
   }
@@ -509,17 +513,15 @@ export function workflowRunTitle(
 }
 
 /**
- * The workflows a person can start, split as a start list shows them: those started by hand, and
- * those that run by themselves on a trigger, kept apart. Each keeps the order it came in.
+ * The workflows a person can start as they are: not those that keep other work going, and none
+ * whose run takes something that would have to be typed as JSON.
  */
-export function workflowStartGroups<W extends Pick<WorkflowSummary, "triggers">>(
-  workflows: ReadonlyArray<W>,
-): { readonly byHand: ReadonlyArray<W>; readonly automatic: ReadonlyArray<W> } {
-  return {
-    byHand: workflows.filter((workflow) => workflow.triggers.length === 0),
-    automatic: workflows.filter((workflow) => workflow.triggers.length > 0),
-  };
-}
+export const workflowsToStart = (
+  workflows: ReadonlyArray<WorkflowSummary>,
+): ReadonlyArray<WorkflowSummary> =>
+  workflows.filter(
+    (workflow) => workflow.listed === undefined && workflowStartStep(workflow) === "confirm",
+  );
 
 /** A step's title as its workflow gave it, kept plain and short, or null when it gave none. */
 export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
@@ -533,17 +535,23 @@ const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
  * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
  * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
  */
-const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: string }) =>
+const untitledStepLabel = (
+  step: Pick<WorkflowStep, "name"> & { readonly kind?: string | undefined },
+  resolve: M,
+) =>
   step.name.split("/").includes("kept")
     ? "Saved its place"
-    : step.kind === "sleep" && step.name.endsWith("/wait")
-      ? "Waiting"
-      : readableWorkflowStepName(step.name);
+    : step.kind === "sleep"
+      ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
+      : step.kind === "queue"
+        ? resolve(msg("Waiting for its turn"))
+        : readableWorkflowStepName(step.name);
 
 /** What a step reads as on its own row: its title, else its name made readable. */
 export const workflowStepLabel = (
-  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string },
-) => workflowStepTitle(step) ?? untitledStepLabel(step);
+  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string | undefined },
+  resolve: M = mSource,
+) => workflowStepTitle(step) ?? untitledStepLabel(step, resolve);
 
 /**
  * What a step among its run's `steps` came to once it ended, and the points under it: an old
@@ -562,165 +570,10 @@ export function workflowStepOutcomeAmong(
 /** What a step reads as in a line: what it came to once it ended, else its row's words. */
 export const workflowStepText = (
   step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome"> & { readonly kind?: string },
-) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
-
-export type WorkflowListTab = "needs-you" | "running" | "all";
-
-/**
- * The three lists a person switches between. Each is whole pieces of work, newest change first: a
- * run that another invoked is reached through that one.
- */
-export function workflowRunLists(
-  groups: WorkflowRunGroups,
-): Readonly<Record<WorkflowListTab, ReadonlyArray<WorkflowRunNode>>> {
-  const byChange = (nodes: ReadonlyArray<WorkflowRunNode>) =>
-    [...nodes].sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt));
-  const running = groups.workflows.flatMap((section) => section.active);
-  const finished = groups.workflows.flatMap((section) => section.finished);
-  return {
-    "needs-you": byChange(groups.needsYou),
-    running: byChange(running),
-    all: [...byChange(groups.needsYou), ...byChange(running), ...byChange(finished)],
-  };
-}
-
-/** Whether a run is of this workflow or invoked one, so a workflow that only runs inside others is found. */
-export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): boolean {
-  return (
-    node.run.workflow === workflow ||
-    node.children.some((child) => workflowRunInvolves(child, workflow))
-  );
-}
-
-/**
- * The filter value for the questions listed as Other: asked with no kind, or with one their
- * workflow does not declare. A workflow cannot declare a blank kind.
- */
-const WORKFLOW_OTHER_KIND = "";
-
-export interface WorkflowQuestionKind {
-  /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
-  readonly kind: string;
-  /** What its workflow calls it. Null for Other, which the caller words. */
-  readonly label: string | null;
-  /** How many open questions in these runs are listed under it. */
-  readonly count: number;
-}
-
-/**
- * The kind a question of this run is listed under: its own when the run's workflow declares it,
- * else `WORKFLOW_OTHER_KIND`. The question keeps the kind it was asked with either way.
- */
-function workflowListedKind(
-  workflows: ReadonlyArray<WorkflowSummary>,
-  node: WorkflowRunNode,
-  question: WorkflowQuestion,
-): string {
-  const declared = workflows.find((workflow) => workflow.name === node.run.workflow)?.asks ?? [];
-  return question.kind !== undefined && declared.some(({ kind }) => kind === question.kind)
-    ? question.kind
-    : WORKFLOW_OTHER_KIND;
-}
-
-/** The first run among these, or the runs they invoked, that itself asks a question listed under this kind. */
-function workflowRunAskingKind(
-  workflows: ReadonlyArray<WorkflowSummary>,
-  nodes: ReadonlyArray<WorkflowRunNode>,
-  kind: string,
-): WorkflowRunNode | null {
-  return (
-    flattenWorkflowRunNodes(nodes).find((node) =>
-      node.questions.some((question) => workflowListedKind(workflows, node, question) === kind),
-    ) ?? null
-  );
-}
-
-/**
- * The declared kinds of the open questions, in declared order, then Other. `sources` is one per
- * environment, counted together. `picked` stays listed at zero, so a filter with nothing left
- * can be undone. Empty when no question is of a declared kind and none is picked.
- */
-export function workflowQuestionKinds(
-  sources: ReadonlyArray<{
-    readonly workflows: ReadonlyArray<WorkflowSummary>;
-    readonly nodes: ReadonlyArray<WorkflowRunNode>;
-  }>,
-  picked: string | null = null,
-): ReadonlyArray<WorkflowQuestionKind> {
-  const counts = new Map<string, number>();
-  const labels = new Map<string, string>();
-  for (const { workflows, nodes } of sources) {
-    for (const node of flattenWorkflowRunNodes(nodes)) {
-      for (const question of node.questions) {
-        const kind = workflowListedKind(workflows, node, question);
-        counts.set(kind, (counts.get(kind) ?? 0) + 1);
-      }
-    }
-    for (const workflow of workflows) {
-      for (const { kind, label } of workflow.asks ?? []) {
-        if (!labels.has(kind)) labels.set(kind, label);
-      }
-    }
-  }
-  if (picked !== null && !counts.has(picked)) counts.set(picked, 0);
-  const other = counts.get(WORKFLOW_OTHER_KIND);
-  counts.delete(WORKFLOW_OTHER_KIND);
-  if (counts.size === 0 && picked === null) return [];
-  const order = [...new Set([...labels.keys(), ...counts.keys()])];
-  return [
-    ...order.flatMap((kind) => {
-      const count = counts.get(kind);
-      return count === undefined ? [] : [{ kind, label: labels.get(kind) ?? kind, count }];
-    }),
-    ...(other === undefined ? [] : [{ kind: WORKFLOW_OTHER_KIND, label: null, count: other }]),
-  ];
-}
-
-/** Whether a run, or one it invoked, has an open question listed under this kind. */
-export function workflowRunAsksKind(
-  workflows: ReadonlyArray<WorkflowSummary>,
-  node: WorkflowRunNode,
-  kind: string,
-): boolean {
-  return workflowRunAskingKind(workflows, [node], kind) !== null;
-}
-
-/** The list to open on: what waits on a person, else what is under way, else everything. */
-export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListTab {
-  if (groups.needsYou.length > 0) return "needs-you";
-  return groups.workflows.some((section) => section.active.length > 0) ? "running" : "all";
-}
-
-const CHIP_TONES = 5;
-const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
-
-// graphemeCutIndex walks back over a cluster on every call, so scan a bounded prefix: a chip shows at
-// most two graphemes, and real ones (ZWJ families with skin tones) stay well under this many code points.
-const CHIP_SCAN_CODE_POINTS = 32;
-
-function firstGraphemes(value: string, count: number): string {
-  const characters = [...value].slice(0, CHIP_SCAN_CODE_POINTS);
-  let end = 0;
-  for (let taken = 0; taken < count && end < characters.length; taken += 1) {
-    end += 1;
-    while (end < characters.length && graphemeCutIndex(characters, end) !== end) {
-      end += 1;
-    }
-  }
-  return characters.slice(0, end).join("");
-}
-
-/** A workflow's mark in the list: two letters and one of a few colours, the same every time. */
-export function workflowChip(name: string): { readonly letters: string; readonly tone: number } {
-  const parts = name.match(CHIP_WORDS) ?? [];
-  const letters =
-    parts.length > 1
-      ? `${firstGraphemes(parts[0]!, 1)}${firstGraphemes(parts[1]!, 1)}`
-      : firstGraphemes(parts[0] ?? name, 2);
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 9973;
-  return { letters: letters.toUpperCase(), tone: hash % CHIP_TONES };
-}
+  resolve: M = mSource,
+) =>
+  (step.status === "running" ? null : workflowStepOutcome(step)) ??
+  workflowStepLabel(step, resolve);
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 
@@ -746,6 +599,8 @@ export function workflowRunState(
     tone: "working",
   } as const;
   if (node.questions.length > 0) return input;
+  // Something below it holds it up, or asks on though it was cancelled; say that over the rest.
+  if (run.status !== "paused" && node.children.some(workflowNeedsPerson)) return input;
   switch (run.status) {
     case "paused":
       return {
@@ -754,8 +609,6 @@ export function workflowRunState(
       };
     case "running":
     case "waiting": {
-      // Something below it holds it up; say that over what it does meanwhile.
-      if (node.children.some(needsPerson)) return input;
       if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
@@ -823,9 +676,64 @@ export function workflowLatestReplyId<Id extends string>(
   return null;
 }
 
-/** The title of the step `name`, when the run's progress names that step and it has one. */
-const progressTitle = (run: WorkflowRun, name: string): string | null =>
-  run.progress?.step?.name === name ? workflowStepTitle(run.progress.step) : null;
+/**
+ * The title of the step `name` under its heading, when the run's progress names that step and it
+ * has one: "Round 2: Reviewer 1 is reviewing".
+ */
+const progressTitle = (run: WorkflowRun, name: string, resolve: M): string | null => {
+  const step = run.progress?.step;
+  if (step == null || step.name !== name) return null;
+  const title = workflowStepTitle(step);
+  const group = workflowText(step.group, GROUP_SHOWN);
+  return title === null || group === null
+    ? title
+    : resolve(msg`${{ heading: group }}: ${{ step: title }}`);
+};
+
+const wakeFormats = new Map<string, Intl.DateTimeFormat>();
+const WAKE_PARTS = {
+  day: { month: "short", day: "numeric" },
+  dayOfYear: { month: "short", day: "numeric", year: "numeric" },
+  year: { year: "numeric" },
+  time: { hour: "numeric", minute: "2-digit" },
+} as const;
+const wakeFormat = (locale: string | undefined, part: keyof typeof WAKE_PARTS) => {
+  const key = `${part}:${locale ?? ""}`;
+  const known = wakeFormats.get(key);
+  if (known !== undefined) return known;
+  const made = new Intl.DateTimeFormat(locale, WAKE_PARTS[part]);
+  wakeFormats.set(key, made);
+  return made;
+};
+
+/** What a time is told by: the reader's language, and now. */
+export interface WorkflowClock {
+  readonly locale?: string | undefined;
+  readonly nowMs: number;
+}
+
+/** The day a time is on, with its year once that isn't this year. */
+export const workflowDay = (at: number, { locale, nowMs }: WorkflowClock): string => {
+  const year = wakeFormat(locale, "year");
+  const part = year.format(at) === year.format(nowMs) ? "day" : "dayOfYear";
+  return wakeFormat(locale, part).format(at);
+};
+
+/** When a sleeping run goes on: "Wakes at 3:40 PM", with the day once it isn't today. */
+export function workflowWakes(
+  wakesAt: string | undefined,
+  resolve: M,
+  clock: WorkflowClock,
+): string {
+  const at = wakesAt === undefined ? NaN : Date.parse(wakesAt);
+  if (!Number.isFinite(at)) {
+    return resolve(msg({ context: "what a workflow run is doing now" })`Waiting`);
+  }
+  const [day, time] = [workflowDay(at, clock), wakeFormat(clock.locale, "time").format(at)];
+  return day === workflowDay(clock.nowMs, clock)
+    ? resolve(msg`Wakes at ${{ time }}`)
+    : resolve(msg`Wakes on ${{ day }} at ${{ time }}`);
+}
 
 // The services a step's failure can name, by what their tools and addresses say in it.
 const FAILING_SERVICES: ReadonlyArray<readonly [RegExp, string]> = [
@@ -898,6 +806,16 @@ export function workflowPauseDetail(
     : detail;
 }
 
+/** Why a paused run's step failed, in a line; empty when nothing says. */
+const pauseReason = (
+  run: WorkflowRun,
+  resolve: M,
+  failed?: Pick<WorkflowBeat, "name" | "detail"> | null,
+): string => {
+  const detail = workflowPauseDetail(run, failed);
+  return workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
+};
+
 /**
  * What stopped a paused run, in a line: the step that failed, in its workflow's words, and why.
  * The step is `failed` when the run's steps say which, else the one its progress names as failed.
@@ -907,10 +825,14 @@ export function workflowPauseLine(
   resolve: M = mSource,
   failed?: Pick<WorkflowBeat, "label" | "name" | "detail"> | null,
 ): string {
-  const detail = workflowPauseDetail(run, failed);
-  const reason = workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
-  const label = failed?.label ?? workflowPausedStepLabel(run) ?? undefined;
-  if (label === undefined) return reason === "" ? resolve(msg("A step failed")) : reason;
+  const reason = pauseReason(run, resolve, failed);
+  const paused = pausedStepOf(run);
+  const label = failed?.label ?? (paused === null ? null : workflowStepTitle(paused));
+  if (label === null) {
+    if (reason === "") return resolve(msg("A step failed"));
+    // A step with no title is named to no one; a break outside all steps names none.
+    return paused === null ? reason : resolve(msg`A step failed: ${{ reason }}`);
+  }
   return reason === ""
     ? resolve(msg`${{ step: label }} · failed`)
     : resolve(msg`${{ step: label }} · failed: ${{ reason }}`);
@@ -936,8 +858,14 @@ export function workflowPauseAction(
     : resolve(msg("It tries the failed step again by itself, or Resume tries it now."));
 }
 
-/** What a run is at right now, as the line under its title, in its workflow's words. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
+/** Another run's id in what a run came to, as "Started <id>": for an agent to use, not to read. */
+const RUN_ID = /(?:: run|(?<=^Started)(?: run)?|(?<=\brun)) [0-9a-f]{32}\b/g;
+
+/**
+ * What a run is at right now, as the line under its title, in its workflow's words. A step or
+ * wait its workflow gave no words is told by its kind, never by its name.
+ */
+export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: WorkflowClock): string {
   const { run } = node;
   const detail = workflowRunDetail(run)?.trim() ?? "";
   const asked = node.questions[0];
@@ -952,37 +880,33 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): str
   const holding = below.find(
     (child) => child.questions.length > 0 || child.run.status === "paused",
   );
+  if (holding !== undefined && run.status !== "paused") {
+    return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve, clock)}`;
+  }
   switch (run.status) {
     case "paused":
-      return workflowPauseLine(run, resolve);
+      // Its state beside this says it paused, so why is enough; its page names the step.
+      return pauseReason(run, resolve) || workflowPauseLine(run, resolve);
     case "running":
     case "waiting": {
-      if (holding !== undefined) {
-        return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve)}`;
-      }
       const step = run.progress?.step;
       if (run.status === "running") {
         const title =
-          step?.status === "running" && step.kind !== "queue" ? workflowStepTitle(step) : null;
-        return title ?? resolve(msg("Running its own steps"));
+          step?.status === "running" && step.kind !== "queue"
+            ? progressTitle(run, step.name, resolve)
+            : null;
+        return title ?? resolve(msg({ context: "what a workflow run is doing now" })`Working`);
       }
       if (detail.startsWith("agent ")) {
-        const name = detail.slice(6);
-        return (
-          progressTitle(run, name) ??
-          resolve(msg`${{ step: readableWorkflowStepName(name) }} is working`)
-        );
+        return progressTitle(run, detail.slice(6), resolve) ?? resolve(msg("An agent is working"));
       }
       if (detail.startsWith("sleep ")) {
-        const name = detail.slice(6);
         return (
-          progressTitle(run, name) ??
-          resolve(msg`Sleeping at ${{ step: readableWorkflowStepName(name, false) }}`)
+          progressTitle(run, detail.slice(6), resolve) ??
+          workflowWakes(step?.wakesAt, resolve, clock)
         );
       }
-      if (detail.startsWith("queue ")) {
-        return resolve(msg`Queued for ${{ pool: detail.slice(6) }}`);
-      }
+      if (detail.startsWith("queue ")) return resolve(msg("Waiting for its turn"));
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
@@ -1000,10 +924,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): str
       if (detail === "") {
         return resolve(msg({ context: "what a workflow run is doing now" })`Waiting`);
       }
-      return (
-        progressTitle(run, detail) ??
-        resolve(msg`Waiting for ${{ step: readableWorkflowStepName(detail, false) }}`)
-      );
+      return progressTitle(run, detail, resolve) ?? resolve(msg("Waiting for news"));
     }
     case "completed": {
       // A completed run's detail is what it came to, in its workflow's words; else a result that
@@ -1011,7 +932,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): str
       const said =
         workflowRunOutcome(run) ??
         workflowResultWords(typeof run.result === "string" ? firstLine(run.result) : run.result);
-      if (said !== null) return said;
+      if (said !== null) return said.replace(RUN_ID, "");
       return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
     }
     case "stopped":
@@ -1205,8 +1126,10 @@ export function buildWorkflowTimeline(input: {
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
   readonly all?: boolean;
+  readonly resolve?: M;
 }): WorkflowTimeline {
   const all = input.all === true;
+  const resolve = input.resolve ?? mSource;
   const childByStep = new Map(
     input.children
       .filter((child) => child.parentRunId === input.run.runId && child.parentStep !== null)
@@ -1267,7 +1190,7 @@ export function buildWorkflowTimeline(input: {
         // What the step under way that started last says; nothing is once the run has ended.
         now:
           step.status === "running" && input.run.endedAt === null
-            ? (title ?? untitledStepLabel(step))
+            ? (title ?? untitledStepLabel(step, resolve))
             : (before?.now ?? null),
         startMs: Math.min(stepStart, before?.startMs ?? stepStart),
         endMs: Math.max(until, before?.endMs ?? until),
@@ -1319,7 +1242,9 @@ export function buildWorkflowTimeline(input: {
       name: step.name,
       label:
         title ??
-        (childRun === null ? untitledStepLabel(step) : workflowRunTitle(childRun, undefined)),
+        (childRun === null
+          ? untitledStepLabel(step, resolve)
+          : workflowRunTitle(childRun, undefined)),
       titled: title !== null,
       outcome,
       points,
@@ -1897,6 +1822,19 @@ export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
   if (reference.title !== "") return reference.title;
   const url = reference.url === null ? null : parseUrl(reference.url);
   return url?.host ?? reference.kind;
+}
+
+/**
+ * What opens a run's subject says, on the run's own page: which ticket or pull request it is.
+ * Null for a thread, which has no name of its own: the page opens it as the run's chat.
+ */
+export function workflowSubjectOpens(
+  subject: WorkflowRunSubject,
+  resolve: M = mSource,
+): string | null {
+  return workflowReferenceThreadId(subject) === null
+    ? resolve(msg`Open ${{ subject: workflowReferenceLabel(subject) }}`)
+    : null;
 }
 
 /** The references a step touched, in the order the run first touched them. */

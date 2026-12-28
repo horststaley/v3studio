@@ -62,8 +62,18 @@ const put = (workflows: Service, kind: Kind, payload: Record<string, unknown>) =
       )
       .pipe(Effect.timeout("30 seconds"));
   });
+/** Waits until a card's run ended, each step of which has plain words. */
 const ends = (workflows: Service, runId: string) =>
-  workflows.waitFor(runId, (run) => ENDED.includes(run.status)).pipe(Effect.timeout("30 seconds"));
+  Effect.gen(function* () {
+    const ended = yield* workflows
+      .waitFor(runId, (run) => ENDED.includes(run.status))
+      .pipe(Effect.timeout("30 seconds"));
+    const { steps } = yield* workflows.get(runId);
+    // A wait for a time has the app's words.
+    const unnamed = steps.filter((step) => step.kind !== "sleep" && step.title === undefined);
+    expect(unnamed.map((step) => step.name)).toEqual([]);
+    return ended;
+  });
 /** Waits until a card has looked for the one it replaces. */
 const placed = (workflows: Service, runId: string) =>
   workflows.get(runId).pipe(

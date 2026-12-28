@@ -31,8 +31,10 @@ import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import type { PullRequestListCursors } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT } from "@t3tools/contracts/settings";
 import {
+  type WorkflowRun,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
+  type WorkflowStep,
   workflowQuestionKey,
   type WorkflowQuestion,
 } from "@t3tools/contracts/workflow";
@@ -57,6 +59,7 @@ import {
   layerDefinition,
   payloadShape,
   readExperiment,
+  stepWordsOf,
   text,
   wakeOf,
   type Woke,
@@ -90,6 +93,7 @@ import {
   WorkflowForge,
 } from "./WorkflowForge.ts";
 import {
+  BY_HAND,
   hookId as hookIdOf,
   WorkflowHookBusyError,
   WorkflowInputError,
@@ -118,6 +122,18 @@ interface Sent {
   readonly runs: Map<string, string>;
   readonly questions: Map<string, { runId: string; name: string; text: string }>;
 }
+/** Whether a run's subject says which project it is in, so no thread is looked up to tell. */
+const namesProject = (subjectJson: string | null) => {
+  if (subjectJson === null) return false;
+  const { address } = WorkflowStore.subjectOf(subjectJson);
+  return typeof (address as { readonly projectId?: unknown } | null)?.projectId === "string";
+};
+/** The thread a run is about, when its subject names one. */
+const threadOfSubject = (subject: WorkflowRun["subject"]): WorkflowRun["thread"] => {
+  const threadId = (subject?.address as { readonly threadId?: unknown } | null | undefined)
+    ?.threadId;
+  return typeof threadId === "string" ? { threadId, environmentId: null } : undefined;
+};
 const END_TRIES = 5;
 // How long a cancelled run's cleanup rests after each failed try before the sweep tries again.
 const END_AFTER = ["5 minutes", "20 minutes", "80 minutes", "5 hours"] as const;
@@ -280,6 +296,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ? {}
       : { tags: WorkflowStore.jsonValue(row.tags_json) as ReadonlyArray<string> }),
     ...(row.subject_json === null ? {} : { subject: WorkflowStore.subjectOf(row.subject_json) }),
+    ...(row.idempotency_key.startsWith(BY_HAND) ? { byHand: true } : {}),
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
@@ -1228,6 +1245,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               ...(found[0].title === undefined ? {} : { title: found[0].title }),
               ...(found[0].description === undefined ? {} : { description: found[0].description }),
               triggers: found[0].triggers.map(triggerText),
+              ...(found[0].listed === undefined ? {} : { listed: found[0].listed }),
               ...payloadField(found[0].payload),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
@@ -1238,6 +1256,48 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ];
     },
   );
+  // A dispatcher's runs before its last are background too.
+  const background = summaries.flatMap(({ name, listed }) => (listed === undefined ? [] : [name]));
+  const dispatchers = summaries.flatMap(({ name, listed }) =>
+    listed === "dispatcher" ? [name] : [],
+  );
+  /** Each step's title as its workflow's `steps` has it now. */
+  const namedNow = (workflow: string, progress: WorkflowRunProgress): WorkflowRunProgress => {
+    const definition = latest(workflow)?.[0];
+    if (definition?.steps === undefined) return progress;
+    const titleOf = (name: string, status: string, kind: string) => {
+      // A list reads no step's detail or result. Words that ask for one would be told of nothing,
+      // so the step keeps its label.
+      let unread = false;
+      const nothing = () => {
+        unread = true;
+        return null;
+      };
+      const { title } = stepWordsOf(definition, {
+        name,
+        kind: kind as WorkflowStep["kind"],
+        status: status as WorkflowStep["status"],
+        get detail() {
+          return nothing();
+        },
+        resultOf: nothing,
+      });
+      return unread ? undefined : title;
+    };
+    const { step, failedStep } = progress;
+    const title = step === null ? undefined : titleOf(step.name, step.status, step.kind);
+    const failedTitle =
+      failedStep?.kind === undefined
+        ? undefined
+        : titleOf(failedStep.name, "failed", failedStep.kind);
+    return {
+      ...progress,
+      step: step === null || title === undefined ? step : { ...step, title },
+      ...(failedStep === undefined || failedTitle === undefined
+        ? {}
+        : { failedStep: { ...failedStep, title: failedTitle } }),
+    };
+  };
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.
@@ -1245,13 +1305,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const pictureChanges =
         pictures === undefined ? undefined : yield* PubSub.subscribe(pictures.changes);
       const dirtyRuns = new Set<string>();
-      let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
+      type Where = Pick<WorkflowRun, "progress" | "thread">;
+      let whereByRun = new Map<string, Where>();
       const snapshot = Effect.gen(function* () {
         // The runs this watcher was last sent.
-        const sent = [...progressByRun.keys()];
-        for (const runId of dirtyRuns) progressByRun.delete(runId);
+        const sent = [...whereByRun.keys()];
+        for (const runId of dirtyRuns) whereByRun.delete(runId);
         dirtyRuns.clear();
-        const newest = yield* store.runs(undefined, "preview");
+        const listing = yield* store.runs(undefined, "preview", background);
+        // A dispatcher stays listed once its run ended, however many ran since. Each run of one
+        // has its title, so the last of each title is the last of each dispatcher.
+        const lastOnes = (yield* Effect.forEach(dispatchers, (workflow) =>
+          store.runsWhere({ workflow, lastOfTitle: true, omitResult: true }),
+        )).flat();
+        const inListing = new Set(listing.map((row) => row.run_id));
+        const newest = [...listing, ...lastOnes.filter((row) => !inListing.has(row.run_id))];
         const listed = new Set(newest.map((row) => row.run_id));
         // A run sent stays while it waits on a person, though newer ones push it past the limit:
         // leaving the list would tell its open questions as closed. Past the limit again, the
@@ -1259,18 +1327,32 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const kept = yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)));
         const whole = kept.length > WorkflowStore.WAITING_LISTED;
         const rows = whole ? newest : [...newest, ...kept];
-        const missing = rows
-          .filter((row) => !progressByRun.has(row.run_id))
-          .map((row) => row.run_id);
-        const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
-        const next = new Map<string, WorkflowRunProgress | undefined>();
+        const missing = rows.filter((row) => !whereByRun.has(row.run_id));
+        const fetched = yield* store.progress(missing.map((row) => row.run_id));
+        const threads = yield* store.latestThreads(
+          missing
+            // A dispatcher's row opens its chat, so its thread is wanted whatever its subject says.
+            .filter((row) => dispatchers.includes(row.workflow) || !namesProject(row.subject_json))
+            .map((row) => row.run_id),
+        );
+        const next = new Map<string, Where>();
         const runs = rows.map((row) => {
+          const progress = fetched.get(row.run_id);
+          const thread = threads.get(row.run_id);
+          const where = whereByRun.get(row.run_id) ?? {
+            ...(progress === undefined ? {} : { progress: namedNow(row.workflow, progress) }),
+            ...(thread === undefined ? {} : { thread }),
+          };
+          next.set(row.run_id, where);
           const run = toRun(row);
-          const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
-          next.set(row.run_id, progress);
-          return progress === undefined ? run : { ...run, progress };
+          // Until a dispatcher's new run has woken its chat, its subject says which chat it keeps.
+          const about =
+            where.thread === undefined && dispatchers.includes(row.workflow)
+              ? threadOfSubject(run.subject)
+              : undefined;
+          return { ...run, ...where, ...(about === undefined ? {} : { thread: about }) };
         });
-        progressByRun = next;
+        whereByRun = next;
         const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));
         const waiting = yield* store.waitingOnPerson;
         const asked = new Set(open.map((question) => question.runId));
@@ -1861,6 +1943,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
       const children = yield* store.children(runId, "all", "preview");
+      const definition = latest(row.workflow)?.[0];
+      const results = new Map(steps.map((step) => [step.name, step.result_json]));
+      const resultOf = (name: string) => WorkflowStore.jsonValue(results.get(name) ?? "null");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
@@ -1882,6 +1967,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
           ...stepLabelFields(step),
+          ...stepWordsOf(definition, {
+            name: step.name,
+            kind: step.kind,
+            status: step.status,
+            detail: step.detail,
+            resultOf,
+          }),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),

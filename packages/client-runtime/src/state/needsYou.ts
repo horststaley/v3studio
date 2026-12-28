@@ -14,6 +14,7 @@ import {
   workflowReferenceThreadId,
   workflowReferenceLabel,
   workflowReferencePullRequest,
+  workflowRunTitle,
 } from "../workflows.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
@@ -69,6 +70,26 @@ export function needsYouQuestionKey(environmentId: string, question: WorkflowQue
 
 export function needsYouThreadKey(environmentId: string, threadId: string): string {
   return JSON.stringify(["thread", environmentId, threadId]);
+}
+
+/**
+ * What a question's run is about, saying it once: a ticket's run is most often titled by its
+ * ticket, and a subject with no name but its kind, as a thread without a title, says nothing.
+ */
+export function needsYouAbout(
+  { run, subject }: NeedsYouQuestion,
+  locale: string | undefined,
+): ReadonlyArray<string> {
+  // Compared as it is shown: a run with no title of its own can hold its ticket in its key.
+  const title = run === null ? "" : workflowRunTitle(run, undefined, locale);
+  const about =
+    subject === null ||
+    subject.label === run?.subject?.kind ||
+    title.includes(subject.label) ||
+    (subject.title !== "" && title.includes(subject.title))
+      ? ""
+      : [...new Set([subject.label, subject.title])].join(" ").trim();
+  return [about, title].filter(Boolean);
 }
 
 function runSubject(run: WorkflowRun | null): {

@@ -28,6 +28,7 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { readableWorkflowStepName } from "@t3tools/contracts/workflow";
 import { Fragment } from "react";
@@ -35,8 +36,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
-// The rail's centre is 10pt in; a row is 36pt tall with its mark centred 18pt down. A fork's steps
-// are 32pt rows whose dots sit 39pt in and 16pt down, so the branch can be drawn without measuring.
+// The rail's centre is 10pt in; a row is at least 36pt tall with its mark centred 18pt down. A
+// fork's steps are rows of at least 32pt whose dots sit 39pt in and 16pt down, so the branch can be
+// drawn without measuring.
 const ROW = 36;
 const SUB_ROW = 32;
 
@@ -177,12 +179,11 @@ function TimelineRow(props: {
       ) : (
         <StepMark tone={props.tone} palette={props.palette} />
       )}
-      {/* The name keeps its room; what came of it gives way first. */}
-      <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
+      {/* The name is never cut: it wraps, and what came of it goes under a long one. */}
+      <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-2">
         <Text
-          numberOfLines={1}
           className={cn(
-            "max-w-[60%] text-sm",
+            "max-w-full text-sm",
             live ? "font-t3-medium text-foreground" : "text-foreground-secondary",
           )}
         >
@@ -192,7 +193,7 @@ function TimelineRow(props: {
           <Text
             numberOfLines={1}
             className={cn(
-              "min-w-0 flex-1 text-xs",
+              "min-w-0 shrink grow basis-[38%] text-xs",
               props.asideFailed === true ? "text-danger-foreground" : "text-foreground-muted",
             )}
           >
@@ -201,16 +202,22 @@ function TimelineRow(props: {
         )}
       </View>
       {props.verb === null ? null : (
-        <Text className={cn("text-xs", VERB_TONE[props.verbTone ?? "working"])}>{props.verb}</Text>
+        <Text className={cn("text-xs leading-5", VERB_TONE[props.verbTone ?? "working"])}>
+          {props.verb}
+        </Text>
       )}
-      <Text className="min-w-10 text-right text-xs text-foreground-muted tabular-nums">
-        {props.time ?? ""}
-      </Text>
+      {props.time === null ? null : (
+        <Text className="min-w-10 text-right text-xs leading-5 text-foreground-muted tabular-nums">
+          {props.time}
+        </Text>
+      )}
     </>
   );
-  const height = props.sub === true ? SUB_ROW : ROW;
+  // The mark stays level with the first line, where the rail meets it.
+  const minHeight = props.sub === true ? SUB_ROW : ROW;
+  const rowStyle = { minHeight, paddingVertical: (minHeight - 20) / 2 };
   return props.onPress === undefined ? (
-    <View className="flex-row items-center gap-2.5" style={{ height }}>
+    <View className="flex-row items-start gap-2.5" style={rowStyle}>
       {body}
     </View>
   ) : (
@@ -218,8 +225,8 @@ function TimelineRow(props: {
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={props.onPress}
-      className="flex-row items-center gap-2.5 active:opacity-60"
-      style={{ height }}
+      className="flex-row items-start gap-2.5 active:opacity-60"
+      style={rowStyle}
     >
       {body}
     </Pressable>
@@ -308,7 +315,7 @@ function Rail(props: { readonly first: boolean; readonly last: boolean }) {
   );
 }
 
-/** Where a fork leaves the rail under its mark, and where it rejoins below its last step. */
+/** Where a fork leaves the rail above its first step, and where it rejoins below its last. */
 function BranchOut(props: { readonly palette: Palette }) {
   return (
     <Svg
@@ -316,7 +323,7 @@ function BranchOut(props: { readonly palette: Palette }) {
       width={32}
       height={24}
       viewBox="0 0 32 24"
-      style={[styles.absolute, { left: 9, top: ROW / 2 + 10 }]}
+      style={[styles.absolute, { left: 9, top: SUB_ROW / 2 - 24 }]}
     >
       <Path
         d="M1 0V3Q1 10 8 10H23Q30 10 30 17V24"
@@ -357,7 +364,13 @@ function BranchBack(props: { readonly palette: Palette }) {
 const styles = StyleSheet.create({
   absolute: { position: "absolute" },
   // The dot's slot puts its centre on the branch, 39pt in.
-  dotSlot: { width: 20, marginLeft: 29, alignItems: "center", justifyContent: "center" },
+  dotSlot: {
+    width: 20,
+    height: 20,
+    marginLeft: 29,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });
 
 /** A heading over the steps of one group, such as a review round, on the rail. */
@@ -427,6 +440,7 @@ export function WorkflowTimeline(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs(props.node.run.endedAt === null);
   const palette = usePalette();
   const asks = (beat: WorkflowBeat) =>
     beat.status === "running" && (beat.kind === "ask" || props.question(beat) !== null);
@@ -497,7 +511,7 @@ export function WorkflowTimeline(props: {
         const child = node.children.find(
           (candidate) => candidate.run.runId === beat.childRun?.runId,
         );
-        return child === undefined ? null : workflowRunNow(child, m);
+        return child === undefined ? null : workflowRunNow(child, m, { locale, nowMs });
       }
       default:
         return null;
@@ -552,7 +566,7 @@ export function WorkflowTimeline(props: {
     }
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
-      const labels = row.steps.map(workflowStepText);
+      const labels = row.steps.map((step) => workflowStepText(step, m));
       items.push({
         key: names[0] ?? "quick",
         startMs: row.startMs,
@@ -621,26 +635,34 @@ export function WorkflowTimeline(props: {
         branch: true,
         body: (
           <>
-            <TimelineRow
-              tone={
-                row.beats.some(asks)
-                  ? "input"
-                  : working
-                    ? "working"
-                    : running > 0
-                      ? "quiet"
-                      : row.beats.some((beat) => beat.status === "failed")
-                        ? "failed"
-                        : "done"
-              }
-              palette={palette}
-              name={workflowTogetherName(row.beats, m)}
-              aside={null}
-              verb={working ? gt`${{ count: running }} running` : null}
-              time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
-            />
-            <BranchOut palette={palette} />
             <View>
+              {/* From the fork's mark down to its branch, however many lines its name takes. */}
+              <View
+                pointerEvents="none"
+                className="absolute w-0.5 bg-border"
+                style={{ left: 9, top: ROW / 2 + 10, bottom: 24 - SUB_ROW / 2 }}
+              />
+              <TimelineRow
+                tone={
+                  row.beats.some(asks)
+                    ? "input"
+                    : working
+                      ? "working"
+                      : running > 0
+                        ? "quiet"
+                        : row.beats.some((beat) => beat.status === "failed")
+                          ? "failed"
+                          : "done"
+                }
+                palette={palette}
+                name={workflowTogetherName(row.beats, m)}
+                aside={null}
+                verb={working ? gt`${{ count: running }} running` : null}
+                time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
+              />
+            </View>
+            <View>
+              <BranchOut palette={palette} />
               {row.beats.map((beat, index) => {
                 const first = index === 0;
                 const last = index === row.beats.length - 1;

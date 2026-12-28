@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  NeedsYouItem,
-  NeedsYouQuestion,
-  NeedsYouThread,
+import {
+  needsYouAbout,
+  type NeedsYouItem,
+  type NeedsYouQuestion,
+  type NeedsYouThread,
 } from "@t3tools/client-runtime/state/needs-you";
 import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -12,6 +13,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, PanelsTopLeftIcon } from "lucide-react
 
 import { isElectron } from "~/env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needsYou";
@@ -47,6 +49,7 @@ function QuestionPane({
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
   readonly onOpenRun: () => void;
 }) {
+  const locale = useFormattingLocale();
   const projectTitle = useNeedsYouProjectTitle(item);
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({
@@ -63,22 +66,25 @@ function QuestionPane({
       stepTitle={askedAt === undefined ? null : workflowStepTitle(askedAt)}
       pictured={workflowPicturedSteps(steps)}
       context={
-        <div className="mb-3 space-y-2">
+        <div className="mb-3">
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {projectTitle === null ? null : (
               <span className="font-medium text-foreground">{projectTitle}</span>
             )}
-            {item.subject === null ? null : (
-              <span className="min-w-0 truncate">
-                {[item.subject.label, item.subject.title].filter(Boolean).join(" ")}
+            {needsYouAbout(item, locale).map((line) => (
+              <span key={line} className="min-w-0 truncate">
+                {line}
               </span>
-            )}
-            {item.run === null ? null : <span className="min-w-0 truncate">{item.run.title}</span>}
+            ))}
           </p>
-          <div className="flex flex-wrap gap-2">
+        </div>
+      }
+      evidence={
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="xs" variant="outline" onClick={onOpenRun}>
               <PanelsTopLeftIcon aria-hidden />
-              <T>Open run</T>
+              <T>See the work</T>
             </Button>
             {item.subject?.url == null ? null : (
               <Button
@@ -91,9 +97,9 @@ function QuestionPane({
               </Button>
             )}
           </div>
-        </div>
+          {steps === null ? null : <Evidence steps={steps} run={detail.data?.run ?? null} />}
+        </>
       }
-      evidence={steps === null ? null : <Evidence steps={steps} run={detail.data?.run ?? null} />}
       onOpenThread={(thread) =>
         onOpenThread((thread.environmentId ?? item.environmentId) as EnvironmentId, thread.threadId)
       }
@@ -194,7 +200,11 @@ export function NeedsYouPage() {
                       onOpenRun={() =>
                         void navigate({
                           to: "/workflows",
-                          search: { env: open.environmentId, run: open.question.runId },
+                          search: {
+                            env: open.environmentId,
+                            run: open.question.runId,
+                            detail: "run",
+                          },
                         })
                       }
                     />

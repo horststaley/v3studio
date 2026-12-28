@@ -14,7 +14,7 @@ import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
-import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
+import { WORKFLOW_TONE_CLASS } from "./WorkflowsScreen";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 /** The workflow runs about `item` on any server with workflows on; hidden while there are none. */
@@ -52,7 +52,6 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
             }
             className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
           >
-            <WorkflowChip name={node.run.workflow} />
             <View className="min-w-0 flex-1">
               <Text className="text-sm" numberOfLines={2}>
                 {title}

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { T, part, plural, useGT } from "gt-react-native";
 import { use, useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useLayoutSettled } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -21,30 +22,6 @@ import { NeedsYouCard, useNeedsYouProjectTitle } from "./NeedsYouCard";
 // From this width the open card sits beside the list, as on the web.
 const SIDE_BY_SIDE_WIDTH = 720;
 
-const KIND_CLASS = {
-  question: "bg-primary/15 text-primary",
-  approval: "bg-warning/20 text-warning-foreground",
-  input: "bg-subtle-strong text-foreground-secondary",
-} as const;
-
-function KindLabel({ item }: { readonly item: NeedsYouItem }) {
-  const kind = item.kind === "question" ? "question" : item.request;
-  const [surface, text] = KIND_CLASS[kind].split(" ");
-  return (
-    <View className={cn("rounded px-1.5", surface)}>
-      <Text className={cn("font-t3-medium text-2xs", text)}>
-        {kind === "question" ? (
-          <T context="a workflow's question, in the Needs you list">Workflow</T>
-        ) : kind === "approval" ? (
-          <T context="a thread waiting for approval, in the Needs you list">Approval</T>
-        ) : (
-          <T context="a thread waiting for the user's answer, in the Needs you list">Input</T>
-        )}
-      </Text>
-    </View>
-  );
-}
-
 function ItemRow(props: {
   readonly item: NeedsYouItem;
   readonly selected: boolean;
@@ -54,7 +31,9 @@ function ItemRow(props: {
   const { item } = props;
   const gt = useGT();
   const project = useNeedsYouProjectTitle(item);
-  const where = item.kind === "question" ? (item.run?.title ?? null) : item.thread.title;
+  const locale = useFormattingLocale();
+  const where =
+    item.kind === "question" ? needsYouAbout(item, locale).join(" · ") : item.thread.title;
   const title =
     item.kind === "question"
       ? item.title
@@ -65,15 +44,7 @@ function ItemRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={[
-        project,
-        item.kind === "question" ? item.subject?.label : null,
-        title,
-        where,
-        props.serverLabel,
-      ]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={[project, title, where, props.serverLabel].filter(Boolean).join(", ")}
       className={cn(
         "gap-1 border-b border-l-2 border-b-border-subtle border-l-transparent px-5 py-3 active:bg-subtle",
         props.selected && "border-l-primary bg-subtle",
@@ -81,17 +52,11 @@ function ItemRow(props: {
       onPress={props.onOpen}
     >
       <View className="flex-row items-center gap-1.5">
-        <KindLabel item={item} />
         {project === null ? null : (
           <Text className="font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
             {project}
           </Text>
         )}
-        {item.kind === "question" && item.subject !== null ? (
-          <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {item.subject.label}
-          </Text>
-        ) : null}
         <Text className="ms-auto text-xs text-foreground-muted">
           <RelativeTime timestamp={item.since} />
         </Text>
@@ -99,7 +64,7 @@ function ItemRow(props: {
       <Text className="font-t3-medium text-base text-foreground" numberOfLines={2}>
         {title}
       </Text>
-      {where === null && props.serverLabel === null ? null : (
+      {where === "" && props.serverLabel === null ? null : (
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {[where, props.serverLabel].filter(Boolean).join(" · ")}
         </Text>

@@ -18,7 +18,7 @@ import { unavailable, WorkflowForge } from "../../../apps/server/src/workflows/W
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import { readExperiment } from "../../../apps/server/src/workflows/workflow.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
-import { ENDED, MIGRATIONS, OWNER_SESSION } from "./harness.ts";
+import { ENDED, MIGRATIONS, OWNER_SESSION, plainSteps } from "./harness.ts";
 
 const HERE = import.meta.dirname;
 const TICKET = NodePath.join(HERE, "..", "ticket.ts");
@@ -375,6 +375,7 @@ export const runExperiment = async (scenario: Scenario) => {
     const everything = JSON.stringify({ ...ended, turns, report });
     // Every run checks that the evaluator's task key reached no step, agent, store or report.
     if (everything.includes(KEY)) throw new Error("The task key reached the run");
+    plainSteps(ended.steps);
     return {
       ...ended,
       turns,

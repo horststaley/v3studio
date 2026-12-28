@@ -6,20 +6,17 @@ import {
   type WorkflowRun,
   type WorkflowStep,
 } from "@t3tools/contracts/workflow";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
-  defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
-  workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
-  workflowRunInvolves,
-  workflowRunLists,
   workflowRunNow,
   workflowRunRefreshKey,
   workflowRunChildren,
@@ -36,6 +33,7 @@ import {
   workflowStartStep,
 } from "./workflows.ts";
 
+const clock = { nowMs: 0 };
 const two = (value: number) => String(value).padStart(2, "0");
 const at = (minute: number, second = 0) => `2026-11-01T00:${two(minute)}:${two(second)}.000Z`;
 
@@ -144,11 +142,13 @@ describe("the list of runs", () => {
   it("gives a run the word the thread list would, and says what it is at", () => {
     const told = (fields: Partial<WorkflowRun>, questions?: ReadonlyArray<WorkflowQuestion>) => {
       const node = only(fields, questions);
-      return `${workflowRunState(node).word}: ${workflowRunNow(node)}`;
+      return `${workflowRunState(node).word}: ${workflowRunNow(node, mSource, clock)}`;
     };
-    expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: Review is working");
-    expect(told({ status: "waiting", detail: "sleep night" })).toBe("Sleeping: Sleeping at night");
-    expect(told({ status: "waiting", detail: "ci" })).toBe("Waiting: Waiting for ci");
+    expect(told({ status: "waiting", detail: "agent review" })).toBe(
+      "Working: An agent is working",
+    );
+    expect(told({ status: "waiting", detail: "sleep night" })).toBe("Sleeping: Waiting");
+    expect(told({ status: "waiting", detail: "ci" })).toBe("Waiting: Waiting for news");
     expect(told({ status: "waiting", detail: "approve" }, [question("a")])).toBe(
       "Needs you: Asks: Ship?",
     );
@@ -164,6 +164,20 @@ describe("the list of runs", () => {
     ).toBe("Done: Merged #12");
     expect(told({ status: "completed", endedAt: at(1), result: "Sent the digest" })).toBe(
       "Done: Sent the digest",
+    );
+    const other = "0a".repeat(16);
+    expect(told({ status: "completed", endedAt: at(1), detail: `Started ${other}` })).toBe(
+      "Done: Started",
+    );
+    expect(
+      told({ status: "completed", endedAt: at(1), detail: `Started. It tells you: run ${other}` }),
+    ).toBe("Done: Started. It tells you");
+    expect(told({ status: "completed", endedAt: at(1), detail: `The run ${other} ended` })).toBe(
+      "Done: The run ended",
+    );
+    // Any other value of that shape is the workflow's own word, as a build's hash is.
+    expect(told({ status: "completed", endedAt: at(1), detail: `Deployed ${other}` })).toBe(
+      `Done: Deployed ${other}`,
     );
     expect(told({ status: "cancelled", endedAt: at(1), detail: "superseded" })).toBe(
       "Cancelled: superseded",
@@ -181,46 +195,12 @@ describe("the list of runs", () => {
         [question("child")],
       );
       const parent = groups.needsYou[0]!;
-      return `${workflowRunState(parent).word}: ${workflowRunNow(parent)}`;
+      return `${workflowRunState(parent).word}: ${workflowRunNow(parent, mSource, clock)}`;
     };
     for (const detail of ["agent review", "sleep night", "queue builders"]) {
       expect(told({ status: "waiting", detail })).toBe("Needs you: child: Asks: Ship?");
     }
     expect(told({ status: "running" })).toBe("Needs you: child: Asks: Ship?");
-  });
-
-  it("sorts runs into what waits on a person, what is under way, and everything", () => {
-    const groups = groupWorkflowRuns(
-      [],
-      [
-        run("old", { status: "completed", endedAt: at(1), updatedAt: at(1) }),
-        run("busy", { updatedAt: at(2) }),
-        run("stuck", { status: "paused", updatedAt: at(3) }),
-        run("new", { status: "completed", endedAt: at(4), updatedAt: at(4) }),
-      ],
-      [],
-    );
-    const lists = workflowRunLists(groups);
-    const ids = (nodes: ReadonlyArray<{ readonly run: WorkflowRun }>) =>
-      nodes.map((node) => node.run.runId);
-    expect(ids(lists["needs-you"])).toEqual(["stuck"]);
-    expect(ids(lists.running)).toEqual(["busy"]);
-    expect(ids(lists.all)).toEqual(["stuck", "busy", "new", "old"]);
-    expect(defaultWorkflowListTab(groups)).toBe("needs-you");
-    expect(defaultWorkflowListTab(groupWorkflowRuns([], [run("busy")], []))).toBe("running");
-    expect(
-      defaultWorkflowListTab(
-        groupWorkflowRuns([], [run("old", { status: "completed", endedAt: at(1) })], []),
-      ),
-    ).toBe("all");
-    const invoked = workflowRunLists(
-      groupWorkflowRuns(
-        [],
-        [run("parent"), run("child", { workflow: "check", parentRunId: "parent" }), run("other")],
-        [],
-      ),
-    ).all;
-    expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
   });
 });
 
@@ -245,17 +225,6 @@ describe("applyWorkflowRunsUpdate", () => {
       ["b", "completed"],
     ]);
     expect(next.questions).toEqual([question("c", { title: "Ship now?" }), later]);
-  });
-});
-
-describe("workflowChip", () => {
-  it("keeps combining marks and joined emoji whole", () => {
-    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
-    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
-  });
-
-  it("reads only the start of a name with a long run of combining marks", () => {
-    expect([...workflowChip(`a${"\u0301".repeat(12_000)}!`).letters]).toHaveLength(32);
   });
 });
 

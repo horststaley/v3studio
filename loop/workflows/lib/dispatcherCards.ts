@@ -214,7 +214,7 @@ export const unanswered = Effect.fn("unanswered")(function* (
     "unanswered",
     {
       returns: Schema.Literals(["ran out", "took back", "gave way", "too late", "taken back"]),
-      label: { bookkeeping: true },
+      label: { title: "Checking how the card ended", bookkeeping: true },
     },
     Effect.map(questionEnd({ run: run.id, name }), (end) => {
       // Its answer counted for nothing.

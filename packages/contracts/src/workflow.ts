@@ -46,6 +46,10 @@ export const WorkflowRunProgress = Schema.Struct({
       kind: Schema.String,
       status: Schema.String,
       startedAt: Schema.String,
+      /** The heading it sits under, such as a review round. */
+      group: Schema.optional(Schema.String),
+      /** For a sleep still under way, when it wakes. Absent from an older server. */
+      wakesAt: Schema.optional(Schema.String),
     }),
   ),
   /**
@@ -53,7 +57,11 @@ export const WorkflowRunProgress = Schema.Struct({
    * under way. Absent from a server older than it.
    */
   failedStep: Schema.optional(
-    Schema.Struct({ name: Schema.String, title: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      name: Schema.String,
+      title: Schema.optional(Schema.String),
+      kind: Schema.optional(Schema.String),
+    }),
   ),
 });
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
@@ -86,6 +94,16 @@ export const WorkflowRun = Schema.Struct({
   subject: Schema.optional(WorkflowRunSubject),
   /** In lists only: where the run is. Absent for a run with no steps yet. */
   progress: Schema.optional(WorkflowRunProgress),
+  /**
+   * In lists only: the thread of its latest agent step, for a run whose subject names no project,
+   * so a list can tell its project by that thread's. A dispatcher's run has the
+   * one its subject names until then.
+   */
+  thread: Schema.optional(
+    Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
+  ),
+  /** A person started it from a client. Absent for every other run, and from an older server. */
+  byHand: Schema.optional(Schema.Boolean),
   startedAt: Schema.String,
   updatedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
@@ -364,6 +382,14 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 
 /** What a client shows of workflows: recent runs, newest first, and the questions still open. */
 /** A workflow this server has registered, at its newest version, and what starts it. */
+/**
+ * How a workflow says its runs are listed, when they are not work a person follows: `background`
+ * runs keep other work going, such as a timer or a watcher, and `dispatcher` runs each stand for
+ * one project's dispatcher and its chat.
+ */
+export const WorkflowListed = Schema.Literals(["background", "dispatcher"]);
+export type WorkflowListed = typeof WorkflowListed.Type;
+
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,
@@ -377,6 +403,8 @@ export const WorkflowSummary = Schema.Struct({
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
   /** What a run takes, in short, as in `{ issue: number; note?: string }`. Absent when nothing. */
   payload: Schema.optional(Schema.String),
+  /** Absent for a workflow whose runs are work, and from an older server. */
+  listed: Schema.optional(WorkflowListed),
 });
 export type WorkflowSummary = typeof WorkflowSummary.Type;
 

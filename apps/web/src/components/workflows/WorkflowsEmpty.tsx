@@ -6,9 +6,12 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 export function WorkflowsEmpty({
   title,
   description,
+  children,
 }: {
   readonly title: string;
   readonly description: ReactNode;
+  /** What can still be done from here. */
+  readonly children?: ReactNode;
 }) {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -20,6 +23,7 @@ export function WorkflowsEmpty({
           <EmptyTitle>{title}</EmptyTitle>
           <EmptyDescription>{description}</EmptyDescription>
         </EmptyHeader>
+        {children}
       </Empty>
     </div>
   );

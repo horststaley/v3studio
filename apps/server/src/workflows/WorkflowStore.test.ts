@@ -1172,6 +1172,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       yield* store.runTags("r2", ["pr"]);
       const reads = {
         list: store.runs(undefined),
+        listApart: store.runs(undefined, "preview", ["intake"]),
         listOfStatus: store.runs("skipped"),
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
@@ -1182,6 +1183,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           status: ["running", "completed"],
         }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
+        listLastOfTitle: store.runsWhere({ workflow: "intake", lastOfTitle: true }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
         unfinished: store.unfinished,
@@ -1425,6 +1427,30 @@ it.effect("pages of runs, each after the last run of the one before, list every 
   ),
 );
 
+it.effect("the last run of each title is found however many of another title ran since", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (const [index, title] of ["Garden", "Garden", "Museum", "Museum", "Museum"].entries()) {
+        yield* store.runStarted({
+          runId: `r${index}`,
+          workflow: "keeper",
+          version: 1,
+          engineTag: "keeper@1",
+          idempotencyKey: `k${index}`,
+          input: {},
+        });
+        yield* store.runTitle(`r${index}`, title);
+      }
+      const last = yield* store.runsWhere({ workflow: "keeper", lastOfTitle: true });
+      assert.deepStrictEqual(
+        last.map((run) => run.run_id),
+        ["r4", "r1"],
+      );
+    }),
+  ),
+);
+
 it.effect("a run waiting on you is listed however many runs started after it", () =>
   withStore(
     Effect.gen(function* () {
@@ -1466,6 +1492,23 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
       assert.isTrue(listed.has("old"));
       assert.isTrue(listed.has("paused"));
+
+      // Runs of a workflow counted apart push none of the rest out, and are still listed.
+      yield* store.runStarted({
+        runId: "timer",
+        workflow: "timer",
+        version: 1,
+        engineTag: "timer@1",
+        idempotencyKey: "timer",
+        input: {},
+      });
+      const apart = (yield* store.runs(undefined, "preview", ["timer"])).map((run) => run.run_id);
+      assert.include(apart, "timer");
+      assert.include(apart, "new-0");
+      assert.notInclude(
+        (yield* store.runs(undefined, "preview")).map((run) => run.run_id),
+        "new-0",
+      );
     }),
   ),
 );

@@ -389,6 +389,7 @@ export const workflowRunFeedOf = (
   detail: Pick<WorkflowRunDetail, "steps" | "children">,
   all: boolean,
   nowMs: number,
+  resolve: ReturnType<typeof useMessages>,
 ) => {
   const timeline = buildWorkflowTimeline({
     run: node.run,
@@ -396,6 +397,7 @@ export const workflowRunFeedOf = (
     children: workflowRunChildren(node, detail),
     nowMs,
     all,
+    resolve,
   });
   return { rows: buildWorkflowFeed(timeline), hidden: timeline.hidden };
 };

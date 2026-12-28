@@ -69,7 +69,7 @@ function gateWords(
   asked: (head: string | undefined) => boolean,
 ): { readonly outcome: string; readonly points: ReadonlyArray<string> } {
   const read = conditionsOf(reasons);
-  if (read === null) return { outcome: "Not merged: the warden couldn't check it", points: [] };
+  if (read === null) return { outcome: "Not merged: the server couldn't check it", points: [] };
   const merge = read.get("merge") ?? null;
   const rules = merge === null ? [] : ruleReasons(merge);
   const refused = [...read].flatMap(([name, why]) => (why === null ? [] : [{ name, why }]));

@@ -58,6 +58,7 @@
     "./environment-form": "./src/environmentForm.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
+    "./workflow-list": "./src/workflowList.ts",
     "./workflow-settings": "./src/workflowSettings.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",

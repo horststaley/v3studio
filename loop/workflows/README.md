@@ -260,7 +260,8 @@ To set it up for a project:
 ## An Archimedes experiment
 
 `archimedes-experiment` runs one budgeted experiment with Archimedes' controller, evaluator and
-stand-in trainer. Start it from the Workflows page with a payload like this:
+stand-in trainer. Start it on the web, from **Edit workflow code** at the foot of the Workflows page, with an
+input like this:
 
 ```json
 {
