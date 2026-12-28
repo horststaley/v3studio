@@ -1026,9 +1026,10 @@ function AgentMcpServerRows({
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
-    useMessages(),
+    m,
   );
   const [agentFilter, setAgentFilter] = useState<string>(ALL_AGENTS);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
@@ -1184,7 +1185,7 @@ function AgentMcpServerRows({
           const unsupported = server.transport === undefined;
           const off = isAgentMcpServerOff(ownSettings, server.name);
           const quiet = added || unsupported || off;
-          const compactSources = formatAgentSourcesCompact(server.sources);
+          const compactSources = formatAgentSourcesCompact(server.sources, m);
           const detailSources = formatAgentSourcesDetail(server.sources);
           const summary =
             server.transport === undefined

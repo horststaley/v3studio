@@ -44,6 +44,10 @@ export function FormField(props: {
   );
 }
 
+/**
+ * A label and its value, opening a menu to pick another. The menu itself is the button for
+ * VoiceOver: iOS drops the role of a row inside one.
+ */
 export function SelectRow(props: {
   readonly label: string;
   readonly value: string;
@@ -53,6 +57,7 @@ export function SelectRow(props: {
   readonly borderTop?: boolean;
 }) {
   const gt = useGT();
+  const spoken = gt`${{ label: props.label }}, ${{ value: props.value }}`;
   const value = (
     <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
       {props.valueIcon}
@@ -68,6 +73,10 @@ export function SelectRow(props: {
   if (props.actions.length === 0) {
     return (
       <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={spoken}
+        accessibilityState={{ disabled: true }}
         className={
           props.borderTop
             ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
@@ -83,12 +92,13 @@ export function SelectRow(props: {
   }
   return (
     <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={spoken}
       actions={props.actions}
       onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
     >
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
         className={
           props.borderTop
             ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"

@@ -13,7 +13,11 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
+import type {
+  WorkflowSettingsField,
+  WorkflowSettingsFound,
+} from "@t3tools/contracts/workflowSettings";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNavigation } from "@react-navigation/native";
 import {
   buildTraitsTriggerDisplay,
@@ -68,6 +72,8 @@ interface ControlProps {
   readonly field: WorkflowSettingsField;
   readonly value: Json | undefined;
   readonly project: ProjectId | null;
+  /** What the server found it can be, for a field that says it does. */
+  readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
   readonly disabled: boolean;
   readonly onChange: (value: Json | undefined) => void;
 }
@@ -88,6 +94,7 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 
 export function FieldControl(props: ControlProps) {
   const gt = useGT();
+  const m = useMessages();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -121,6 +128,23 @@ export function FieldControl(props: ControlProps) {
     case "model-slots":
       return <ModelSlots {...props} />;
     case "text":
+      if (field.found === true) {
+        return (
+          <OptionRow
+            {...props}
+            options={
+              props.found?.map(({ value: id, label, usedAt }) => ({
+                value: id,
+                label:
+                  usedAt === undefined
+                    ? label
+                    : gt`${{ label }}, last used ${{ ago: formatRelativeTimeLabel(usedAt, m) }}`,
+              })) ?? null
+            }
+            problem={null}
+          />
+        );
+      }
       return (
         <FormField
           label={field.title}
@@ -180,7 +204,7 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
     <>
       <SelectRow
         label={field.title}
-        value={custom ? gt`Custom` : (saved ?? gt`None`)}
+        value={custom ? gt`Custom` : (saved ?? field.empty ?? gt`None`)}
         actions={
           disabled
             ? []
@@ -189,7 +213,7 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
                   ? [
                       {
                         id: NONE,
-                        title: gt`None`,
+                        title: field.empty ?? gt`None`,
                         state: !custom && saved === null ? ("on" as const) : undefined,
                       },
                     ]
@@ -272,7 +296,9 @@ function OptionRow({
   const missing =
     saved !== null && known !== null && !known.some((option) => option.value === saved);
   const label =
-    saved === null ? gt`None` : (listed.find((option) => option.value === saved)?.label ?? saved);
+    saved === null
+      ? (field.empty ?? gt`None`)
+      : (listed.find((option) => option.value === saved)?.label ?? saved);
   return (
     <>
       <SelectRow
@@ -286,7 +312,7 @@ function OptionRow({
                   ? [
                       {
                         id: NONE,
-                        title: gt`None`,
+                        title: field.empty ?? gt`None`,
                         state: saved === null ? ("on" as const) : undefined,
                       },
                     ]

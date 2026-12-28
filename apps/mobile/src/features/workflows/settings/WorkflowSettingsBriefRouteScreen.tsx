@@ -7,6 +7,7 @@ import {
   lostBlanks,
   problemsAt,
   savedAlone,
+  settingsNames,
   withField,
 } from "@t3tools/client-runtime/workflow-settings";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -29,6 +30,7 @@ import { KeyboardSheetBody } from "../../../components/ui/KeyboardSheetBody";
 import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { cn } from "../../../lib/cn";
+import { useProjects } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
@@ -139,6 +141,17 @@ function Brief({
     (candidate) => candidate.environmentId === environmentId,
   );
   const away = environment?.connection.phase !== "connected";
+  const projects = useProjects();
+  const called =
+    entry === null
+      ? null
+      : settingsNames(
+          group,
+          draft.values.entries,
+          (id) =>
+            projects.find((project) => project.environmentId === environmentId && project.id === id)
+              ?.title,
+        ).entry(entry);
   const values = entry === null ? draft.values.shared : draft.values.entries[entry]?.values;
   const value = values?.[field.key];
   const saved = typeof value === "string" ? value : "";
@@ -309,16 +322,16 @@ function Brief({
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
     >
       <View className="gap-1 px-1">
-        {entry === null ? null : (
-          <Text className="font-t3-medium text-sm text-foreground">{entry}</Text>
+        {called === null ? null : (
+          <Text className="font-t3-medium text-sm text-foreground">{called}</Text>
         )}
         {field.help ? <Text className="text-sm text-foreground-muted">{field.help}</Text> : null}
         <Text className="text-sm text-foreground-muted">
           {field.confirm ? (
-            gt`Read only. A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.`
+            gt`Read only. A change here loosens a check, so it needs your confirmation. Until the app can ask for that, change it in the workflow's files on the server.`
           ) : unsavedEntry ? (
             <T>
-              <Var>{entry}</Var> isn't saved yet. This text is kept in the form and saved with it.
+              <Var>{called}</Var> isn't saved yet. This text is kept in the form and saved with it.
             </T>
           ) : (
             <T>

@@ -13,6 +13,7 @@ import {
   type Loop,
   readDispatching,
 } from "./projects.ts";
+import { DispatcherThreads } from "./schemas.ts";
 import { afterReply, factsOf, type Kind, mark, reportText, TITLES } from "./reports.ts";
 import {
   Answered,
@@ -81,8 +82,6 @@ const firstBrief = (d: DispatchingType, notes: string | undefined) =>
         ]),
   ].join("\n");
 
-/** The threads a project's dispatcher runs made, and the one it last worked in. */
-const Threads = Schema.Struct({ last: Schema.String, made: Schema.Array(Schema.String) });
 const Earlier = Schema.Union([
   Schema.Struct({ thread: Schema.NullOr(Schema.String) }),
   Schema.Struct({ unknown: Schema.String }),
@@ -282,7 +281,7 @@ export const dispatcherWorkflow = (
         { returns: Dispatching, label: { title: "Reading the dispatcher's settings", ...kept } },
         readDispatching(loop, name),
       );
-      const threads = store.entry(keys.dispatcherThread(name, d.project), Threads);
+      const threads = store.entry(keys.dispatcherThread(name, d.project), DispatcherThreads);
       const earlier = yield* step(
         "thread/earlier",
         { returns: Earlier, label: kept },

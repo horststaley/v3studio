@@ -13,9 +13,8 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, type Msg } from "gt-i18n";
+import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
@@ -500,21 +499,22 @@ export function agentMcpServerList(
   };
 }
 
-/** Short label for the From column, using project folder names instead of full paths. */
-export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerSource>): string {
-  const labels: Array<string> = [];
-  const seen = new Set<string>();
-  for (const source of sources) {
-    const label =
-      source.project === undefined
-        ? source.agent
-        : `${source.agent} · ${fileDisplayName(source.project)}`;
-    if (!seen.has(label)) {
-      seen.add(label);
-      labels.push(label);
-    }
-  }
-  return labels.join(", ");
+/** Short label for the From column: how many projects, as one agent's can run to hundreds. */
+export function formatAgentSourcesCompact(
+  sources: ReadonlyArray<AgentMcpServerSource>,
+  resolve: M,
+): string {
+  return [...new Set(sources.map((source) => source.agent))]
+    .map((agent) => {
+      const own = sources.filter((source) => source.agent === agent);
+      const count = new Set(own.flatMap(({ project }) => project ?? [])).size;
+      return count === 0
+        ? agent
+        : resolve(
+            msg`${{ agent }}, in ${plural({ count }, { one: part`${{ count }} project`, other: part`${{ count }} projects` })}`,
+          );
+    })
+    .join(" · ");
 }
 
 /** Full origin details for hover/focus tooltips, including full project folders and config files. */
