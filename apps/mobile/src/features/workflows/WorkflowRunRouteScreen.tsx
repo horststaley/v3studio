@@ -38,8 +38,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenNotice } from "../../components/ui/ScreenNotice";
-import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
@@ -237,7 +237,7 @@ function RunBody(props: {
     );
 
   return (
-    <ScreenScrollView
+    <KeyboardScrollView
       contentInsetAdjustmentBehavior="automatic"
       // With the reason's keyboard up, a tap on a choice answers; it does not only put it away.
       keyboardShouldPersistTaps="handled"
@@ -356,7 +356,7 @@ function RunBody(props: {
           onPress={() => void cancelRun()}
         />
       ) : null}
-    </ScreenScrollView>
+    </KeyboardScrollView>
   );
 }
 
