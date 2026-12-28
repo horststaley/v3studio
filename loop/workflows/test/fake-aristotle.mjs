@@ -98,6 +98,8 @@ const newTask = (s, project, prompt) => {
     events: [],
     ended: false,
   };
+  // The prompt itself, an event of a conversation project.
+  if (project.conversation) task.events.push({ agent_task_id: task.id, event_type: 1 });
   project.tasks.push(task);
   return task;
 };
@@ -275,7 +277,13 @@ if (command === "show" && !args.includes("--non-interactive")) {
           task.ended && task.again !== true ? task.script.result.status : underWay(task),
         ),
     web_url: page(project.id),
-    events: limit === 0 ? [] : task.events.slice(-limit),
+    // A conversation project's are every prompt's.
+    events:
+      limit === 0
+        ? []
+        : (project.conversation ? project.tasks : [task])
+            .flatMap((each) => each.events)
+            .slice(-limit),
     properties: state.looks === "unread" ? null : (project.properties ?? []),
   });
   process.exit(0);

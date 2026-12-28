@@ -364,16 +364,25 @@ pub struct Reservation {
     pub time: u64,
 }
 
-/// Each project's total for a day, and the reservations left open, by their records' seq.
-pub type Spending = (HashMap<String, u64>, BTreeMap<u64, Reservation>);
+/// Each project's total, by day (Unix days, UTC).
+pub type DailySpent = BTreeMap<u64, HashMap<String, u64>>;
+/// Each project's daily totals, and the reservations left open, by their records' seq.
+pub type Spending = (DailySpent, BTreeMap<u64, Reservation>);
 
-/// What the log says each project spent on `day` (Unix days, UTC), and the reservations it
-/// leaves open that were made after `since`. A day's total is its allowed spends and
-/// reservations, each settled one's usage counted in its place, on the day it was made. The
+/// What the log says each project spent on each day from `from` on (Unix days, UTC), and the
+/// reservations it leaves open that were made after `since`. A day's total is its allowed spends
+/// and reservations, each settled one's usage counted in its place, on the day it was made. The
 /// log is the ledger, so a restart forgets nothing spent.
-pub fn spent_on(path: &Path, day: u64, since: u64) -> Result<Spending, String> {
+pub fn spent_from(path: &Path, from: u64, since: u64) -> Result<Spending, String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut spent: HashMap<String, u64> = HashMap::new();
+    let mut spent = DailySpent::new();
+    let mut add = |project: String, usd_micros: u64, time: u64| {
+        if time / 86400 >= from {
+            let day = spent.entry(time / 86400).or_default();
+            let total = day.entry(project).or_default();
+            *total = total.saturating_add(usd_micros);
+        }
+    };
     let mut open = BTreeMap::new();
     let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
     let mut line = Vec::new();
@@ -411,14 +420,10 @@ pub fn spent_on(path: &Path, day: u64, since: u64) -> Result<Spending, String> {
             "spend" => {}
             _ => continue,
         }
-        if time / 86400 == day {
-            let total = spent.entry(spend.project).or_default();
-            *total = total.saturating_add(spend.usd_micros);
-        }
+        add(spend.project, spend.usd_micros, time);
     }
-    for reserved in open.values().filter(|r| r.time / 86400 == day) {
-        let total = spent.entry(reserved.project.clone()).or_default();
-        *total = total.saturating_add(reserved.usd_micros);
+    for reserved in open.values() {
+        add(reserved.project.clone(), reserved.usd_micros, reserved.time);
     }
     open.retain(|_, r| r.time > since);
     Ok((spent, open))
@@ -595,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn spent_on_sums_one_days_allowed_spends() {
+    fn spent_from_sums_each_days_allowed_spends() {
         let path = temp_log("spent");
         let mut log = AuditLog::open(&path).unwrap();
         let spend = |time: u64, project: &str, usd_micros: u64, decision: Verdict| {
@@ -619,13 +624,17 @@ mod tests {
         log.append(spend(86400 + 9, "p", 50, Verdict::Deny))
             .unwrap();
         log.append(Record::new(86400 + 9, None, "check")).unwrap();
-        let (spent, reserved) = spent_on(&path, 1, 0).unwrap();
-        assert_eq!(spent, HashMap::from([("p".into(), 12), ("q".into(), 1)]));
+        let today = HashMap::from([("p".into(), 12), ("q".into(), 1)]);
+        let (spent, reserved) = spent_from(&path, 1, 0).unwrap();
+        assert_eq!(spent, BTreeMap::from([(1, today.clone())]));
         assert!(reserved.is_empty());
+        let (spent, _) = spent_from(&path, 0, 0).unwrap();
+        let yesterday = HashMap::from([("p".into(), 100)]);
+        assert_eq!(spent, BTreeMap::from([(0, yesterday), (1, today)]));
     }
 
     #[test]
-    fn spent_on_counts_a_reservation_until_its_usage_settles_it() {
+    fn spent_from_counts_a_reservation_until_its_usage_settles_it() {
         let path = temp_log("holds");
         let mut log = AuditLog::open(&path).unwrap();
         let record = |time: u64, op: &str, usd_micros: u64, reserve: bool, settles: Option<u64>| {
@@ -660,15 +669,14 @@ mod tests {
             .unwrap();
         log.append(record(DAY + 4, "usage", 7, false, Some(late)))
             .unwrap();
-        let (spent, reserved) = spent_on(&path, 1, 0).unwrap();
-        assert_eq!(spent, HashMap::from([("p".into(), 1000 + 40)]));
+        let (spent, reserved) = spent_from(&path, 0, 0).unwrap();
+        assert_eq!(spent[&1], HashMap::from([("p".into(), 1000 + 40)]));
+        assert_eq!(spent[&0], HashMap::from([("p".into(), 7)]));
         assert_eq!(reserved.keys().copied().collect::<Vec<_>>(), [open]);
         assert_eq!(reserved[&open].run, "r");
-        let (spent, _) = spent_on(&path, 0, 0).unwrap();
-        assert_eq!(spent, HashMap::from([("p".into(), 7)]));
         // Reservations made before `since` are forgotten, but still counted.
-        let (spent, reserved) = spent_on(&path, 1, DAY + 3).unwrap();
-        assert_eq!(spent["p"], 1040);
+        let (spent, reserved) = spent_from(&path, 1, DAY + 3).unwrap();
+        assert_eq!(spent[&1]["p"], 1040);
         assert!(reserved.is_empty());
     }
 

@@ -45,6 +45,15 @@ export interface Standing {
   readonly updated: string | null;
 }
 
+/** A project as it stood before a proof that continues it, which tells that proof's work apart. */
+export interface Before {
+  readonly properties: ReadonlyArray<{ readonly id: string; readonly mark: string }>;
+  /** The ids of the questions it had open; null when Aristotle didn't list them. */
+  readonly questions: ReadonlyArray<string> | null;
+  /** When its task last changed, where this proof has the same one: until then it shows the last run. */
+  readonly updated?: string | null;
+}
+
 /** How a run ended: its status, its summary (with its assumptions), its page and properties. */
 export interface Result {
   readonly status: string;
@@ -111,6 +120,8 @@ const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
 // The most `show --limit` takes; a run with more leaves its earlier changes reading as before.
 const EVENTS = 100;
+// MESSAGE, numbered as below: a prompt, among a conversation project's events. An answer isn't one.
+const PROMPT_EVENT = 1;
 // PROPERTY_ADDED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them: a property
 // only modified (20), which reads the same, may not be re-checked.
 const PROPERTY_EVENTS = new Set([19, 21]);
@@ -513,6 +524,13 @@ export const standing = (config: AristotleConfig, project: string) =>
     );
   }).pipe(Effect.orElseSucceed(() => null));
 
+/** The ids of the properties `events` added or moved. */
+const movedIn = (events: ReadonlyArray<unknown>) =>
+  events
+    .filter((event) => PROPERTY_EVENTS.has(Number(field(event, "event_type"))))
+    .map((event) => String(field(event, "declaration_id") ?? ""))
+    .filter((id) => id !== "");
+
 /**
  * The properties `task` added or moved, by the events it recorded;
  * null when the CLI doesn't give them. It reads the task's latest `EVENTS` events.
@@ -527,14 +545,7 @@ export const changedBy = (config: AristotleConfig, project: string, task: string
     );
     const events = field(json(exit), "events");
     if (exit.code !== 0 || !Array.isArray(events)) return null;
-    return events
-      .filter(
-        (event) =>
-          text(field(event, "agent_task_id")) === task &&
-          PROPERTY_EVENTS.has(Number(field(event, "event_type"))),
-      )
-      .map((event) => String(field(event, "declaration_id") ?? ""))
-      .filter((id) => id !== "");
+    return movedIn(events.filter((event) => text(field(event, "agent_task_id")) === task));
   });
 
 /**
@@ -603,38 +614,64 @@ export const newer = (updated: string | null, than: string | null) =>
 const taskArgs = (task: string | null) => (task === null ? [] : ["--task", task]);
 const questionText = (question: unknown) => cut(scrub(text(field(question, "content"))), 4000);
 
-/** The task as it stands, waiting for nothing; undefined when the CLI doesn't give it. */
+/**
+ * The task as it stands, with its latest `events`, waiting for nothing; undefined when the CLI
+ * doesn't give it.
+ */
 const look = async (
   config: AristotleConfig,
   project: string,
   task: string | null,
   signal: AbortSignal,
+  events = 0,
 ) =>
   json(
     await exec(
       config,
-      ["show", project, ...taskArgs(task), "--json", "--limit", "0"],
+      ["show", project, ...taskArgs(task), "--json", "--limit", String(events)],
       LOOK_MS,
       signal,
     ),
   );
 
 /**
- * Whether a task with a question open still works or has ended. The CLI says COMPLETE also of a
- * conversation project (its task has the project's id) that stopped halfway for an answer, which
- * hasn't closed with results. The status goes first: one set going again keeps its old results.
+ * Those of a conversation project's `listed` properties that its latest prompt stated or reopened:
+ * new since `before`, reading otherwise, or moved and back by the `events` since that prompt.
  */
-const standOf = (reply: Record<string, unknown> | undefined): Stands => {
+const changedSince = (before: Before, listed: ReadonlyArray<unknown>, events: unknown) => {
+  const marks = new Map(before.properties.map((property) => [property.id, property.mark]));
+  const all: ReadonlyArray<unknown> = Array.isArray(events) ? events : [];
+  const prompt = all.findLastIndex((event) => Number(field(event, "event_type")) === PROMPT_EVENT);
+  const moved = new Set(movedIn(all.slice(prompt + 1)));
+  return listed.filter((each) => {
+    const { id, mark } = marked(each);
+    return id === "" || marks.get(id) !== mark || moved.has(id);
+  });
+};
+
+/**
+ * Whether a task with a question open still works or has ended. The CLI says COMPLETE also of a
+ * conversation project (its task has the project's id) that stopped for an answer, without results:
+ * past `before`, only the properties it changed itself count, and one that `asks` nothing ended.
+ * The status goes first: one set going again keeps its old results.
+ */
+const standOf = (
+  reply: Record<string, unknown> | undefined,
+  before: Before | undefined,
+  asks = true,
+): Stands => {
   const task = field(reply, "task");
   const status = text(field(task, "status"));
   if (WORKING.has(status)) return "working";
   if (!ENDED.has(status)) return "unknown";
-  if (status !== "COMPLETE" || field(task, "agent_task_id") !== field(reply, "project_id")) {
-    return "ended";
-  }
+  const updated = text(field(task, "last_updated_at")) || null;
+  if (before?.updated !== undefined && !newer(updated, before.updated)) return "unknown";
+  const conversation = field(task, "agent_task_id") === field(reply, "project_id");
+  if (status !== "COMPLETE" || !conversation || !asks) return "ended";
   const listed = field(reply, "properties");
   if (!Array.isArray(listed)) return "unknown";
-  const outcomes = listed.map((each) => text(field(each, "outcome")));
+  const own = before === undefined ? listed : changedSince(before, listed, field(reply, "events"));
+  const outcomes = own.map((each) => text(field(each, "outcome")));
   const replied = text(field(task, "output_summary")).trim() !== "";
   const decided = outcomes.every((outcome) => OUTCOMES.has(outcome));
   return outcomes.length > 0 && !outcomes.includes("in_progress") && (replied || decided)
@@ -664,8 +701,8 @@ export const standsNow = (
     if (!ENDED.has(status) || (since !== undefined && !newer(updated, since.updated))) {
       return { stands: "unknown", url };
     }
-    // The CLI also says a conversation project's task completed when it stopped for an answer. Its
-    // properties, by which `standOf` tells, are the earlier proofs' too, so an open question decides.
+    // The CLI also says a conversation project's task completed when it stopped for an answer. This
+    // look doesn't tell its properties from the earlier proofs', so an open question decides.
     const conversation =
       field(field(reply, "task"), "agent_task_id") === field(reply, "project_id");
     if (!conversation || !["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status)) {
@@ -708,17 +745,18 @@ export const openIds = (config: AristotleConfig, project: string, task: string |
 
 /**
  * Follows the task for at most `ms`, only reading: it returns at once when Aristotle waits on
- * questions or the task ends, whatever that left unanswered. `earlier` are the questions open before
- * this proof, null if unknown: a conversation project lists every prompt's, with none told apart.
+ * questions or the task ends, whatever that left unanswered. `before` is the project a proof
+ * continues, as it stood: it keeps every proof's properties and questions, with none told apart.
  */
 export const watch = (
   config: AristotleConfig,
   project: string,
   task: string | null,
   ms: number,
-  earlier: ReadonlyArray<string> | null = [],
+  before?: Before,
 ) =>
   attempt(async (signal): Promise<Watched> => {
+    const earlier = before === undefined ? [] : before.questions;
     const exit = await exec(
       config,
       ["show", project, ...taskArgs(task), "--non-interactive", "--json"],
@@ -751,12 +789,12 @@ export const watch = (
             .slice(0, 3)
             .map((each) => cut(scrub(each), 500)),
         }))
-        .filter((question) => question.id !== "");
+        .filter((question) => question.id !== "" && earlier?.includes(question.id) !== true);
       if (WORKING.has(status)) return { state: "asked", questions };
       if (!ENDED.has(status)) return { state: "running" };
       // Its questions come without its properties, so those take a look of their own.
-      const now = await look(config, project, task, signal);
-      const stands = standOf(now);
+      const now = await look(config, project, task, signal, before === undefined ? 0 : EVENTS);
+      const stands = standOf(now, before, before === undefined || questions.length > 0);
       if (stands === "working") return { state: "asked", questions };
       const found = field(now, "properties");
       return now !== undefined && stands === "ended" && Array.isArray(found)
@@ -807,9 +845,12 @@ export const answerWorking = (
   task: string | null,
   question: string,
   reply: string,
+  before?: Before,
 ) =>
   Effect.flatMap(
-    attempt(async (signal) => standOf(await look(config, project, task, signal))),
+    attempt(async (signal) =>
+      standOf(await look(config, project, task, signal, before === undefined ? 0 : EVENTS), before),
+    ),
     (stands) =>
       stands === "working"
         ? answer(config, project, question, reply)

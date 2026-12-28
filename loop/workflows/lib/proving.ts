@@ -202,6 +202,8 @@ type Plan =
        * its properties and open questions, which tell this proof's from those an earlier one left.
        */
       readonly before: NonNullable<typeof ProofBefore.Type>;
+      /** Those of its properties the result and the numbers count as an earlier proof's. */
+      readonly reported: NonNullable<typeof ProofBefore.Type>["properties"];
     };
 
 /** How a head's proof went. Only `ended` with refuted properties sends work back. */
@@ -410,11 +412,9 @@ const planFor = Effect.fn("planFor")(function* (
     kind: "continue",
     why: "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less. The project keeps the earlier proof's properties: the result says which may be from an earlier version of the code.",
     earlier: last,
+    before,
     // Refutations never sent back count as this proof's, so a standing head's proof reports them.
-    before: {
-      ...before,
-      properties: before.properties.filter((property) => !unsent.has(property.id)),
-    },
+    reported: before.properties.filter((property) => !unsent.has(property.id)),
   } satisfies Plan;
 });
 
@@ -535,13 +535,13 @@ const begun = Effect.fn("begun")(function* <E, R>(start: Effect.Effect<aristotle
 const timed = Effect.fn("timed")(function* (
   ctx: Proving,
   sent: Sent,
-  before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
-  earlier: ReadonlyArray<string> | null,
+  reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  before: aristotle.Before | undefined,
   ms: number,
 ) {
   yield* onPage(sent.url);
   const [took, watched] = yield* Effect.timed(
-    aristotle.watch(ctx.config, sent.project, sent.task, ms, earlier),
+    aristotle.watch(ctx.config, sent.project, sent.task, ms, before),
   );
   const read = { ...watched, waited: Duration.toMillis(took), given: ms };
   if (read.state === "ended") return read;
@@ -550,7 +550,10 @@ const timed = Effect.fn("timed")(function* (
   const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
   return listed === null
     ? going
-    : { ...going, progress: proof.progressOf(listed, before, yield* nowIso) };
+    : {
+        ...going,
+        progress: proof.progressOf(listed, reported, yield* nowIso, before?.properties),
+      };
 });
 
 /**
@@ -766,7 +769,15 @@ const prove = Effect.fn("prove")(function* (
 
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
-  const before = to.kind === "continue" ? to.before.properties : [];
+  const reported = to.kind === "continue" ? to.reported : [];
+  const before: aristotle.Before | undefined =
+    to.kind === "continue"
+      ? {
+          properties: to.before.properties,
+          questions: earlier,
+          ...(reused ? { updated: to.earlier.updated } : {}),
+        }
+      : undefined;
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
@@ -794,7 +805,7 @@ const prove = Effect.fn("prove")(function* (
           bookkeeping: SHOWS ? { onceDone: true } : true,
         },
       },
-      timed(ctx, sent, before, earlier, most(watchMs)),
+      timed(ctx, sent, reported, before, most(watchMs)),
     );
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
@@ -842,7 +853,7 @@ const prove = Effect.fn("prove")(function* (
           : null;
       const view =
         to.kind === "continue"
-          ? proof.since(watched.result, to.before.properties, changed ?? [])
+          ? proof.since(watched.result, to.reported, changed ?? [])
           : watched.result;
       const done = yield* ended(
         ctx,
@@ -951,14 +962,16 @@ const prove = Effect.fn("prove")(function* (
           },
           proof.secretsIn(reply).length > 0
             ? Effect.succeed("refused" as const)
-            : aristotle.answerWorking(ctx.config, sent.project, sent.task, open.id, reply).pipe(
-                // Surely not sent, as when rate limited: sending it again can't send it twice.
-                Effect.repeat({
-                  schedule: Schedule.spaced(RESEND),
-                  times: 3,
-                  until: (sentReply) => sentReply !== "unsent",
-                }),
-              ),
+            : aristotle
+                .answerWorking(ctx.config, sent.project, sent.task, open.id, reply, before)
+                .pipe(
+                  // Surely not sent, as when rate limited: sending it again can't send it twice.
+                  Effect.repeat({
+                    schedule: Schedule.spaced(RESEND),
+                    times: 3,
+                    until: (sentReply) => sentReply !== "unsent",
+                  }),
+                ),
         );
         if (went === "ended") {
           // The next watch takes its result, also where the wait has just run out.
