@@ -749,15 +749,9 @@ export const dispatcherWorkflow = (
               const answer = yield* store.entry(keys.dispatcherAnswer(one.id), Answered).get;
               if (Option.isSome(answer)) answers.set(one.id, answer.value);
             }
-            // Moved to another V3 Studio project: a first look there, which tells nothing of
-            // the old project's runs and drops what was queued about them.
-            const moved =
-              before !== undefined && before.project !== null && before.project !== entry.project;
             const undone = new Map<string, ReadonlyArray<string>>();
             for (const one of listed) {
-              // A first look tells no run's end, so what is left of its messages stays kept.
-              if (before === undefined || moved) break;
-              if (going(one) || before.told.includes(`${one.id}/ended`)) continue;
+              if (going(one) || before?.told.includes(`${one.id}/ended`) === true) continue;
               const waits = yield* messages.undone(one.id);
               if (waits.length > 0) undone.set(one.id, waits);
             }
@@ -782,6 +776,10 @@ export const dispatcherWorkflow = (
                         },
                   )
                 : undefined;
+            // Moved to another V3 Studio project: a first look there, which tells nothing of
+            // the old project's runs and drops what was queued about them.
+            const moved =
+              before !== undefined && before.project !== null && before.project !== entry.project;
             const reports: Array<{
               readonly kind: Kind;
               readonly now: Mark | undefined;

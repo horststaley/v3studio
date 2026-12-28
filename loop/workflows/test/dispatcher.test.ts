@@ -357,10 +357,10 @@ describe("a project's dispatcher", () => {
             yield* workflows.keepMessage(runId, { text: "Left", beforeMerge: false });
             yield* workflows.cancel(runId);
             yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
-            // A first look in the new project, which tells nothing of what was before.
+            // A first look in the new project, which tells nothing of what was before but
+            // messages left there.
             yield* w.watch;
-            // Nor does it drop what it doesn't tell.
-            expect(yield* workflows.stored(`run-messages/${runId}/`)).toHaveLength(1);
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
             yield* w.ticket("end", "GEN-1700 Add a search box");
             yield* w.watch;
             // Woken, the run finds its entry moved and ends without sending.
@@ -384,6 +384,7 @@ describe("a project's dispatcher", () => {
       ["wake/1/0", "thread-2"],
     ]);
     expect(after?.[1]?.prompt).toContain('The run "GEN-1700 Add a search box" ended.');
+    expect(after?.[1]?.prompt).toContain('this message of yours: "Left".');
   });
   it("doesn't send again a wake whose started turn failed, even with words a busy thread's have", async () => {
     const w = world(

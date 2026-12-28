@@ -498,8 +498,8 @@ going and such tickets wait, it tells the dispatcher how many: once when that be
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
 same store key). The tracker is read for that at most every five minutes, and at once after a run
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
-neither. Its first look at a project only notes the runs as they are, telling none of their events,
-though it tells whether ready tickets wait or none is left.
+neither. Its first look at a project only notes the runs as they are, telling none of their events
+but messages left with one, though it tells whether ready tickets wait or none is left.
 A project can also have a daily digest and a weekly report from its dispatcher, each off until you
 turn it on in its settings, at the times and in the time zone you give there. V3 Studio writes the
 facts (`factsOf` in `lib/reports.ts`): the open questions, what merged or ended since the last one,

@@ -36,6 +36,8 @@ describe("waking a project's dispatcher", () => {
     const left = new Map([["late", ["Round once."]]]);
     const told = watch(state, [late], undefined, at + 1, [], new Map(), left);
     expect(told.state.queue.map(({ event }) => event.undone)).toEqual([["Round once."]]);
+    // Also on a first look.
+    expect(watch(undefined, [late], undefined, at, [], new Map(), left).queued).toBe(1);
     // Told, it isn't told again.
     expect(watch(told.state, [late], undefined, at + 2, [], new Map(), left).queued).toBe(0);
   });

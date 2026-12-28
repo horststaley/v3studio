@@ -207,9 +207,9 @@ const readyEvent = (number: number, runs: number, ready: number, count: number):
 
 /**
  * The watcher's pass, begun at `now`: what `state` becomes after seeing `runs`, and how many
- * events it queued. On its first pass it notes the runs as they are, telling no run's past
- * events, only whether ready tickets wait or none is left. `idle` is undefined when the tracker
- * wasn't read this pass; its `ready` are the open tickets of the project's labels with no run.
+ * events it queued. A first pass tells no run's past events but messages left with one, and whether
+ * ready tickets wait or none is left. `idle` is undefined when the tracker wasn't read this pass;
+ * its `ready` are the open tickets of the project's labels with no run.
  */
 export const watch = (
   state: Watched | undefined,
@@ -255,10 +255,11 @@ export const watch = (
       .filter((run) => undone.has(run.id) || !endedBefore(run))
       .map((run) => run.id),
   );
-  const added =
+  const added = events.filter((event) =>
     state === undefined
-      ? []
-      : events.filter((event) => !told.has(event.id) && fresher.has(event.runId ?? ""));
+      ? event.undone !== undefined
+      : !told.has(event.id) && fresher.has(event.runId ?? ""),
+  );
   const goingNow = runs.filter(going).length;
   const nowIdle = idle?.now ?? before.idle;
   if (idle !== undefined && nowIdle && !before.idle) {
