@@ -21,7 +21,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  IssueTrackerKind,
   IssueTrackerProjectBinding,
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   issueTrackerBindingScopes,
@@ -58,7 +57,7 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import { besideOf, contentOf, filesOf, withFiles } from "./linearTicketText.ts";
 import { MAX_TICKET_FILE_BYTES, storeTicketFile } from "./ticketFiles.ts";
 
-const LINEAR = IssueTrackerKind.make("linear");
+const { LINEAR } = BuiltInIssueTracker;
 const FILE_TIMEOUT = Duration.minutes(5);
 /** How long a person waits on Linear before the move is given up. */
 const MOVE_TIMEOUT = Duration.seconds(30);

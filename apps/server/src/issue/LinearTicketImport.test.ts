@@ -1449,6 +1449,20 @@ describe("LinearTicketImport", () => {
       const kept = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" };
       expect(yield* issues.detail(kept)).toMatchObject({ tracker: V3, title: "Ticket DEMO-1" });
 
+      const link = {
+        ...kept,
+        host: "linear.app",
+        url: oldLink,
+        displayKey: "DEMO-1",
+        title: "Ticket",
+        source: "manual" as const,
+        linkedAt: "2026-01-01T00:00:00.000Z",
+      };
+      expect(yield* issues.followed(link)).toMatchObject({ tracker: V3, key: "DEMO-1" });
+      // The same key of a third tracker is another ticket.
+      const third = { ...link, tracker: IssueTrackerKind.make("jira"), host: "demo.example" };
+      expect(yield* issues.followed(third)).toEqual(third);
+
       // Another project's agent still reads it in Linear, and the owner is led to it.
       const elsewhere = { ...kept, projectId: MEADOW };
       yield* connections.bindProject({

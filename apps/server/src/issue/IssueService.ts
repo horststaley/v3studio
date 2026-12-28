@@ -484,7 +484,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The ticket of ours a key of another tracker now names, once its project uses V3 Studio. Named
+   * The ticket of ours a key of Linear now names, once its project uses V3 Studio. Named
    * by one project, only the owner's apps are led to another project's.
    */
   const broughtOverAs = Effect.fn("IssueService.broughtOverAs")(function* (named: {
@@ -643,11 +643,8 @@ const make = Effect.gen(function* () {
   const followed = Effect.fn("IssueService.followed")(function* <
     R extends IssueScopeRef & { readonly key: string },
   >(ref: R) {
-    const api = yield* registry.get(ref.tracker);
     if (
-      ref.tracker === BuiltInIssueTracker.KIND ||
-      api === null ||
-      !isStandaloneIssueTracker(api) ||
+      ref.tracker !== BuiltInIssueTracker.LINEAR ||
       (yield* readBindings(ref.projectId)).get(ref.projectId)?.tracker === ref.tracker
     ) {
       return ref;
@@ -1425,9 +1422,9 @@ const make = Effect.gen(function* () {
       const own =
         tracker === BuiltInIssueTracker.KIND
           ? link
-          : standalone === null
-            ? undefined
-            : yield* broughtOverAs(standalone.link);
+          : standalone?.tracker === BuiltInIssueTracker.LINEAR
+            ? yield* broughtOverAs(standalone.link)
+            : undefined;
       if (own !== undefined) {
         // The link names no project, so the ticket's own serves it, whichever project asked.
         const served = yield* requireOwnTicket(own.scope, own.key, undefined).pipe(

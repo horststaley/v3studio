@@ -36,6 +36,8 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 export const KIND = IssueTrackerKind.make("v3studio");
 export const HOST = "v3studio";
 
+/** The one tracker whose tickets can come over here. */
+export const LINEAR = IssueTrackerKind.make("linear");
 /** Who wrote what came over from Linear: a person there, or one of its apps. */
 export const LINEAR_WRITERS = ["linear", "linear-app"] as const;
 
