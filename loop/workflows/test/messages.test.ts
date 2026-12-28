@@ -142,7 +142,7 @@ describe("a dispatcher's messages to a run whose builder isn't working", () => {
     expect(ended.run.status).toBe("completed");
     expect(ended.world.github.merges.map((merge) => merge.sha)).toEqual([H1]);
     expect(ended.steps.filter((one) => one.name.startsWith("fix/")).map((one) => one.name)).toEqual(
-      ["fix/1/messages", "fix/1", "fix/1/kept"],
+      ["fix/1/ticket", "fix/1/messages", "fix/1", "fix/1/kept"],
     );
   });
 
