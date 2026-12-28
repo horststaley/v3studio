@@ -13,7 +13,8 @@ const Target = Schema.String.check(
   ),
 );
 
-const TABS = ["Chats", "Needs you", "PRs", "Issues", "Workflows", "Usage", "Settings"] as const;
+// The bar has no room for the others: Issues is a list of the PRs page, and Usage a row in Settings.
+const TABS = ["Chats", "Needs you", "PRs", "Workflows", "Settings"] as const;
 
 const OwnPage = Schema.Struct({
   name: Schema.String.check(Schema.isMaxLength(20), Schema.isPattern(/^[a-z][a-z0-9-]*$/)),

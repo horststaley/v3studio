@@ -31,10 +31,21 @@ die() { echo "$*" >&2; exit "${code:-1}"; }
 # The lock stays this script's own: podman leaves a process behind that would hold it.
 podman() { command podman "$@" 9>&-; }
 
+stop_waiting() { [ -z "${waited:-}" ] || kill "$waited" 2> /dev/null || true; }
+
 stop() {
+  stop_waiting
   [ -z "${pending:-}" ] || post failure "$reason" || true
   podman rm --force --time 5 --ignore "$NAME" > /dev/null 2>&1 || true
   [ -z "${work:-}" ] || rm -rf "$work"
+}
+
+# Runs a command that waits: a signal ends it together with this script, and at once.
+waiting() {
+  "$@" &
+  waited=$!
+  wait "$waited"
+  waited=
 }
 
 # One run at a time: a run needs most of what the container may use.
@@ -44,16 +55,17 @@ begin() { # [wait]
     command -v "$tool" > /dev/null || die "This needs $tool, which isn't installed."
   done
   mkdir -p "$home"
+  # Until the lock is this run's, the container is another's.
+  trap stop_waiting EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
   exec 9> "$home/lock"
   if ! flock --nonblock 9; then
     [ "${1:-}" = wait ] || die "Another run is going on this machine. Wait for it to end."
     say "waiting for another run to end"
-    flock 9 &
-    wait $!
+    waiting flock 9
   fi
   trap stop EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM HUP
   # Left by a run that was killed.
   podman rm --force --time 5 --ignore "$NAME" > /dev/null
   rm -rf "$home"/work.*
@@ -192,8 +204,7 @@ quiet() {
       die "$reason. Start it again later."
     fi
     tries=$((tries + 1))
-    sleep 30 &
-    wait $!
+    waiting sleep 30
   done
 }
 

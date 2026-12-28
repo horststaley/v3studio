@@ -170,6 +170,34 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("starts the app again when a page leaves something over the tabs", () =>
+    Effect.gen(function* () {
+      const starts = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call.startsWith("app ")).length;
+      const usual = yield* walk(() => false);
+      assert.equal(starts(usual.calls), 1);
+      // The keyboard that doesn't go.
+      const keyboard = yield* walk((call) => call.includes("expect key:space --gone"), {
+        steps: ["duo-open chats"],
+      });
+      assert.deepEqual(keyboard.missed, []);
+      assert.equal(starts(keyboard.calls), 2);
+      // A sheet that hides the tabs and the sidebar's button until the app starts again.
+      let sheet = false;
+      const picker = yield* walk(
+        (call) => {
+          if (call.includes("snapshot")) sheet = true;
+          if (call.includes(" app ")) sheet = false;
+          return sheet && /expect control:(Workflows|Show sidebar)/.test(call);
+        },
+        { steps: ["duo-open workflow-model", "duo-open workflows"] },
+      );
+      assert.deepEqual(picker.missed, []);
+      assert.equal(starts(picker.calls), 3);
+      assert.isFalse(picker.calls.some((call) => call.includes("FAILED")));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("deletes the phone and never shows the pairing code when connecting fails", () =>
     Effect.gen(function* () {
       // The stand-in prints each call, as x86sim prints the screen: with the code in it.
@@ -397,7 +425,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
   it.effect("walks a pull request's own page on the phones it names", () =>
     Effect.gen(function* () {
       const pages = yield* own(
-        `[{ "name": "usage", "press": ["control:Usage", "This week"], "shows": "14 threads", "on": ["duo-open"] }]`,
+        `[{ "name": "usage", "press": ["control:Settings", "Usage"], "shows": "14 threads", "on": ["duo-open"] }]`,
       );
       assert.deepEqual(stepsOf(PHONE, pages), ["duo-open usage"]);
       assert.deepEqual(stepsOf({ ...PHONE, saved: "pro" }, pages), []);
@@ -405,21 +433,31 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
         pages,
       });
       assert.equal(missed[0]?.step, "duo-open usage");
-      assert.include(calls, "ax-action activate This week");
+      assert.include(calls, "ax-action activate Usage");
     }).pipe(Effect.scoped),
   );
 
   it.effect.each([
     ["no page", "[]"],
-    ["a page that shows nothing", `[{ "name": "a", "press": ["control:Usage"] }]`],
-    ["no tab first", `[{ "name": "a", "press": ["Usage"], "shows": "b" }]`],
-    ["an option of x86sim", `[{ "name": "a", "press": ["control:Usage"], "shows": "--gone" }]`],
-    ["a point", `[{ "name": "a", "press": ["control:Usage", "10,20"], "shows": "b" }]`],
-    ["a point put oddly", `[{ "name": "a", "press": ["control:Usage"], "shows": ",1e2 +inf," }]`],
-    ["a standing page's name", `[{ "name": "chats", "press": ["control:Usage"], "shows": "b" }]`],
+    ["a page that shows nothing", `[{ "name": "a", "press": ["control:Settings"] }]`],
+    ["no tab first", `[{ "name": "a", "press": ["Settings"], "shows": "b" }]`],
+    [
+      "a tab that the bar has no room for",
+      `[{ "name": "a", "press": ["control:Usage"], "shows": "b" }]`,
+    ],
+    ["an option of x86sim", `[{ "name": "a", "press": ["control:Settings"], "shows": "--gone" }]`],
+    ["a point", `[{ "name": "a", "press": ["control:Settings", "10,20"], "shows": "b" }]`],
+    [
+      "a point put oddly",
+      `[{ "name": "a", "press": ["control:Settings"], "shows": ",1e2 +inf," }]`,
+    ],
+    [
+      "a standing page's name",
+      `[{ "name": "chats", "press": ["control:Settings"], "shows": "b" }]`,
+    ],
     [
       "a misspelled key",
-      `[{ "name": "a", "press": ["control:Usage"], "shows": "b", "goen": "c" }]`,
+      `[{ "name": "a", "press": ["control:Settings"], "shows": "b", "goen": "c" }]`,
     ],
   ] as const)("refuses steps with %s", ([, text]) =>
     Effect.gen(function* () {

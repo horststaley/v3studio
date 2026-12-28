@@ -216,12 +216,15 @@ export const photograph = Effect.fn("photograph")(function* (
   const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
   // What a turned phone has no room for is further down the page.
+  // A busy phone's keyboard can take long to come up, and scrolling would only send it away.
   const shown = (target: string) =>
-    expected(target, 8).pipe(
-      Effect.catch(() =>
-        sim("scroll-to", target).pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
-      ),
-    );
+    target.startsWith("key:")
+      ? expected(target, 45)
+      : expected(target, 8).pipe(
+          Effect.catch(() =>
+            sim("scroll-to", target).pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
+          ),
+        );
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const activate = (target: string) => sim("ax-action", "activate", target);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
@@ -444,12 +447,13 @@ export const photograph = Effect.fn("photograph")(function* (
           yield* Ref.update(noted, (all) => ({ ...all, knownFaults: [...all.knownFaults, step] }));
         }
         // A tab opens on the page it was left on, and the keyboard covers the tabs.
-        yield* activate("control:Dismiss keyboard").pipe(
-          Effect.andThen(sim("expect", "key:space", "--gone", "--timeout", "10")),
-          Effect.ignore,
-        );
+        yield* activate("control:Dismiss keyboard").pipe(Effect.ignore);
+        const uncovered = yield* succeeds(sim("expect", "key:space", "--gone", "--timeout", "10"));
         yield* activate("id:BackButton").pipe(Effect.ignore);
         yield* look;
+        // The model picker is a sheet over the tabs with no button to close it: only a new start does.
+        const tabs = expected(tab, 2).pipe(Effect.catch(() => expected("control:Show sidebar", 2)));
+        if (!uncovered || !(yield* succeeds(tabs))) yield* relaunch.pipe(Effect.ignore);
       }).pipe(
         Effect.catch(
           Effect.fnUntraced(function* (error) {

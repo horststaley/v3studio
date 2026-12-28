@@ -397,7 +397,9 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
 
   linux("gate passes a pull request that can't change the apps without a run", () =>
     Effect.gen(function* () {
-      const ran = yield* gate({ changes: { "docs/a.md": "a", "apps/mobile/a.test.ts": "a" } });
+      const ran = yield* gate({
+        changes: { "docs/a.md": "a", "apps/mobile/a.test.ts": "a", "apps/mobile/README.md": "a" },
+      });
       assert.equal(ran.exitCode, 0, ran.stderr);
       assert.deepEqual(ran.podman, []);
       assert.deepEqual(ran.statuses, ["success: Nothing to run: no file here can change the apps"]);
@@ -419,6 +421,35 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       const waited = ran.podman.indexOf("sleep 30");
       assert.isAbove(waited, 0);
       assert.isBelow(waited, ran.podman.indexOf(inside(ran.podman)[0]!));
+    }).pipe(Effect.scoped),
+  );
+
+  linux("a signal while it waits for another run ends all of it and leaves that run alone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "iphone-pictures-test-" });
+      const at = (name: string) => path.join(root, name);
+      const text = yield* fs.readFileString(path.join(import.meta.dirname, "pictures.sh"));
+      // `begin` alone, in a script that has the rest of it: no command is given.
+      yield* fs.writeFileString(at("run.sh"), text.replace(/^command=[^]*/m, "begin wait\n"));
+      yield* fs.writeFileString(at("podman"), `#!/bin/sh\necho "$*" >> "${at("podman.log")}"\n`, {
+        mode: 0o755,
+      });
+      yield* fs.writeFileString(at("gh"), "#!/bin/sh\n", { mode: 0o755 });
+      const signal = `
+        cd "$1" && git init --quiet . && mkdir home && exec 8> home/lock && flock 8
+        PATH="$1:$PATH" IPHONE_PICTURES_HOME="$1/home" bash run.sh 2> said 8>&- &
+        run=$!
+        until flock=$(pgrep --parent "$run" --exact flock); do sleep 0.1; done
+        kill "$run"
+        status=0; wait "$run" || status=$?
+        sleep 0.2
+        ! kill -0 "$flock" 2> /dev/null || echo "flock is left"
+        echo "$status"`;
+      const { stdout } = yield* run("timeout", ["20", "bash", "-c", signal, "bash", root]);
+      assert.equal(stdout.trim(), "143");
+      assert.isFalse(yield* fs.exists(at("podman.log")));
     }).pipe(Effect.scoped),
   );
 

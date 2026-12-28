@@ -3,6 +3,8 @@
 # Each line is a git glob from the repository's root.
 docs/**
 *.md
+**/README.md
+.github/*.md
 LICENSE
 **/*.test.ts
 **/*.test.tsx
