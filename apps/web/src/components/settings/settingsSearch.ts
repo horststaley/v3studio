@@ -954,6 +954,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("T3 Connect join requests"),
     to: "/settings/general",
     desktopOnly: true,
+    cloudBuildOnly: true,
     searchTerms: [msg("Notifications"), msg("Add machine")],
   },
   {

@@ -8347,7 +8347,7 @@
   "8eb707d9834e4ba3": ["Acessível em ", ["url"]],
   "ceb45e2895196b36": ["Exposto em todas as interfaces. Os links de pareamento usam ", ["host"], "."],
   "366db3049be070cc": "Exposto em todas as interfaces.",
-  "f81210ecb91f54fd": "Somente esta máquina pode se conectar, além dos seus próprios dispositivos quando o T3 Connect está ativado.",
+  "e296d3b314d1ec4c": "Limitado a esta máquina.",
   "792ac45bbfe850bd": "Esta conexão não pode ver nem alterar a exposição na rede.",
   "95fdc73f6ac30759": "O acesso remoto já está configurado. Altere a exposição na rede onde o servidor é iniciado.",
   "a85d67300d52c648": "Só esta máquina pode se conectar. Reinicie com um host que não seja loopback para o pareamento remoto.",

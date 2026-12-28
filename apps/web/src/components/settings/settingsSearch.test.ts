@@ -191,8 +191,10 @@ describe("searchSettings", () => {
           hasThreadAutoSettlement: false,
         }),
       ).map((item) => item.id);
-    expect(ids(false)).not.toContain("t3-connect");
-    expect(ids(true)).toContain("t3-connect");
+    for (const id of ["t3-connect", "host-request-notifications"]) {
+      expect(ids(false)).not.toContain(id);
+      expect(ids(true)).toContain(id);
+    }
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {
