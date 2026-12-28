@@ -30,6 +30,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { setupSources } from "./broughtOverKeys.ts";
 import { setupGivenOut } from "./givenOutKeys.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -453,21 +454,7 @@ export const setup = Effect.gen(function* () {
     ON builtin_issue_history (prefix, number, id)
   `.pipe(Effect.orDie);
 
-  // Where a ticket that came over from another tracker was: its id and every key it had there, and
-  // what it held, so that bringing it over again finds it and sees what changed.
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS builtin_issue_sources (
-      prefix TEXT NOT NULL,
-      number INTEGER NOT NULL,
-      source_id TEXT NOT NULL UNIQUE,
-      workspace TEXT NOT NULL,
-      keys_json TEXT NOT NULL,
-      content TEXT NOT NULL,
-      -- The files of it that couldn't be copied, each with its name and why.
-      unread_json TEXT NOT NULL,
-      PRIMARY KEY (prefix, number)
-    )
-  `.pipe(Effect.orDie);
+  yield* setupSources(sql).pipe(Effect.orDie);
 
   // The Linear workspace a project's references from before it uses this tracker are read in, when
   // tickets came over to it.

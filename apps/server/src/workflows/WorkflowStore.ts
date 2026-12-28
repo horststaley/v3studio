@@ -23,6 +23,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { plainLine } from "@t3tools/shared/String";
+import { runKeysOf, setupSources } from "../issue/broughtOverKeys.ts";
 import { runTrackersSince } from "./runTrackers.ts";
 import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
@@ -792,6 +793,8 @@ export const make = Effect.gen(function* () {
       PRIMARY KEY (run_id, name)
     )
   `.pipe(Effect.orDie);
+  // A ticket's runs are found by the keys it had before it came over, which this holds.
+  yield* setupSources(sql).pipe(Effect.orDie);
   const labelColumns = yield* sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info('workflow_step_labels')
   `.pipe(Effect.orDie);
@@ -823,15 +826,17 @@ export const make = Effect.gen(function* () {
   };
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+  const subjectMatch = (
+    subject: { readonly kind: string; readonly keys: ReadonlyArray<string> } | string,
+  ) =>
     typeof subject === "string"
       ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
           SELECT run_id FROM workflow_run_references
           WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
         ))`
-      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
+      : sql`((subject_kind = ${subject.kind} AND ${sql.in("subject_key", subject.keys)}) OR run_id IN (
           SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
+          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND ${sql.in("key", subject.keys)}
         ))`;
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
@@ -2193,6 +2198,17 @@ export const make = Effect.gen(function* () {
       return rows[0];
     }),
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
+      const { subject } = filter;
+      const about =
+        subject === undefined || typeof subject === "string"
+          ? subject
+          : {
+              kind: subject.kind,
+              keys:
+                subject.kind === WorkflowReferenceKind.issue
+                  ? (yield* runKeysOf(sql, [subject.key])).map(([, key]) => key)
+                  : [subject.key],
+            };
       const prefix = filter.keyPrefix ?? null;
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
       const open = (kind: string) =>
@@ -2229,7 +2245,7 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
+        ...(about === undefined ? [] : [subjectMatch(about)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []

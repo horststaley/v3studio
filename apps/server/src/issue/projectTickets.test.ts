@@ -437,6 +437,21 @@ describe("a project's tickets", () => {
       expect((yield* needsYou).map((ticket) => ticket.key)).toEqual([built.key]);
       expect(work.get(told.key)).toEqual([undefined, 4]);
       expect(work.get(bare.key)).toEqual([undefined, undefined]);
+
+      // A run from before the ticket came over names it in Linear, by the key it had then.
+      yield* sql`
+        INSERT INTO builtin_issue_sources
+          (prefix, number, source_id, workspace, keys_json, content, unread_json)
+        VALUES ('GEN', ${Number(bare.key.split("-")[1])}, 'id', 'demo', ${JSON.stringify([bare.key, "OLD-3"])}, '', '[]')
+      `;
+      yield* run("before", 1);
+      yield* sql`
+        UPDATE workflow_runs SET subject_key = ${JSON.stringify(["linear", "linear.app", "old", "OLD-3"])}
+        WHERE run_id = 'before'
+      `;
+      yield* opens("before", 7);
+      expect((yield* shown).get(bare.key)).toEqual(["before", 7]);
+      expect((yield* shown).get(built.key)).toEqual(["new", 9]);
     }),
   );
 

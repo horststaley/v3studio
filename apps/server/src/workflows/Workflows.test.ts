@@ -4727,7 +4727,7 @@ it.effect("a run says what it is about, and is found by it", () =>
 it.effect("an item finds its runs past the newest 500 runs of every subject", () =>
   Effect.gen(function* () {
     const exposed = exposedStore();
-    const { boot, clock } = yield* harness(exposed.layer);
+    const { boot, clock, database } = yield* harness(exposed.layer);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -4795,6 +4795,51 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+
+        // A ticket that came over from Linear has its runs from there, and one there those from here.
+        const there = {
+          projectId: "p1",
+          tracker: "linear",
+          host: "linear.app",
+          scope: "OLD",
+          key: "OLD-3",
+        };
+        const here = {
+          ...there,
+          tracker: "v3studio",
+          host: "v3studio",
+          scope: "GEN",
+          key: "GEN-7",
+        };
+        const both = [];
+        for (const subject of [there, here]) {
+          const { runId } = yield* workflows.start(
+            "about",
+            { subjects: [subject] },
+            { idempotencyKey: subject.key },
+          );
+          yield* workflows.waitFor(runId, status("waiting"));
+          both.push(runId);
+        }
+        const runsOf = (issue: typeof there) =>
+          Effect.map(
+            workflows.about({
+              subject: "none",
+              issue: { ...issue, projectId: ProjectId.make("p1"), tracker: issue.tracker as never },
+            }),
+            ({ runs }) => runs.map((run) => run.runId).toSorted(),
+          );
+        assert.deepStrictEqual(yield* runsOf(here), [both[1]]);
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            INSERT INTO builtin_issue_sources
+              (prefix, number, source_id, workspace, keys_json, content, unread_json)
+            VALUES ('GEN', 7, 'id', 'demo', '["GEN-7","OLD-3"]', '', '[]')
+          `,
+        ).pipe(Effect.provide(database));
+        assert.deepStrictEqual(yield* runsOf(here), both.toSorted());
+        assert.deepStrictEqual(yield* runsOf(there), both.toSorted());
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
