@@ -13498,6 +13498,7 @@
   "0f05272be6e2e20e": "Ein Issue bearbeiten",
   "54c1dec35c84331a": "Bei einem unbekannten Commit aufgenommen",
   "338400b91db413a5": ["Bei einem älteren Commit aufgenommen, ", ["commit"]],
+  "b281b33772cef2ab": [["choice"], " mit diesem Rat"],
   "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
   "008e855a5df2d382": "Bilder des Laufs",
   "a03f4118d6378001": "Aufgenommen, während es gebaut wurde",
@@ -13691,6 +13692,7 @@
   "d25bd9212e0711c1": ["Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf wurde ", { "i": 1, "v": "v" }, " angehalten. Setze den Lauf auf seiner Seite fort oder schalte den Dispatcher in den Loop-Einstellungen aus und wieder an, um einen neuen zu starten."],
   "2d5d62ad8e224d1b": "Fragen, die dir die Läufe dieses Projekts stellen",
   "bc7fe2453e1828ba": "Der Dispatcher des Projekts rät:",
+  "ae7bbff1702ad419": "Neueren Rat anzeigen",
   "bf50224c387c97bf": ["Laut Server ist ", { "i": 1, "v": "v" }, " nicht angemeldet. Die Agenten des Workflows melden sich vielleicht auf andere Weise an."],
   "bb5ccefddbd77421": ["Dieser Server hat kein Modell, das in dieser Rolle laufen kann (", { "i": 1, "v": "v" }, ")."],
   "d7cd3c0218d1de20": [{ "i": 1, "v": "v" }, " kann in dieser Rolle auf diesem Server nicht laufen. Wähle ein anderes Modell."]

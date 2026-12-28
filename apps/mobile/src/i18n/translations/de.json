@@ -2476,6 +2476,8 @@
   "392ddd7038b5cc2b": "Wird vorbereitet",
   "b40f317a248dc666": "Aufnahme",
   "ab3942bf93ba68fc": "Wird transkribiert",
+  "ba23ae31fa47caf0": "Neueren Rat anzeigen",
+  "b281b33772cef2ab": [["choice"], " mit diesem Rat"],
   "14818869352bed1b": "Die Sprachtranskription konnte diese Sprache nicht vorbereiten.",
   "cc49f30722bb861a": "Die Sprachtranskription unterstützt keine deiner Sprachen.",
   "48660c6ed5220a17": ["Sprachtranskription erfordert ein unterstütztes Gerät mit ", ["platform"], " oder neuer."],

@@ -2464,6 +2464,8 @@
   "392ddd7038b5cc2b": "Przygotowywanie",
   "b40f317a248dc666": "Nagrywanie",
   "ab3942bf93ba68fc": "Transkrybowanie",
+  "ba23ae31fa47caf0": "Pokaż nowszą radę",
+  "b281b33772cef2ab": [["choice"], " z tą radą"],
   "14818869352bed1b": "Transkrypcja głosowa nie mogła przygotować tego języka.",
   "cc49f30722bb861a": "Transkrypcja głosowa nie obsługuje żadnego z Twoich języków.",
   "48660c6ed5220a17": ["Transkrypcja głosowa wymaga obsługiwanego urządzenia z ", ["platform"], " lub nowszym."],

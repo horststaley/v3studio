@@ -99,8 +99,18 @@ export class GitHubState {
   /** Check runs by commit. A commit not here has one passing run. */
   readonly checks = new Map<
     string,
-    Array<{ name: string; status: string; conclusion: string | null }>
+    Array<{
+      name: string;
+      status: string;
+      conclusion: string | null;
+      id?: number;
+      app?: { slug: string };
+    }>
   >();
+  /** Each GitHub Actions job's log by the job's id; one not here is gone. */
+  readonly logs = new Map<number, string>();
+  /** Whether the App may read GitHub Actions; GitHub refuses it a token to, when it may not. */
+  readsActions = true;
   /** Statuses by commit, newest first. */
   readonly statuses = new Map<string, Array<StatusState>>();
   readonly comments = new Map<number, Array<{ body: string }>>();
@@ -461,14 +471,38 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     };
     const auth = request.headers.authorization ?? "";
     if (route === "POST /app/installations/42/access_tokens") {
-      const asked = JSON.parse(body) as { repositories: Array<string> };
+      const asked = JSON.parse(body) as {
+        repositories: Array<string>;
+        permissions: Record<string, string>;
+      };
       if (
         !verifyJwt(auth.replace(/^Bearer /, ""), publicKey) ||
         asked.repositories.join() !== "repo"
       ) {
         return send(401, { message: "Bad credentials" });
       }
-      return send(201, { token: "ghs_test", expires_at: "2099-01-01T00:00:00Z" });
+      const forLogs = asked.permissions["actions"] !== undefined;
+      if (forLogs && !state.readsActions) {
+        return send(422, { message: "The permissions requested are not granted." });
+      }
+      return send(201, {
+        token: forLogs ? "ghs_logs" : "ghs_test",
+        expires_at: "2099-01-01T00:00:00Z",
+      });
+    }
+    // Where GitHub keeps logs: another host in truth, which must never be sent the token.
+    const kept = /^\/storage\/(\d+)$/.exec(url.pathname);
+    if (kept !== null) {
+      if (auth !== "") return send(400, { message: "A token was sent to the log's storage" });
+      response.writeHead(200, { "content-type": "text/plain" });
+      return response.end(state.logs.get(Number(kept[1])));
+    }
+    const job = /^\/repos\/owner\/repo\/actions\/jobs\/(\d+)\/logs$/.exec(url.pathname);
+    if (job !== null) {
+      if (auth !== "Bearer ghs_logs") return send(403, { message: "Resource not accessible" });
+      if (!state.logs.has(Number(job[1]))) return send(404, { message: "Not Found" });
+      response.writeHead(302, { location: `http://${request.headers.host}/storage/${job[1]}` });
+      return response.end();
     }
     if (auth !== "Bearer ghs_test") return send(401, { message: "Bad credentials" });
     if (route === "POST /graphql") {
@@ -763,7 +797,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
 
 let lifetimes = 0;
 

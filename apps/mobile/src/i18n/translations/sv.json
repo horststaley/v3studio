@@ -2448,6 +2448,8 @@
   "392ddd7038b5cc2b": "Förbereder",
   "b40f317a248dc666": "Spelar in",
   "ab3942bf93ba68fc": "Transkriberar",
+  "ba23ae31fa47caf0": "Visa det nyare rådet",
+  "b281b33772cef2ab": [["choice"], " med det här rådet"],
   "14818869352bed1b": "Rösttranskriberingen kunde inte förbereda det här språket.",
   "cc49f30722bb861a": "Rösttranskribering stöder inte något av dina språk.",
   "48660c6ed5220a17": ["Rösttranskribering kräver en enhet som stöds med ", ["platform"], " eller senare."],
