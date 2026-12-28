@@ -3,7 +3,8 @@ import { ReleaseSigningKey } from "@t3tools/shared/releaseSignature";
 import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as DesktopReleaseVerifier from "./DesktopReleaseVerifier.ts";
 

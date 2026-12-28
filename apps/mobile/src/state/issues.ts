@@ -12,7 +12,8 @@ import {
 } from "@t3tools/client-runtime/state/project-tickets";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react-native";
-import type { EnvironmentId, IssueState } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueState } from "@t3tools/contracts/issue";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";

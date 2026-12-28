@@ -1,10 +1,10 @@
 // The project a dispatcher's thread is held to, and which workflow runs are that project's.
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  OrchestratorMcpFailure,
   WorkflowReferenceKind,
   type WorkflowRun,
   type WorkflowStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 

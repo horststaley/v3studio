@@ -16,7 +16,7 @@ import {
   seedUserInputDraftAnswers,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 

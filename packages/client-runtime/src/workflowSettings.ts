@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
-  ServerProvider,
   WorkflowSettingsBlank,
   WorkflowSettingsChange,
   WorkflowSettingsDeclaration,
@@ -13,8 +13,8 @@ import type {
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
   WorkflowSettingsVersion,
-  WorkflowRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
+import type { WorkflowRun } from "@t3tools/contracts/workflow";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";

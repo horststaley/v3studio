@@ -1,5 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts";
 import {
+  type AssetResource,
   AssetAttachmentNotFoundError,
   AssetHtmlRemoteContentKeyError,
   AssetSourceControlMediaUrlValidationError,
@@ -15,11 +15,10 @@ import {
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
   SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
   NativeAppIconReference,
-  TurnItemId,
-  EnvironmentThemeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentThemeId } from "@t3tools/contracts/server";
 import {
   hostPreviewMimeTypeFromExtension,
   isWorkspaceAudioPreviewPath,
@@ -344,7 +343,7 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     return { kind: "file", path: filePath } satisfies ResolvedAsset;
   }
   const fileSystem = yield* FileSystem.FileSystem;
-  const bytes = yield* fileSystem.readFile(filePath).pipe(
+  const bytes = yield* WorkspacePaths.projectFileProbe(fileSystem.readFile(filePath)).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to read project icon image.", { filePath, cause }),
     ),
@@ -927,7 +926,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             };
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
-        const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
+        const faviconBytes = yield* WorkspacePaths.projectFileProbe(
+          fileSystem.readFile(canonicalFaviconPath),
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new AssetProjectFaviconInspectionError({
@@ -1223,15 +1224,18 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
-  const joinedRelativePath =
-    claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
+  // Revisions are tracked under the `/` paths WorkspacePaths returns; path.join uses `\` on Windows.
+  const toTrackedPath = (relativePath: string) => relativePath.replaceAll(path.sep, "/");
+  const joinedRelativePath = toTrackedPath(
+    claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath),
+  );
   if (claims.entryFileName !== undefined) {
     // Before the file is resolved and read, so the recorded state is never newer than the response.
     const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
     yield* revisions.observe(
       {
         workspaceRoot: claims.workspaceRoot,
-        entryRelativePath: path.join(claims.baseRelativePath, claims.entryFileName),
+        entryRelativePath: toTrackedPath(path.join(claims.baseRelativePath, claims.entryFileName)),
       },
       joinedRelativePath,
     );

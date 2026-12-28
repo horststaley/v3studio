@@ -7,30 +7,30 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ReleaseSigningKey } from "@t3tools/shared/releaseSignature";
-import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
-
 import * as ProcessRunner from "../processRunner.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  isUnpublishedRelease,
   pinnedRuntimeCommand,
-  PinnedRuntimeInstallError,
   pinnedRuntimePaths,
+  PinnedRuntimeInstallError,
   pointServicePathAtRuntime,
   type PinnedRuntimeProgress,
   prunePinnedRuntimes,
+  isUnpublishedRelease,
 } from "./pinnedRuntime.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import * as Layer from "effect/Layer";
+import { ReleaseSigningKey } from "@t3tools/shared/releaseSignature";
+import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
 
 const version = "1.2.3";
 const archiveName = `v3studio-${version}-linux-x64.tar.gz`;
@@ -143,6 +143,7 @@ it.layer(Layer.merge(NodeServices.layer, signingKey))("ensurePinnedRuntimeInstal
     },
     { name: "body stalls on a host that ignores Range", first: "body stalls", honorsRange: false },
     { name: "response headers stall", first: "headers stall", honorsRange: true },
+    { name: "host cannot be reached", first: "transport fails", honorsRange: true },
     {
       name: "whole body arrives and then stalls",
       first: "body stalls",
@@ -227,6 +228,17 @@ it.layer(Layer.merge(NodeServices.layer, signingKey))("ensurePinnedRuntimeInstal
             }
             Deferred.doneUnsafe(archiveRequested, Effect.void);
             if (first === "headers stall") return Effect.never;
+            if (first === "transport fails") {
+              return Effect.sleep("1 second").pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({ request }),
+                    }),
+                  ),
+                ),
+              );
+            }
             const response = HttpClientResponse.fromWeb(
               request,
               new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
@@ -257,7 +269,9 @@ it.layer(Layer.merge(NodeServices.layer, signingKey))("ensurePinnedRuntimeInstal
       yield* TestClock.adjust(Duration.seconds(3));
       yield* Deferred.await(archiveRequested);
       // The one-minute stall bound, then the first two-second retry backoff.
-      yield* TestClock.adjust(Duration.seconds(first === "body fails" ? 3 : 63));
+      yield* TestClock.adjust(
+        Duration.seconds(first === "body fails" || first === "transport fails" ? 3 : 63),
+      );
       if (shortResume) {
         yield* Deferred.await(shortResumeRequested);
         // Its one-second delay, then the second, four-second backoff.
@@ -267,7 +281,9 @@ it.layer(Layer.merge(NodeServices.layer, signingKey))("ensurePinnedRuntimeInstal
       assert.deepEqual(checksumRanges, [undefined, undefined]);
       assert.deepEqual(ranges, [
         undefined,
-        first === "headers stall" ? undefined : `bytes=${heldBytes.length}-`,
+        first === "headers stall" || first === "transport fails"
+          ? undefined
+          : `bytes=${heldBytes.length}-`,
         ...(shortResume ? [`bytes=${total - 1}-`] : []),
       ]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);

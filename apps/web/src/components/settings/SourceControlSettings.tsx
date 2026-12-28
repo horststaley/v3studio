@@ -8,9 +8,9 @@ import type {
   SourceControlDiscoveryResult,
   SourceControlProviderAuth,
   SourceControlProviderDiscoveryItem,
-  VcsDriverKind,
   VcsDiscoveryItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { VcsDriverKind } from "@t3tools/contracts/vcs";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";

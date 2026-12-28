@@ -7,13 +7,11 @@ import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
-
-import {
-  type WorkflowDefinitionChangeResult,
-  type WorkflowDefinitionFiles,
-  type WorkflowDefinitionProblem,
-  WorkflowSettingsError,
-} from "@t3tools/contracts";
+import type {
+  WorkflowDefinitionChangeResult,
+  WorkflowDefinitionFiles,
+  WorkflowDefinitionProblem,
+} from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -31,25 +29,19 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
-import {
-  type Declared,
-  declare,
-  noReads,
-  noSettings,
-  type OutsideReads,
-  type SettingsSource,
-} from "./settings.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
-import * as WorkflowPictures from "./WorkflowPictures.ts";
 import * as Workflows from "./Workflows.ts";
+import { WorkflowSettingsError } from "@t3tools/contracts/workflowSettings";
+import type { Declared, OutsideReads, SettingsSource } from "./settings.ts";
+import { declare, noReads, noSettings } from "./settings.ts";
+import * as WorkflowPictures from "./WorkflowPictures.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */

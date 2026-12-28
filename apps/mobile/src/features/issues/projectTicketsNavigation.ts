@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useCallback } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";

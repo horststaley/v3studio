@@ -4,7 +4,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import type { WorkflowSettingsOutside, WorkflowSettingsValues } from "@t3tools/contracts";
+import type {
+  WorkflowSettingsOutside,
+  WorkflowSettingsValues,
+} from "@t3tools/contracts/workflowSettings";
 import { afterEach } from "vite-plus/test";
 
 import "./globals.ts";

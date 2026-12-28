@@ -4,7 +4,9 @@ import {
   workflowPictureMark,
   workflowShortCommit,
 } from "@t3tools/client-runtime/workflows";
-import type { AssetResource, EnvironmentId, WorkflowStepPicture } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowStepPicture } from "@t3tools/contracts/workflow";
 import { Image as ExpoImage } from "expo-image";
 import { T, Var, useGT } from "gt-react-native";
 import { useRef } from "react";

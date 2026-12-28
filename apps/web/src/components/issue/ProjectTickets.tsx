@@ -8,13 +8,9 @@ import {
   type TicketGroupView,
 } from "@t3tools/client-runtime/state/project-tickets";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  NO_PROJECT_ID,
-  type EnvironmentId,
-  type IssueState,
-  type ProjectId,
-  type ProjectTicket,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { NO_PROJECT_ID, type IssueState } from "@t3tools/contracts/issue";
+import type { ProjectTicket } from "@t3tools/contracts/projectTickets";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon, FolderIcon, Plug2Icon, PlusIcon, TagIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";

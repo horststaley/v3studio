@@ -10,15 +10,14 @@ import {
   withSlot,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ProviderOptionDescriptor,
-  ProviderOptionSelection,
   WorkflowSettingsField,
   WorkflowSettingsFound,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNavigation } from "@react-navigation/native";
 import {
   buildTraitsTriggerDisplay,
@@ -36,7 +35,6 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { buildModelOptions, buildSettingModelOptions } from "../../../lib/modelOptions";
-import { relativeTime } from "../../../lib/time";
 import {
   applyProviderOptionSelection,
   changedProviderOptions,
@@ -140,7 +138,7 @@ export function FieldControl(props: ControlProps) {
                 label:
                   usedAt === undefined
                     ? label
-                    : gt`${{ label }}, last used ${{ ago: relativeTime(usedAt, undefined, m) }}`,
+                    : gt`${{ label }}, last used ${{ ago: formatRelativeTimeLabel(usedAt, m) }}`,
               })) ?? null
             }
             problem={null}

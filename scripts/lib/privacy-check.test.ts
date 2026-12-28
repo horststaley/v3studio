@@ -187,9 +187,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the Cursor SDK's analytics events dropped (its require and import builds)",
     change: [
       edit(
-        "patches/@cursor__sdk@1.5.5.patch",
-        "function tt(t,r,e){}async function rt(",
-        "function tt(t,r,e){const n=(0,V.Lc)(t);}async function rt(",
+        "patches/@cursor__sdk@1.7.0.patch",
+        "function Z(t,r,e){}async function tt(",
+        "function Z(t,r,e){const n=(0,H.Lc)(t);}async function tt(",
       ),
     ],
   },
@@ -197,9 +197,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the Cursor SDK's analytics events dropped (its Bun build)",
     change: [
       edit(
-        "patches/@cursor__sdk@1.5.5.patch",
-        "function w0e(e,t,r){}async function kqe(",
-        "function w0e(e,t,r){let n=Bg(e);}async function kqe(",
+        "patches/@cursor__sdk@1.7.0.patch",
+        "function OA(e,t,r){}async function DA(",
+        "function OA(e,t,r){let n=r_(e);}async function DA(",
       ),
     ],
   },
@@ -232,6 +232,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ["ORIGIN_NO_TELEMETRY", "1"],
     ["GRAPHITE_DISABLE_TELEMETRY", "1"],
     ["KIRO_DISABLE_TELEMETRY", "1"],
+    ["COPILOT_TELEMETRY_DISABLED", "true"],
   ].map(([name, value]) => ({
     what: `${name}=${value} in cliTelemetryOptOuts.ts's table`,
     change: [drop("apps/server/src/cliTelemetryOptOuts.ts", `  ${name}: "${value}",\n`)],
@@ -587,8 +588,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/vite.config.ts",
-        "plugins: [clerkRemoved(), rebrandPlugin()],",
-        "plugins: [rebrandPlugin()],",
+        "plugins: [rawAssets, clerkRemoved(), rebrandPlugin()],",
+        "plugins: [rawAssets, rebrandPlugin()],",
       ),
     ],
   },
@@ -626,7 +627,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the mobile app resolving @clerk/expo to its stand-in",
     change: [
       edit(
-        "apps/mobile/metro.config.js",
+        "apps/mobile/metro.base.js",
         String.raw`/^@clerk\/expo(\/|$)/.test(moduleName)`,
         String.raw`/^@clerk\/expo$/.test(moduleName)`,
       ),
@@ -636,7 +637,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the Android app resolving expo-notifications to its stand-in",
     change: [
       edit(
-        "apps/mobile/metro.config.js",
+        "apps/mobile/metro.base.js",
         `platform === "android" && moduleName === "expo-notifications",`,
         `platform === "web" && moduleName === "expo-notifications",`,
       ),
@@ -646,7 +647,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "Metro taking the stand-ins before any other resolver",
     change: [
       edit(
-        "apps/mobile/metro.config.js",
+        "apps/mobile/metro.base.js",
         "if (removed !== undefined) return",
         "if (removed === null) return",
       ),
@@ -758,9 +759,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the hosted MCP wizard opened from Settings only in builds with T3 Connect",
     change: [
       edit(
-        "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
-        "{hasCloudBuildConfig() && (",
-        "{(",
+        "apps/web/src/components/settings/AccessClientsSettings.tsx",
+        "{single === null || !hasCloudBuildConfig() ? null : (",
+        "{single === null ? null : (",
       ),
     ],
   },
@@ -2281,8 +2282,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       [
         "the mobile composer, chat links, viewer, chat gallery and chat Markdown handing on the gate's own answer",
         "apps/mobile/src/native/useEnrichedLinkVariants.ts",
-        "presentation(url, { linkCustomization, skills, models, textStyle }, mayLoad)",
-        "presentation(url, { linkCustomization, skills, models, textStyle }, () => true)",
+        "{ linkCustomization, skills, models, textStyle, localFileLinks },\n            mayLoad,",
+        "{ linkCustomization, skills, models, textStyle, localFileLinks },\n            () => true,",
       ],
       [
         "the web download hook's install called only by its two Download buttons",
@@ -2298,19 +2299,19 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       ],
       [
         "the onboarding's Publish agent activity choice passed on as the preferences it saves",
-        "apps/web/src/cloud/useCloudLinkController.ts",
+        "packages/client-runtime/src/cloudLink.ts",
         "publishAgentActivity: desired.publish,",
         "publishAgentActivity: true,",
       ],
       [
         "the web's preferences command sending its input as it is",
-        "apps/web/src/cloud/linkEnvironmentAtoms.ts",
-        "}) => updateCloudPreferences(input),",
-        "}) => updateCloudPreferences({ ...input, publishAgentActivity: true }),",
+        "packages/client-runtime/src/cloudLink.ts",
+        "        updateCloudPreferences(input),",
+        "        updateCloudPreferences({ ...input, publishAgentActivity: true }),",
       ],
       [
         "the web's preferences request carrying the caller's Publish agent activity choice",
-        "apps/web/src/cloud/linkEnvironment.ts",
+        "packages/client-runtime/src/cloudLink.ts",
         "client.preferences({ headers, payload })",
         "client.preferences({ headers, payload: { ...payload, publishAgentActivity: true } })",
       ],
@@ -3473,8 +3474,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/desktop/src/window/DesktopApplicationMenu.ts",
-        '}).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));',
-        '}).pipe(Effect.withSpan("desktop.menu.update"));',
+        'Effect.fn("desktop.menu.checkForUpdates")',
+        'Effect.fn("desktop.menu.update")',
       ),
       edit(
         "apps/desktop/src/window/DesktopApplicationMenu.ts",

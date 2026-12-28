@@ -1,4 +1,5 @@
-import { NO_PROJECT_ID, ProjectId, type EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { NO_PROJECT_ID, type IssueDetail } from "@t3tools/contracts/issue";
 import { T, useGT } from "gt-react-native";
 import { View } from "react-native";
 

@@ -3,7 +3,10 @@ import {
   placedFields,
   settingsNames,
 } from "@t3tools/client-runtime/workflow-settings";
-import type { WorkflowSettingsDeclaration, WorkflowSettingsField } from "@t3tools/contracts";
+import type {
+  WorkflowSettingsDeclaration,
+  WorkflowSettingsField,
+} from "@t3tools/contracts/workflowSettings";
 import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 

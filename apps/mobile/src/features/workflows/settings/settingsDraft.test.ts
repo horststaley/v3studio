@@ -1,4 +1,4 @@
-import type { WorkflowSettingsGroup } from "@t3tools/contracts";
+import type { WorkflowSettingsGroup } from "@t3tools/contracts/workflowSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applied, busyOf, settled } from "./settingsDraft";

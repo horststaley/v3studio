@@ -6,7 +6,7 @@ import type {
   WorkflowSettingsFound,
   WorkflowSettingsOutside,
   WorkflowSettingsValues,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 
 import * as Schema from "effect/Schema";
 

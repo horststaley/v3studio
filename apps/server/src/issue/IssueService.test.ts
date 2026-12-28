@@ -3,14 +3,14 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
-  SourceControlProviderKind,
-  type OrchestrationProjectShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
@@ -21,20 +21,18 @@ import {
   IssueTrackerAccount,
   IssueWriterRef,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
-
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import IssueTrackerBindingsMigration from "../persistence/Migrations/097_IssueTrackerBindings.ts";
 import IssueTrackerAdditionalScopesMigration from "../persistence/Migrations/103_IssueTrackerAdditionalScopes.ts";
 import IssueTrackerAccountsMigration from "../persistence/Migrations/109_IssueTrackerAccounts.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
-
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { trackerChoices } from "../workflows/WorkflowSettings.ts";
 import { projectServiceLayer } from "../../testkit/ProjectServiceFixture.ts";
-import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import { trackerChoices } from "../workflows/WorkflowSettings.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
 const LINEAR = IssueTrackerKind.make("linear");
@@ -394,6 +392,37 @@ describe("IssueService", () => {
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
       expect(reads).toBe(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("serves a brief read from a recent whole one until a write", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: (input) =>
+              Effect.sync(
+                () => (reads.push(input.brief === true ? "brief" : "whole"), issue(input.key)),
+              ),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      const brief = { ...ref, brief: true };
+      yield* service.detail(brief);
+      yield* service.detail(brief);
+      yield* service.detail(ref);
+      expect(reads).toEqual(["brief", "whole"]);
+
+      // After a write both kinds of read must see it; the page's then serves the agent's.
+      yield* service.setState({ ...ref, state: "closed" });
+      yield* service.detail(ref);
+      yield* service.detail(brief);
+      yield* service.setState({ ...ref, state: "open" });
+      yield* service.detail(brief);
+      expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
     }).pipe(Effect.scoped),
   );
 
@@ -902,5 +931,40 @@ describe("IssueService with a standalone tracker", () => {
         })).choices.map((choice) => choice.value),
       ).toEqual(states);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("does not send a key its git host cannot hold to that host", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "notes" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+      });
+
+      // ENG-7 names a Linear team, not a GitHub issue number, so acme/web's GitHub is the wrong tracker.
+      const scope = yield* service
+        .projectScope("web" as ProjectId, { key: "ENG-7" })
+        .pipe(Effect.result);
+      expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads another team's key from a project bound to a named account", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker(), fakeStandaloneTracker()],
+        bindings: {
+          ["web" as ProjectId]: {
+            tracker: LINEAR,
+            accountId: IssueTrackerAccountId.make("second"),
+            scope: "ENG",
+          },
+        },
+      });
+
+      const scope = yield* service.projectScope("web" as ProjectId, { key: "OPS-12" });
+      expect(scope).toMatchObject({ tracker: LINEAR, scope: "ENG" });
+    }).pipe(Effect.scoped),
   );
 });

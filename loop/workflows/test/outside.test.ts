@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
 
 import { mergedHere, wardenView } from "../lib/outside.ts";
 import type { Machine } from "../lib/projects.ts";

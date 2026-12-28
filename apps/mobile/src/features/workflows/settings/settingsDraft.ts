@@ -5,13 +5,13 @@ import {
   formKey,
   startingValues,
 } from "@t3tools/client-runtime/workflow-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   WorkflowSettingsGroup,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/workflowSettings";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../../state/atom-registry";
 

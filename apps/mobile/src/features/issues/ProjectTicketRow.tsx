@@ -1,6 +1,7 @@
 import { ticketRunNode, type TicketGroupView } from "@t3tools/client-runtime/state/project-tickets";
 import { workflowRunState } from "@t3tools/client-runtime/workflows";
-import type { IssueState, ProjectTicket } from "@t3tools/contracts";
+import type { IssueState } from "@t3tools/contracts/issue";
+import type { ProjectTicket } from "@t3tools/contracts/projectTickets";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT, useMessages } from "gt-react-native";
 import { memo, type ReactNode } from "react";

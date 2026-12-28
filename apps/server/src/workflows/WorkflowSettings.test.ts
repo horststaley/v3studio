@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
-  type OrchestrationV2ThreadShell,
   WorkflowSettingsError,
   type WorkflowSettingsValues,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";

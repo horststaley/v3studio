@@ -4,19 +4,18 @@ import {
   workflowRunState,
   workflowRunTitle,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowRunsAboutInput } from "@t3tools/contracts";
+import type { WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
-
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 /** The workflow runs about `item` on any server with workflows on; hidden while there are none. */
 export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput }) {

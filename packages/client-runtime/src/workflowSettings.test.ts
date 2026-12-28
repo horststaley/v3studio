@@ -1,10 +1,10 @@
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
-  ServerProvider,
   WorkflowSettingsChange,
   WorkflowSettingsDeclaration,
   WorkflowSettingsField,
   WorkflowSettingsGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
