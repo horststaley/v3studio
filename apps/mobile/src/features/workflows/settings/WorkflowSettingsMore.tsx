@@ -77,6 +77,7 @@ export function MoreSettings({
   readonly groups: ReadonlyArray<string>;
   readonly notes: ReadonlyArray<FoldedNote>;
   readonly others: number;
+  /** What stands before a setting that every entry shares and that has no heading of its own. */
   readonly sharedTitle: string;
   readonly zoneOf: (note: FoldedNote) => string | null;
   readonly names: SettingsNames;
@@ -90,7 +91,7 @@ export function MoreSettings({
       <NoteLine
         key={`${note.entry ?? ""}/${note.field.key}`}
         note={note}
-        shared={note.entry === null ? sharedTitle : null}
+        shared={note.entry === null ? (note.field.group ?? sharedTitle) : null}
         zone={zoneOf(note)}
         names={names}
       />

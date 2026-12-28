@@ -1161,10 +1161,11 @@ it.effect("what is set outside the app can say what the server's own records hol
         (run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
           result_json, started_at, updated_at)
       VALUES (${id}, 'ticket', 1, 't', ${key}, 'T', ${status}, '{"project":"app"}',
-        ${`{"pr":"${id}"}`}, ${`2026-05-01T00:00:0${id.slice(1)}Z`}, '2026-05-01')
+        ${`{"pr":"${id}"}`}, ${`2026-05-01T00:00:${id.slice(1).padStart(2, "0")}Z`}, '2026-05-01')
     `;
     yield* run("r1", "runs/app/1/", "completed");
-    yield* run("r3", "runs/app/2/", "completed");
+    // Older ones than a page of the newest.
+    for (let at = 10; at < 70; at++) yield* run(`r${at}`, `runs/app/${at}/`, "completed");
     yield* run("r2", "runs/app_two/1/", "failed");
     yield* sql`
       INSERT INTO workflow_store (key, value_json, updated_at)
@@ -1183,14 +1184,17 @@ it.effect("what is set outside the app can say what the server's own records hol
       Effect.succeed(id === "t1" ? shell(id) : id === "t2" ? shell(id, true) : null),
     );
     const seen: Array<unknown> = [];
+    const is = (pr: string) => (one: { readonly result: unknown }) =>
+      (one.result as { readonly pr: string }).pr === pr;
     const { service } = yield* loaded(
       {
         ...loop(seeded()),
         outside: async (_values, given) => {
           seen.push(
-            await given.completed("ticket", "runs/app/"),
-            await given.completed("ticket", "runs/app_two/"),
-            await given.completed("other", "runs/app/"),
+            await given.completed("ticket", "runs/app/", is("r1")),
+            await given.completed("ticket", "runs/app/", is("r2")),
+            await given.completed("ticket", "runs/app_two/", () => true),
+            await given.completed("other", "runs/app/", () => true),
             await given.stored("chats/app"),
             await given.stored("chats/web"),
             await given.thread("t1"),
@@ -1206,12 +1210,10 @@ it.effect("what is set outside the app can say what the server's own records hol
     );
     assert.strictEqual((yield* service.list).groups[0]?.outside?.problem, null);
     assert.deepStrictEqual(seen, [
-      [
-        { input: { project: "app" }, result: { pr: "r3" } },
-        { input: { project: "app" }, result: { pr: "r1" } },
-      ],
-      [],
-      [],
+      true,
+      false,
+      false,
+      false,
       { last: "t1" },
       undefined,
       { title: "Chat t1", usedAt: "2026-05-02T08:00:00.000Z" },

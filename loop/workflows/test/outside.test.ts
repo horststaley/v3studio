@@ -135,15 +135,14 @@ describe("what the settings page shows as set on the server", () => {
       input: { project: "app", issue: { projectId, scope: "APP", key: "1" } },
       result: { pr, merged: true, ...(base === undefined ? {} : { base }) },
     });
-    expect(mergedHere([], fields)).toBe(false);
-    expect(mergedHere([run("p1", "owner/app#3", "main")], fields)).toBe(true);
+    expect(mergedHere(run("p1", "owner/app#3", "main"), fields)).toBe(true);
     // One from before the branch was kept.
-    expect(mergedHere([run("p1", "owner/app#3")], fields)).toBe(true);
+    expect(mergedHere(run("p1", "owner/app#3"), fields)).toBe(true);
     // The entry had another project, repository or branch then.
-    expect(mergedHere([run("p2", "owner/app#3", "main")], fields)).toBe(false);
-    expect(mergedHere([run("p1", "owner/app-old#3", "main")], fields)).toBe(false);
-    expect(mergedHere([run("p1", "owner/app#3", "dev")], fields)).toBe(false);
-    expect(mergedHere([{ input: undefined, result: undefined }], fields)).toBe(false);
+    expect(mergedHere(run("p2", "owner/app#3", "main"), fields)).toBe(false);
+    expect(mergedHere(run("p1", "owner/app-old#3", "main"), fields)).toBe(false);
+    expect(mergedHere(run("p1", "owner/app#3", "dev"), fields)).toBe(false);
+    expect(mergedHere({ input: undefined, result: undefined }, fields)).toBe(false);
   });
 
   it("offers a dispatcher's earlier chats and names the experiments it may start, if any", () => {

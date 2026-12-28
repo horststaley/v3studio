@@ -43,20 +43,14 @@ const MergedRun = Schema.Struct({
 const isMergedRun = Schema.is(MergedRun);
 
 /**
- * Whether one of an entry's completed ticket runs merged into the project, repository and branch
- * it has now. One from before any of them changed says nothing of what the new one needs.
+ * Whether a completed ticket run of an entry merged into the project, repository and branch that
+ * the entry has now. One from before any of them changed says nothing of what the new one needs.
  */
-export const mergedHere = (
-  runs: ReadonlyArray<unknown>,
-  fields: WorkflowSettingsValues["shared"],
-): boolean =>
-  runs.some(
-    (run) =>
-      isMergedRun(run) &&
-      run.input.issue.projectId === fields["project"] &&
-      run.result.pr.toLowerCase().startsWith(`${String(fields["repo"]).toLowerCase()}#`) &&
-      (run.result.base === undefined || run.result.base === fields["base"]),
-  );
+export const mergedHere = (run: unknown, fields: WorkflowSettingsValues["shared"]): boolean =>
+  isMergedRun(run) &&
+  run.input.issue.projectId === fields["project"] &&
+  run.result.pr.toLowerCase().startsWith(`${String(fields["repo"]).toLowerCase()}#`) &&
+  (run.result.base === undefined || run.result.base === fields["base"]);
 
 const dollars = (millionths: number) => `$${(millionths / 1_000_000).toFixed(2)}`;
 const listed = (items: ReadonlyArray<string>) => (items.length === 0 ? "None" : items.join(", "));

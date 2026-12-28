@@ -254,13 +254,9 @@ function GroupForm({
     label: "workflow settings undo",
     reportFailure: false,
   });
-  const called = settingsNames(
-    group,
-    draft.values.entries,
-    (id) =>
-      projects.find((project) => project.environmentId === environmentId && project.id === id)
-        ?.title,
-  );
+  const titleOf = (id: string) =>
+    projects.find((project) => project.environmentId === environmentId && project.id === id)?.title;
+  const called = settingsNames(group, draft.values.entries, titleOf);
   const names = Object.keys(draft.values.entries).sort((a, b) =>
     called.entry(a).localeCompare(called.entry(b)),
   );
@@ -567,7 +563,7 @@ function GroupForm({
           groups={moreSections.map(({ title }) => title)}
           notes={folded.notes}
           others={folded.others}
-          sharedTitle={moreSections.find(({ at }) => at === null)?.title ?? ""}
+          sharedTitle={gt`Shared by all`}
           zoneOf={zoneOf}
           names={called}
         >
@@ -608,7 +604,8 @@ function GroupForm({
       <History
         environmentId={environmentId}
         group={group}
-        called={called}
+        // The saved ones: an edit not saved yet renames nothing that was.
+        called={settingsNames(group, group.values.entries, titleOf)}
         busy={busy || !canSave}
         onUndo={(version) =>
           Dialog.alert(
@@ -706,14 +703,19 @@ function Outside({
 }) {
   const own = entry === null ? [] : (outside.entries[entry]?.items ?? []);
   const items = [...own, ...outside.shared];
-  if (outside.problem === null && items.length === 0) return null;
   // Once on the page: what an entry still needs links it too.
   const guide = neededOnServer(outside, entry).length > 0 ? undefined : outside.guide;
+  const change = outside.guide === undefined && outside.change !== "" ? outside.change : undefined;
+  if (
+    outside.problem === null &&
+    items.length === 0 &&
+    guide === undefined &&
+    change === undefined
+  ) {
+    return null;
+  }
   return (
-    <SettingsSection
-      title={outside.title}
-      {...(outside.guide !== undefined || outside.change === "" ? {} : { footer: outside.change })}
-    >
+    <SettingsSection title={outside.title} {...(change === undefined ? {} : { footer: change })}>
       {outside.problem === null ? null : (
         <Text className="px-4 py-3 text-sm text-warning-foreground">{outside.problem}</Text>
       )}

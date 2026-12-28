@@ -576,7 +576,9 @@ const recordOf = async (
       .map(async (id) => ({ id, thread: await reads.thread(id) })),
   );
   return {
-    merged: mergedHere(await reads.completed("loop-ticket", ticketRuns(name)), fields),
+    merged: await reads.completed("loop-ticket", ticketRuns(name), (run) =>
+      mergedHere(run, fields),
+    ),
     chats: chats
       .flatMap(({ id, thread }) =>
         thread === undefined ? [] : [{ value: id, label: thread.title, usedAt: thread.usedAt }],

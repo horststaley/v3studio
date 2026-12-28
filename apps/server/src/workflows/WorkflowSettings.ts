@@ -180,6 +180,7 @@ export const makeStore = Effect.gen(function* () {
   } satisfies SettingsStore;
 });
 
+const COMPLETED_PAGE = 50;
 /** The server's records as a declaration's `outside` reads them, with `shell` giving threads. */
 export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
   shell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"],
@@ -187,24 +188,32 @@ export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
   const sql = yield* SqlClient.SqlClient;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   return {
-    completed: (workflow, keyPrefix) =>
+    completed: (workflow, keyPrefix, such) =>
       run(
-        Effect.map(
-          // A range, not LIKE, which would read `%` and `_` in a key as patterns.
-          sql<{ readonly input_json: string | null; readonly result_json: string | null }>`
-            SELECT input_json, result_json FROM workflow_runs
-            WHERE workflow = ${workflow} AND idempotency_key >= ${keyPrefix}
-              AND idempotency_key < ${prefixUpperBound(keyPrefix) ?? "\u{10ffff}"}
-              AND status = 'completed'
-            ORDER BY started_at DESC
-            LIMIT 50
-          `,
-          (rows) =>
-            rows.map((row) => ({
-              input: row.input_json === null ? undefined : decodeStored(row.input_json),
-              result: row.result_json === null ? undefined : decodeStored(row.result_json),
-            })),
-        ),
+        Effect.gen(function* () {
+          // The newest first, a page at a time: the one looked for is mostly among them.
+          for (let seen = 0; ; seen += COMPLETED_PAGE) {
+            // A range, not LIKE, which would read `%` and `_` in a key as patterns.
+            const rows = yield* sql<{
+              readonly input_json: string | null;
+              readonly result_json: string | null;
+            }>`
+              SELECT input_json, result_json FROM workflow_runs
+              WHERE workflow = ${workflow} AND idempotency_key >= ${keyPrefix}
+                AND idempotency_key < ${prefixUpperBound(keyPrefix) ?? "\u{10ffff}"}
+                AND status = 'completed'
+              ORDER BY started_at DESC, run_id
+              LIMIT ${COMPLETED_PAGE} OFFSET ${seen}
+            `;
+            const found = rows.some((row) =>
+              such({
+                input: row.input_json === null ? undefined : decodeStored(row.input_json),
+                result: row.result_json === null ? undefined : decodeStored(row.result_json),
+              }),
+            );
+            if (found || rows.length < COMPLETED_PAGE) return found;
+          }
+        }),
       ),
     stored: (key) =>
       run(

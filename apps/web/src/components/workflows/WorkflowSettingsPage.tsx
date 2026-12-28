@@ -347,13 +347,9 @@ function GroupEditor({
     label: "workflow settings undo",
     reportFailure: false,
   });
-  const called = settingsNames(
-    group,
-    draft.entries,
-    (id) =>
-      projects.find((project) => project.environmentId === environmentId && project.id === id)
-        ?.title,
-  );
+  const titleOf = (id: string) =>
+    projects.find((project) => project.environmentId === environmentId && project.id === id)?.title;
+  const called = settingsNames(group, draft.entries, titleOf);
   const names = Object.keys(draft.entries).toSorted((a, b) =>
     called.entry(a).localeCompare(called.entry(b)),
   );
@@ -807,7 +803,7 @@ function GroupEditor({
               groups={moreSections.map(({ title }) => title)}
               notes={folded.notes}
               others={folded.others}
-              sharedTitle={moreSections.find(({ at }) => at === null)?.title ?? ""}
+              sharedTitle={gt`Shared by all`}
               zoneOf={zoneOf}
               names={called}
             >
@@ -819,7 +815,8 @@ function GroupEditor({
           <History
             environmentId={environmentId}
             group={group}
-            called={called}
+            // The saved ones: an edit not saved yet renames nothing that was.
+            called={settingsNames(group, group.values.entries, titleOf)}
             onUndo={(version) => void undoNow(version)}
             busy={busy || !canSave}
           />
@@ -1022,20 +1019,22 @@ function Outside({
   readonly entry: string | null;
 }) {
   const own = entry === null ? [] : (outside.entries[entry]?.items ?? []);
-  if (outside.problem === null && own.length + outside.shared.length === 0) return null;
   // Once on the page: what an entry still needs links it too.
   const guide = neededOnServer(outside, entry).length > 0 ? undefined : outside.guide;
+  const change = outside.guide === undefined && outside.change !== "" ? outside.change : undefined;
+  if (
+    outside.problem === null &&
+    own.length + outside.shared.length === 0 &&
+    guide === undefined &&
+    change === undefined
+  ) {
+    return null;
+  }
   return (
     <SettingsSection
       title={outside.title}
       icon={<LockIcon className="size-3.5" />}
-      description={
-        guide !== undefined ? (
-          <GuideLink guide={guide} />
-        ) : outside.guide !== undefined || outside.change === "" ? undefined : (
-          outside.change
-        )
-      }
+      description={guide === undefined ? change : <GuideLink guide={guide} />}
     >
       {outside.problem === null ? null : (
         <p className="px-3 py-3 text-sm text-warning-foreground sm:px-4" role="status">

@@ -793,6 +793,16 @@ describe('what stands under "More"', () => {
     expect(missing("")).toBe(false);
   });
 
+  it("takes an empty list for a value unless it needs some", () => {
+    const all = { shared: {}, entries: { a: { on: true, values: { labels: [] } } } };
+    const missing = (min?: number) => {
+      const labels = field("labels", "choices", { ...more, ...(min === undefined ? {} : { min }) });
+      return foldedNotes([{ entry: "a", field: labels }], all, all, []).notes.length > 0;
+    };
+    expect(missing()).toBe(false);
+    expect(missing(1)).toBe(true);
+  });
+
   it("starts open when something in it is missing or wrong, not when it is only changed", () => {
     const opens = (
       saved: WorkflowSettingsGroup["values"],

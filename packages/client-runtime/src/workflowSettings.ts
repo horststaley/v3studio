@@ -207,12 +207,14 @@ const isUnset = (value: unknown) =>
 
 /**
  * Whether a save would refuse the field for having no value. One left out has its default, a long
- * text may be empty, and a read-only field is not for the form to set.
+ * text and a list with no `min` may be empty, and a read-only field is not for the form to set.
  */
 const isMissing = (field: WorkflowSettingsField, value: unknown = field.default) =>
   !field.optional &&
   !field.confirm &&
-  (field.kind === "long-text" ? value === undefined || value === null : isUnset(value));
+  (field.kind === "long-text" || (Array.isArray(value) && !field.min)
+    ? value === undefined || value === null
+    : isUnset(value));
 
 /**
  * The placed fields that do something now. One whose switches (`when`) are all off, or left out

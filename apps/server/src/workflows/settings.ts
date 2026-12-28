@@ -74,11 +74,12 @@ export interface Seed {
 
 /** What a declaration's `outside` can read of the server's records. */
 export interface OutsideReads {
-  /** The newest completed runs of `workflow` whose keys start with `keyPrefix`, at most 50. */
+  /** Whether a run of `workflow` whose key starts with `keyPrefix` completed, `such` as asked. */
   readonly completed: (
     workflow: string,
     keyPrefix: string,
-  ) => Promise<ReadonlyArray<{ readonly input: unknown; readonly result: unknown }>>;
+    such: (run: { readonly input: unknown; readonly result: unknown }) => boolean,
+  ) => Promise<boolean>;
   /** The value workflows keep in the store at `key`; undefined when there is none. */
   readonly stored: (key: string) => Promise<unknown>;
   /** A thread's title and when it was last used; undefined for one that isn't there. */
@@ -88,7 +89,7 @@ export interface OutsideReads {
 }
 /** For a runtime with no records behind it. */
 export const noReads: OutsideReads = {
-  completed: () => Promise.resolve([]),
+  completed: () => Promise.resolve(false),
   stored: () => Promise.resolve(undefined),
   thread: () => Promise.resolve(undefined),
 };
