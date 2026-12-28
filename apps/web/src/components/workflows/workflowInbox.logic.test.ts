@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   workflowInboxChat,
   workflowInboxItems,
+  workflowInboxLinks,
   workflowInboxStep,
   type WorkflowInboxItem,
 } from "./workflowInbox.logic";
@@ -106,5 +107,19 @@ describe("the workflow list's rows", () => {
     expect(workflowInboxStep(rows, second!, 1)).toBe(last);
     expect(workflowInboxStep(rows, last!, 1)).toBe(last);
     expect(workflowInboxStep([], null, 1)).toBeNull();
+  });
+
+  it("link the threads a run is about by their titles, and none that has no title", () => {
+    const [row] = rowsOf(itemsOf("beans"));
+    const thread = (threadId: string, title: string) =>
+      ({
+        kind: "thread",
+        key: threadId,
+        title,
+        url: null,
+        address: { threadId },
+      }) as unknown as WorkflowRunSubject;
+    const links = workflowInboxLinks(row!, [thread("a", ""), thread("b", "Round 1")]);
+    expect(links.inApp.map(({ key }) => key)).toEqual(["b"]);
   });
 });

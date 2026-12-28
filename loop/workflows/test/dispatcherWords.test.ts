@@ -36,13 +36,12 @@ describe("a dispatcher's run, in words", () => {
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");
     expect(why("ready", { runId: null, detail: "1 of 2" })).toBe("Tickets wait to be started");
     expect(why("idle", { runId: null, detail: "0 of 2" })).toBe("No ticket is left to start");
-    expect(
-      why("ended", {
-        title: "Wake-up for example's dispatcher",
-        status: "completed",
-        detail: "Look at the queue again.",
-      }),
-    ).toBe("Its own reminder: Look at the queue again.");
+    // The second is how a wake-up was titled before; such runs may still be going.
+    for (const title of ["Wake-up: Look at the queue again.", "Wake-up for example's dispatcher"]) {
+      expect(why("ended", { title, status: "completed", detail: "Look at the queue again." })).toBe(
+        "Its own reminder: Look at the queue again.",
+      );
+    }
     expect(
       why("ended", {
         title: "Proposal: Sort the orders",

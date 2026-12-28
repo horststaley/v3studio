@@ -19,14 +19,16 @@ import {
   workflowReferenceLabel,
   workflowStepTitle,
   workflowRunNowMs,
-  workflowRunTitle,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import {
   workflowList,
+  type WorkflowListSources,
+  workflowListTitle,
   workflowListWords,
+  workflowProjectOf,
   type WorkflowListTab,
 } from "@t3tools/client-runtime/workflow-list";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -236,6 +238,7 @@ export function WorkflowInbox({
   readonly onOpenDefinitions: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const wide = useMediaQuery("md");
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -328,7 +331,6 @@ export function WorkflowInbox({
     }
     return node?.run.runId ?? runId;
   };
-  const runTitleOf = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const projects = useProjects();
   const threadByKey = new Map(
@@ -337,17 +339,21 @@ export function WorkflowInbox({
   const projectByKey = new Map(
     projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project]),
   );
+  const sources: WorkflowListSources = {
+    environmentId,
+    threadOf: (...key) => threadByKey.get(JSON.stringify(key)),
+    projectTitle: (...key) => projectByKey.get(JSON.stringify(key))?.title ?? null,
+  };
+  const runTitleOf = (run: WorkflowRun) =>
+    workflowListTitle(run, workflowProjectOf(run, sources).title, snapshot?.workflows, m, locale);
   const items =
     snapshot === undefined
       ? []
-      : workflowInboxItems(
-          workflowList(snapshot, scope, {
-            environmentId,
-            threadOf: (...key) => threadByKey.get(JSON.stringify(key)),
-            projectTitle: (...key) => projectByKey.get(JSON.stringify(key))?.title ?? null,
-          }),
-          { text: filter, showBackground, titleOf: runTitleOf },
-        );
+      : workflowInboxItems(workflowList(snapshot, scope, sources), {
+          text: filter,
+          showBackground,
+          titleOf: runTitleOf,
+        });
   const queue = items.flatMap((item) => (item.kind === "row" ? [item.row] : []));
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
   const waiting = (snapshot?.questions ?? []).filter(
@@ -998,13 +1004,13 @@ export function WorkflowInbox({
           description={
             <T>
               A workflow ties agents, code, schedules and questions to you into one run that
-              survives restarts. Write one under{" "}
+              survives restarts. Write one in the{" "}
               <button
                 type="button"
                 className="underline underline-offset-2 hover:text-foreground"
                 onClick={onOpenDefinitions}
               >
-                Definitions
+                workflow code
               </button>
               , or ask an agent to.{" "}
               <a
@@ -1033,6 +1039,7 @@ export function WorkflowInbox({
       environmentId={environmentId}
       node={node}
       parent={nodeById.get(node.run.parentRunId ?? "")?.run ?? null}
+      title={runTitleOf(node.run)}
       shownTab={shownTab}
       embedded
       onSelect={(runId) => {
@@ -1182,7 +1189,7 @@ export function WorkflowInbox({
             </span>
             <Button size="xs" variant="ghost" onClick={onOpenDefinitions}>
               <FileCode2Icon aria-hidden />
-              <T context="workflow definition files">Definitions</T>
+              <T>Edit workflow code</T>
             </Button>
           </footer>
         </section>

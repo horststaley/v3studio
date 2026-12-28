@@ -22642,13 +22642,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Zurück zur Liste",
-  "783e616cb0476c17": [
-    "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen unter",
+  "b8f636cdad88f492": [
+    "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen im",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definitionen"
+      "c": "Workflow-Code"
     },
     ", oder bitte einen Agenten darum.",
     " ",
@@ -22659,6 +22659,7 @@
     }
   ],
   "4af0894e3bf41cce": "Lauf wird geladen…",
+  "9d1d3526307a63b5": "Workflow-Code bearbeiten",
   "5609160185fd6322": [
     "gefragt",
     " ",
@@ -22941,7 +22942,6 @@
   "6b3d4937bd201f1a": "Keine Umgebung verbunden",
   "1f4cbbe2dbf718ea": "Verbinde eine Umgebung, um ihre Workflow-Ausführungen zu sehen.",
   "2d6107cb78382d08": "Workflows",
-  "16f7df687349b399": "Definitionen",
   "f0a212aadfe1257b": "Editor wird geladen…",
   "2400254d362de84d": "Workflow-Ausführungen werden geladen…",
   "20f194e003885e95": [
@@ -24051,6 +24051,7 @@
   "6b18f46755830664": "Rückgängig",
   "b7a7d242d3a3f32f": "Einstellungen",
   "26d5e12afe2aea35": "Einstellungen",
+  "892934453fc98ada": "Workflow-Code",
   "3338f3f000c80d81": "Läuft",
   "ca773578f928d803": "Alle",
   "82148bd9b30f6361": "Millisekunden",

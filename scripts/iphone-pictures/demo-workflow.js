@@ -143,18 +143,20 @@ export const wakeUp = workflow(
   {
     version: 1,
     title: "A dispatcher's wake-up",
-    payload: Schema.Struct({ minutes: Schema.Number }),
+    payload: Schema.Struct({ minutes: Schema.Number, text: Schema.String }),
     listed: "background",
     // It stays failed for as long as the pictures take.
     resumeAfter: ["12 hours"],
   },
-  Effect.fn(function* ({ minutes }) {
-    yield* title("Wake-up for Garden's dispatcher");
+  Effect.fn(function* ({ minutes, text }) {
+    yield* title(`Wake-up: ${text}`);
+    // As its own dispatcher starts one: about its chat, which is in its project.
+    yield* subject({ threadId: "garden-dispatcher" });
     if (minutes === 0) {
       yield* step(
         "tell",
         { returns: Schema.Json, label: { title: "Telling the dispatcher" } },
-        Effect.fail(new Error("The dispatcher's chat could not be reached")),
+        Effect.fail(new Error("Its chat could not be reached")),
       );
     }
     yield* sleep("until", `${minutes} minutes`);
@@ -170,7 +172,7 @@ export const watcher = workflow(
     listed: "background",
   },
   Effect.fn(function* () {
-    yield* title("Watching Garden's tickets");
+    yield* title("Watching the garden's tickets");
     yield* forever("news", { title: "Waiting for news" });
   }),
 );

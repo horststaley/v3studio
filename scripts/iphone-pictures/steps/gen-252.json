@@ -8,12 +8,12 @@
   {
     "name": "background-runs",
     "press": ["control:Workflows", "Show 10 background runs"],
-    "shows": "Watching Garden's tickets"
+    "shows": "Watching the garden's tickets"
   },
   {
     "name": "failed-wake-up",
-    "press": ["control:Workflows", "Wake-up for Garden's dispatcher"],
-    "shows": "The dispatcher's chat could not be reached"
+    "press": ["control:Workflows", "Wake-up: Ask again about the frost dates"],
+    "shows": "Its chat could not be reached"
   },
   {
     "name": "dispatcher-chat",

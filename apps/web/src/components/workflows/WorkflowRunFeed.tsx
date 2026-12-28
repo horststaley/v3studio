@@ -67,7 +67,6 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
-  workflowReferenceThreadId,
   workflowRunChildren,
   readWorkflowQuestion,
   workflowAgentSummary,
@@ -116,6 +115,7 @@ import {
   type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
+import { hasWorkflowLinkText } from "./workflowInbox.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { WorkflowWakeLog } from "./WorkflowWakeLog";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -233,6 +233,7 @@ export function WorkflowRunFeed({
   node,
   parent: listedParent,
   shownTab,
+  title: runTitle,
   onSelect,
   onOpenThread,
   onOpenReference,
@@ -244,6 +245,8 @@ export function WorkflowRunFeed({
   readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode;
   readonly parent: WorkflowRun | null;
+  /** What the run is called, as its list has it. */
+  readonly title: string;
   /** What shows beside the run, so the card or chip that opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
@@ -275,7 +278,6 @@ export function WorkflowRunFeed({
   const workflows = useEnvironmentQuery(
     serverEnvironment.workflowsLive({ environmentId, input: {} }),
   ).data?.workflows;
-  const runTitle = workflowRunTitle(run, workflows, locale);
   const dispatcher =
     workflows?.find((workflow) => workflow.name === run.workflow)?.listed === "dispatcher";
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
@@ -339,10 +341,8 @@ export function WorkflowRunFeed({
   const chat = dispatcher ? workflowChatOf(run, steps) : null;
   /** A dispatcher reads as the times it was woken; all steps are its timeline, as any run's. */
   const log = dispatcher && !all;
-  // A thread with no title would be a chip that only says "thread"; the steps open their own.
-  const references = (detail.data?.references ?? []).filter(
-    (reference) => reference.title !== "" || workflowReferenceThreadId(reference) === null,
-  );
+  // A thread left out here is still opened from the step it is on.
+  const references = (detail.data?.references ?? []).filter(hasWorkflowLinkText);
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
   const chip = (reference: WorkflowRunReference, small = false) => (

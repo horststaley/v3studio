@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { workflowChatOf } from "@t3tools/client-runtime/workflow-list";
+import {
+  workflowChatOf,
+  workflowListTitle,
+  workflowProjectOf,
+} from "@t3tools/client-runtime/workflow-list";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -13,7 +17,6 @@ import {
   workflowResultWords,
   workflowResultBeyondWords,
   workflowResultLines,
-  workflowRunTitle,
   workflowPausedStepLabel,
   workflowRunNowMs,
   workflowRunOutcome,
@@ -45,6 +48,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
+import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
@@ -393,6 +397,19 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   const locale = useFormattingLocale();
+  const m = useMessages();
+  const threads = useThreadShells();
+  const projects = useProjects();
+  const project =
+    node === undefined
+      ? null
+      : workflowProjectOf(node.run, {
+          environmentId,
+          threadOf: (at, id) =>
+            threads.find((thread) => thread.environmentId === at && thread.id === id),
+          projectTitle: (at, id) =>
+            projects.find((one) => one.environmentId === at && one.id === id)?.title ?? null,
+        }).title;
   const workflow =
     node === undefined ? null : workflowNameLabel(node.run.workflow, snapshot?.workflows);
   return (
@@ -425,7 +442,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           environmentId={environmentId}
           node={node}
           workflow={workflow ?? node.run.workflow}
-          title={workflowRunTitle(node.run, snapshot.workflows, locale)}
+          title={workflowListTitle(node.run, project, snapshot.workflows, m, locale)}
           dispatcher={
             snapshot.workflows.find((one) => one.name === node.run.workflow)?.listed ===
             "dispatcher"

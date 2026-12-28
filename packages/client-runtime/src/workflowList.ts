@@ -17,6 +17,7 @@ import {
   workflowFirstQuestion,
   workflowNeedsPerson,
   type WorkflowRunNode,
+  workflowReferenceThreadId,
   workflowRunNow,
   workflowRunState,
   type WorkflowRunTone,
@@ -61,6 +62,46 @@ export interface WorkflowListSources {
   readonly projectTitle: (environmentId: EnvironmentId, projectId: ProjectId) => string | null;
 }
 
+/**
+ * The project a run is in, when this app knows it, and the thread of its latest agent step: the
+ * project its subject names, else that thread's, else the one of the thread it is about.
+ */
+export function workflowProjectOf(
+  run: Pick<WorkflowRun, "subject" | "thread">,
+  { environmentId, threadOf, projectTitle }: WorkflowListSources,
+): {
+  readonly key: string | null;
+  readonly title: string | null;
+  readonly thread: EnvironmentThreadShell | null;
+} {
+  const threadAt = (run.thread?.environmentId ?? environmentId) as EnvironmentId;
+  const thread =
+    run.thread === undefined ? null : (threadOf(threadAt, run.thread.threadId) ?? null);
+  const address = run.subject?.address as { readonly projectId?: unknown } | null | undefined;
+  const about = run.subject === undefined ? null : workflowReferenceThreadId(run.subject);
+  const [at, projectId] =
+    typeof address?.projectId === "string"
+      ? [environmentId, address.projectId as ProjectId]
+      : thread !== null
+        ? [threadAt, thread.projectId]
+        : [environmentId, about === null ? null : threadOf(environmentId, about)?.projectId];
+  const title = projectId == null ? null : projectTitle(at, projectId);
+  return { key: title === null ? null : JSON.stringify([at, projectId]), title, thread };
+}
+
+/** What a run is called: a project's dispatcher by its project's name, any other by its title. */
+export const workflowListTitle = (
+  run: WorkflowRun,
+  project: string | null,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title" | "listed">> | undefined,
+  resolve: M,
+  locale: string | undefined,
+): string =>
+  project !== null &&
+  workflows?.find((workflow) => workflow.name === run.workflow)?.listed === "dispatcher"
+    ? resolve(msg`${{ project }} dispatcher`)
+    : workflowRunTitle(run, workflows, locale);
+
 /** What orders rows of one project: its dispatcher, what waits on a person, what goes on, the rest. */
 const rank = ({ kind, node }: WorkflowListRow) =>
   kind === "dispatcher" ? 0 : workflowNeedsPerson(node) ? 1 : node.run.endedAt === null ? 2 : 3;
@@ -73,7 +114,7 @@ const rank = ({ kind, node }: WorkflowListRow) =>
 export function workflowList(
   snapshot: WorkflowRunsSnapshot,
   tab: WorkflowListTab,
-  { environmentId, threadOf, projectTitle }: WorkflowListSources,
+  sources: WorkflowListSources,
 ): WorkflowList {
   const listedAs = new Map(
     snapshot.workflows.map((workflow) => [workflow.name, workflow.listed] as const),
@@ -85,17 +126,9 @@ export function workflowList(
     .filter(({ run }) => run.parentRunId === null || !listed.has(run.parentRunId))
     .sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt));
   const rowOf = (node: WorkflowRunNode) => {
-    const { run } = node;
-    const threadAt = (run.thread?.environmentId ?? environmentId) as EnvironmentId;
-    const thread = run.thread === undefined ? undefined : threadOf(threadAt, run.thread.threadId);
-    const address = run.subject?.address as { readonly projectId?: unknown } | null | undefined;
-    const [at, projectId] =
-      typeof address?.projectId === "string"
-        ? [environmentId, address.projectId as ProjectId]
-        : [threadAt, thread?.projectId ?? null];
-    const project = projectId === null ? null : projectTitle(at, projectId);
-    const row: WorkflowListRow = { node, kind: "run", project, thread: thread ?? null };
-    return { row, projectKey: project === null ? null : JSON.stringify([at, projectId]) };
+    const { key, title, thread } = workflowProjectOf(node.run, sources);
+    const row: WorkflowListRow = { node, kind: "run", project: title, thread };
+    return { row, projectKey: key };
   };
   const projects = new Map<string | null, WorkflowListRow[]>();
   const background: WorkflowListRow[] = [];
@@ -175,7 +208,7 @@ export interface WorkflowListWords {
 /** How a row reads. */
 export function workflowListWords(
   { node, kind, project, thread }: WorkflowListRow,
-  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">>,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title" | "listed">>,
   resolve: M,
   clock: WorkflowClock,
 ): WorkflowListWords {
@@ -188,14 +221,8 @@ export function workflowListWords(
     line: workflowRunNow(node, resolve, clock),
     since: since(node),
   };
-  if (kind === "run") {
-    return { title: workflowRunTitle(run, workflows, clock.locale), ...said };
-  }
-  const title =
-    project === null
-      ? workflowRunTitle(run, workflows, clock.locale)
-      : resolve(msg`${{ project }} dispatcher`);
-  return needsPerson
+  const title = workflowListTitle(run, project, workflows, resolve, clock.locale);
+  return kind === "run" || needsPerson
     ? { title, ...said }
     : {
         title,

@@ -22675,13 +22675,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Retour à la liste",
-  "783e616cb0476c17": [
-    "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un dans",
+  "b8f636cdad88f492": [
+    "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un dans le",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Définitions"
+      "c": "code des workflows"
     },
     ", ou demandez-le à un agent.",
     " ",
@@ -22692,6 +22692,7 @@
     }
   ],
   "4af0894e3bf41cce": "Chargement de l'exécution…",
+  "9d1d3526307a63b5": "Modifier le code des workflows",
   "5609160185fd6322": [
     "posée",
     " ",
@@ -22975,7 +22976,6 @@
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "2d6107cb78382d08": "Workflows",
-  "16f7df687349b399": "Définitions",
   "f0a212aadfe1257b": "Chargement de l’éditeur…",
   "2400254d362de84d": "Chargement des exécutions de workflow…",
   "20f194e003885e95": [
@@ -24091,6 +24091,7 @@
   "6b18f46755830664": "Annuler",
   "b7a7d242d3a3f32f": "Paramètres",
   "26d5e12afe2aea35": "Paramètres",
+  "892934453fc98ada": "Code des workflows",
   "3338f3f000c80d81": "En cours",
   "ca773578f928d803": "Toutes",
   "82148bd9b30f6361": "millisecondes",

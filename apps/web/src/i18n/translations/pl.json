@@ -24226,13 +24226,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Wróć do listy",
-  "783e616cb0476c17": [
+  "b8f636cdad88f492": [
     "Workflow wiąże agentów, kod, harmonogramy i pytania do Ciebie w jedno uruchomienie, które przeżywa restarty. Napisz go w",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definicjach"
+      "c": "kodzie workflowów"
     },
     ", albo poproś agenta.",
     " ",
@@ -24243,6 +24243,7 @@
     }
   ],
   "4af0894e3bf41cce": "Wczytywanie uruchomienia…",
+  "9d1d3526307a63b5": "Edytuj kod workflowów",
   "5609160185fd6322": [
     "zadane",
     " ",
@@ -24526,7 +24527,6 @@
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflowów.",
   "2d6107cb78382d08": "Workflowy",
-  "16f7df687349b399": "Definicje",
   "f0a212aadfe1257b": "Wczytywanie edytora…",
   "2400254d362de84d": "Wczytywanie uruchomień workflowów…",
   "20f194e003885e95": [
@@ -25668,6 +25668,7 @@
   "6b18f46755830664": "Cofnij",
   "b7a7d242d3a3f32f": "Ustawienia",
   "26d5e12afe2aea35": "Ustawienia",
+  "892934453fc98ada": "Kod workflowów",
   "3338f3f000c80d81": "W toku",
   "ca773578f928d803": "Wszystkie",
   "82148bd9b30f6361": "milisekundy",

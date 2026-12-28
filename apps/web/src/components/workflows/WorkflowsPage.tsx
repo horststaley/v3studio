@@ -303,7 +303,7 @@ export function WorkflowsPage() {
                       </h1>
                     ) : search.file === undefined ? (
                       <h1 className="truncate">
-                        <T context="workflow definition files">Definitions</T>
+                        <T>Workflow code</T>
                       </h1>
                     ) : (
                       <button
@@ -312,7 +312,7 @@ export function WorkflowsPage() {
                         className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <WorkspaceBreadcrumbText>
-                          <T context="workflow definition files">Definitions</T>
+                          <T>Workflow code</T>
                         </WorkspaceBreadcrumbText>
                       </button>
                     )}

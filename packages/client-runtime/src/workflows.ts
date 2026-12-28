@@ -795,6 +795,16 @@ export function workflowPauseDetail(
     : detail;
 }
 
+/** Why a paused run's step failed, in a line; empty when nothing says. */
+const pauseReason = (
+  run: WorkflowRun,
+  resolve: M,
+  failed?: Pick<WorkflowBeat, "name" | "detail"> | null,
+): string => {
+  const detail = workflowPauseDetail(run, failed);
+  return workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
+};
+
 /**
  * What stopped a paused run, in a line: the step that failed, in its workflow's words, and why.
  * The step is `failed` when the run's steps say which, else the one its progress names as failed.
@@ -804,8 +814,7 @@ export function workflowPauseLine(
   resolve: M = mSource,
   failed?: Pick<WorkflowBeat, "label" | "name" | "detail"> | null,
 ): string {
-  const detail = workflowPauseDetail(run, failed);
-  const reason = workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
+  const reason = pauseReason(run, resolve, failed);
   const paused = pausedStepOf(run);
   const label = failed?.label ?? (paused === null ? null : workflowStepTitle(paused));
   if (label === null) {
@@ -859,7 +868,8 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: Workflo
   );
   switch (run.status) {
     case "paused":
-      return workflowPauseLine(run, resolve);
+      // Its state beside this says it paused, so why is enough; its page names the step.
+      return pauseReason(run, resolve) || workflowPauseLine(run, resolve);
     case "running":
     case "waiting": {
       if (holding !== undefined) {

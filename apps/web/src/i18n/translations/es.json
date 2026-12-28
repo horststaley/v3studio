@@ -22562,13 +22562,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Volver a la lista",
-  "783e616cb0476c17": [
-    "Un flujo de trabajo une agentes, código, programaciones y preguntas para ti en una sola ejecución que sobrevive a los reinicios. Escribe uno en",
+  "b8f636cdad88f492": [
+    "Un flujo de trabajo une agentes, código, programaciones y preguntas para ti en una sola ejecución que sobrevive a los reinicios. Escribe uno en el",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definiciones"
+      "c": "código de los flujos de trabajo"
     },
     ", o pídeselo a un agente.",
     " ",
@@ -22579,6 +22579,7 @@
     }
   ],
   "4af0894e3bf41cce": "Cargando la ejecución…",
+  "9d1d3526307a63b5": "Editar el código de los flujos de trabajo",
   "5609160185fd6322": [
     "preguntada",
     " ",
@@ -22862,7 +22863,6 @@
   "6b3d4937bd201f1a": "Ningún entorno conectado",
   "1f4cbbe2dbf718ea": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",
   "2d6107cb78382d08": "Flujos de trabajo",
-  "16f7df687349b399": "Definiciones",
   "f0a212aadfe1257b": "Cargando el editor…",
   "2400254d362de84d": "Cargando ejecuciones de flujos de trabajo…",
   "20f194e003885e95": [
@@ -23988,6 +23988,7 @@
   "6b18f46755830664": "Deshacer",
   "b7a7d242d3a3f32f": "Ajustes",
   "26d5e12afe2aea35": "Ajustes",
+  "892934453fc98ada": "Código de los flujos de trabajo",
   "3338f3f000c80d81": "En curso",
   "ca773578f928d803": "Todas",
   "82148bd9b30f6361": "milisegundos",

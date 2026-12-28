@@ -109,8 +109,19 @@ export const startDemo = Effect.fn("startDemo")(
     yield* start("demo-watcher", { kind: "garden", project: garden }, "watcher");
     // The one that is due at once fails.
     yield* Effect.forEach(
-      [0, 25, 50, 80, 120, 180, 240, 300, 360, 420],
-      (minutes) => start("demo-wake-up", { minutes }, `wake-up-${minutes}`),
+      [
+        [0, "Ask again about the frost dates"],
+        [25, "Look at DEMO-21's review"],
+        [50, "See whether DEMO-12 was merged"],
+        [80, "Read the weather for the week"],
+        [120, "Look at DEMO-22's build"],
+        [180, "Count the tickets that wait"],
+        [240, "Check the rain gauge's readings"],
+        [300, "See whether DEMO-15 was answered"],
+        [360, "Look for tickets without a label"],
+        [420, "Write down what was done today"],
+      ] as const,
+      ([minutes, text]) => start("demo-wake-up", { minutes, text }, `wake-up-${minutes}`),
       { concurrency: 4 },
     );
     for (const kind of ["build", "review", "merge", "design", "naming"]) yield* ask(kind, kind);

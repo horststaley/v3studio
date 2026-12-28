@@ -22277,13 +22277,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Back to the list",
-  "783e616cb0476c17": [
-    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
+  "b8f636cdad88f492": [
+    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one in the",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definitions"
+      "c": "workflow code"
     },
     ", or ask an agent to.",
     " ",
@@ -22294,6 +22294,7 @@
     }
   ],
   "4af0894e3bf41cce": "Loading the run…",
+  "9d1d3526307a63b5": "Edit workflow code",
   "5609160185fd6322": [
     "asked",
     " ",
@@ -22573,7 +22574,6 @@
   "6b3d4937bd201f1a": "No environment connected",
   "1f4cbbe2dbf718ea": "Connect an environment to see its workflow runs.",
   "2d6107cb78382d08": "Workflows",
-  "16f7df687349b399": "Definitions",
   "f0a212aadfe1257b": "Loading the editor…",
   "2400254d362de84d": "Loading workflow runs…",
   "20f194e003885e95": [
@@ -23682,6 +23682,7 @@
   "6b18f46755830664": "Undo",
   "b7a7d242d3a3f32f": "Settings",
   "26d5e12afe2aea35": "Settings",
+  "892934453fc98ada": "Workflow code",
   "3338f3f000c80d81": "Running",
   "ca773578f928d803": "All",
   "82148bd9b30f6361": "milliseconds",

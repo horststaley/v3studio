@@ -586,7 +586,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, sets itself a wake-up");
       }
-      yield* T3.title(`Wake-up for ${who.name}'s dispatcher`);
+      yield* T3.title(`Wake-up: ${cut(spelled(text), 120)}`);
       yield* sleep("until", Duration.minutes(minutes));
       return { text };
     }),

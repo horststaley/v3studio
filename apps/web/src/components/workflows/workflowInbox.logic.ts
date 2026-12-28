@@ -144,6 +144,10 @@ const opensInApp = (reference: WorkflowRunSubject) =>
   workflowReferencePullRequest(reference) !== null ||
   workflowReferenceThreadId(reference) !== null;
 
+/** Whether a link to it would say what it opens: a thread with no title reads only "thread". */
+export const hasWorkflowLinkText = (reference: WorkflowRunSubject): boolean =>
+  reference.title !== "" || workflowReferenceThreadId(reference) === null;
+
 /** The subject, when the app can open it beside the queue: what a moved selection follows. */
 export function workflowInboxPrimaryLink(row: WorkflowInboxRow): WorkflowRunSubject | null {
   const subject = row.run.subject;
@@ -163,7 +167,7 @@ export function workflowInboxLinks(
       return true;
     },
   );
-  const inApp = all.filter(opensInApp);
+  const inApp = all.filter((reference) => opensInApp(reference) && hasWorkflowLinkText(reference));
   const covered = new Set(
     inApp.flatMap((reference) => (reference.url === null ? [] : [reference.url])),
   );

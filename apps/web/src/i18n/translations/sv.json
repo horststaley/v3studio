@@ -22414,13 +22414,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Tillbaka till listan",
-  "783e616cb0476c17": [
-    "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett under",
+  "b8f636cdad88f492": [
+    "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett i",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definitioner"
+      "c": "arbetsflödeskoden"
     },
     ", eller be en agent göra det.",
     " ",
@@ -22431,6 +22431,7 @@
     }
   ],
   "4af0894e3bf41cce": "Läser in körningen…",
+  "9d1d3526307a63b5": "Redigera arbetsflödeskod",
   "5609160185fd6322": [
     "ställd",
     " ",
@@ -22714,7 +22715,6 @@
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "2d6107cb78382d08": "Arbetsflöden",
-  "16f7df687349b399": "Definitioner",
   "f0a212aadfe1257b": "Läser in redigeraren…",
   "2400254d362de84d": "Läser in arbetsflödeskörningar…",
   "20f194e003885e95": [
@@ -23821,6 +23821,7 @@
   "6b18f46755830664": "Ångra",
   "b7a7d242d3a3f32f": "Inställningar",
   "26d5e12afe2aea35": "Inställningar",
+  "892934453fc98ada": "Arbetsflödeskod",
   "3338f3f000c80d81": "Pågår",
   "ca773578f928d803": "Alla",
   "82148bd9b30f6361": "millisekunder",

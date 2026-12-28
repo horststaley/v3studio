@@ -408,7 +408,7 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPauseLine(run(sibling))).toBe(
       "GPT is reviewing · failed: the turn was cut short",
     );
-    expect(nowOf(node(sibling))).toBe("GPT is reviewing · failed: the turn was cut short");
+    expect(nowOf(node(sibling))).toBe("the turn was cut short");
     // Two steps at once both failed: the one named is the one the run's reason is about.
     const both = {
       status: "paused" as const,

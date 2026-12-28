@@ -39,7 +39,7 @@ const whyOf = (line: string): string | undefined => {
   const name = key ?? cut(title);
   const ended = /^(ended|stopped|was skipped|was cancelled)\b/.exec(what)?.[1];
   if (ended !== undefined) {
-    if (/^Wake-up for /.test(title)) {
+    if (/^Wake-up(:| for) /.test(title)) {
       return said === undefined ? "Its own reminder" : `Its own reminder: ${said}`;
     }
     // A proposal or a site ends by saying what the owner decided.

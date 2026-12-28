@@ -22580,13 +22580,13 @@
     }
   ],
   "7934a79b6cf5cf3e": "Voltar para a lista",
-  "783e616cb0476c17": [
-    "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um em",
+  "b8f636cdad88f492": [
+    "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um no",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Definições"
+      "c": "código dos workflows"
     },
     ", ou peça a um agente.",
     " ",
@@ -22597,6 +22597,7 @@
     }
   ],
   "4af0894e3bf41cce": "Carregando a execução…",
+  "9d1d3526307a63b5": "Editar o código dos workflows",
   "5609160185fd6322": [
     "perguntou",
     " ",
@@ -22880,7 +22881,6 @@
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
   "1f4cbbe2dbf718ea": "Conecte um ambiente para ver as execuções de workflow dele.",
   "2d6107cb78382d08": "Workflows",
-  "16f7df687349b399": "Definições",
   "f0a212aadfe1257b": "Carregando o editor…",
   "2400254d362de84d": "Carregando execuções de workflow…",
   "20f194e003885e95": [
@@ -23992,6 +23992,7 @@
   "6b18f46755830664": "Desfazer",
   "b7a7d242d3a3f32f": "Configurações",
   "26d5e12afe2aea35": "Configurações",
+  "892934453fc98ada": "Código dos workflows",
   "3338f3f000c80d81": "Em andamento",
   "ca773578f928d803": "Todas",
   "82148bd9b30f6361": "milissegundos",

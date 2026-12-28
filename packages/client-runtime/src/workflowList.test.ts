@@ -16,6 +16,7 @@ import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   workflowList,
   type WorkflowListTab,
+  workflowListTitle,
   workflowListWords,
   workflowWakeDays,
 } from "./workflowList.ts";
@@ -144,7 +145,7 @@ describe("the list of work", () => {
       [
         null,
         [
-          "broke | Paused | A step failed: no answer",
+          "broke | Paused | no answer",
           "asking | Needs you | Asks: Plant the beans?",
           "mine | Finished",
         ],
@@ -180,6 +181,32 @@ describe("the list of work", () => {
     ]);
   });
 
+  it("puts a run about a chat, as a dispatcher's wake-up is, in that chat's project", () => {
+    const about = (address: object): Partial<WorkflowRun> => ({
+      ...failedAt("until"),
+      subject: { kind: "thread", title: "", url: null, address } as unknown as WorkflowRunSubject,
+    });
+    const { projects } = listOf([
+      wake("by its chat", about({ threadId: "chat-garden" })),
+      // Its project is known even while its chat isn't.
+      wake("by its project", about({ threadId: "chat-gone", projectId: "museum" })),
+      wake("neither", about({ threadId: "chat-gone" })),
+    ]);
+    expect(projects).toEqual([
+      ["Garden", ["by its chat | Paused | no answer"]],
+      ["Museum", ["by its project | Paused | no answer"]],
+      [null, ["neither | Paused | no answer"]],
+    ]);
+  });
+
+  it("calls a dispatcher's run by its project's name, as its row does", () => {
+    const title = (one: WorkflowRun, project: string | null) =>
+      workflowListTitle(one, project, workflows, mSource, "en-US");
+    expect(title(keeper("g", "garden"), "Garden")).toBe("Garden dispatcher");
+    expect(title(keeper("g", "garden"), null)).toBe("The keeper of garden");
+    expect(title(run("beans"), "Garden")).toBe("beans");
+  });
+
   it("gives a project's dispatcher one row, its last run, that says Off once it is off", () => {
     const runs = [
       keeper("g1", "garden", { ...done(5), startedAt: at(1) }),
@@ -208,7 +235,7 @@ describe("the list of work", () => {
       ["Garden", ["Garden dispatcher | Working"]],
     ]);
     expect(listOf([keeper("g", "garden", failedAt("wake/3/0"))]).projects).toEqual([
-      ["Garden", ["Garden dispatcher | Paused | A step failed: no answer"]],
+      ["Garden", ["Garden dispatcher | Paused | no answer"]],
     ]);
   });
 
