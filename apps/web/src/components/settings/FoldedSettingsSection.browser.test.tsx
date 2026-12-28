@@ -175,11 +175,32 @@ describe("SourceControlHosts", () => {
     await expect.element(screen.getByRole("button", { name: /^More code hosts/ })).toBeVisible();
   });
 
-  it("lists every host when none is in use", async () => {
+  it("lists every host again once someone turns the last one off", async () => {
+    setSearchTarget(null);
+    const github = SourceControlProviderKind.make("github");
+    const items = [host("github", "GitHub"), host("gitlab", "GitLab")];
+    const offering = (offered: boolean) =>
+      hosts(items, {
+        ...DEFAULT_SERVER_SETTINGS,
+        offeredSourceControlProviders: { [github]: offered },
+      });
+    await using screen = await render(offering(true));
+    await userEvent.click(screen.getByRole("button", { name: "Toggle GitHub details" }));
+    await expect.element(screen.getByRole("button", { name: /^More code hosts/ })).toBeVisible();
+    await screen.rerender(offering(false));
+    await expect.element(screen.getByText("GitLab", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^More code hosts/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("lists every host when none is in use, also while someone opens one", async () => {
     setSearchTarget(null);
     await using screen = await render(
       hosts([host("gitlab", "GitLab"), host("bitbucket", "Bitbucket")]),
     );
+    await userEvent.click(screen.getByRole("button", { name: "Toggle GitLab details" }));
+    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
     await expect.element(screen.getByText("GitLab", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Bitbucket", { exact: true })).toBeVisible();
     await expect
