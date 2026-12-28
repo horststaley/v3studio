@@ -408,7 +408,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
   closed already, one whose run is going (end the run first), and a tracker that names no such state,
   and all of that is read again after the Yes, in turn with the project's starts. The watcher
-  tells the dispatcher how each ended.
+  tells the dispatcher how each ended. A run the owner starts by hand takes no turn: one begun in
+  the moment its ticket is being moved goes on, on a closed ticket.
 - sends a message to a run's builder. One at work gets it in the turn it is working on. Otherwise
   the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
   message kept, in order, in a step named `<builder step>/messages` ("Messages from the
@@ -425,7 +426,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   - A run keeps at most 20 messages at once, 40,000 characters in all, each until the builder step
     it was given to is done. If the run ends before that, the watcher says so, with their text, when
     it tells the dispatcher of the end: whole, up to 50,000 characters as quoted, where a quote mark
-    counts double.
+    counts double. That holds for a run of the project's tickets the watcher otherwise tells
+    nothing of, as one started by hand.
   - A run that had read its ticket before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's

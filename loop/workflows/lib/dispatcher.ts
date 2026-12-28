@@ -717,12 +717,26 @@ export const dispatcherWorkflow = (
                 );
               },
             )).flat();
-            const listed: ReadonlyArray<Listed> = [
+            const followed: ReadonlyArray<Listed> = [
               ...listedNow,
               ...ended.filter(
                 (one) => ownOf(one.key) === undefined && !ofAnotherProject(one, entry.project),
               ),
             ];
+            // A run of the project's tickets under another key, as one started by hand, takes the
+            // dispatcher's messages too: its end is told only if it ended with some.
+            const others = (yield* Effect.forEach(
+              (yield* messages.unfinished).filter(
+                ({ id }) => !followed.some((one) => one.id === id),
+              ),
+              ({ id, key }) =>
+                Effect.map(T3.runs({ workflow: ticketWorkflow, keyPrefix: key }), (runs) =>
+                  runs.filter(
+                    (one) => one.id === id && !going(one) && !ofAnotherProject(one, entry.project),
+                  ),
+                ),
+            )).flat();
+            const listed: ReadonlyArray<Listed> = [...followed, ...others];
             const proposals = [
               ...proposalsNow,
               ...ended.filter((one) => ownOf(one.key) !== undefined),

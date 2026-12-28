@@ -9,6 +9,8 @@ const { store } = T3;
 const Kept = Schema.Struct({
   /** The run is at its merge, or asks for it: nothing more can be fixed before. */
   merging: Schema.Boolean,
+  /** The run's key, which the server notes with a message. */
+  key: Schema.optional(Schema.String),
   messages: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -98,6 +100,15 @@ export const undone = (runId: string) =>
       onSome: (value) => value.messages.map((message) => message.text),
     }),
   );
+
+/** The runs, by id and key, that have messages no builder step was done with yet. */
+export const unfinished = Effect.map(store.entries(keys.RUN_MESSAGES, Kept), (all) =>
+  all.flatMap(({ key: at, value: { key, messages } }) =>
+    key === undefined || messages.length === 0
+      ? []
+      : [{ id: at.slice(keys.RUN_MESSAGES.length, -1), key }],
+  ),
+);
 
 /** At a run's end: its entry stays only for what is undone, until the dispatcher is told. */
 export const atEnd = (runId: string) =>

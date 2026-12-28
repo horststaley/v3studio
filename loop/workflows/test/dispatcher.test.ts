@@ -2,8 +2,10 @@
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { issueReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
+import { issue } from "./harness.ts";
 
 describe("a project's dispatcher", () => {
   it("is woken once for each event, in one message a batch, and never twice after a restart", async () => {
@@ -107,6 +109,63 @@ describe("a project's dispatcher", () => {
     expect(told[0]?.prompt).toContain(
       `The run "GEN-1212 Round the totals" was cancelled. It ended before its builder was done with a step that had these 2 messages of yours: ${JSON.stringify(`${LONG}\n\nSay "done".`)}.`,
     );
+  });
+
+  it("is told what was left of its messages by a run it doesn't follow", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            // One started by hand, one of another entry of the project, and one told nothing.
+            const runs: Array<string> = [];
+            for (const [key, title] of [
+              ["client:by-hand", "GEN-1213 By hand"],
+              ["loop/ticket/other/linear.app/acme/GEN-1214", "GEN-1214 Another entry"],
+              ["client:untold", "GEN-1215 Told nothing"],
+            ] as const) {
+              const { runId } = yield* workflows.start(
+                "stand-in-ticket",
+                { how: "keep", title },
+                { idempotencyKey: key, subject: issueReference(issue) },
+              );
+              yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+              runs.push(runId);
+              if (key === "client:untold") continue;
+              const text = `Left for ${title}`;
+              expect(yield* workflows.keepMessage(runId, { text, beforeMerge: false })).toBe(
+                "kept",
+              );
+            }
+            // Going, they are no news.
+            yield* w.watch;
+            for (const runId of runs) {
+              yield* workflows.cancel(runId);
+              yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            for (const runId of runs.slice(0, 2)) {
+              expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+            }
+            yield* w.watch;
+          }),
+        );
+      }),
+    );
+    const prompts = wakes(w.turns).map((turn) => turn.prompt);
+    for (const title of ["GEN-1213 By hand", "GEN-1214 Another entry"]) {
+      const told = prompts.filter((prompt) => prompt.includes(title));
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain(
+        `The run "${title}" was cancelled. It ended before its builder was done with a step that had this message of yours: "Left for ${title}".`,
+      );
+    }
+    expect(prompts.some((prompt) => prompt.includes("GEN-1215"))).toBe(false);
   });
 
   it("holds a wake past the hourly cap, so a failing run can't wake it more", async () => {

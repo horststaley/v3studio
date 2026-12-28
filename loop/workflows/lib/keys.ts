@@ -30,7 +30,8 @@ export const worktrees = (runId: string) => `loop/server-worktrees/${runId}/`;
  * What a dispatcher told a run's builder while none was at work, which the server writes under
  * the same key (`runMessagesKey` in `WorkflowEngine.ts`).
  */
-export const runMessages = (runId: string) => `run-messages/${runId}/`;
+export const RUN_MESSAGES = "run-messages/";
+export const runMessages = (runId: string) => `${RUN_MESSAGES}${runId}/`;
 
 /** The ticket comments a run has posted, or is posting, by step. */
 export const commented = (runId: string) => `loop/commented/${runId}/`;
