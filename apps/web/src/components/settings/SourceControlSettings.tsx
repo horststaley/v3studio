@@ -2,12 +2,13 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { useState, type ReactNode } from "react";
+import { type ComponentProps, useState, type ReactNode } from "react";
 import { textDirection } from "../../textDirection";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   SourceControlDiscoveryResult,
-  SourceControlProviderAuth,
   SourceControlProviderDiscoveryItem,
+  SourceControlProviderKind,
   VcsDiscoveryItem,
 } from "@t3tools/contracts/sourceControl";
 import type { VcsDriverKind } from "@t3tools/contracts/vcs";
@@ -16,6 +17,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { cn } from "../../lib/utils";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -33,7 +35,7 @@ import {
 } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
-import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
@@ -46,15 +48,20 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
 import {
   SettingsPageContainer,
-  SettingsSearchTarget,
   SettingsSection,
+  useSettingsSearchTarget,
   useSettingsSearchTargetId,
 } from "./settingsLayout";
 import { useSearchableSetting, sourceControlHostSettingsSearchId } from "./settingsSearch";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { isSourceControlHostInUse, splitByUse } from "@t3tools/client-runtime/settings-in-use";
+import {
+  sourceControlClients,
+  sourceControlHostSetup,
+  sourceControlHostStatus,
+} from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -83,22 +90,6 @@ function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryIt
   return !isProviderDiscoveryItem(item) && !item.implemented;
 }
 
-function authPresentation(
-  auth: SourceControlProviderAuth,
-  resolve: MessageResolver = mSource,
-): {
-  readonly label: string;
-  readonly badge: "secondary" | null;
-} {
-  if (auth.status === "authenticated") {
-    return { label: resolve(msg("Authenticated")), badge: null };
-  }
-  if (auth.status === "unauthenticated") {
-    return { label: resolve(msg("Not authenticated")), badge: "secondary" };
-  }
-  return { label: resolve(msg("Status unknown")), badge: null };
-}
-
 function RedactedAccount(props: { readonly account: string | null }) {
   const gt = useGT();
   return (
@@ -110,12 +101,6 @@ function RedactedAccount(props: { readonly account: string | null }) {
     />
   );
 }
-
-/** Signed in, or there with a sign-in that can't be told or whose hosts are all turned off. */
-const isHostSetUp = ({ status, auth }: SourceControlProviderDiscoveryItem) =>
-  status === "available" &&
-  (auth.status !== "unauthenticated" ||
-    auth.accounts?.some((entry) => entry.authenticated) === true);
 
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
   if (isVcsNotReady(item)) return "bg-muted-foreground/35";
@@ -166,15 +151,27 @@ function SourceControlItemMark({
 
 function itemSummary({
   item,
-  auth,
-  authAccount,
   resolve,
 }: {
   readonly item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem;
-  readonly auth: SourceControlProviderAuth | null;
-  readonly authAccount: string | null;
   readonly resolve: MessageResolver;
 }) {
+  if (isProviderDiscoveryItem(item)) {
+    const account = optionLabel(item.auth.account);
+    if (item.status !== "available" || item.auth.status !== "authenticated" || account === null) {
+      return <span>{sourceControlHostStatus(item, resolve)}</span>;
+    }
+    return (
+      <span>
+        <T>
+          Signed in as{" "}
+          <Var>
+            <RedactedAccount account={account} />
+          </Var>
+        </T>
+      </span>
+    );
+  }
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
   if (isVcsNotReady(item)) {
     return (
@@ -191,76 +188,6 @@ function itemSummary({
       <span>
         <T>
           Not available on this server: <Var>{installHint}</Var>
-        </T>
-      </span>
-    );
-  }
-
-  if (auth) {
-    if (auth.status === "authenticated") {
-      const authDetail = optionLabel(auth.detail);
-      return (
-        <>
-          {authAccount ? (
-            <span>
-              <T>
-                Authenticated as{" "}
-                <Var>
-                  <RedactedAccount account={authAccount} />
-                </Var>
-              </T>
-            </span>
-          ) : (
-            <span>
-              <T>Authenticated</T>
-            </span>
-          )}
-          {authDetail ? <span>· {authDetail}</span> : null}
-        </>
-      );
-    }
-
-    if (!item.executable && auth.status === "unauthenticated") {
-      return (
-        <span>
-          <T>
-            Available. <Var>{installHint}</Var>
-          </T>
-        </span>
-      );
-    }
-
-    if (auth.status === "unauthenticated" && auth.accounts?.some((entry) => entry.authenticated)) {
-      return (
-        <span>
-          {optionLabel(auth.detail) ?? (
-            <T>
-              Every <Var>{item.label}</Var> host is turned off.
-            </T>
-          )}
-        </span>
-      );
-    }
-
-    if (auth.status === "unauthenticated") {
-      return (
-        <span>
-          <T>
-            <Var>{item.label}</Var> is not authenticated on this server. Sign in or configure
-            credentials using the{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{item.executable}</Var>
-            </code>{" "}
-            tool on the server host to enable change request features.
-          </T>
-        </span>
-      );
-    }
-    const authDetail = optionLabel(auth.detail);
-    return (
-      <span>
-        <T>
-          Could not verify <Var>{item.label}</Var>. <Var>{authDetail ?? installHint}</Var>
         </T>
       </span>
     );
@@ -290,14 +217,13 @@ function DiscoveryItemRow({
   const messages = useMessages();
   const gt = useGT();
   const version = optionLabel(item.version);
-  const auth = isProviderDiscoveryItem(item) ? item.auth : null;
-  const authStatus = auth ? authPresentation(auth, messages) : null;
-  const authAccount = auth ? optionLabel(auth.account) : null;
   const [isExpanded, setIsExpanded] = useState(false);
   const hasDetails = children !== undefined;
   const searchTargetId = useSettingsSearchTargetId();
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
-  const targetsThisRow = searchTargetId === sourceControlHostSettingsSearchId(item.kind);
+  const searchId = sourceControlHostSettingsSearchId(item.kind);
+  const targetRef = useSettingsSearchTarget<HTMLDivElement>(searchId);
+  const targetsThisRow = searchTargetId === searchId;
   if (targetsThisRow && !isExpanded && seenSearchTargetId !== searchTargetId) {
     setIsExpanded(true);
   }
@@ -305,12 +231,15 @@ function DiscoveryItemRow({
 
   return (
     <div
+      id={searchId}
+      ref={targetRef}
+      tabIndex={-1}
       className={cn(
-        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
+        "outline-none first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
         isVcsNotReady(item) && "opacity-80",
       )}
     >
-      <div className="px-3 py-3 sm:px-4">
+      <div data-settings-scroll-target className="px-3 py-3 sm:px-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -322,14 +251,9 @@ function DiscoveryItemRow({
                   <T>Coming Soon</T>
                 </Badge>
               ) : null}
-              {authStatus?.badge ? (
-                <Badge variant={authStatus.badge} size="sm">
-                  {authStatus.label}
-                </Badge>
-              ) : null}
             </div>
             <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80">
-              {itemSummary({ item, auth, authAccount, resolve: messages })}
+              {itemSummary({ item, resolve: messages })}
             </p>
           </div>
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -381,6 +305,72 @@ function DiscoveryItemRow({
         </Collapsible>
       ) : null}
     </div>
+  );
+}
+
+/** The code hosts in use, then the rest behind "More code hosts". */
+export function SourceControlHosts({
+  hosts,
+  settings,
+  projectHosts,
+  panel,
+  onOffer,
+  ...section
+}: Pick<ComponentProps<typeof SettingsSection>, "id" | "title" | "headerAction"> & {
+  readonly hosts: ReadonlyArray<SourceControlProviderDiscoveryItem>;
+  readonly settings: ServerSettings | undefined;
+  readonly projectHosts: ReadonlySet<string | undefined>;
+  /** A host's own settings, where it has some. */
+  readonly panel: (item: SourceControlProviderDiscoveryItem) => ReactNode;
+  /** Absent when the switches can't be changed here. */
+  readonly onOffer: ((kind: SourceControlProviderKind, offered: boolean) => void) | undefined;
+}) {
+  const messages = useMessages();
+  const gt = useGT();
+  const { shown, more } = splitByUse(hosts, (item) =>
+    isSourceControlHostInUse(item, settings, projectHosts),
+  );
+  const row = (item: SourceControlProviderDiscoveryItem) => {
+    const setup = sourceControlHostSetup(item, messages);
+    const details = panel(item);
+    return (
+      <DiscoveryItemRow
+        key={`provider:${item.kind}`}
+        item={item}
+        offered={{
+          checked: isSourceControlProviderOffered(
+            settings?.offeredSourceControlProviders,
+            item.kind,
+          ),
+          disabled: onOffer === undefined,
+          onChange: (checked) => onOffer?.(item.kind, checked),
+        }}
+      >
+        {setup === null && details === undefined ? undefined : (
+          <div className="grid gap-4">
+            {setup === null ? null : (
+              <p className="text-xs leading-normal wrap-anywhere text-muted-foreground">{setup}</p>
+            )}
+            {details}
+          </div>
+        )}
+      </DiscoveryItemRow>
+    );
+  };
+  return (
+    <>
+      <SettingsSection {...section}>{shown.map(row)}</SettingsSection>
+      {more.length > 0 ? (
+        <FoldedSettingsSection
+          id="more-code-hosts"
+          title={gt`More code hosts`}
+          summary={more.map((item) => item.label).join(", ")}
+          opensFor={more.map((item) => sourceControlHostSettingsSearchId(item.kind))}
+        >
+          {more.map(row)}
+        </FoldedSettingsSection>
+      ) : null}
+    </>
   );
 }
 
@@ -467,6 +457,8 @@ function EmptySourceControlDiscovery({
 export function SourceControlSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const messages = useMessages();
+  const projects = useProjects();
   const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 
   const environmentId =
@@ -486,7 +478,7 @@ export function SourceControlSettingsPanel() {
           environmentId,
           input: {},
         }),
-    useMessages(),
+    messages,
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
   const hasVersionControlSystems = result.versionControlSystems.length > 0;
@@ -507,7 +499,11 @@ export function SourceControlSettingsPanel() {
       intervalMs: null,
     },
   );
-  const offeredProviders = environment?.serverConfig?.settings.offeredSourceControlProviders;
+  const projectHosts = new Set(
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => project.repositoryIdentity?.provider),
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save source control providers",
   });
@@ -520,80 +516,53 @@ export function SourceControlSettingsPanel() {
     const { credentials } = definition;
     if (credentials) {
       return (
-        <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
-          <div className="grid gap-6">
-            {credentials.appSignIn && item.appSignIn === true ? (
-              <SourceControlAppSignInSettings
-                key={`sign-in-${environmentId}`}
-                environmentId={environmentId}
-                definition={definition}
-                appSignIn={credentials.appSignIn}
-                account={Option.getOrNull(item.auth.account)}
-                onChanged={handleScan}
-              />
-            ) : null}
-            {credentials.appSignIn && item.appSignIn === true ? (
-              <div className="flex items-center gap-3 text-2xs text-muted-foreground">
-                <span aria-hidden className="h-px flex-1 bg-border" />
-                <T>Or use your own credentials</T>
-                <span aria-hidden className="h-px flex-1 bg-border" />
-              </div>
-            ) : null}
-            <SourceControlTokenSettings
-              key={`token-${environmentId}`}
+        <div className="grid gap-6">
+          {credentials.appSignIn && item.appSignIn === true ? (
+            <SourceControlAppSignInSettings
+              key={`sign-in-${environmentId}`}
+              environmentId={environmentId}
+              definition={definition}
+              appSignIn={credentials.appSignIn}
+              account={Option.getOrNull(item.auth.account)}
+              onChanged={handleScan}
+            />
+          ) : null}
+          {credentials.appSignIn && item.appSignIn === true ? (
+            <div className="flex items-center gap-3 text-2xs text-muted-foreground">
+              <span aria-hidden className="h-px flex-1 bg-border" />
+              <T>Or use your own credentials</T>
+              <span aria-hidden className="h-px flex-1 bg-border" />
+            </div>
+          ) : null}
+          <SourceControlTokenSettings
+            key={`token-${environmentId}`}
+            environmentId={environmentId}
+            definition={definition}
+            credentials={credentials}
+            onSaved={handleScan}
+          />
+          {item.status === "available" ? (
+            <SourceControlAccountSettings
+              key={environmentId}
               environmentId={environmentId}
               definition={definition}
               credentials={credentials}
+              auth={item.auth}
               onSaved={handleScan}
             />
-            {item.status === "available" ? (
-              <SourceControlAccountSettings
-                key={environmentId}
-                environmentId={environmentId}
-                definition={definition}
-                credentials={credentials}
-                auth={item.auth}
-                onSaved={handleScan}
-              />
-            ) : null}
-          </div>
-        </SettingsSearchTarget>
+          ) : null}
+        </div>
       );
     }
     return (
-      <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
-        <SourceControlHostSettings
-          key={environmentId}
-          environmentId={environmentId}
-          definition={{ ...definition, settings: definition.settings }}
-          onSaved={handleScan}
-        />
-      </SettingsSearchTarget>
+      <SourceControlHostSettings
+        key={environmentId}
+        environmentId={environmentId}
+        definition={{ ...definition, settings: definition.settings }}
+        onSaved={handleScan}
+      />
     );
   };
-  const hostRow = (item: SourceControlProviderDiscoveryItem) => (
-    <DiscoveryItemRow
-      key={`provider:${item.kind}`}
-      item={item}
-      offered={{
-        checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-        disabled: !canUpdateSettings,
-        onChange: (checked) => {
-          if (environmentId === null) return;
-          void updateSettings({
-            environmentId,
-            input: { patch: { offeredSourceControlProviders: { [item.kind]: checked } } },
-          });
-        },
-      }}
-    >
-      {hostSettingsPanel(item)}
-    </DiscoveryItemRow>
-  );
-  const setUp = result.sourceControlProviders.filter(isHostSetUp);
-  // With none set up there is nothing to fold the others under.
-  const hosts = setUp.length === 0 ? result.sourceControlProviders : setUp;
-  const otherHosts = result.sourceControlProviders.filter((item) => !hosts.includes(item));
   const scanButton = (
     <SharedTooltipTrigger
       render={
@@ -660,7 +629,7 @@ export function SourceControlSettingsPanel() {
           ) : null}
 
           {result.sourceControlProviders.length > 0 ? (
-            <SettingsSection
+            <SourceControlHosts
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
                 hasVersionControlSystems ? (
@@ -673,19 +642,20 @@ export function SourceControlSettingsPanel() {
                 )
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
-            >
-              {hosts.map(hostRow)}
-            </SettingsSection>
-          ) : null}
-          {otherHosts.length > 0 ? (
-            <FoldedSettingsSection
-              id="source-control-other-hosts"
-              title={gt`Other hosts`}
-              summary={otherHosts.map((item) => item.label).join(", ")}
-              opensFor={otherHosts.map((item) => sourceControlHostSettingsSearchId(item.kind))}
-            >
-              {otherHosts.map(hostRow)}
-            </FoldedSettingsSection>
+              hosts={result.sourceControlProviders}
+              settings={environment?.serverConfig?.settings}
+              projectHosts={projectHosts}
+              panel={hostSettingsPanel}
+              onOffer={
+                canUpdateSettings && environmentId !== null
+                  ? (kind, offered) =>
+                      void updateSettings({
+                        environmentId,
+                        input: { patch: { offeredSourceControlProviders: { [kind]: offered } } },
+                      })
+                  : undefined
+              }
+            />
           ) : null}
         </>
       ) : (

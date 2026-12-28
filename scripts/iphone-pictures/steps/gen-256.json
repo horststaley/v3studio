@@ -1,0 +1,84 @@
+[
+  {
+    "name": "projects",
+    "press": ["control:Settings", "control:Projects"],
+    "shows": "control:Garden"
+  },
+  {
+    "name": "project",
+    "press": ["control:Settings", "control:Projects", "control:Garden"],
+    "shows": "control:Project name"
+  },
+  {
+    "name": "code-hosts",
+    "press": ["control:Settings", "control:Source control & issues"],
+    "shows": "control:More code hosts",
+    "gone": "control:Manage GitLab"
+  },
+  {
+    "name": "more-code-hosts",
+    "press": ["control:Settings", "control:Source control & issues", "control:More code hosts"],
+    "shows": "control:Manage GitLab"
+  },
+  {
+    "name": "code-host",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:More code hosts",
+      "control:Manage GitLab"
+    ],
+    "shows": "Install the GitLab command-line tool"
+  },
+  {
+    "name": "agents",
+    "press": ["control:Settings", "control:Providers"],
+    "shows": "control:More agents"
+  },
+  {
+    "name": "more-agents",
+    "press": ["control:Settings", "control:Providers", "control:More agents"],
+    "shows": "control:Codex"
+  },
+  {
+    "name": "usage",
+    "press": ["control:Settings", "control:Usage"],
+    "shows": "Show agent usage?"
+  },
+  {
+    "name": "one-environment",
+    "press": ["control:Settings", "control:Environments"],
+    "shows": "control:Add environment",
+    "gone": "Pull request sharing"
+  },
+  {
+    "name": "sharing",
+    "press": ["control:Settings", "control:Sharing & access"],
+    "shows": "Open its local sites from other devices"
+  },
+  {
+    "name": "tabs",
+    "press": ["control:Settings", "control:Navigation tabs"],
+    "shows": "control:Hide Usage everywhere but here"
+  },
+  {
+    "name": "maintenance",
+    "press": ["control:Settings", "control:Maintenance"],
+    "shows": "Look for new agent versions"
+  },
+  {
+    "name": "branch-names",
+    "press": ["control:Settings", "control:Worktrees"],
+    "shows": "control:A prefix that fits the work"
+  },
+  {
+    "name": "submodules",
+    "press": ["control:Settings", "control:Worktrees"],
+    "shows": "control:Only the repository's own"
+  },
+  {
+    "name": "tools",
+    "press": ["control:Settings", "control:Tools"],
+    "shows": "MCP servers give your agents more tools."
+  }
+]

@@ -68,8 +68,22 @@ describe("unansweredUsageAccessRequests", () => {
   const summary = { accessRequests: [request(codex), request(custom)] };
   const config = (
     providerInstances: Record<string, { driver: string; usageAccess?: "allowed" | "denied" }>,
-    providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
-  ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
+    providers: ReadonlyArray<{
+      instanceId: ProviderInstanceId;
+      enabled: boolean;
+      installed?: boolean;
+    }>,
+  ) =>
+    ({
+      settings: { providerInstances, projectSettingsOverrides: {} },
+      providers: providers.map((provider) => ({
+        driver: "codex",
+        installed: true,
+        status: "ready",
+        auth: { status: "unknown" },
+        ...provider,
+      })),
+    }) as unknown as ServerConfig;
   const live = [
     { instanceId: codex, enabled: true },
     { instanceId: custom, enabled: true },
@@ -90,5 +104,17 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([custom]);
+  });
+
+  it("marks an agent that is on by default but not installed as not in use", () => {
+    const missing = config({}, [{ ...live[0]!, installed: false }, live[1]!]);
+    expect(
+      unansweredUsageAccessRequests({ canAnswer: true, summary, config: missing }).map(
+        ({ instanceId, inUse }) => [instanceId, inUse],
+      ),
+    ).toEqual([
+      [codex, false],
+      [custom, true],
+    ]);
   });
 });

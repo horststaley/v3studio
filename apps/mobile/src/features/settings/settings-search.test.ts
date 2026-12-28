@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { filterSettingsSections } from "./settings-search";
+import { filterSettingsSections, NAMED_SETTINGS } from "./settings-search";
 
 const SECTIONS = [
   { rows: [{ id: "usage", label: "Usage" }] },
@@ -63,5 +63,21 @@ describe("filterSettingsSections", () => {
     },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
+  });
+});
+
+describe("NAMED_SETTINGS", () => {
+  const found = (query: string) =>
+    filterSettingsSections([{ rows: NAMED_SETTINGS }], query).flatMap(({ rows }) =>
+      rows.map(({ page, find }) => ({ page, find })),
+    );
+
+  it.each(NAMED_SETTINGS)("finds $label by name", ({ label, page, find }) => {
+    expect(found(label)).toContainEqual({ page, find });
+  });
+
+  it("leads to the page and what to open there", () => {
+    expect(found("gitlab")).toEqual([{ page: "SettingsEnvironmentSourceControl", find: "gitlab" }]);
+    expect(found("opencode")).toEqual([{ page: "SettingsProviderAccounts", find: "opencode" }]);
   });
 });

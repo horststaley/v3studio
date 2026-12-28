@@ -217,7 +217,7 @@ function StartPage({
   const openPrompts = live.accessPrompts.filter(
     (prompt) => !dismissedPrompts.has(usageAccessPromptKey(prompt)),
   );
-  const asksForUsage = openPrompts.length > 0;
+  const asksForUsage = openPrompts.some((prompt) => prompt.inUse);
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   // The report has no titles, so nothing that is made from it can show one.

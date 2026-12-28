@@ -1,9 +1,17 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  type SourceControlProviderDiscoveryItem,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
+import * as Option from "effect/Option";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { SourceControlHosts } from "./SourceControlSettings";
 
 const state = vi.hoisted(() => ({
   searchTargetId: null as string | null,
@@ -47,5 +55,96 @@ describe("FoldedSettingsSection", () => {
 
     await act(() => setSearchTarget("advanced"));
     await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens for a search result it holds, and stays closed for any other", async () => {
+    setSearchTarget(null);
+    await using screen = await render(
+      <FoldedSettingsSection id="more" title="More" opensFor={["gitlab"]}>
+        <div>Folded body</div>
+      </FoldedSettingsSection>,
+    );
+    const trigger = screen.getByRole("button", { name: "More" });
+    await act(() => setSearchTarget("github"));
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await act(() => setSearchTarget("gitlab"));
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("SourceControlHosts", () => {
+  const host = (
+    kind: string,
+    label: string,
+    fields: Partial<SourceControlProviderDiscoveryItem> = {},
+  ): SourceControlProviderDiscoveryItem => ({
+    kind: SourceControlProviderKind.make(kind),
+    label,
+    status: "missing",
+    version: Option.none(),
+    installHint: `Install the ${label} command with \`brew install ${kind}\`.`,
+    detail: Option.none(),
+    auth: {
+      status: "unknown",
+      account: Option.none(),
+      host: Option.none(),
+      detail: Option.none(),
+    },
+    ...fields,
+  });
+
+  const signedInGitHub = host("github", "GitHub", {
+    status: "available",
+    auth: {
+      status: "authenticated",
+      account: Option.some("sam"),
+      host: Option.some("github.com"),
+      detail: Option.none(),
+    },
+  });
+  const hosts = (items: ReadonlyArray<SourceControlProviderDiscoveryItem>) => (
+    <SourceControlHosts
+      title="Hosts"
+      hosts={items}
+      settings={DEFAULT_SERVER_SETTINGS}
+      projectHosts={new Set()}
+      panel={() => undefined}
+      onOffer={undefined}
+    />
+  );
+  const both = [signedInGitHub, host("gitlab", "GitLab")];
+
+  it("keeps a host nobody set up behind More, and its install command until it is opened", async () => {
+    setSearchTarget(null);
+    await using screen = await render(hosts(both));
+    const more = screen.getByRole("button", { name: /^More code hosts/ });
+    const gitlab = screen.getByRole("button", { name: "Toggle GitLab details" });
+    await expect.element(screen.getByText("GitHub", { exact: true })).toBeVisible();
+    await expect.element(more).toHaveAttribute("aria-expanded", "false");
+    await expect.element(gitlab).not.toBeInTheDocument();
+
+    await userEvent.click(more);
+    await expect.element(gitlab).toBeVisible();
+    await expect.element(screen.getByText(/brew install gitlab/)).not.toBeInTheDocument();
+    await userEvent.click(gitlab);
+    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+  });
+
+  it("opens More and the host a search leads to", async () => {
+    setSearchTarget("source-control-host-gitlab");
+    await using screen = await render(hosts(both));
+    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+  });
+
+  it("lists every host when none is in use", async () => {
+    setSearchTarget(null);
+    await using screen = await render(
+      hosts([host("gitlab", "GitLab"), host("bitbucket", "Bitbucket")]),
+    );
+    await expect.element(screen.getByText("GitLab", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Bitbucket", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^More code hosts/ }))
+      .not.toBeInTheDocument();
   });
 });

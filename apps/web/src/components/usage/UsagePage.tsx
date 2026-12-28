@@ -251,6 +251,7 @@ export function UsagePage() {
       environmentLabel: environment.label,
       instanceId: request.instanceId,
       driver: request.driver,
+      inUse: request.inUse,
     })),
   );
 
@@ -548,7 +549,7 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
-            {accessPrompts.length > 0 ? (
+            {accessPrompts.some((prompt) => prompt.inUse) ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">

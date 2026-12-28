@@ -13,13 +13,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveProjectGroupLabel,
+  pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   type EnvironmentProject,
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
-import { useNavigation } from "@react-navigation/native";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -44,17 +45,118 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenProjectTickets, useProjectWithTickets } from "../issues/projectTicketsNavigation";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { leaveSettingsPage } from "./settings-navigation";
+import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 
+/** Settings → Projects: every project, or the one the filter above it picks. */
 export function SettingsProjectOverviewRouteScreen() {
+  const navigation = useNavigation();
+  const { selectedProjectKey, selectProject, getSelectedProjectKey } =
+    useSettingsEnvironmentFilter();
+  if (selectedProjectKey === null) return <ProjectList />;
+  return (
+    <ProjectPage
+      projectKey={selectedProjectKey}
+      onProjectRemoved={(projectKey) => {
+        // The filter can move to another project while a removal is still running.
+        if (getSelectedProjectKey() !== projectKey) return;
+        if (navigation.isFocused())
+          leaveSettingsPage(navigation, workspaceHasColumns(), DEFAULT_SETTINGS_PAGE);
+        // Otherwise the filter keeps pointing at the removed project as an unavailable one.
+        selectProject(null);
+      }}
+    />
+  );
+}
+
+/** One project, opened from the list without changing what the rest of Settings applies to. */
+export function SettingsProjectDetailRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly projectKey: string }>) {
+  const navigation = useNavigation();
+  return (
+    <ProjectPage
+      projectKey={route.params.projectKey}
+      onProjectRemoved={() => {
+        if (navigation.isFocused()) navigation.goBack();
+      }}
+    />
+  );
+}
+
+function ProjectList() {
+  const gt = useGT();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const { selectableProjectGroups, selectedTargets, scopeConfigPending } =
+    useSettingsEnvironmentFilter();
+  const archived = selectableProjectGroups.filter((group) => group.archived);
+  const row = (group: ProjectGroup) => (
+    <ListRow
+      key={group.key}
+      leading={
+        <ProjectFavicon
+          environmentId={group.representative.environmentId}
+          projectTitle={group.representative.title}
+          workspaceRoot={group.representative.workspaceRoot}
+          faviconPath={group.representative.faviconPath}
+          projectIcon={group.representative.projectIcon}
+          size={22}
+        />
+      }
+      label={group.label}
+      onPress={() =>
+        pushSettingsPage(navigation, "SettingsProjectDetail", { projectKey: group.key })
+      }
+    />
+  );
+  return (
+    <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {selectableProjectGroups.length === 0 ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            {scopeConfigPending
+              ? gt`Loading…`
+              : selectedTargets.length === 0
+                ? gt`Use the filter above to select a connected environment.`
+                : gt`No projects yet.`}
+          </Text>
+        ) : null}
+        {archived.length < selectableProjectGroups.length ? (
+          <SettingsSection>
+            {pickableProjectGroups(selectableProjectGroups).map(row)}
+          </SettingsSection>
+        ) : null}
+        {archived.length > 0 ? (
+          <SettingsSection title={gt({ context: "section of archived projects" })`Archived`}>
+            {archived.map(row)}
+          </SettingsSection>
+        ) : null}
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+function ProjectPage(props: {
+  readonly projectKey: string;
+  readonly onProjectRemoved: (projectKey: string | null) => void;
+}) {
+  const { projectKey: selectedProjectKey } = props;
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
@@ -69,23 +171,7 @@ export function SettingsProjectOverviewRouteScreen() {
     removalPending.current = false;
     setIsRemoving(false);
   };
-  const navigation = useNavigation();
-  const {
-    availableTargets,
-    selectedTargets,
-    projectGroups,
-    selectedProjectKey,
-    selectProject,
-    getSelectedProjectKey,
-  } = useSettingsEnvironmentFilter();
-  // The filter can move to another project while a removal is still running.
-  const finishProjectRemoval = (projectKey: string | null) => {
-    if (getSelectedProjectKey() !== projectKey) return;
-    if (navigation.isFocused())
-      leaveSettingsPage(navigation, workspaceHasColumns(), DEFAULT_SETTINGS_PAGE);
-    // Otherwise the filter keeps pointing at the removed project as an unavailable one.
-    selectProject(null);
-  };
+  const { availableTargets, selectedTargets, projectGroups } = useSettingsEnvironmentFilter();
   const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
   const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
   const members =
@@ -103,11 +189,7 @@ export function SettingsProjectOverviewRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedProjectKey === null ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Choose a project with the filter above to manage its name, checkouts and removal.</T>
-          </Text>
-        ) : !group || members.length === 0 ? (
+        {!group || members.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>
               This project has no checkout on the selected connected environments. Change the filter
@@ -127,7 +209,7 @@ export function SettingsProjectOverviewRouteScreen() {
             startRemoval={startRemoval}
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
-            onProjectRemoved={finishProjectRemoval}
+            onProjectRemoved={props.onProjectRemoved}
           />
         )}
       </ScrollView>

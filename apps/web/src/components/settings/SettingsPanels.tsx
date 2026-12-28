@@ -636,7 +636,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Response streaming`]
       : []),
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
-      ? [gt`Provider update checks`]
+      ? [gt`Look for new agent versions`]
       : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
@@ -2298,7 +2298,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["ghqCloneLayout"]}
           {...setting("ghq-clone-layout")}
-          description={gt`Clones go to github.com/owner/repo under the folder above, like ghq.`}
+          description={gt`Puts a new clone in a folder named after its address, such as github.com/owner/repo.`}
           resetAction={
             settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout ? (
               <SettingResetButton
@@ -2655,12 +2655,12 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}
           {...setting("provider-update-checks")}
-          description={gt`Looks up newer versions of installed provider CLIs on npm, their vendors' sites or the package manager that installed them. With this off, you get no notice of new versions or security fixes until you turn it on or press Check agents now.`}
+          description={gt`Asks npm, the makers' sites or your package manager. When off, you won't hear about new versions or security fixes.`}
           resetAction={
             settings.enableProviderUpdateChecks !==
             DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (
               <SettingResetButton
-                ariaLabel={gt`Reset provider update checks to default`}
+                ariaLabel={gt`Reset looking for new agent versions to default`}
                 onClick={() =>
                   updateSettings({
                     enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,

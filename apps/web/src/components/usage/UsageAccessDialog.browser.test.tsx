@@ -34,11 +34,12 @@ import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-acce
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 
 const environmentId = EnvironmentId.make("primary");
-const prompt = (driver: string): UsageAccessPrompt => ({
+const prompt = (driver: string, inUse = true): UsageAccessPrompt => ({
   environmentId,
   environmentLabel: "cups",
   instanceId: ProviderInstanceId.make(driver),
   driver: ProviderDriverKind.make(driver),
+  inUse,
 });
 
 it("says what each agent's access reads and saves only the agents left on", async () => {
@@ -63,4 +64,31 @@ it("says what each agent's access reads and saves only the agents left on", asyn
     { driver: "claudeAgent", usageAccess: "allowed" },
     { driver: "codex", usageAccess: "denied" },
   ]);
+});
+
+it("answers only for the agents on screen", async () => {
+  state.config = Atom.make({ settings: { providerInstances: {} } });
+  state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const question = (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageAccessQuestion prompts={[prompt("claudeAgent"), prompt("codex", false)]} />
+    </RegistryContext.Provider>
+  );
+  const answered = () =>
+    state.mutateProviderInstance.mock.calls.map(
+      ([call]) => call.input.providerInstanceMutation.instanceId,
+    );
+  {
+    await using screen = await render(question);
+    await expect.element(screen.getByRole("switch", { name: /Claude/ })).toBeVisible();
+    await expect.element(screen.getByRole("switch", { name: /Codex/ })).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Don't allow" }).click();
+    await vi.waitFor(() => expect(answered()).toEqual(["claudeAgent"]));
+  }
+  state.mutateProviderInstance.mockClear();
+  await using screen = await render(question);
+  await screen.getByRole("button", { name: "More agents" }).click();
+  await expect.element(screen.getByRole("switch", { name: /Codex/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Allow", exact: true }).click();
+  await vi.waitFor(() => expect(answered()).toEqual(["claudeAgent", "codex"]));
 });

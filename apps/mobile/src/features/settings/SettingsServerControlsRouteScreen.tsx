@@ -1,7 +1,7 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
-import { useNavigation } from "@react-navigation/native";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -90,23 +90,23 @@ const SUBMODULE_CHOICES: ReadonlyArray<{
 }> = [
   {
     mode: null,
-    label: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or initialize recursively."),
+    label: msg("As the repository says"),
+    description: msg("Its t3.json file decides. If that says nothing: all submodules."),
   },
   {
     mode: "recursive",
-    label: msg({ context: "initialize submodules recursively" })`Recursive`,
-    description: msg("Initialize nested submodules too."),
+    label: msg({ context: "which git submodules" })`All`,
+    description: msg("Also the ones inside other submodules."),
   },
   {
     mode: "top-level",
-    label: msg("Top level only"),
-    description: msg("Skip submodules declared inside other submodules."),
+    label: msg("Only the repository's own"),
+    description: msg("Leaves out the ones inside other submodules."),
   },
   {
     mode: "none",
-    label: msg({ context: "do not initialize submodules" })`Skip`,
-    description: msg("Leave submodules empty for a setup script."),
+    label: msg({ context: "which git submodules" })`None`,
+    description: msg("Leaves their folders empty for a setup script."),
   },
 ];
 
@@ -117,8 +117,8 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
 }> = [
   {
     mode: null,
-    label: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or the current checkout."),
+    label: msg("As the repository says"),
+    description: msg("Its t3.json file decides. If that says nothing: the current checkout."),
   },
   {
     mode: "local",
@@ -179,8 +179,10 @@ export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
 
-export function SettingsEnvironmentSourceControlRouteScreen() {
-  return <ServerSettingsDetail page="source-control" />;
+export function SettingsEnvironmentSourceControlRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly find?: string } | undefined>) {
+  return <ServerSettingsDetail page="source-control" find={route.params?.find} />;
 }
 
 export function SettingsWorktreesRouteScreen() {
@@ -191,7 +193,11 @@ export function SettingsEnvironmentMaintenanceRouteScreen() {
   return <ServerSettingsDetail page="maintenance" />;
 }
 
-function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
+function ServerSettingsDetail(props: {
+  readonly page: SettingsPage;
+  /** The code host a search led here for. */
+  readonly find?: string | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
@@ -538,6 +544,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SourceControlProvidersSection
                     environments={selectedTargets}
                     canWrite={(environmentId) => writableEnvironments.has(environmentId)}
+                    find={props.find}
                   />
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
@@ -571,7 +578,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="folder"
                     label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
+                    subtitle={gt`Puts a new clone in a folder named after its address, such as ${{ path: "github.com/owner/repo" }}.`}
                     value={uniform("ghqCloneLayout")}
                     disabled={disabledFor("ghqCloneLayout")}
                     onValueChange={(value) => write({ ghqCloneLayout: value })}
@@ -657,7 +664,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           ]
                         }
                         label={target.label}
-                        value={gt`Server and provider updates`}
                         onPress={() =>
                           navigation.navigate("SettingsEnvironmentDetail", {
                             environmentId: target.environmentId,
@@ -670,12 +676,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection title={gt`Updates`}>
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
-                    label={gt`Check provider updates`}
+                    label={gt`Look for new agent versions`}
                     subtitle={managedSubtitle(
                       "enableProviderUpdateChecks",
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Look up newer provider CLI versions on npm, vendors' sites or their package manager. Off: no notice of new versions or security fixes until you turn it on or check agents now.`,
+                        : gt`Asks npm, the makers' sites or your package manager. When off, you won't hear about new versions or security fixes.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
                     disabled={disabledFor("enableProviderUpdateChecks")}

@@ -2,7 +2,6 @@ import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/con
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
-  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
@@ -13,6 +12,7 @@ import {
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
+  type OpenUsageAccessRequest,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -36,7 +36,7 @@ export interface EnvironmentUsageStatus {
   readonly isConnected: boolean;
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
-  readonly accessRequests: readonly UsageAccessRequest[];
+  readonly accessRequests: readonly OpenUsageAccessRequest[];
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }

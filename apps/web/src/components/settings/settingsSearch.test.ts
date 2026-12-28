@@ -1,11 +1,15 @@
 import { describe, expect, it, afterEach, vi } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  agentSearchId,
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
   settingsNavGroups,
+  sourceControlHostSettingsSearchId,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
@@ -239,5 +243,24 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("finds every agent and code host by name, also one its page keeps behind More", () => {
+    for (const { driverKind, label } of NEW_PROVIDER_DEFINITIONS) {
+      expect(searchSettings(label).map((item) => item.id)).toContain(agentSearchId(driverKind));
+    }
+    for (const { kind, label } of sourceControlClients.definitions) {
+      expect(searchSettings(label).map((item) => item.id)).toContain(
+        sourceControlHostSettingsSearchId(kind),
+      );
+    }
+  });
+
+  it.each([
+    ["provider update checks", "provider-update-checks"],
+    ["hold webhooks while offline", "hold-webhooks-while-offline"],
+    ["preview tunnel", "preview-tunnel"],
+  ])("still finds a renamed setting by its old name: %s", (query, id) => {
+    expect(searchSettings(query)[0]?.id).toBe(id);
   });
 });

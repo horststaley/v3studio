@@ -781,7 +781,7 @@ export function WorktreeCleanupSection() {
                     {mixedModes
                       ? gt`Mixed`
                       : mode === "inherit"
-                        ? gt`Inherit`
+                        ? gt`Same as other projects`
                         : mode === "off"
                           ? gt`Off`
                           : gt`Custom`}
@@ -789,7 +789,7 @@ export function WorktreeCleanupSection() {
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value="inherit">
-                    <T>Inherit</T>
+                    <T>Same as other projects</T>
                   </SelectItem>
                   <SelectItem value="off">
                     <T>Off</T>

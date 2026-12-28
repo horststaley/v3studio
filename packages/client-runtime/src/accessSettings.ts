@@ -59,13 +59,13 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
   },
   {
     id: "tunnel",
-    label: msg("Managed tunnel"),
-    description: msg("Connect from any network"),
+    label: msg("Connect from anywhere"),
+    description: msg("From any network, through T3 Connect"),
   },
   {
     id: "preview",
-    label: msg("Preview tunnel"),
-    description: msg("Open local servers elsewhere"),
+    label: msg("Open its local sites from other devices"),
+    description: msg("Such as a page an agent is building"),
   },
   {
     id: "activity",
@@ -74,7 +74,7 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
   },
   {
     id: "webhooks",
-    label: msg("Hold webhooks"),
+    label: msg("Keep webhooks while it's off"),
     description: msg("Deliver them when it's back"),
   },
 ];
@@ -349,7 +349,7 @@ export function tunnelOffQuestion(
   );
   if (lost.length === 0 && final.length === 0) return null;
   return {
-    title: resolve(msg("Turn off the managed tunnel?")),
+    title: resolve(msg("Stop connecting from anywhere?")),
     message: [
       ...(lost.length === 0
         ? []

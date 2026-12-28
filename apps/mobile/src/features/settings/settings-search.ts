@@ -1,4 +1,6 @@
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
@@ -24,6 +26,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`remote`,
     msg({ context: "settings search keyword" })`linked environments`,
     msg({ context: "settings search keyword" })`link machine`,
+    msg("Pull request sharing"),
+    "pull request routing",
     "tailscale",
   ],
   SettingsAccess: [
@@ -34,6 +38,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`devices`,
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
+    msg("Connect from anywhere"),
+    msg("Open its local sites from other devices"),
+    msg("Keep webhooks while it's off"),
+    "tunnel",
+    "webhook",
   ],
   SettingsNotifications: [
     msg("Workflows"),
@@ -286,6 +295,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
+    msg("Look for new agent versions"),
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
@@ -357,3 +367,24 @@ export function filterSettingsSections<
     return kept.length ? [{ ...section, rows: kept }] : [];
   });
 }
+
+/** Every agent and code host by name, for search only: their pages may keep one behind "More". */
+export const NAMED_SETTINGS: readonly (SettingsSearchRow & {
+  readonly page: "SettingsProviderAccounts" | "SettingsEnvironmentSourceControl";
+  /** What the page opens for. */
+  readonly find: string;
+})[] = [
+  ...NEW_PROVIDER_DEFINITIONS.map(({ driverKind, label }) => ({
+    id: `agent-${driverKind}`,
+    label,
+    page: "SettingsProviderAccounts" as const,
+    find: driverKind,
+  })),
+  ...sourceControlClients.definitions.map(({ kind, label, searchKeywords }) => ({
+    id: `code-host-${kind}`,
+    label,
+    terms: searchKeywords ?? [],
+    page: "SettingsEnvironmentSourceControl" as const,
+    find: kind,
+  })),
+];

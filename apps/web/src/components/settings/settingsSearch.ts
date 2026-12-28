@@ -4,6 +4,7 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -248,16 +249,27 @@ export function sourceControlHostSettingsSearchId(kind: string) {
   return `source-control-host-${kind}` as const;
 }
 
-/** Each host's own settings: its accounts and token, or the fields of its settings form. */
+/** Each host: its accounts and token, the fields of its settings form, or how to set it up. */
 function sourceControlHostSearchItems(
   definitions: ReadonlyArray<SourceControlDefinition>,
 ): ReadonlyArray<
   SettingsSearchItem & { readonly id: ReturnType<typeof sourceControlHostSettingsSearchId> }
 > {
   return definitions.flatMap((definition) => {
-    if (!definition.settings) return [];
     const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
     const { credentials } = definition;
+    if (!definition.settings) {
+      return [
+        {
+          id: sourceControlHostSettingsSearchId(definition.kind),
+          title: definition.label,
+          to: "/settings/source-control" as const,
+          searchTerms: [`${names} code host install command cli sign in`],
+          environmentOnly: true,
+          scope: "environment-defaults" as const,
+        },
+      ];
+    }
     return [
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
@@ -276,6 +288,19 @@ function sourceControlHostSearchItems(
     ];
   });
 }
+
+export function agentSearchId(driver: string) {
+  return `agent-${driver}` as const;
+}
+
+/** Every agent by name, also one that is not set up and so behind "More agents" or not listed. */
+const AGENT_SEARCH_ITEMS = NEW_PROVIDER_DEFINITIONS.map(({ driverKind, label }) => ({
+  id: agentSearchId(driverKind),
+  title: label,
+  to: "/settings/providers" as const,
+  searchTerms: [driverKind],
+  providerSettingsOnly: true,
+}));
 
 /** For settings that apply to every host. */
 const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
@@ -1096,10 +1121,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-update-checks",
-    title: msg("Provider update checks"),
+    title: msg("Look for new agent versions"),
     to: "/settings/maintenance",
     searchTerms: [
       msg("Updates"),
+      "provider update checks",
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1666,6 +1692,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   ...sourceControlHostSearchItems(sourceControlClients.definitions),
+  ...AGENT_SEARCH_ITEMS,
   {
     id: "source-control-writing-style",
     title: msg("Commit and pull request writing"),
@@ -1826,10 +1853,13 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "hold-webhooks-while-offline",
     localEnvironmentOnly: true,
-    title: msg("Hold webhooks while offline"),
+    title: msg("Keep webhooks while it's off"),
     to: "/settings/access",
     targetId: "access-settings",
-    searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
+    searchTerms: [
+      "hold webhooks while offline",
+      msg("webhook automations offline queue mailbox t3 connect"),
+    ],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1844,10 +1874,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "preview-tunnel",
-    title: msg("Preview tunnel"),
+    title: msg("Open its local sites from other devices"),
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [
+      "preview tunnel",
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
   },

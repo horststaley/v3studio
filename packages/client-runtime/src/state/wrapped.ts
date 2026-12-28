@@ -284,14 +284,20 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (result._tag !== "Success") return null;
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
         if (isScanning) counting.add(environmentId);
-        for (const { instanceId, driver } of unansweredUsageAccessRequests({
+        for (const { instanceId, driver, inUse } of unansweredUsageAccessRequests({
           canAnswer:
             session._tag === "Success" &&
             sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
         })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+          accessPrompts.push({
+            environmentId,
+            environmentLabel: label,
+            instanceId,
+            driver,
+            inUse,
+          });
         }
         // Half a scan would make T3 Code's share look too large.
         return isScanning ? null : result.value;

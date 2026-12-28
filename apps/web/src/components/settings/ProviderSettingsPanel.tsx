@@ -11,6 +11,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -36,6 +37,8 @@ import {
 } from "@t3tools/client-runtime/provider-instance-saves";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { providerAccountStatus } from "@t3tools/client-runtime/provider-sign-in";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
+import { isAgentInUse, splitByUse } from "@t3tools/client-runtime/settings-in-use";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -73,7 +76,7 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { InfoIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, InfoIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -126,7 +129,7 @@ import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetup
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { providerClients } from "./providerDriverMeta";
-import { useSearchableSetting } from "./settingsSearch";
+import { agentSearchId, useSearchableSetting } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
 import { durationToSeconds, PROVIDER_HEALTH_INTERVAL_STEP_SECONDS } from "./SettingsPanels.logic";
 import {
@@ -135,6 +138,8 @@ import {
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
+  useSettingsSearchTarget,
+  useSettingsSearchTargetId,
 } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { isModelHidden } from "@t3tools/shared/model";
@@ -342,8 +347,8 @@ export function EnvironmentProviderSettings({
   environmentId,
   environmentLabel,
   readOnly = false,
-  openInstanceId,
-  onOpenInstance,
+  openInstanceId: requestedInstanceId,
+  onOpenInstance: requestInstance,
   projectIds = NO_PROJECT_IDS,
 }: {
   readonly environmentId: EnvironmentId;
@@ -404,6 +409,27 @@ export function EnvironmentProviderSettings({
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
   const createdInstanceId = useRef<ProviderInstanceId | null>(null);
+  const searchTargetId = useSettingsSearchTargetId();
+  const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+  const searchedDriver = NEW_PROVIDER_DEFINITIONS.find(
+    ({ driverKind }) => agentSearchId(driverKind) === searchTargetId,
+  )?.driverKind;
+  const detailRef = useSettingsSearchTarget<HTMLDivElement>(
+    searchedDriver && agentSearchId(searchedDriver),
+  );
+  // The agent a search led to, or one changed here: turning it off must not swap the page.
+  const [kept, setKept] = useState<{
+    readonly instanceId: ProviderInstanceId;
+    readonly requested: ProviderInstanceId | undefined;
+  } | null>(null);
+  const keepOpen = (instanceId: ProviderInstanceId) =>
+    setKept({ instanceId, requested: requestedInstanceId });
+  const openInstanceId =
+    kept !== null && kept.requested === requestedInstanceId ? kept.instanceId : requestedInstanceId;
+  const onOpenInstance = (next: ProviderInstanceId | null) => {
+    setKept(null);
+    requestInstance(next);
+  };
   const readOpenInstance = useStableCallback(() => openInstanceId);
   const refreshingRef = useRef(false);
   const updatingInstanceIdsRef = useRef<Set<ProviderInstanceId>>(new Set());
@@ -525,11 +551,42 @@ export function EnvironmentProviderSettings({
     },
   );
 
+  const enablementOf = (row: ProviderInstanceRowModel) =>
+    resolveProviderInstanceEnablement(
+      settings,
+      row,
+      projectIds.length > 0 ? projectIds : null,
+      supportsProjectProviderOverrides,
+    );
   const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
+  const agents = splitByUse(rows, (row) => {
+    const enablement = enablementOf(row);
+    return isAgentInUse({
+      ...row,
+      settings,
+      provider: serverProviders.find((candidate) => candidate.instanceId === row.instanceId),
+      enabled: enablement.enabled || enablement.mixed,
+    });
+  });
   // A provider that was asked for but is gone is not swapped for another account.
-  const openRow = rows.find(
-    (row) => openInstanceId === undefined || row.instanceId === openInstanceId,
-  );
+  const openRow =
+    openInstanceId === undefined
+      ? agents.shown[0]
+      : rows.find((row) => row.instanceId === openInstanceId);
+  if (seenSearchTargetId !== searchTargetId) {
+    setSeenSearchTargetId(searchTargetId);
+    if (searchedDriver !== undefined) {
+      const found = [...agents.shown, ...agents.more].find((row) => row.driver === searchedDriver);
+      keepOpen(found?.instanceId ?? defaultInstanceIdForDriver(searchedDriver));
+    }
+  }
+  const [showsMore, setShowsMore] = useState(false);
+  const hiddenOpenId = agents.more.find((row) => row === openRow)?.instanceId;
+  const [seenHiddenOpenId, setSeenHiddenOpenId] = useState<ProviderInstanceId>();
+  if (seenHiddenOpenId !== hiddenOpenId) {
+    setSeenHiddenOpenId(hiddenOpenId);
+    if (hiddenOpenId !== undefined) setShowsMore(true);
+  }
 
   const updateInstance = useStableCallback(
     async (
@@ -537,6 +594,7 @@ export function EnvironmentProviderSettings({
       previous: ProviderInstanceConfig,
       next: ProviderInstanceConfig,
     ) => {
+      keepOpen(instanceId);
       const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
         settings,
         providers: serverProviders,
@@ -610,6 +668,7 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
+      keepOpen(instanceId);
       updateSettings({
         projectSettingsOverrides: buildProviderInstanceOverridePatch(
           settings,
@@ -644,14 +703,6 @@ export function EnvironmentProviderSettings({
   };
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = modelSettings.favorites?.length ? modelSettings.favorites : NO_FAVORITES;
-
-  const enablementOf = (row: ProviderInstanceRowModel) =>
-    resolveProviderInstanceEnablement(
-      settings,
-      row,
-      projectIds.length > 0 ? projectIds : null,
-      supportsProjectProviderOverrides,
-    );
 
   const renderRow = (row: ProviderInstanceRowModel) => {
     const enablement = enablementOf(row);
@@ -769,12 +820,29 @@ export function EnvironmentProviderSettings({
                   aria-label={gt`Providers`}
                   className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
                 >
-                  {rows.map(renderRow)}
+                  {agents.shown.map(renderRow)}
+                  {agents.more.length > 0 ? (
+                    <Button
+                      variant="ghost-muted"
+                      className="justify-start"
+                      aria-expanded={showsMore}
+                      onClick={() => setShowsMore(!showsMore)}
+                    >
+                      <ChevronRightIcon className={cn(showsMore && "rotate-90")} />
+                      <T>More agents</T>
+                    </Button>
+                  ) : null}
+                  {showsMore ? agents.more.map(renderRow) : null}
                 </nav>
               </ScrollArea>
             </div>
           ) : null}
-          <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+          <div
+            data-provider-detail
+            ref={detailRef}
+            tabIndex={-1}
+            className="min-w-0 outline-none @min-[48rem]/providers:min-h-0"
+          >
             {openRow ? (
               <ScrollArea
                 key={openRow.instanceId}
@@ -823,7 +891,7 @@ export function EnvironmentProviderSettings({
         <SettingsRow
           {...searchableSetting("provider-auto-update")}
           settingKeys={["autoUpdateProviders"]}
-          description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
+          description={gt`Installs new versions when no agent is working. Needs “Look for new agent versions” in Maintenance; versions you pinned or installed yourself are left alone.`}
           control={
             <Switch
               checked={settings.autoUpdateProviders}
