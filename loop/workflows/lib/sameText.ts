@@ -7,9 +7,12 @@ const ITEM = /^([*+-]|\d{1,9}[.)])([ \t]+|$)/;
 /** A line that starts as HTML does, whose text Markdown may leave as it is written. */
 const HTML = /^[\s>*+\-\d.)]*<(?:[a-z][a-z\d-]*(?:[\s/>]|$)|[!?/])/im;
 
-/** A line that quotes what may be code, whose lines `asSeen` doesn't follow into the quote. */
+/**
+ * A line that quotes what may be code, whose lines `asSeen` doesn't follow into the quote, or a list
+ * mark alone, below which a blank line above the quote can decide what is code.
+ */
 const QUOTED_CODE =
-  /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>.*(?:`{3}|~{3}|(?: {5}|\t)[ \t]*[^ \t\r\n])/m;
+  /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>(?:.*(?:`{3}|~{3}|(?: {5}|\t)[ \t]*[^ \t\r\n])|(?:.*[ \t>])?(?:[*+-]|\d{1,9}[.)])[ \t]*(?:\r|$))/m;
 
 /** The column `space` ends at when it starts at column `from`: a tab goes to the next fourth. */
 const column = (space: string, from: number) =>

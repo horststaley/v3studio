@@ -75,6 +75,11 @@ describe("whether a ticket reads as the owner saw it", () => {
     ["spaces on a line that ends indented code", "    x\n      \ny", "    x\ny"],
     ["spaces at the end of quoted code", ">     a", ">     a  "],
     ["spaces in a quoted code block", "> ```\n> a\n> ```", "> ```\n> a  \n> ```"],
+    [
+      "the blank line that makes code of a line under a quoted mark",
+      "y\n> -\n     x",
+      "y\n\n> -\n     x",
+    ],
     ["a sign after a space Markdown keeps", "\u00a0- a", "\u00a0+ a"],
     ["a sign in a block after an old line ending", "x\r```\n- a", "x\r```\n+ a"],
     ["a character no app draws for a mark", "- a", "\u0000 a"],

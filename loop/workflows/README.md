@@ -407,7 +407,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   `loop-dispatcher-close` run whose card says why. Only a Yes from an app the owner signed in to
   moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
   closed already, one whose run is going (end the run first), and a tracker that names no such state,
-  and all of that is read again after the Yes, in turn with the project's starts. The watcher tells the dispatcher how each ended.
+  and all of that is read again after the Yes, in turn with the project's starts. The watcher
+  tells the dispatcher how each ended.
 - sends a message to a run's builder. One at work gets it in the turn it is working on. Otherwise
   the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
   message kept, in order, in a step named `<builder step>/messages` ("Messages from the
