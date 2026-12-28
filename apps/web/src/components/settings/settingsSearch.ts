@@ -343,6 +343,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Delete settled worktrees"),
       msg("Delete unchanged worktrees"),
       msg("Same as other projects"),
+      msg("Inherit"),
       msg(
         "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
       ),
@@ -366,6 +367,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Delete old browser artifacts"),
       msg("Delete old logs"),
+      msg("Delete old rotated logs"),
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
@@ -1126,7 +1128,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     searchTerms: [
       msg("Updates"),
-      "provider update checks",
+      msg("Provider update checks"),
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1171,7 +1173,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("default workspace mode draft local worktree"),
       msg("As the repository says"),
-      "inherit",
+      msg("Inherit"),
     ],
   },
   {
@@ -1186,7 +1188,10 @@ const SETTINGS_SEARCH_ITEMS = [
       msg({ context: "which git submodules" })`All`,
       msg("Only the repository's own"),
       msg({ context: "which git submodules" })`None`,
-      "inherit top level only skip",
+      msg("Inherit"),
+      msg("Recursive"),
+      msg("Top level only"),
+      msg("Skip"),
     ],
   },
   {
@@ -1674,7 +1679,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Source control providers"),
       msg("More code hosts"),
-      "other hosts",
+      msg("Other hosts"),
       msg("Version Control"),
       msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
@@ -1702,6 +1707,8 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
       msg("Always the same prefix"),
       msg("A prefix that fits the work"),
+      msg("Static prefix"),
+      msg("Semantic prefix"),
     ],
     environmentOnly: true,
     scope: "project-defaults",
@@ -1845,7 +1852,8 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Connect from anywhere"),
       msg("From any network, through T3 Connect"),
-      "connect from any network",
+      msg("Managed tunnel"),
+      msg("Connect from any network"),
       msg("managed tunnel cloud other devices remote tunnels limit t3 chat"),
     ],
     desktopOnly: true,
@@ -1877,7 +1885,8 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [
-      "hold webhooks while offline",
+      msg("Hold webhooks while offline"),
+      msg("Hold webhooks"),
       msg("webhook automations offline queue mailbox t3 connect"),
     ],
     cloudOnly: true,
@@ -1899,8 +1908,8 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "access-settings",
     searchTerms: [
       msg("Such as a page an agent is building"),
-      "preview tunnel",
-      "open local servers elsewhere",
+      msg("Preview tunnel"),
+      msg("Open local servers elsewhere"),
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
   },
@@ -1945,7 +1954,9 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("See pull requests"),
       msg("See and change them"),
-      `pull request routing trusted environments shared credentials permissions read prs read and act actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
+      msg("Read PRs"),
+      msg("Read and act"),
+      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {

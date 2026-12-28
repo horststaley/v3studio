@@ -1,6 +1,21 @@
+import { mSource, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
+import germanTexts from "../../i18n/translations/de.json";
+import englishTexts from "../../i18n/translations/en.json";
+import type { MessageResolver } from "../../i18n/messages";
 import { filterSettingsSections, NAMED_SETTINGS } from "./settings-search";
+
+const german = new Map(
+  Object.entries(englishTexts).map(([key, text]) => [
+    text,
+    (germanTexts as Record<string, unknown>)[key],
+  ]),
+);
+const inGerman = ((message: string | Msg) => {
+  const text = german.get(mSource(message));
+  return typeof text === "string" ? text : mSource(message);
+}) as MessageResolver;
 
 const SECTIONS = [
   { rows: [{ id: "usage", label: "Usage" }] },
@@ -139,5 +154,6 @@ describe("settings that got a new name", () => {
   )("finds $id by $name", ({ id, name }) => {
     const rows = [{ id, label: "Its page" }];
     expect(filterSettingsSections([{ rows }], name)).toEqual([{ rows }]);
+    expect(filterSettingsSections([{ rows }], inGerman(name), inGerman)).toEqual([{ rows }]);
   });
 });
