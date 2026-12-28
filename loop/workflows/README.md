@@ -89,6 +89,9 @@ head the warden gated.
    be fixed before the merge (`messages/<round>`, `messages/<round>/merge`): the builder gets it in
    a fix step, and the next round counts to the settings' number like any other.
 
+   Nor does a version whose reviews used an old text of the ticket ("A ticket changed while it is
+   built", below): it goes to one more round, over the settings' number.
+
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
@@ -120,6 +123,34 @@ required `loop/gate` check won't stop that, because the status belongs to the co
 branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
+
+## A ticket changed while it is built
+
+The run reads the ticket at its start, and from then on takes a new text only from the owner's Yes to
+a dispatcher's proposal, the record a start reads too (`loop/dispatcher/<project>/approved/`). It
+looks (`lib/ticketChange.ts`) before the build and each fix (`<builder step>/ticket`), once a round
+before the reviews (`ticket/<round>`), so a round's reviewers judge by one text, before a proof, and
+at the merge: before each gate and just before the card. The merge step reads the Yes once more
+itself, since it can start again long after the last look, as after a pause. What a maintainer could
+get wrong:
+
+- A Yes is newer when it was kept at another time than the one on record as the run read the ticket,
+  or than the last it took, and its text reads otherwise (`lib/sameText.ts`). So a run started on a
+  permit keeps its text, whatever older Yes there is.
+- The text comes from the Yes, never from the tracker: an edit made after it would come along.
+- Every later agent gets the new text in place of the old, and each part that changed as it was and
+  as it is, quoted. It wins over the plan, an earlier finding or an older instruction of the owner
+  only where they rest on that part. Which instructions are older goes by when the owner answered
+  each card, not by the round.
+- Each look also reads the tracker while the project's dispatcher is on. An edit no one approved
+  changes nothing: the look queues one event for the dispatcher, once for each text.
+- A change found at the merge sends the same head to another round. When the owner had said Merge to
+  it, that answer stands once every reviewer approves the head again, since a merge question is asked
+  once for a head. The step says why nothing merged yet, and the dispatcher is told.
+- An agent at work, or resumed after a pause, keeps the text its step began with. A Yes in the moment
+  between the merge step's read and GitHub's merge comes too late.
+- A run that read its ticket before runs looked never does, and replays as it was. A run that does
+  marks itself in the store, which is how a proposal's card knows what a Yes does for the run going.
 
 ## What a failed job printed
 
@@ -491,7 +522,9 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Tickets at a time"
+review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
+without the owner's Yes, or changed before a merge they said yes to), and once each time fewer runs
+than "Tickets at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
@@ -733,7 +766,9 @@ started state (and when it moves nothing), a run in flight when that step lands 
 began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
 and past a ticket the engine won't start again), a dispatcher's messages kept for the builder
-(over a restart, before a merge and with its card open, and by a run from before runs kept any),
+(over a restart, before a merge and with its card open, and by a run from before runs kept any), a
+ticket changed while it is built (during a build, a review and with the merge card open, over a
+restart, by an edit no one approved, and in a run from before runs looked),
 and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
 

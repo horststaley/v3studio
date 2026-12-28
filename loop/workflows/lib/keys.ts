@@ -1,5 +1,6 @@
 // Every key the loop's workflows keep things under: run keys and store keys. Each ends with a
 // separator, so one ticket's prefix never matches another's.
+import * as NodeCrypto from "node:crypto";
 
 /**
  * The run of the ticket workflow for an issue of a project entry. One started again after it ended
@@ -32,6 +33,16 @@ export const worktrees = (runId: string) => `loop/server-worktrees/${runId}/`;
  */
 export const RUN_MESSAGES = "run-messages/";
 export const runMessages = (runId: string) => `${RUN_MESSAGES}${runId}/`;
+
+/** Marks a run that takes the owner's changes to its ticket while it goes. */
+export const followsTicket = (runId: string) => `loop/follows-ticket/${runId}/`;
+
+/** A ticket's text, short enough for an id. */
+export const textDigest = (text: { readonly title: string; readonly body: string }) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([text.title, text.body]))
+    .digest("hex")
+    .slice(0, 16);
 
 /** The ticket comments a run has posted, or is posting, by step. */
 export const commented = (runId: string) => `loop/commented/${runId}/`;

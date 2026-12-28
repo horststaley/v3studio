@@ -240,6 +240,38 @@ describe("starting a ticket again", () => {
     expect(told).toEqual(["Started GEN-7", NEEDS_YES]);
   });
 
+  it("says on the card that a run going gets the change, when it is one that looks", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const cards: Array<unknown> = [];
+    await served(
+      w,
+      Effect.fn(function* (workflows) {
+        const card = Effect.fn(function* (body: string) {
+          const asked = yield* propose(workflows, body);
+          const request = (yield* workflows.get(asked)).questions[0]?.request;
+          cards.push((request as { choiceDetails: ReadonlyArray<unknown> }).choiceDetails[0]);
+        });
+        yield* approve(workflows);
+        yield* startTicket(workflows);
+        // One from before runs looked has no mark.
+        yield* card("It drops every item.");
+        const [run] = yield* runsOf(workflows);
+        yield* workflows.storeSet(keys.followsTicket(run!.runId), true);
+        yield* card("It drops half the items.");
+        yield* goesOn(workflows, "stop: declined: too vague");
+        yield* card("It drops no item.");
+      }),
+    );
+    expect(cards).toMatchObject([
+      { description: "Change it as written; the run going now keeps the text it began with." },
+      {
+        description:
+          "Change it as written; the run going now gets it before its next review, fix or merge.",
+      },
+      { description: expect.stringContaining("the dispatcher may then start it again") },
+    ]);
+  });
+
   it("counts a Yes from when the owner gave it, not from when it was kept", async () => {
     const w = world({ runs: 2, wakes: 6 });
     let told: string | null = null;

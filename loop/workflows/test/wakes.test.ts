@@ -6,6 +6,7 @@ import {
   capDelay,
   eventOf,
   type Listed,
+  queueOnce,
   quote,
   sentAt,
   take,
@@ -128,6 +129,32 @@ describe("waking a project's dispatcher", () => {
     const second = take(sentAt(first.state, 100, { run: "run-1", n: 1 }), "run-1", 2);
     expect([second.events.length, second.more]).toEqual([7, false]);
     expect(second.events[0]?.id).toBe(`${BATCH_MOST + 1}/ended`);
+  });
+
+  it("tells once what a run queued itself, whatever the watcher sees of it meanwhile", () => {
+    const news = (kind: "edited" | "again", id: string) => ({
+      id,
+      kind,
+      runId: "1",
+      title: 'GEN-1 Fix "it"',
+      detail: null,
+      status: null,
+      pauses: 0,
+    });
+    const start = watch(undefined, [run("1", "running")], busy, 0).state;
+    const edited = queueOnce(start, news("edited", "1/edited/a"));
+    expect(queueOnce(edited, news("edited", "1/edited/a"))).toBe(edited);
+    const later = watch(edited, [run("1", "running")], busy, 1);
+    expect(later.queued).toBe(0);
+    const both = queueOnce(
+      queueOnce(later.state, news("edited", "1/edited/a")),
+      news("again", "1/again/2"),
+    );
+    const { events } = take(both, "run-1", 1);
+    expect(events.map((event) => event.id)).toEqual(["1/edited/a", "1/again/2"]);
+    const said = wakeText("example", events, { going: 1, number: 2 });
+    expect(said).toContain("the owner hasn't approved it as it reads now");
+    expect(said).toContain("isn't merged yet");
   });
 
   it("tells the dispatcher's own messages whole, over more messages when they are long", () => {

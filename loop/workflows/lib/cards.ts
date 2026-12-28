@@ -55,16 +55,25 @@ type Given = Option.Option<{
   readonly reason?: string;
   readonly asking?: string;
   readonly answeredBySession?: string;
+  readonly answeredAt?: string;
 }>;
+
+/** What the owner typed with an answer, and when they gave it. */
+export interface OwnWords {
+  readonly text: string;
+  readonly at?: string | undefined;
+}
 
 /**
  * What the owner typed with an answer, or undefined when no app they signed in to sent it: the
  * CLI, an MCP client or a thread records no session, so what they typed is no one's instruction.
  */
-const ownWords = (answer: Given) => {
+const ownWords = (answer: Given): OwnWords | undefined => {
   if (Option.isNone(answer)) return undefined;
-  const { reason, answeredBySession: session } = answer.value;
-  return typeof session === "string" && session !== "" ? reason?.trim() : undefined;
+  const { reason, answeredBySession: session, answeredAt: at } = answer.value;
+  return typeof session === "string" && session !== "" && reason !== undefined
+    ? { text: reason.trim(), at }
+    : undefined;
 };
 
 /** The answer's choice, or undefined when no one answered or the answer names no asking. */
@@ -195,7 +204,7 @@ export type MergeSaid =
   /** No body the warden takes can name the PR, so nothing was asked. */
   | "unaskable"
   /** `sentBack` is what to change, in the owner's own words. */
-  | { readonly sentBack: string };
+  | { readonly sentBack: OwnWords };
 
 /**
  * The merge question for one head, under the name the warden reads, which takes no answer but
@@ -260,7 +269,7 @@ export type GoOn =
   /** `unanswered` when the question timed out or was withdrawn, not answered `Stop`. */
   | { readonly kind: "stop"; readonly unanswered?: true }
   /** `instruction` is the owner's own words; `dropped` an instruction no signed-in app sent. */
-  | { readonly kind: "go"; readonly instruction?: string; readonly dropped?: true };
+  | { readonly kind: "go"; readonly instruction?: OwnWords; readonly dropped?: true };
 
 const INSTRUCT = "Go on with an instruction";
 
