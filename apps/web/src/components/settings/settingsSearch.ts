@@ -203,6 +203,8 @@ export function settingsNavGroups(
     ...(hasSecretProvidersEnvironment ? [] : ["/settings/secrets"]),
     ...(hasMcpGatewayEnvironment ? [] : ["/settings/tools"]),
     ...(hasWorkflowEnvironment ? [] : ["/settings/workflows"]),
+    // V3 Studio: SnapShots work only in the desktop app (GEN-253).
+    ...(isElectron ? [] : ["/settings/snap-shot"]),
   ];
   const key = hidden.join();
   const built = navGroupsByHidden.get(key) ?? navGroupsWithout(new Set(hidden));
@@ -1239,11 +1241,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("SnapShots"),
     searchTerms: [msg("window capture screenshot")],
     to: "/settings/snap-shot",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-accessibility",
     title: msg("Include app text"),
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
     searchTerms: [
       msg("capture accessibility data text UI structure elements privacy omit agent context"),
@@ -1253,24 +1257,28 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "snap-shot-shortcut",
     title: msg("Capture shortcut"),
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-sound",
     title: msg("Capture sound"),
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-flash",
     title: msg("Capture flash"),
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-animations",
     title: msg("Capture animations"),
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {

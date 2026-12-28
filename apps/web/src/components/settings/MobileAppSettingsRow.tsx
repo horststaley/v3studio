@@ -19,8 +19,9 @@ export function MobileAppSettingsRow() {
       description={
         <>
           <T>
-            The Android app comes as an APK with this fork&apos;s releases once the fork has its
-            Android signing key. Until then, and for iPhone, build the app from source.
+            V3 Studio&apos;s phone app isn&apos;t in the app stores: the T3 Code apps there are a
+            different app. Build it from source or, on Android, install the APK when a release has
+            one.
           </T>{" "}
           <InlineButton
             render={<a href={CLI_RELEASES_PAGE_URL} target="_blank" rel="noreferrer noopener" />}

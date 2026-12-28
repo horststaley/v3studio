@@ -8,7 +8,9 @@ import {
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { msg, part, plural } from "gt-react";
+
+import type { MessageResolver } from "../../i18n/messages";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -244,21 +246,22 @@ export function sortAgentMcpServers(
   );
 }
 
-/** Short label for the From column, using project folder names instead of full paths. */
-export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerSource>): string {
-  const labels: Array<string> = [];
-  const seen = new Set<string>();
-  for (const source of sources) {
-    const label =
-      source.project === undefined
-        ? source.agent
-        : `${source.agent} · ${fileDisplayName(source.project)}`;
-    if (!seen.has(label)) {
-      seen.add(label);
-      labels.push(label);
-    }
-  }
-  return labels.join(", ");
+/** Short label for the From column: how many projects, as one agent's can run to hundreds. */
+export function formatAgentSourcesCompact(
+  sources: ReadonlyArray<AgentMcpServerSource>,
+  resolve: MessageResolver,
+): string {
+  return [...new Set(sources.map((source) => source.agent))]
+    .map((agent) => {
+      const own = sources.filter((source) => source.agent === agent);
+      const count = new Set(own.flatMap(({ project }) => project ?? [])).size;
+      return count === 0
+        ? agent
+        : resolve(
+            msg`${{ agent }}, in ${plural({ count }, { one: part`${{ count }} project`, other: part`${{ count }} projects` })}`,
+          );
+    })
+    .join(" · ");
 }
 
 /** Full origin details for hover/focus tooltips, including full project folders and config files. */
