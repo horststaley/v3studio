@@ -103,7 +103,13 @@ export const PAGES: ReadonlyArray<Page> = [
   },
   // The Garden project, which is pinned, until another was looked at.
   { name: "tickets", ...ISSUES, shows: "Say in plain words why a bed was not watered" },
-  { name: "tickets-run", ...ISSUES, shows: "control:Workflow run: DEMO-15" },
+  // Folded, the backlog leaves room for the run. The next pose starts the app again to unfold it.
+  {
+    name: "tickets-run",
+    ...ISSUES,
+    press: [...ISSUES.press, "control:Backlog, 3"],
+    shows: "control:Workflow run: DEMO-15",
+  },
   {
     name: "ticket",
     ...ISSUES,
@@ -127,7 +133,7 @@ export const PAGES: ReadonlyArray<Page> = [
     name: "tickets-switched",
     ...ISSUES,
     press: [...ISSUES.press, "Project: Attic", "control:Garden"],
-    shows: "Say in plain words why a bed was not watered",
+    shows: "Warn when the rain barrel is almost empty",
   },
 ];
 
