@@ -841,7 +841,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Remembers which workspace the project's references to Linear are read in, by the account it has
-   * there or had last. Not known when that account can't be asked, and then no reference is either.
+   * there or had last. When that one can't be asked, they follow to any ticket here with their key.
    */
   const noteWorkspace = Effect.fn("LinearTicketImport.noteWorkspace")(function* (
     projectId: ProjectId,
