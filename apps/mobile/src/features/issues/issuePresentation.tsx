@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import { issueWriteAccess, openIssueStage } from "@t3tools/client-runtime/issue-presentation";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,6 +18,14 @@ import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { issueTarget, type IssueParams } from "./issueParams";
 
+/** An open issue's ring fills as the work goes on. */
+const OPEN_STAGE_ICONS = {
+  backlog: "issue.backlog",
+  todo: "issue.todo",
+  started: "issue.started",
+  review: "issue.review",
+} as const;
+
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
 export function issueStatus(state: IssueState): {
@@ -27,13 +35,15 @@ export function issueStatus(state: IssueState): {
   readonly text: string;
 } {
   const label = state.name;
-  if (state.category === "open")
+  if (state.category === "open") {
+    const stage = openIssueStage(state);
     return {
       label,
-      icon: "git.issue",
+      icon: stage === null ? "git.issue" : OPEN_STAGE_ICONS[stage],
       tint: "accent-adaptive-emerald-600-400",
       text: "text-adaptive-emerald-600-400",
     };
+  }
   if (state.closeReason !== undefined && state.closeReason !== "completed")
     return {
       label,

@@ -8,6 +8,8 @@ NAME=iphone-pictures
 IMAGE=localhost/$NAME
 PHONES=$NAME-phones
 MAC=$NAME-mac
+# The demo files that a commit brings, by name.
+demo=()
 
 here=$(dirname "$(realpath "$0")")
 root=$(git -C "$here" rev-parse --show-toplevel)
@@ -157,26 +159,44 @@ docs/operations/09_iphone-pictures.md says how to have one built."
 }
 
 check() {
-  local commit branch=main folder status=0 started=$SECONDS
+  local commit main branch=main folder status=0 started=$SECONDS
   [ $# -eq 1 ] || { [ $# -eq 3 ] && [ "$2" = --builds-of ] && branch=$3; } || { usage >&2; exit 2; }
   commit=$(commit_of "$1")
   begin
-  prepare "$commit" "$branch"
+  main=$(main_commit)
+  prepare "$main" "$commit" "$branch"
   folder=$(new_folder "${commit:0:10}")
   walk check "$commit" "$folder" || status=$?
   collect "$PHONES" "$folder"
   finish "$folder" "$status" $((SECONDS - started))
 }
 
-# Puts a commit into the phones' volume, and finds the simulator build with its native parts.
-prepare() { # COMMIT BRANCH...
-  local commit=$1
-  shift
+# GitHub's main, fetched if it isn't here.
+main_commit() {
+  local id
+  id=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+  commit_of "$id"
+}
+
+# Puts a commit into the phones' volume, and finds the simulator build with its native parts. The demo
+# files that the commit has changed, added or removed since it left main are its own.
+prepare() { # MAIN COMMIT BRANCH...
+  local main=$1 commit=$2 file
+  shift 2
+  git -C "$root" diff -z --name-only --no-renames "$main...$commit" -- \
+    ':(top)scripts/iphone-pictures/demo-*' > "$work/demo"
+  while IFS= read -r -d '' file; do
+    if [[ ! $file =~ ^scripts/iphone-pictures/(demo-[A-Za-z0-9.-]+)$ ]]; then
+      reason="A demo file needs a plain name, such as demo-tickets.ts"
+      die "$reason"
+    fi
+    demo+=("${BASH_REMATCH[1]}")
+  done < "$work/demo"
   podman volume exists "$PHONES" || die "There are no phones yet. Run: pictures.sh setup phones"
   build_image
   say "reading commit $commit"
   git -C "$root" archive --output "$work/tree.tar" "$commit" -- . ':(exclude).repos'
-  contain "$PHONES" 10 -- prepare < "$work/tree.tar" > "$work/fingerprint"
+  contain "$PHONES" 10 -- prepare "${demo[@]}" < "$work/tree.tar" > "$work/fingerprint"
   find_build "$(tail -n 1 "$work/fingerprint")" "$@"
 }
 
@@ -219,8 +239,7 @@ gate() {
   [ "$own" = true ] || die "Pull request $1 is from a fork, and those never run here."
   commit_of "$head" > /dev/null
   # Against main, also for a pull request into another branch: main is what the status guards.
-  main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
-  commit_of "$main" > /dev/null
+  main=$(main_commit)
   if ! can_change_apps "$main" "$head"; then
     post success "Nothing to run: no file here can change the apps"
     say "pull request $1 can't change the apps, and its status says so"
@@ -245,7 +264,7 @@ gate() {
   done < "$work/own"
 
   quiet
-  prepare "$head" main "$branch"
+  prepare "$main" "$head" main "$branch"
   folder=$(new_folder "gate-pr$1-${head:0:10}")
   walk check "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
   if [ "$status" = 4 ]; then
@@ -277,6 +296,7 @@ can_change_apps() { # MAIN HEAD
 }
 
 finish() { # FOLDER STATUS SECONDS
+  [ ${#demo[@]} = 0 ] || echo "Demo files of the commit's own: ${demo[*]}" >> "$1/report.txt"
   say "$(find "$1" -name '*.png' ! -name 'FAILED-*' | wc -l) pictures in $(($3 / 60)) min $(($3 % 60)) s: $1"
   if [ "$2" != 0 ]; then
     tail -n 20 "$1/log.txt" >&2

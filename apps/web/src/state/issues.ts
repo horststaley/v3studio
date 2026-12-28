@@ -6,6 +6,11 @@ import {
   type IssueListTarget,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
+import {
+  createProjectTicketsAtoms,
+  type ProjectTicketsTarget,
+  type TicketGroupView,
+} from "@t3tools/client-runtime/state/project-tickets";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
@@ -119,6 +124,27 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>): Omit<
 /** After a write made beside the list, such as a state change in the detail panel. */
 export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
+  projectTicketsAtoms.refreshEnvironment(appAtomRegistry, environmentId);
+}
+
+const projectTicketsAtoms = createProjectTicketsAtoms(issueEnvironment);
+
+/** One project's tickets by state, with the pages opened below each. */
+export function useProjectTickets(target: ProjectTicketsTarget) {
+  const { failure, ...view } = useAtomValue(projectTicketsAtoms.view(target));
+  const m = useMessages();
+  return {
+    ...view,
+    error: failure === null ? null : formatEnvironmentQueryError(failure, m),
+    groupError: (group: TicketGroupView) =>
+      group.failure === null ? null : formatEnvironmentQueryError(group.failure, m),
+    setOpen: (state: IssueState, open: boolean) =>
+      projectTicketsAtoms.setOpen(appAtomRegistry, target, state, open),
+    showMore: (group: TicketGroupView) =>
+      projectTicketsAtoms.showMore(appAtomRegistry, target, group),
+    refresh: (mode: "manual" | "background") =>
+      projectTicketsAtoms.refreshEnvironment(appAtomRegistry, target.environmentId, mode),
+  };
 }
 
 const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);

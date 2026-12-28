@@ -166,7 +166,7 @@ export function IssueFiltersMenu(props: {
   );
 }
 
-const PROJECT_SEARCH_THRESHOLD = 8;
+export const PROJECT_SEARCH_THRESHOLD = 8;
 
 /** A searchable submenu needs its own filter scope, as Labels and Assignee have. */
 function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
@@ -249,7 +249,7 @@ function ProjectChoices(props: {
   );
 }
 
-function LabelChoices(props: {
+export function LabelChoices(props: {
   scopes: ReadonlyArray<IssueCandidatesTarget>;
   value: ReadonlyArray<string>;
   onChange: (value: ReadonlyArray<string>) => void;

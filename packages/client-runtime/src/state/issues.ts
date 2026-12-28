@@ -14,6 +14,8 @@ import {
   type IssueListResult,
   type IssueRef,
   type IssueSummary,
+  type ProjectTicketsInput,
+  type ProjectTicketsResult,
   type IssueCandidatesInput,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
@@ -435,7 +437,28 @@ export function createIssueEnvironmentAtoms<R, E>(
       environmentId,
       input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
     });
+  type TicketsRequest = ReturnType<typeof request<typeof WS_METHODS.issuesProjectTickets>>;
+  const projectTickets = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:project-tickets",
+    staleTimeMs: 30_000,
+    execute: Effect.fnUntraced(function* (
+      input: ProjectTicketsInput,
+    ): Effect.fn.Return<
+      ProjectTicketsResult,
+      Effect.Error<TicketsRequest>,
+      Effect.Services<TicketsRequest> | AtomRegistry.AtomRegistry
+    > {
+      const {
+        target: { environmentId },
+      } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      return yield* readOwing(projectTickets({ environmentId, input }), (refresh) =>
+        request(WS_METHODS.issuesProjectTickets, refresh ? { ...input, refresh } : input),
+      );
+    }),
+  });
   return {
+    /** One read of a project's tickets, which `createProjectTicketsAtoms` lays together. */
+    projectTickets,
     /** The threads an issue is linked to, reread when the server signals a link changed. */
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:issues:linked-threads",
@@ -468,8 +491,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
-    /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
-    oweDetailRefresh: owe,
+    /** Marks a detail or tickets atom so its next read skips the server's shared copy of the issue. */
+    oweRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
     comments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:comments",

@@ -244,6 +244,8 @@ export const IssueCapabilities = Schema.Struct({
   search: Schema.Boolean,
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
+  /** Each issue belongs to one project of this server and can be moved to another. */
+  projects: Schema.optional(Schema.Boolean),
 });
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
@@ -386,6 +388,12 @@ export const IssueListResult = Schema.Struct({
 });
 export type IssueListResult = typeof IssueListResult.Type;
 
+/**
+ * Stands for "No project" wherever a ticket names its project: one whose project nobody can tell,
+ * or whose project was deleted. No real project has this id.
+ */
+export const NO_PROJECT_ID = ProjectId.make("no-project");
+
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
@@ -428,6 +436,8 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  /** Moves the issue to this project, where the tracker's `projects` capability allows it. */
+  moveTo: Schema.optional(ProjectId),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

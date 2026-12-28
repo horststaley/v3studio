@@ -6641,6 +6641,7 @@
   "534ca1f3a56c84db": "Öppna inställningar",
   "61baf378ec5ec79b": "Lossa projekt",
   "518bcedca1107e81": "Fäst projekt",
+  "12923b301d9e1b94": "Projektets ärenden",
   "48ac658eee08010e": "Projektinställningar",
   "7bb1f03cc97c271a": "Det gick inte att lägga till projektet",
   "49bebc42afdc9546": "Mappnamnet slutar med ett blanktecken som inte kan bevaras i en projektsökväg. Byt namn på mappen och välj den igen.",
@@ -7784,6 +7785,7 @@
   "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
+  "9d2f6279b9c6a099": "Ärenden",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
   "19180f7cff28da58": "Det gick inte att markera tråden som klar",
@@ -21520,6 +21522,14 @@
     ]
   ],
   "5d951bbad16901a1": "Fäst",
+  "7494d12cdcdf4897": ["Ärenden i ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Ärenden i ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23861,6 +23871,32 @@
   "88a7ffa18e532970": "Separerade med kommatecken",
   "3ac8ed47fe50bd34": "Titel",
   "bcaa70bc48e8bf93": "Skapa ärende",
+  "c1c5ea489e7db61f": "Visa ärenden",
+  "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
+  "4ac5118fae457a92": ["Ändra status för ", ["ticket"], ", nu ", ["state"]],
+  "1ba0e13df4d86959": ["Arbetsflödeskörning: ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " i ", ["repository"]],
+  "e13121c85b52f04a": "Okänt projekt",
+  "71fc8b1a873c6cb3": "Läser in ärenden",
+  "957cb6ef12a73c81": "Kunde inte läsa in ärendena",
+  "9e05ee92475b547f": "Sök ärenden",
+  "b0073270610de088": "Ärendehanterare",
+  "9f74e4475905fad7": "Uppdatera ärenden",
+  "49dac73ab55a007d": "Alla projekt",
+  "d63d3b4492d14433": "Per projekt",
+  "58a56cb3f0905132": "Visa fler",
+  "95010e0cd8638770": "Nytt ärende",
+  "d98c59235314043b": "Det här projektet har ingen ärendehanterare",
+  "558b96d002916b69": "Välj V3 Studio eller en annan ärendehanterare i projektets inställningar.",
+  "b374797616b493ea": "Inga ärenden än",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Visar de ärenden som lästes in."
+  ],
+  "76c0f5e1dd4267a7": "Ärendet kunde inte flyttas",
   "d94d200a5ffd6ed9": [
     [
       "count",

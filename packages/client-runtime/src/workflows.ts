@@ -758,7 +758,11 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
-  node: WorkflowRunNode,
+  node: {
+    readonly run: Pick<WorkflowRun, "status" | "detail">;
+    readonly questions: ReadonlyArray<unknown>;
+    readonly children: ReadonlyArray<WorkflowRunNode>;
+  },
   resolve: M = mSource,
 ): {
   readonly word: string;

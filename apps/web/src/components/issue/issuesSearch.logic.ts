@@ -52,6 +52,9 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   tracker: bounded(raw.tracker),
   scope: bounded(raw.scope),
   key: bounded(raw.key),
+  ticketsEnvironmentId: bounded(raw.ticketsEnvironmentId) as EnvironmentId | undefined,
+  ticketsProjectId: bounded(raw.ticketsProjectId) as ProjectId | undefined,
+  ticketsHost: bounded(raw.ticketsHost),
 });
 
 /**

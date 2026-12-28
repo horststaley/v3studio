@@ -1,9 +1,9 @@
 // The questions waiting on the demo server, which loads this from its workflows folder and hands it
 // these globals.
 /* global T3, Effect, Schema */
-const { workflow, ask, step, title } = T3;
+const { workflow, ask, step, title, subject } = T3;
 
-const Demo = Schema.Struct({ kind: Schema.String });
+const Demo = Schema.Struct({ kind: Schema.String, ticket: Schema.optional(Schema.Unknown) });
 
 /** A merge question as the loop asks it, whose third answer sends the version back. */
 const askMerge = (name, ticket, pull) =>
@@ -47,7 +47,8 @@ export const demo = workflow(
     payload: Demo,
     asks: { merge: "Merge this?", design: "Is the design right?", naming: "Naming" },
   },
-  Effect.fn(function* ({ kind }) {
+  Effect.fn(function* ({ kind, ticket }) {
+    if (ticket !== undefined) yield* subject(ticket);
     if (kind === "merge") {
       yield* title("DEMO-12: Show the week's rain on the garden page");
       yield* ask("merge", {

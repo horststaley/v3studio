@@ -1,16 +1,12 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
-  EventId,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
-  type RepositoryIdentity,
   SourceControlProviderKind,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -26,9 +22,6 @@ import {
   IssueWriterRef,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
-import * as ServerConfig from "../config.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import IssueTrackerBindingsMigration from "../persistence/Migrations/097_IssueTrackerBindings.ts";
 import IssueTrackerAdditionalScopesMigration from "../persistence/Migrations/103_IssueTrackerAdditionalScopes.ts";
@@ -36,13 +29,9 @@ import IssueTrackerAccountsMigration from "../persistence/Migrations/109_IssueTr
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { trackerChoices } from "../workflows/WorkflowSettings.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { projectServiceLayer } from "../../testkit/ProjectServiceFixture.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
@@ -174,82 +163,6 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
   };
 }
 
-function projectServiceLayer(projects: ReadonlyArray<OrchestrationProjectShell>) {
-  const seededIdentities = new Map<string, RepositoryIdentity | null>();
-  for (const project of projects) {
-    if (project.repositoryIdentity != null) {
-      seededIdentities.set(project.workspaceRoot, project.repositoryIdentity);
-    }
-  }
-  const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const database = SqlitePersistence.layerMemory;
-  const workspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
-  const identityResolver = Layer.succeed(
-    RepositoryIdentityResolver.RepositoryIdentityResolver,
-    RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-      resolve: (cwd) => Effect.succeed(seededIdentities.get(cwd) ?? null),
-    }),
-  );
-  const enrichmentLayer = ProjectEnrichmentService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        identityResolver,
-        ProjectFaviconResolver.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              workspacePaths,
-              T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
-              NodeServices.layer,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  const projectDeps = Layer.mergeAll(
-    ProjectStore.layer,
-    enrichmentLayer,
-    ServerConfig.layerTest("/w", { prefix: "t3-issue-service-" }),
-    ServerSettings.layerTest(),
-    workspacePaths,
-  ).pipe(Layer.provideMerge(database), Layer.provideMerge(node));
-  const seeded = Layer.effectDiscard(
-    Effect.gen(function* () {
-      const store = yield* ProjectStore.ProjectStoreV2;
-      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
-      for (const [index, project] of projects.entries()) {
-        yield* store
-          .apply({
-            sequence: index + 1,
-            eventId: EventId.make(`issue-fixture-project:${index + 1}`),
-            aggregateKind: "project",
-            aggregateId: project.id,
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            occurredAt: project.createdAt,
-            payload: {
-              projectId: project.id,
-              title: project.title,
-              workspaceRoot: project.workspaceRoot,
-              defaultModelSelection: project.defaultModelSelection,
-              scripts: project.scripts,
-              createdAt: project.createdAt,
-              updatedAt: project.updatedAt,
-            },
-          })
-          .pipe(Effect.orDie);
-        if (project.repositoryIdentity != null) {
-          yield* enrichment.readRepositoryIdentity(project.workspaceRoot);
-        }
-      }
-    }),
-  );
-  return RuntimeLayer.layerProjectService.pipe(Layer.provide(seeded), Layer.provide(projectDeps));
-}
-
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
@@ -287,7 +200,7 @@ function makeService(input: {
             IssueTrackerRegistry.IssueTrackerRegistry,
             IssueTrackerRegistry.fromTrackers(input.trackers),
           ),
-          projectServiceLayer(input.projects),
+          projectServiceLayer(input.projects).pipe(Layer.provide(SqlitePersistence.layerMemory)),
           Layer.succeed(
             RepositoryIdentityResolver.RepositoryIdentityResolver,
             RepositoryIdentityResolver.RepositoryIdentityResolver.of({

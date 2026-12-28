@@ -9,6 +9,7 @@ import {
   issueTrackerKey,
   createIssuePageRereader,
   newIssueTargets,
+  type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -119,6 +120,9 @@ import {
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { NewIssueDialog } from "./NewIssueDialog";
+import { IssuesModeSwitch, ProjectTickets } from "./ProjectTickets";
+import { ticketsProjectToOpen } from "@t3tools/client-runtime/state/project-tickets";
+import { readTicketsProject } from "./projectTicketsLink";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
@@ -136,6 +140,10 @@ export interface IssuesSearch extends IssueListPreferences {
   readonly tracker?: string | undefined;
   readonly scope?: string | undefined;
   readonly key?: string | undefined;
+  /** The project whose tickets show by state, in place of the list of every project's. */
+  readonly ticketsEnvironmentId?: EnvironmentId | undefined;
+  readonly ticketsProjectId?: ProjectId | undefined;
+  readonly ticketsHost?: string | undefined;
 }
 
 const STATE_TABS = [
@@ -252,14 +260,19 @@ export function IssuesPage() {
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
-  const eligibleTargets = everyProjectHidden
-    ? []
-    : issueListTargets(
-        capableEnvironments.map((e) => e.environmentId),
-        filterProjects,
-        search.hideProjects,
-        listInput,
-      );
+  const ticketsOf =
+    search.ticketsEnvironmentId !== undefined && search.ticketsProjectId !== undefined
+      ? { environmentId: search.ticketsEnvironmentId, projectId: search.ticketsProjectId }
+      : null;
+  const eligibleTargets =
+    everyProjectHidden || ticketsOf !== null
+      ? []
+      : issueListTargets(
+          capableEnvironments.map((e) => e.environmentId),
+          filterProjects,
+          search.hideProjects,
+          listInput,
+        );
   const connections = useAtomValue(environmentSummaries.environmentsAtom);
   const targetIds = new Set(eligibleTargets.map((target) => target.environmentId));
   const leftOut = leftOutEnvironmentIds(
@@ -414,6 +427,9 @@ export function IssuesPage() {
       ...(merged.tracker ? { tracker: merged.tracker } : {}),
       ...(merged.scope ? { scope: merged.scope } : {}),
       ...(merged.key ? { key: merged.key } : {}),
+      ...(merged.ticketsEnvironmentId ? { ticketsEnvironmentId: merged.ticketsEnvironmentId } : {}),
+      ...(merged.ticketsProjectId ? { ticketsProjectId: merged.ticketsProjectId } : {}),
+      ...(merged.ticketsHost ? { ticketsHost: merged.ticketsHost } : {}),
     };
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
@@ -454,20 +470,19 @@ export function IssuesPage() {
     capableEnvironments[0]?.environmentId ??
     null;
 
+  const [openedTicket, setOpenedTicket] = useState<EnvironmentIssueEntry | null>(null);
   const panelListEntry =
     renderedSurface?.kind === "issue"
-      ? (groups
-          .flatMap((group) => group.rows)
-          .find(
-            (row) =>
-              row.environmentId === panelEnvironmentId &&
-              issueEntryKey(row) ===
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? row.host,
-                  projectId: renderedSurface.projectId as ProjectId,
-                }),
-          ) ?? null)
+      ? ([...groups.flatMap((group) => group.rows), ...(openedTicket ? [openedTicket] : [])].find(
+          (row) =>
+            row.environmentId === panelEnvironmentId &&
+            issueEntryKey(row) ===
+              issueEntryKey({
+                ...renderedSurface,
+                host: renderedSurface.host ?? row.host,
+                projectId: renderedSurface.projectId as ProjectId,
+              }),
+        ) ?? null)
       : null;
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>
@@ -603,6 +618,32 @@ export function IssuesPage() {
   }, []);
 
   // Every writable scope the workspace has, for the composer.
+
+  const showTickets = (
+    project: { environmentId: EnvironmentId; projectId: ProjectId } | null,
+    host?: string,
+  ) =>
+    updateSearch({
+      ticketsEnvironmentId: project?.environmentId,
+      ticketsProjectId: project?.projectId,
+      ticketsHost: host,
+    });
+  const ticketProjects = projects.filter((project) =>
+    capableEnvironments.some(
+      (e) =>
+        e.environmentId === project.environmentId &&
+        e.serverConfig?.environment.capabilities.projectTickets === true,
+    ),
+  );
+  const modeSwitch =
+    ticketsOf === null && ticketProjects.length === 0 ? null : (
+      <IssuesModeSwitch
+        byProject={ticketsOf !== null}
+        onChange={(byProject) =>
+          showTickets(byProject ? ticketsProjectToOpen(ticketProjects, readTicketsProject()) : null)
+        }
+      />
+    );
 
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
@@ -809,99 +850,130 @@ export function IssuesPage() {
 
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
             <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
-                  <PullRequestSearchInput
-                    value={search.q ?? ""}
-                    label={gt`Search issues`}
-                    placeholder={gt`Search issues`}
-                    busy={
-                      (search.q ?? "") !== debouncedQuery ||
-                      (debouncedQuery.length > 0 && list.isPending)
-                    }
-                    onChange={(q) => updateSearch({ q: q || undefined })}
-                    onSubmit={(q) => updateSearch({ q: q || undefined })}
-                  />
-                </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
+              {ticketsOf !== null ? (
+                <ProjectTickets
+                  key={pullRequestProjectKey({ ...ticketsOf, id: ticketsOf.projectId })}
+                  modeSwitch={modeSwitch}
+                  {...ticketsOf}
+                  host={search.ticketsHost}
+                  projects={issueFilterProjects(ticketProjects, environmentLabels)}
+                  selected={
+                    rightPanelState.isOpen && renderedSurface?.kind === "issue"
+                      ? renderedSurface
+                      : null
                   }
-                />
-                <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
-                  involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
-                  scopes={filterScopes}
-                  labels={search.label ?? []}
-                  onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
-                />
-                <SavedViewsMenu
-                  kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
-                    // Explicit clears replace the old list scope; the selected issue stays open.
-                    updateSearch({
-                      who: view.who,
-                      status: view.status,
-                      hideProjects: view.hideProjects,
-                      host: view.host,
-                      q: view.q,
-                      label: view.label,
-                      assignee: view.assignee,
-                      order: view.order,
-                    })
-                  }
-                />
-                {hostOptions.length > 1 ? (
-                  <FilterMenu
-                    label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
-                    options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
-                  />
-                ) : null}
-                {creatable.length > 0 ? (
-                  <Button variant="outline" onClick={() => setComposing(true)}>
-                    <PlusIcon aria-hidden className="size-4" />
-                    <T>New issue</T>
-                  </Button>
-                ) : null}
-                <Button
-                  size="icon"
-                  variant="outline"
-                  aria-label={gt`Refresh issues`}
-                  onClick={list.refresh}
-                  disabled={list.isPending}
-                >
-                  <RefreshIcon size="md" refreshing={list.isPending} />
-                </Button>
-              </div>
-              {listBody}
-              {composing ? (
-                <NewIssueDialog
-                  targets={creatable}
-                  close={() => setComposing(false)}
-                  onCreated={({ host, ...issue }) => {
-                    list.refresh();
-                    selectEntry(host === undefined ? issue : { ...issue, host });
+                  onShow={showTickets}
+                  onSelect={(entry) => {
+                    setOpenedTicket(entry);
+                    selectEntry(entry);
+                  }}
+                  onCreated={selectEntry}
+                  onIntent={prefetchEntry}
+                  onSelectPullRequest={(environmentId, reference) => {
+                    if (rightPanelRef === null) return;
+                    useRightPanelStore
+                      .getState()
+                      .openPullRequest(rightPanelRef, { ...reference, environmentId });
                   }}
                 />
-              ) : null}
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {modeSwitch}
+                    <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
+                      <PullRequestSearchInput
+                        value={search.q ?? ""}
+                        label={gt`Search issues`}
+                        placeholder={gt`Search issues`}
+                        busy={
+                          (search.q ?? "") !== debouncedQuery ||
+                          (debouncedQuery.length > 0 && list.isPending)
+                        }
+                        onChange={(q) => updateSearch({ q: q || undefined })}
+                        onSubmit={(q) => updateSearch({ q: q || undefined })}
+                      />
+                    </div>
+                    <PullRequestCompactFilterMenu
+                      label={gt`Sort issues`}
+                      triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                      triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                      outlined
+                      value={search.order ?? "updated"}
+                      options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                      onChange={(order) =>
+                        updateSearch({ order: order === "created" ? "created" : undefined })
+                      }
+                    />
+                    <IssueFiltersMenu
+                      state={search.status}
+                      stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
+                      onState={(status) => updateSearch({ status })}
+                      involvement={search.who}
+                      involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+                      onInvolvement={(who) => updateSearch({ who })}
+                      scopes={filterScopes}
+                      labels={search.label ?? []}
+                      onLabels={(label) => updateSearch({ label })}
+                      assignee={search.assignee}
+                      onAssignee={(assignee) => updateSearch({ assignee })}
+                      projects={filterProjects}
+                      hiddenProjects={hiddenProjects}
+                      onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                    />
+                    <SavedViewsMenu
+                      kind={ISSUE_SAVED_VIEWS}
+                      preferences={search}
+                      onApply={(view) =>
+                        // Explicit clears replace the old list scope; the selected issue stays open.
+                        updateSearch({
+                          who: view.who,
+                          status: view.status,
+                          hideProjects: view.hideProjects,
+                          host: view.host,
+                          q: view.q,
+                          label: view.label,
+                          assignee: view.assignee,
+                          order: view.order,
+                        })
+                      }
+                    />
+                    {hostOptions.length > 1 ? (
+                      <FilterMenu
+                        label={gt`Filter by tracker`}
+                        value={search.host ?? ""}
+                        options={hostOptions}
+                        onChange={(host) => updateSearch({ host: host || undefined })}
+                      />
+                    ) : null}
+                    {creatable.length > 0 ? (
+                      <Button variant="outline" onClick={() => setComposing(true)}>
+                        <PlusIcon aria-hidden className="size-4" />
+                        <T>New issue</T>
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      aria-label={gt`Refresh issues`}
+                      onClick={list.refresh}
+                      disabled={list.isPending}
+                    >
+                      <RefreshIcon size="md" refreshing={list.isPending} />
+                    </Button>
+                  </div>
+                  {listBody}
+                  {composing ? (
+                    <NewIssueDialog
+                      targets={creatable}
+                      close={() => setComposing(false)}
+                      onCreated={({ host, ...issue }) => {
+                        list.refresh();
+                        selectEntry(host === undefined ? issue : { ...issue, host });
+                      }}
+                    />
+                  ) : null}
+                </>
+              )}
             </WorkspacePageContainer>
           </div>
         </div>
