@@ -2718,7 +2718,7 @@ it.effect("an experiment's terms are read from its input as a start reads it", (
     });
     assert.include(yield* problem(bounded, { limit: 0 }), "The input doesn't fit bounded");
     assert.include(yield* problem(bounded, { limit: 7, budget: 9 }), "budget");
-    assert.include(yield* problem(bounded, {}), "It takes { limit: number }");
+    assert.include(yield* problem(bounded, {}), "bounded, which takes { limit: number }: ");
     assert.include(
       yield* problem(workflow("unbounded", options, body), { limit: 7 }),
       "takes no spending limit",

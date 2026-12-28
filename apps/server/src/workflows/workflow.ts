@@ -1427,6 +1427,9 @@ export type ExperimentReading =
     })
   | { readonly problem: string };
 
+/** What a schema found wrong, on one line: each problem with where it is. */
+const problems = (error: unknown) => text(error).trim().replace(/\n\s+/g, " ").replace(/\n/g, "; ");
+
 /** Reads `input` as `definition` would, checked as a start checks it but refusing unknown fields. */
 export const readExperiment = Effect.fn("workflow.readExperiment")(function* (
   definition: WorkflowDefinition,
@@ -1447,13 +1450,13 @@ export const readExperiment = Effect.fn("workflow.readExperiment")(function* (
   if (Result.isFailure(read)) {
     const shape = payloadShape(definition.payload);
     return {
-      problem: `The input doesn't fit ${name}: ${text(read.failure)}${shape === undefined ? "" : `. It takes ${shape}`}`,
+      problem: `The input doesn't fit ${name}${shape === undefined ? "" : `, which takes ${shape}`}: ${problems(read.failure)}`,
     };
   }
   const terms = yield* Effect.result(
     // Its own code, in a file nothing type-checks: whatever it returns is looked at.
     Effect.try({ try: (): unknown => experiment(read.success.payload), catch: text }).pipe(
-      Effect.flatMap((said) => Effect.mapError(decodeTerms(said, { errors: "all" }), text)),
+      Effect.flatMap((said) => Effect.mapError(decodeTerms(said, { errors: "all" }), problems)),
     ),
   );
   if (Result.isFailure(terms)) {

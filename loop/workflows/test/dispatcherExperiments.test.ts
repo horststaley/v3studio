@@ -150,6 +150,12 @@ describe("a project's dispatcher proposing an experiment", () => {
         const again = yield* propose(workflows);
         expect(again.status).toBe("waiting");
         expect(yield* experiments(workflows)).toHaveLength(1);
+        // The same again is a run of its own, on a Yes of its own.
+        yield* answer(workflows, again.runId, "Yes");
+        const both = yield* experiments(workflows);
+        expect(new Set(both.map((run) => run.runId)).size).toBe(2);
+        yield* Effect.forEach(both, (run) => settled(workflows, run.runId));
+        expect(yield* spent(workflows)).toEqual([40_000, 40_000]);
       }),
     );
     expect(w.turns[0]?.prompt).toContain("You may also propose experiments, runs of `stand-in-");
@@ -195,8 +201,10 @@ describe("a project's dispatcher proposing an experiment", () => {
           "This input is for the project other, and yours is example",
         ]);
         const [, misfit] = yield* why({ input: { ...INPUT, limit: -1, budget: 5 } });
-        expect(misfit).toContain("The input doesn't fit stand-in-experiment");
-        expect(misfit).toContain("budget");
+        expect(misfit).toContain("The input doesn't fit stand-in-experiment, which takes {");
+        expect(misfit).toMatch(
+          /}: Expected no excess property at \["budget"\]; Expected [^\n]* at \["limit"\]$/,
+        );
       }),
     );
     await on(
