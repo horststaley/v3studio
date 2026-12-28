@@ -16,7 +16,7 @@ const Kept = Schema.Struct({
       text: Schema.String,
       /** Must be fixed before a merge. */
       beforeMerge: Schema.Boolean,
-      /** The builder step it was given to; null while it waits. */
+      /** The builder step it was given to, and leaves with once that is done; null while it waits. */
       given: Schema.NullOr(Schema.Struct({ step: Schema.String, at: Schema.String })),
     }),
   ),
@@ -28,7 +28,9 @@ export type Message = typeof Message.Type;
 
 const keptOf = (runId: string) => store.entry(keys.runMessages(runId), Kept);
 const now = Effect.map(Effect.sync(Date.now), (at) => new Date(at).toISOString());
-const waiting = (kept: Kept) => kept.messages.filter((message) => message.given === null);
+/** Whether a message waits that must be fixed before a merge. */
+const holds = (kept: Kept) =>
+  kept.messages.some((message) => message.given === null && message.beforeMerge);
 
 /** Changes a run's entry, if it has one: a run from before there were any has none. */
 const change = (runId: string, how: (kept: Kept) => Kept | undefined) =>
@@ -44,18 +46,18 @@ export const open = (runId: string) =>
     ),
   );
 
-/**
- * Every message that waits, now given to builder step `name`, after those it was given before: the
- * same ones if it is run again. What an earlier step was given is dropped, as its brief has it.
- */
+/** Every message kept, now given to builder step `name`: the same ones, and any new, if it is run again. */
 export const give = Effect.fn("messages.give")(function* (runId: string, name: string) {
   const at = yield* now;
   let given: ReadonlyArray<Message> = [];
   yield* change(runId, (kept) => {
-    const messages = kept.messages
-      .filter((message) => message.given === null || message.given.step === name)
-      .map((message) => ({ ...message, given: message.given ?? { step: name, at } }));
-    given = messages.map(({ text, beforeMerge }) => ({ text, beforeMerge }));
+    const messages = kept.messages.map((message) => ({
+      ...message,
+      given: message.given ?? { step: name, at },
+    }));
+    given = messages
+      .filter((message) => message.given.step === name)
+      .map(({ text, beforeMerge }) => ({ text, beforeMerge }));
     return { ...kept, messages };
   });
   return given;
@@ -63,9 +65,7 @@ export const give = Effect.fn("messages.give")(function* (runId: string, name: s
 
 /** Whether a message waits that must be fixed before a merge. */
 export const holdsMerge = (runId: string) =>
-  Effect.map(keptOf(runId).get, (kept) =>
-    Option.exists(kept, (value) => waiting(value).some((message) => message.beforeMerge)),
-  );
+  Effect.map(keptOf(runId).get, (kept) => Option.exists(kept, holds));
 
 /**
  * As `holdsMerge`, and when none waits the run is at its merge from here on, in the same write: the
@@ -74,7 +74,7 @@ export const holdsMerge = (runId: string) =>
 export const beginMerge = Effect.fn("messages.beginMerge")(function* (runId: string) {
   let held = false;
   yield* change(runId, (kept) => {
-    held = waiting(kept).some((message) => message.beforeMerge);
+    held = holds(kept);
     return held ? kept : { ...kept, merging: true };
   });
   return held;
@@ -83,20 +83,24 @@ export const beginMerge = Effect.fn("messages.beginMerge")(function* (runId: str
 /** The run left its merge without one. */
 export const leaveMerge = (runId: string) => change(runId, (kept) => ({ ...kept, merging: false }));
 
-/** What a run never gave its builder, for the dispatcher to hear of once the run ended. */
-export const neverGiven = (runId: string) =>
+/** Builder step `name` is done, and so are the messages it was given. */
+export const finish = (runId: string, name: string) =>
+  change(runId, (kept) => ({
+    ...kept,
+    messages: kept.messages.filter((message) => message.given?.step !== name),
+  }));
+
+/** The messages no builder step was done with, for the dispatcher to hear of once the run ended. */
+export const undone = (runId: string) =>
   Effect.map(keptOf(runId).get, (kept) =>
     Option.match(kept, {
       onNone: (): ReadonlyArray<string> => [],
-      onSome: (value) => waiting(value).map((message) => message.text),
+      onSome: (value) => value.messages.map((message) => message.text),
     }),
   );
 
-/** At a run's end: only what it never gave stays, until the dispatcher is told. */
+/** At a run's end: its entry stays only for what is undone, until the dispatcher is told. */
 export const atEnd = (runId: string) =>
-  change(runId, (kept) => {
-    const messages = waiting(kept);
-    return messages.length === 0 ? undefined : { ...kept, messages };
-  });
+  change(runId, (kept) => (kept.messages.length === 0 ? undefined : kept));
 
 export const forget = (runId: string) => keptOf(runId).delete;

@@ -541,7 +541,7 @@ export const ticket = workflow(
     yield* step(
       "build/kept",
       { returns: Schema.Void, label: saved },
-      remember(run.id, built.thread),
+      Effect.andThen(remember(run.id, built.thread), messages.finish(run.id, "build")),
     );
     const opened = yield* step(
       "pr",
@@ -616,7 +616,7 @@ export const ticket = workflow(
       yield* step(
         `${name}/kept`,
         { returns: Schema.Void, label: saved },
-        remember(run.id, fixed.thread),
+        Effect.andThen(remember(run.id, fixed.thread), messages.finish(run.id, name)),
       );
       return fixed.value;
     });

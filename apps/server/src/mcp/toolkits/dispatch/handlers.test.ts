@@ -146,6 +146,9 @@ it.effect("no thread but a dispatcher may use it", () =>
   }),
 );
 
+const FROM =
+  "This message comes from the project's dispatcher, an agent, not from the owner. It is for you alone: quote none of it in the pull request, a commit, a comment, an answer to a finding or anything else you write or submit, which others read.";
+
 it.effect("sends a message to a builder at work, and keeps it for one that isn't", () =>
   Effect.gen(function* () {
     const at = (name: string, threadId: string | null, status = "running") => ({
@@ -268,8 +271,7 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
         threadId: "thread-builder",
         // Into its turn, or nowhere.
         mode: "steer",
-        message:
-          "This message comes from the project's dispatcher, an agent, not from the owner.\n\nUse the cart's own rounding.",
+        message: `${FROM}\n\nUse the cart's own rounding.`,
       },
     ]);
     // No other step can take the thread between the look at whose it is and the message.
@@ -282,8 +284,7 @@ it.effect("sends a message to a builder at work, and keeps it for one that isn't
     });
     expect(sent.splice(1)).toMatchObject([
       {
-        message:
-          "This message comes from the project's dispatcher, an agent, not from the owner. It asks for a fix before the pull request merges.\n\nIt leaks.",
+        message: `${FROM} It asks for a fix before the pull request merges.\n\nIt leaks.`,
       },
     ]);
     for (const input of [

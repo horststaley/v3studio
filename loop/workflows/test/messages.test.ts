@@ -302,8 +302,10 @@ describe("a run's kept messages", () => {
       const put = (all: ReadonlyArray<ReturnType<typeof one>>) =>
         store.set("run-messages/r1/", JSON.stringify({ merging: false, messages: all }));
       yield* put([one("first", false, "build"), one("second", true), one("third", false)]);
+      // Once the step that was given one is done, so is the message.
+      yield* messages.finish("r1", "build");
       expect(yield* messages.beginMerge("r1")).toBe(true);
-      expect(yield* messages.neverGiven("r1")).toEqual(["second", "third"]);
+      expect(yield* messages.undone("r1")).toEqual(["second", "third"]);
       const given = [
         { text: "second", beforeMerge: true },
         { text: "third", beforeMerge: false },
@@ -311,19 +313,17 @@ describe("a run's kept messages", () => {
       // Stopped after the write and before its result was kept, the step runs again.
       expect(yield* messages.give("r1", "fix/1")).toEqual(given);
       expect(yield* messages.give("r1", "fix/1")).toEqual(given);
-      // What an earlier step was given is kept no longer.
-      expect(yield* store.get("run-messages/r1/")).not.toContain("first");
       expect(yield* messages.give("r1", "fix/2")).toEqual([]);
       expect(yield* messages.beginMerge("r1")).toBe(false);
       expect(JSON.parse((yield* store.get("run-messages/r1/")) ?? "")).toMatchObject({
         merging: true,
       });
-      // At the end only what was never given stays, for the dispatcher to be told.
+      // A run that ends before the step is done, as one whose agent never started, still tells them.
+      yield* messages.atEnd("r1");
+      expect(yield* messages.undone("r1")).toEqual(["second", "third"]);
+      yield* messages.finish("r1", "fix/1");
       yield* messages.atEnd("r1");
       expect(yield* store.get("run-messages/r1/")).toBeUndefined();
-      yield* put([one("first", false, "build"), one("late", false)]);
-      yield* messages.atEnd("r1");
-      expect(yield* messages.neverGiven("r1")).toEqual(["late"]);
       // A run with no entry has nothing to give and holds nothing.
       expect(yield* messages.give("r2", "build")).toEqual([]);
       expect(yield* messages.beginMerge("r2")).toBe(false);

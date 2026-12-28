@@ -6,6 +6,9 @@ describe("whether a ticket reads as the owner saw it", () => {
   it.each([
     ["a list's mark", "Do:\n\n- one\n- two", "Do:\n\n* one\n* two"],
     ["a nested list's mark", "- one\n    - in it", "* one\n    + in it"],
+    ["the marks of items in one line", "- one\n  - - two", "* one\n  * + two"],
+    ["a mark under a numbered list", "Do:\n1. a\n2. b\n\n- c", "Do:\n1. a\n2. b\n\n* c"],
+    ["a mark in a numbered item", "1. - one", "1. * one"],
     ["the mark of an item with no text", "-\n- two", "*\n* two"],
     [
       "a list's mark after an item's code block",
@@ -64,6 +67,12 @@ describe("whether a ticket reads as the owner saw it", () => {
       "- a\nb\n  ```\n```\n- old",
       "- a\nb\n  ```\n```\n+ old",
     ],
+    [
+      "a sign in code after a number that starts no list",
+      "Do:\n2. x\n\n    - y",
+      "Do:\n2. x\n\n    + y",
+    ],
+    ["spaces on a line that ends indented code", "    x\n      \ny", "    x\ny"],
     ["spaces at the end of quoted code", ">     a", ">     a  "],
     ["spaces in a quoted code block", "> ```\n> a\n> ```", "> ```\n> a  \n> ```"],
     ["a sign after a space Markdown keeps", "\u00a0- a", "\u00a0+ a"],

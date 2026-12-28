@@ -53,8 +53,12 @@ const asSeen = (body: string) => {
         left = items.at(-1);
         items = items.slice(0, -1);
       }
-      if (last === "code") gap.push(raw);
-      else last = "blank";
+      if (last !== "code") last = "blank";
+      else {
+        gap.push(raw);
+        // As deep as the code, some readers keep it as a line of the code, also at its end.
+        if (at - (items.at(-1) ?? 0) >= 4) lines.push(...gap.splice(0));
+      }
       continue;
     }
     const inside = items.filter((start) => start <= at);
@@ -71,6 +75,11 @@ const asSeen = (body: string) => {
       (open !== undefined && (code || at >= open)) ||
       // Which of the two, and so whether a code block starts here, depends on the lines above.
       (code && FENCE.test(said)) ||
+      // Right under a line, a list that starts at another number than 1 may be that line's next.
+      (next !== null &&
+        last !== "blank" &&
+        inside.length === items.length &&
+        /^(?!1[.)])\d/.test(said)) ||
       // Right under text, a mark alone makes a heading; under code, readers differ.
       (alone && (last === "code" || (last === "text" && inside.length === items.length)))
     ) {
@@ -82,13 +91,18 @@ const asSeen = (body: string) => {
     else if ((code && last === "blank") || (left !== undefined && at >= left)) lines.push("");
     gap = [];
     left = undefined;
-    const item = next !== null && !/^\d/.test(said);
     items = inside;
     last = code ? "code" : alone ? "mark" : "text";
     let rest = said;
+    let line = raw;
     // An item's text can start with an item of its own, as in `- - a`.
     while (next !== null) {
       const [whole, mark = "", gap = ""] = next;
+      // One mark for all three, which no line can hold.
+      if (!/^\d/.test(mark)) {
+        const before = raw.length - text.length + said.length - rest.length;
+        line = `${line.slice(0, before)}\n${line.slice(before + 1)}`;
+      }
       const from = (rest === said ? at : under) + mark.length;
       const wide = column(gap, from) - from;
       // Past four spaces, its text is code that starts one after the mark.
@@ -100,9 +114,7 @@ const asSeen = (body: string) => {
       if (wide > 4) last = "code";
       next = wide > 4 || RULE.test(rest) ? null : ITEM.exec(rest);
     }
-    const line = last === "code" ? raw : raw.replace(/[ \t]+$/, "");
-    // One mark for all three, which no line can hold.
-    lines.push(item ? line.replace(/[*+-]/, "\n") : line);
+    lines.push(last === "code" ? line : line.replace(/[ \t]+$/, ""));
     const mark = last === "code" ? undefined : FENCE.exec(rest)?.[1];
     if (mark !== undefined) {
       fence = { mark, under };

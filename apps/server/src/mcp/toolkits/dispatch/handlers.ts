@@ -263,7 +263,8 @@ const start = Effect.fn("dispatch.start")(function* (
   return { runId, status: run.value.status, text: run.value.detail ?? "" };
 });
 
-const FROM = "This message comes from the project's dispatcher, an agent, not from the owner.";
+const FROM =
+  "This message comes from the project's dispatcher, an agent, not from the owner. It is for you alone: quote none of it in the pull request, a commit, a comment, an answer to a finding or anything else you write or submit, which others read.";
 /** How to be heard once the run is at its merge, by the merge card it has open, if it does. */
 const atMerge = (runId: string, questions: ReadonlyArray<{ readonly name: string }>) => {
   const card = questions.find((question) => question.name.startsWith("merge/"));
@@ -356,7 +357,7 @@ const message = Effect.fn("dispatch.message")(function* (
       return {
         runId,
         status: found.run.status,
-        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.${read === "" ? "" : `${read}; it gets it again.`}`,
+        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so has it too.${read === "" ? "" : `${read}; it gets it again.`}`,
       };
     case "merging":
       return yield* invalid(`${atMerge(runId, found.questions)}${unkept}`);

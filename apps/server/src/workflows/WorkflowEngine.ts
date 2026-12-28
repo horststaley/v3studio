@@ -169,7 +169,7 @@ const RunMessages = Schema.Struct({
 const RunMessagesJson = Schema.fromJsonString(RunMessages);
 const decodeRunMessages = Schema.decodeEffect(RunMessagesJson);
 const encodeRunMessages = Schema.encodeEffect(RunMessagesJson);
-/** The most messages, and characters of them, that wait at once: a brief has room for no more. */
+/** The most messages, and characters of them, a run keeps at once: a brief has room for no more. */
 const MESSAGES_KEPT = 20;
 const MESSAGES_SIZE = 40_000;
 
@@ -1558,9 +1558,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (row === undefined) return "not_taken" as const;
           const held = yield* Effect.orDie(decodeRunMessages(row));
           if (beforeMerge && held.merging) return "merging" as const;
-          const waiting = held.messages.filter((message) => message.given === null);
-          const size = waiting.reduce((sum, message) => sum + message.text.length, text.length);
-          if (waiting.length >= MESSAGES_KEPT || size > MESSAGES_SIZE) return "full" as const;
+          // Those given count until their step is done: one that starts its job again gets all.
+          const size = held.messages.reduce(
+            (sum, message) => sum + message.text.length,
+            text.length,
+          );
+          if (held.messages.length >= MESSAGES_KEPT || size > MESSAGES_SIZE) return "full" as const;
           const messages = [...held.messages, { id, at, text, beforeMerge, given: null }];
           yield* keyValues.set(key, yield* Effect.orDie(encodeRunMessages({ ...held, messages })));
           return "kept" as const;

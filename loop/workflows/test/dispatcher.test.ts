@@ -71,7 +71,8 @@ describe("a project's dispatcher", () => {
     expect(one).not.toContain("GEN-1204");
   });
 
-  it("is told once what a run that ended never gave its builder", async () => {
+  it("is told once, whole, what the builder of a run that ended was not done with", async () => {
+    const LONG = `Round once. ${"Then sum the lines. ".repeat(40)}`;
     const w = world({ runs: 1, wakes: 6 });
     await w.run(
       Effect.gen(function* () {
@@ -82,7 +83,7 @@ describe("a project's dispatcher", () => {
             yield* w.watch;
             yield* w.restsAt("events/2");
             const { runId } = yield* w.ticket("keep", "GEN-1212 Round the totals");
-            for (const text of ["Round once.", 'Say "done".']) {
+            for (const text of [LONG, 'Say "done".']) {
               expect(yield* workflows.keepMessage(runId, { text, beforeMerge: false })).toBe(
                 "kept",
               );
@@ -102,7 +103,7 @@ describe("a project's dispatcher", () => {
     const told = wakes(w.turns).filter((turn) => turn.prompt.includes("Round once."));
     expect(told).toHaveLength(1);
     expect(told[0]?.prompt).toContain(
-      'The run "GEN-1212 Round the totals" was cancelled. Its builder never got 2 messages you had sent: "Round once. / Say \\"done\\".".',
+      `The run "GEN-1212 Round the totals" was cancelled. It ended before its builder was done with a step that had these 2 messages of yours: ${JSON.stringify(`${LONG}\n\nSay "done".`)}.`,
     );
   });
 

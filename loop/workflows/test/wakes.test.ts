@@ -107,9 +107,6 @@ describe("waking a project's dispatcher", () => {
       ids.map((id) => run(id, "completed", { title: long, detail: long })),
       busy,
       1,
-      [],
-      new Map(),
-      new Map(ids.map((id) => [id, [long, long]])),
     ).state;
     const first = take(told, "run-1", 1);
     expect([first.events.length, first.more]).toEqual([BATCH_MOST, true]);
@@ -117,6 +114,25 @@ describe("waking a project's dispatcher", () => {
     const second = take(sentAt(first.state, 100, { run: "run-1", n: 1 }), "run-1", 2);
     expect([second.events.length, second.more]).toEqual([7, false]);
     expect(second.events[0]?.id).toBe(`${BATCH_MOST + 1}/ended`);
+  });
+
+  it("tells the dispatcher's own messages whole, over more messages when they are long", () => {
+    const ids = ["1", "2", "3"];
+    const text = "Round each line first. ".repeat(1_700);
+    const told = watch(
+      watch(undefined, [], busy, 0).state,
+      ids.map((id) => run(id, "cancelled")),
+      busy,
+      1,
+      [],
+      new Map(),
+      new Map(ids.map((id) => [id, [text]])),
+    ).state;
+    const first = take(told, "run-1", 1);
+    expect([first.events.length, first.more]).toEqual([2, true]);
+    const said = wakeText("example", first.events, { going: 0, number: 2 });
+    expect(said).toContain(`that had this message of yours: ${JSON.stringify(text)}.`);
+    expect(said.length).toBeLessThan(120_000);
   });
 
   it("tells long answers whole, over more messages, and cuts only one no message could hold", () => {

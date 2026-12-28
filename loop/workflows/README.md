@@ -415,12 +415,15 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   brief quotes each and says it comes from the dispatcher, an agent, not the owner. Only a builder
   gets one: a reviewer judges without the dispatcher's word, and no card shows it. A builder step
   that starts its job again, as once you resume a run that paused at it, starts with what came
-  since too; the run's page shows only what the step was first given.
+  since too; the run's page shows only what the step was first given. Where its agent couldn't be
+  started at all, resuming starts that same agent with the brief it had, and what came since waits
+  for the next builder step.
   - `beforeMerge` marks a message whose point must be fixed before the merge: the run then does a
     fix round instead of asking to merge (step 6). Once the run is at its merge it keeps no such
     message, and the answer says to put advice on the merge card instead.
-  - A run keeps at most 20 messages at once, 40,000 characters in all. If it ends with some never
-    given, the watcher says so, with their text, when it tells the dispatcher of the end.
+  - A run keeps at most 20 messages at once, 40,000 characters in all, each until the builder step
+    it was given to is done. If the run ends before that, the watcher says so, with their text, when
+    it tells the dispatcher of the end.
   - A run that had read its ticket before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
@@ -527,8 +530,9 @@ What a maintainer could get wrong:
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
-  The owner's answer to a dispatcher's question, and the question, are quoted whole; a message
-  that would grow too long leaves the rest of its events to the next.
+  The owner's answer to a dispatcher's question, the question, and the dispatcher's own messages a
+  builder wasn't done with are quoted whole; a message that would grow too long leaves the rest of
+  its events to the next.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
   loop's settings are next saved or the server starts again (turning the dispatcher off and on

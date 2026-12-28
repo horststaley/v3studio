@@ -3931,6 +3931,12 @@ it.effect("a run keeps messages only while it takes them, and none past its merg
         for (let more = 3; more <= 20; more++) assert.equal(yield* keep(`${more}`), "kept");
         assert.equal(yield* keep("21"), "full");
         assert.equal((yield* waiting).length, 20);
+        // Those a builder step was given count until it is done with them.
+        const given = { step: "fix/1", at: "2026-12-27T00:00:00.000Z" };
+        const one = { id: "a", at: given.at, text: "x".repeat(39_999), beforeMerge: false, given };
+        yield* workflows.storeSet(key, { merging: false, messages: [one] });
+        assert.equal(yield* keep("ab"), "full");
+        assert.equal(yield* keep("a"), "kept");
         // At its merge, only what need not be fixed first.
         yield* workflows.storeSet(key, { merging: true, messages: [] });
         assert.equal(yield* keep("late", true), "merging");

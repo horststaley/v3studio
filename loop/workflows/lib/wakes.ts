@@ -82,8 +82,8 @@ export const WakeEvent = Schema.Struct({
   answer: Schema.optional(Answered),
   /** For `report`: which, and what it covers. */
   report: Schema.optional(Report),
-  /** For `ended`: the dispatcher's messages the run never gave its builder. */
-  neverGiven: Schema.optional(Schema.Array(Schema.String)),
+  /** For `ended`: the dispatcher's messages no builder step of the run was done with. */
+  undone: Schema.optional(Schema.Array(Schema.String)),
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
@@ -226,8 +226,8 @@ export const watch = (
   proposals: ReadonlyArray<Listed> = [],
   /** The owner's answers to those of them that are questions, by run. */
   answers: ReadonlyMap<string, Answered> = new Map(),
-  /** The dispatcher's messages that ended runs never gave their builders, by run. */
-  neverGiven: ReadonlyMap<string, ReadonlyArray<string>> = new Map(),
+  /** The dispatcher's messages that no builder step of an ended run was done with, by run. */
+  undone: ReadonlyMap<string, ReadonlyArray<string>> = new Map(),
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
   const ended = proposals.filter((run) => run.status !== "waiting" || isExperiment(run.key));
@@ -237,8 +237,8 @@ export const watch = (
     if (event.kind !== "ended") return [event];
     const answer = answers.get(run.id);
     if (answer !== undefined) return [{ ...event, kind: "answered", answer }];
-    const messages = neverGiven.get(run.id) ?? [];
-    return [messages.length === 0 ? event : { ...event, neverGiven: messages }];
+    const messages = undone.get(run.id) ?? [];
+    return [messages.length === 0 ? event : { ...event, undone: messages }];
   });
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
@@ -364,12 +364,12 @@ export const markReport = (
 };
 
 /**
- * The most events one message tells. A line is at most about 2,100 characters (three quotes of
- * 300, each escaped at worst to double), so a batch stays under the server's 120,000 a message:
+ * The most events one message tells. A line is at most about 1,400 characters (two quotes of 300,
+ * each escaped at worst to double), so a batch stays well under the server's 120,000 a message:
  * one over it would be refused every time, and its events never told.
  */
 export const BATCH_MOST = 50;
-/** The most characters of events in one message: an owner's answer is told whole, however long. */
+/** The most characters of events in one message: some text is told whole, however long. */
 const MESSAGE_MOST = 100_000;
 
 /**
@@ -449,7 +449,7 @@ export const quote = (text: string) => {
   );
 };
 
-/** One answer longer than this, as quoted, is cut: a message past the server's limit never goes. */
+/** Text longer than this, as quoted, is cut: a message past the server's limit never goes. */
 const WORDS_MOST = 50_000;
 /** Text whole and exactly as given, in quotes that nothing in it can close. */
 const exactly = (text: string) => {
@@ -490,7 +490,7 @@ export const ENDINGS: Record<string, string> = {
 const untold = (messages: ReadonlyArray<string>) =>
   messages.length === 0
     ? ""
-    : ` Its builder never got ${messages.length === 1 ? "a message" : `${messages.length} messages`} you had sent: ${quote(messages.join(" / "))}.`;
+    : ` It ended before its builder was done with a step that had ${messages.length === 1 ? "this message" : `these ${messages.length} messages`} of yours: ${exactly(messages.join("\n\n"))}.`;
 
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
@@ -498,7 +498,7 @@ const line = (event: WakeEvent) => {
   const run = `The run ${quote(event.title)}`;
   switch (event.kind) {
     case "ended":
-      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${untold(event.neverGiven ?? [])}${link}`;
+      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${untold(event.undone ?? [])}${link}`;
     case "failed":
       return `${run} paused for the ${ordinal(event.pauses)} time, because a step failed.${said("It said:")}${link}`;
     case "asks":
