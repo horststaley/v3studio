@@ -344,10 +344,10 @@ export function WorkflowRunFeed({
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
-  const chat = dispatcher ? workflowChatOf(run, steps) : null;
+  const chat = workflowChatOf(run, dispatcher, steps);
   /** A dispatcher reads as the times it was woken; all steps are its timeline, as any run's. */
   const log = dispatcher && !all;
-  // A thread left out here is still opened from the step it is on.
+  // A thread left out here is opened as the run's chat, or from the step it is on.
   const references = (detail.data?.references ?? []).filter(hasWorkflowLinkText);
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
@@ -374,6 +374,7 @@ export function WorkflowRunFeed({
           children: workflowRunChildren(node, detail.data),
           nowMs,
           all,
+          resolve: m,
         });
   const feed = timeline === null ? null : buildWorkflowFeed(timeline);
   const beats = workflowFeedBeats(feed ?? []);
@@ -633,7 +634,12 @@ export function WorkflowRunFeed({
             ) : null}
           </p>
           {chat === null ? null : (
-            <Button size="sm" className="mt-2" onClick={() => onOpenThread(chat)}>
+            <Button
+              size="sm"
+              variant={dispatcher ? "default" : "outline"}
+              className="mt-2"
+              onClick={() => onOpenThread(chat)}
+            >
               <MessageSquareIcon aria-hidden />
               <T>Open its chat</T>
             </Button>
@@ -1289,7 +1295,7 @@ function WorkflowTimeline({
       const key = `quick:${row.steps[0]?.name}`;
       // Keyed by its first step, as that step's own row was, so regrouping does not remount it.
       const itemKey = row.steps[0]?.name ?? key;
-      const names = row.steps.map(workflowStepText);
+      const names = row.steps.map((step) => workflowStepText(step, m));
       items.push({
         key: itemKey,
         body: (
@@ -1876,7 +1882,7 @@ function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
       <ul className="space-y-1.5 text-sm">
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
-            <span className="font-semibold">{workflowStepText(step)}</span>
+            <span className="font-semibold">{workflowStepText(step, m)}</span>
             <ResultLines lines={workflowShownResult(step.result)} />
             <WorkflowDetails lines={workflowStepDetails(step, m)} />
           </li>

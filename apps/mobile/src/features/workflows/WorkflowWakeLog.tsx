@@ -1,7 +1,7 @@
 import { workflowWakeDays } from "@t3tools/client-runtime/workflow-list";
 import type { WorkflowStep } from "@t3tools/contracts/workflow";
 import { T, useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -17,6 +17,7 @@ export function WorkflowWakeLog(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const nowMs = useNowMinuteMs();
+  const { fontScale } = useWindowDimensions();
   const days = workflowWakeDays(props.steps, m, { locale, nowMs });
   if (days.length === 0) {
     return (
@@ -39,7 +40,14 @@ export function WorkflowWakeLog(props: {
               className="flex-row gap-3 rounded-lg px-1 py-2 active:bg-subtle"
               onPress={() => props.onOpenStep(step)}
             >
-              <Text className="w-16 text-xs leading-5 text-foreground-muted">{time}</Text>
+              {/* Wide enough for "10:44 AM" at the reader's text size, and never broken in two. */}
+              <Text
+                numberOfLines={1}
+                className="shrink-0 text-xs leading-5 text-foreground-muted tabular-nums"
+                style={{ minWidth: 64 * fontScale }}
+              >
+                {time}
+              </Text>
               <View className="min-w-0 flex-1 gap-0.5">
                 <Text className="font-t3-medium text-sm text-foreground">{why}</Text>
                 <Text

@@ -1,6 +1,7 @@
 import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
 import {
   workflowList,
+  workflowListOpensOn,
   workflowListWords,
   type WorkflowList,
   type WorkflowListRow,
@@ -385,11 +386,12 @@ function WorkflowRuns() {
     />
   ));
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
-  const shown =
-    tab ??
-    (withRuns.some(({ snapshot }) => snapshot.runs.some((run) => run.endedAt === null))
-      ? "running"
-      : "all");
+  const opening = withRuns.some(({ snapshot }) => workflowListOpensOn(snapshot) === "running")
+    ? "running"
+    : "all";
+  const shown = tab ?? opening;
+  // Chosen once, so a run that starts or ends never swaps the list being read.
+  if (tab === null && settled && withRuns.length > 0) setTab(opening);
   const threadByKey = new Map(
     threads.map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
   );

@@ -2,7 +2,10 @@ import { act, createContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
+const header = vi.hoisted(() => ({
+  options: {} as Record<string, unknown>,
+  usesSplitView: false,
+}));
 
 vi.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => props.children,
@@ -40,7 +43,7 @@ vi.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));
 vi.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
-  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: header.usesSplitView } }),
 }));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
 vi.mock("../../features/layout/inspector-bar-store", () => ({
@@ -55,6 +58,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
 }));
 
 import { AppBar } from "./AppBar";
+import { PaneContext, type PaneRole } from "./Pane";
 
 let root: Root | null = null;
 
@@ -62,6 +66,7 @@ afterEach(() => {
   if (root) act(() => root?.unmount());
   root = null;
   header.options = {};
+  header.usesSplitView = false;
 });
 
 it("turns swipe-back on again when a guarded form has nothing left to lose", () => {
@@ -78,4 +83,26 @@ it("turns swipe-back on again when a guarded form has nothing left to lose", () 
 
   render(false);
   expect(header.options).toMatchObject({ gestureEnabled: true, headerBackVisible: true });
+});
+
+it("keeps Back on a chat that has no list beside it, though the window has room for one", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  header.usesSplitView = true;
+  const appBarRoot = createRoot(document.createElement("div"));
+  root = appBarRoot;
+  const render = (pane: PaneRole | null) =>
+    act(() =>
+      appBarRoot.render(
+        <PaneContext value={pane}>
+          <AppBar title="Garden dispatcher" onBackToList={() => {}} />
+        </PaneContext>,
+      ),
+    );
+
+  render("content");
+  expect(header.options).toMatchObject({ headerBackVisible: false });
+
+  // Opened from the Workflows tab, which is one page.
+  render(null);
+  expect(header.options).toMatchObject({ headerBackVisible: true });
 });

@@ -36,8 +36,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
-// The rail's centre is 10pt in; a row is 36pt tall with its mark centred 18pt down. A fork's steps
-// are 32pt rows whose dots sit 39pt in and 16pt down, so the branch can be drawn without measuring.
+// The rail's centre is 10pt in; a row is at least 36pt tall with its mark centred 18pt down. A
+// fork's steps are rows of at least 32pt whose dots sit 39pt in and 16pt down, so the branch can be
+// drawn without measuring.
 const ROW = 36;
 const SUB_ROW = 32;
 
@@ -178,12 +179,11 @@ function TimelineRow(props: {
       ) : (
         <StepMark tone={props.tone} palette={props.palette} />
       )}
-      {/* The name keeps its room; what came of it gives way first. */}
-      <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
+      {/* The name is never cut: it wraps, and what came of it goes under a long one. */}
+      <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-2">
         <Text
-          numberOfLines={1}
           className={cn(
-            "max-w-[60%] text-sm",
+            "max-w-full text-sm",
             live ? "font-t3-medium text-foreground" : "text-foreground-secondary",
           )}
         >
@@ -193,7 +193,7 @@ function TimelineRow(props: {
           <Text
             numberOfLines={1}
             className={cn(
-              "min-w-0 flex-1 text-xs",
+              "min-w-0 shrink grow basis-[38%] text-xs",
               props.asideFailed === true ? "text-danger-foreground" : "text-foreground-muted",
             )}
           >
@@ -202,16 +202,22 @@ function TimelineRow(props: {
         )}
       </View>
       {props.verb === null ? null : (
-        <Text className={cn("text-xs", VERB_TONE[props.verbTone ?? "working"])}>{props.verb}</Text>
+        <Text className={cn("text-xs leading-5", VERB_TONE[props.verbTone ?? "working"])}>
+          {props.verb}
+        </Text>
       )}
-      <Text className="min-w-10 text-right text-xs text-foreground-muted tabular-nums">
-        {props.time ?? ""}
-      </Text>
+      {props.time === null ? null : (
+        <Text className="min-w-10 text-right text-xs leading-5 text-foreground-muted tabular-nums">
+          {props.time}
+        </Text>
+      )}
     </>
   );
-  const height = props.sub === true ? SUB_ROW : ROW;
+  // The mark stays level with the first line, where the rail meets it.
+  const minHeight = props.sub === true ? SUB_ROW : ROW;
+  const rowStyle = { minHeight, paddingVertical: (minHeight - 20) / 2 };
   return props.onPress === undefined ? (
-    <View className="flex-row items-center gap-2.5" style={{ height }}>
+    <View className="flex-row items-start gap-2.5" style={rowStyle}>
       {body}
     </View>
   ) : (
@@ -219,8 +225,8 @@ function TimelineRow(props: {
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={props.onPress}
-      className="flex-row items-center gap-2.5 active:opacity-60"
-      style={{ height }}
+      className="flex-row items-start gap-2.5 active:opacity-60"
+      style={rowStyle}
     >
       {body}
     </Pressable>
@@ -358,7 +364,13 @@ function BranchBack(props: { readonly palette: Palette }) {
 const styles = StyleSheet.create({
   absolute: { position: "absolute" },
   // The dot's slot puts its centre on the branch, 39pt in.
-  dotSlot: { width: 20, marginLeft: 29, alignItems: "center", justifyContent: "center" },
+  dotSlot: {
+    width: 20,
+    height: 20,
+    marginLeft: 29,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });
 
 /** A heading over the steps of one group, such as a review round, on the rail. */
@@ -554,7 +566,7 @@ export function WorkflowTimeline(props: {
     }
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
-      const labels = row.steps.map(workflowStepText);
+      const labels = row.steps.map((step) => workflowStepText(step, m));
       items.push({
         key: names[0] ?? "quick",
         startMs: row.startMs,

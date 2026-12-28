@@ -556,10 +556,11 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     render: () => (
       <WorkspaceNativeTabs
         tabsInSidebarColumn={props.nativeColumns && !workspacePage && deviceType === "pad"}
+        // They'd cover the foot of a page opened over them, such as a chat's message box.
         hidden={
           projection.detail.length > 0 &&
           !primaryVisible &&
-          !layout.usesSplitView &&
+          (!layout.usesSplitView || (props.nativeColumns && workspacePage)) &&
           (metrics?.verticalBarEdge ?? "none") === "none"
         }
       >

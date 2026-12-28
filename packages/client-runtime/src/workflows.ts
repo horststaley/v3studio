@@ -537,19 +537,21 @@ const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
  */
 const untitledStepLabel = (
   step: Pick<WorkflowStep, "name"> & { readonly kind?: string | undefined },
+  resolve: M,
 ) =>
   step.name.split("/").includes("kept")
     ? "Saved its place"
     : step.kind === "sleep"
-      ? "Waiting"
+      ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
       : step.kind === "queue"
-        ? "Waiting for its turn"
+        ? resolve(msg("Waiting for its turn"))
         : readableWorkflowStepName(step.name);
 
 /** What a step reads as on its own row: its title, else its name made readable. */
 export const workflowStepLabel = (
   step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string | undefined },
-) => workflowStepTitle(step) ?? untitledStepLabel(step);
+  resolve: M = mSource,
+) => workflowStepTitle(step) ?? untitledStepLabel(step, resolve);
 
 /**
  * What a step among its run's `steps` came to once it ended, and the points under it: an old
@@ -568,7 +570,10 @@ export function workflowStepOutcomeAmong(
 /** What a step reads as in a line: what it came to once it ended, else its row's words. */
 export const workflowStepText = (
   step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome"> & { readonly kind?: string },
-) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
+  resolve: M = mSource,
+) =>
+  (step.status === "running" ? null : workflowStepOutcome(step)) ??
+  workflowStepLabel(step, resolve);
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 
@@ -1121,8 +1126,10 @@ export function buildWorkflowTimeline(input: {
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
   readonly all?: boolean;
+  readonly resolve?: M;
 }): WorkflowTimeline {
   const all = input.all === true;
+  const resolve = input.resolve ?? mSource;
   const childByStep = new Map(
     input.children
       .filter((child) => child.parentRunId === input.run.runId && child.parentStep !== null)
@@ -1183,7 +1190,7 @@ export function buildWorkflowTimeline(input: {
         // What the step under way that started last says; nothing is once the run has ended.
         now:
           step.status === "running" && input.run.endedAt === null
-            ? (title ?? untitledStepLabel(step))
+            ? (title ?? untitledStepLabel(step, resolve))
             : (before?.now ?? null),
         startMs: Math.min(stepStart, before?.startMs ?? stepStart),
         endMs: Math.max(until, before?.endMs ?? until),
@@ -1235,7 +1242,9 @@ export function buildWorkflowTimeline(input: {
       name: step.name,
       label:
         title ??
-        (childRun === null ? untitledStepLabel(step) : workflowRunTitle(childRun, undefined)),
+        (childRun === null
+          ? untitledStepLabel(step, resolve)
+          : workflowRunTitle(childRun, undefined)),
       titled: title !== null,
       outcome,
       points,
@@ -1817,7 +1826,7 @@ export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
 
 /**
  * What opens a run's subject says, on the run's own page: which ticket or pull request it is.
- * Null for a thread, which says nothing the page doesn't.
+ * Null for a thread, which has no name of its own: the page opens it as the run's chat.
  */
 export function workflowSubjectOpens(
   subject: WorkflowRunSubject,

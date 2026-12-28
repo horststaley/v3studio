@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { type EnvironmentThreadShell, presentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  workflowChatOf,
   workflowList,
+  workflowListOpensOn,
   type WorkflowListTab,
   workflowListTitle,
   workflowListWords,
@@ -292,6 +294,33 @@ describe("the list of work", () => {
     ]);
     expect(projects.flatMap(([, rows]) => rows)).toEqual(["parent | Runs child"]);
     expect(background).toEqual(["nothing"]);
+  });
+
+  it("opens on what is under way only while some of that is work", () => {
+    const opensOn = (runs: ReadonlyArray<WorkflowRun>, questions: WorkflowQuestion[] = []) =>
+      workflowListOpensOn({ workflows, runs, questions });
+    expect(opensOn([run("beans", done(1)), wake("sweep")])).toBe("all");
+    expect(opensOn([run("beans")])).toBe("running");
+    expect(opensOn([keeper("g", "garden")])).toBe("running");
+    expect(opensOn([wake("mine", { byHand: true })])).toBe("running");
+    expect(opensOn([wake("stuck", failedAt("until"))])).toBe("running");
+    expect(opensOn([wake("asking")], [asks("asking")])).toBe("running");
+  });
+
+  it("opens the chat a run is about, and the one a dispatcher keeps, from the run's page", () => {
+    const about = {
+      kind: "thread",
+      title: "",
+      url: null,
+      address: { threadId: "chat-garden" },
+    } as unknown as WorkflowRunSubject;
+    const agent = { threadId: "agent", environmentId: null };
+    const chat = { threadId: "chat-garden", environmentId: null };
+    expect(workflowChatOf(wake("w", { subject: about, thread: agent }), false)).toEqual(chat);
+    expect(workflowChatOf(run("beans", { ...ticketIn("garden"), thread: agent }), false)).toBe(
+      null,
+    );
+    expect(workflowChatOf(keeper("g", "garden"), true)).toEqual(chat);
   });
 
   it("keeps a cancelled run under Running while one it invoked still asks or goes on", () => {

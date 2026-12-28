@@ -108,6 +108,25 @@ export const workflowListTitle = (
 const rank = ({ kind, node }: WorkflowListRow) =>
   kind === "dispatcher" ? 0 : workflowNeedsPerson(node) ? 1 : node.run.endedAt === null ? 2 : 3;
 
+/** What the list opens on: Running while any work is under way or waits on a person, else All. */
+export const workflowListOpensOn = ({
+  workflows,
+  runs,
+  questions,
+}: WorkflowRunsSnapshot): WorkflowListTab => {
+  const background = new Set(
+    workflows.flatMap(({ name, listed }) => (listed === "background" ? [name] : [])),
+  );
+  const asking = new Set(questions.map((question) => question.runId));
+  const work = (run: WorkflowRun) =>
+    asking.has(run.runId) ||
+    run.status === "paused" ||
+    (run.endedAt === null &&
+      run.parentRunId === null &&
+      (run.byHand === true || !background.has(run.workflow)));
+  return runs.some(work) ? "running" : "all";
+};
+
 /** Whether a run, or one it invoked, hasn't ended: a cancelled run's own can still go on or ask. */
 const underWay = (node: WorkflowRunNode): boolean =>
   node.run.endedAt === null || node.children.some(underWay);
@@ -271,11 +290,19 @@ function dispatcherLine(
     : resolve(msg("Waiting for news"));
 }
 
-/** The chat a dispatcher's run keeps: its latest agent step's thread. */
+/**
+ * The chat a run's page opens: the one a dispatcher keeps, its latest agent step's thread, and for
+ * any other run the one it is about.
+ */
 export const workflowChatOf = (
-  run: Pick<WorkflowRun, "thread">,
+  run: Pick<WorkflowRun, "thread" | "subject">,
+  dispatcher: boolean,
   steps: ReadonlyArray<WorkflowStep> = [],
 ): NonNullable<WorkflowRun["thread"]> | null => {
+  if (!dispatcher) {
+    const about = run.subject === undefined ? null : workflowReferenceThreadId(run.subject);
+    return about === null ? null : { threadId: about, environmentId: null };
+  }
   const latest = steps.findLast((step) => step.kind === "agent" && step.threadId !== null);
   return latest?.threadId == null
     ? (run.thread ?? null)

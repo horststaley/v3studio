@@ -60,7 +60,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const feedOf = (every: boolean) =>
     node === undefined || detail.data === null
       ? []
-      : workflowRunFeedOf(node, detail.data, every, nowMs).rows;
+      : workflowRunFeedOf(node, detail.data, every, nowMs, m).rows;
   const beatIn = (rows: ReturnType<typeof feedOf>) =>
     workflowFeedBeats(rows).find((candidate) => candidate.name === route.params.step);
   const feed = feedOf(all);
@@ -85,7 +85,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
       <SheetHeader
         title={
           quickSteps.length > 0
-            ? quickSteps.map(workflowStepText).join(" · ")
+            ? quickSteps.map((step) => workflowStepText(step, m)).join(" · ")
             : beat === undefined
               ? readableWorkflowStepName(route.params.step)
               : workflowBeatText(beat)
@@ -108,7 +108,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">
-                      {workflowStepText(step)}
+                      {workflowStepText(step, m)}
                     </Text>
                     {lines.map((line) => (
                       <Text key={line.value} className="text-sm text-foreground-secondary">

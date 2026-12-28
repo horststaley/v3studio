@@ -155,7 +155,7 @@ function RunBody(props: {
   const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
     navigation.dispatch(StackActions.push("Thread", thread)),
   );
-  const chat = props.dispatcher ? workflowChatOf(run, detail.data?.steps) : null;
+  const chat = workflowChatOf(run, props.dispatcher, detail.data?.steps);
   const openChat = chat === null ? null : threadOpener(chat);
   const openStep = (step: string) =>
     navigation.dispatch(
@@ -168,7 +168,7 @@ function RunBody(props: {
     );
 
   const state = workflowRunState(node, m);
-  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs);
+  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs, m);
   const feed = read?.rows ?? null;
   const beats = workflowFeedBeats(feed ?? []);
   const questionOf = (beat: WorkflowBeat) =>
@@ -280,7 +280,12 @@ function RunBody(props: {
         )}
       </View>
       {openChat === null ? null : (
-        <Button tone="primary" fullWidth label={gt`Open its chat`} onPress={openChat} />
+        <Button
+          tone={props.dispatcher ? "primary" : "secondary"}
+          fullWidth
+          label={gt`Open its chat`}
+          onPress={openChat}
+        />
       )}
       {feed === null ? (
         <>

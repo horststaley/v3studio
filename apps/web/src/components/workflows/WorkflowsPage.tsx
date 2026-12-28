@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import type { WorkflowListTab } from "@t3tools/client-runtime/workflow-list";
+import { workflowListOpensOn, type WorkflowListTab } from "@t3tools/client-runtime/workflow-list";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
@@ -115,8 +115,13 @@ export function WorkflowsPage() {
   const live = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.workflowsLive({ environmentId, input: {} }),
   );
-  const scope =
-    search.view ?? (live.data?.runs.some((run) => run.endedAt === null) ? "running" : "all");
+  // Chosen once for each server, so a run that starts or ends never swaps the list being read.
+  const [opened, setOpened] = useState<{ on: EnvironmentId; view: WorkflowListTab } | null>(null);
+  const opening = live.data == null ? null : workflowListOpensOn(live.data);
+  if (environmentId !== null && opening !== null && opened?.on !== environmentId) {
+    setOpened({ on: environmentId, view: opening });
+  }
+  const scope = search.view ?? (opened?.on === environmentId ? opened.view : (opening ?? "all"));
   const scopeView = search.view === undefined ? {} : { view: search.view };
   const runOpen = search.detail === "run";
   // Opening or closing what is in place of a question keeps the list, with its place, under it.

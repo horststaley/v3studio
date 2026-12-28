@@ -918,7 +918,14 @@ export function WorkflowInbox({
   };
 
   if (live.error) {
-    return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
+    return (
+      <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error}>
+        <Button size="sm" variant="outline" onClick={onOpenDefinitions}>
+          <FileCode2Icon aria-hidden />
+          <T>Edit workflow code</T>
+        </Button>
+      </WorkflowsEmpty>
+    );
   }
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
@@ -1988,6 +1995,7 @@ export function Evidence({
   /** Its run, which once ended is read as it stood then. */
   readonly run: Pick<WorkflowRun, "endedAt"> | null;
 }) {
+  const m = useMessages();
   // Bookkeeping is left out, as the run's own timeline leaves it, unless it went wrong or is stuck.
   const clockMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const nowMs = run === null ? clockMs : workflowRunNowMs(run, clockMs);
@@ -2011,7 +2019,7 @@ export function Evidence({
                   step.status === "failed" && "text-destructive-foreground",
                 )}
               >
-                {outcome ?? workflowStepLabel(step)}
+                {outcome ?? workflowStepLabel(step, m)}
               </span>
               {outcome !== null ? null : (
                 <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">

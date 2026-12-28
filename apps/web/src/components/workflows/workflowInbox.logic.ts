@@ -92,6 +92,7 @@ export function workflowInboxItems(
 ): ReadonlyArray<WorkflowInboxItem> {
   const words = foldSearchText(options.text.trim()).split(/\s+/).filter(Boolean);
   const matches = (listed: WorkflowListRow) => {
+    if (words.length === 0) return true;
     const { run } = listed.node;
     const question = workflowFirstQuestion(listed.node);
     const haystack = foldSearchText(
