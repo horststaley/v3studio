@@ -238,6 +238,15 @@ const make = Effect.gen(function* () {
     )
   `.pipe(Effect.orDie);
 
+  // The highest number known to be given out under a prefix, by every ticket read here, brought over
+  // or not. Linear can't be asked about one whose ticket is in another team now.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS ticket_import_numbers (
+      prefix TEXT PRIMARY KEY,
+      highest INTEGER NOT NULL
+    )
+  `.pipe(Effect.orDie);
+
   // One at a time: they would share Linear's hourly limit, and the owner's other tools need some.
   let active: {
     readonly projectId: ProjectId;
@@ -297,6 +306,35 @@ const make = Effect.gen(function* () {
       ORDER BY t.id
     `;
 
+  /** Counts tickets' keys as given out, and keeps every counter here past all that were. */
+  const noteGivenOut = Effect.fn("LinearTicketImport.noteGivenOut")(function* (
+    keys: ReadonlyArray<string>,
+  ) {
+    const highest = new Map<string, number>();
+    for (const key of keys) {
+      const [, prefix, number] = KEY.exec(key) ?? [];
+      if (prefix === undefined) continue;
+      highest.set(prefix, Math.max(highest.get(prefix) ?? 0, Number(number)));
+    }
+    for (const [prefix, number] of highest) {
+      yield* sql`
+        INSERT INTO ticket_import_numbers (prefix, highest) VALUES (${prefix}, ${number})
+        ON CONFLICT (prefix) DO UPDATE SET highest = MAX(highest, excluded.highest)
+      `;
+    }
+    // By the thousands `firstFreeNumber` counts in.
+    yield* sql`
+      UPDATE builtin_issue_scopes SET next_number = MAX(next_number, COALESCE((
+        SELECT (n.highest + 1499) / 1000 * 1000 FROM ticket_import_numbers n
+        WHERE n.prefix = builtin_issue_scopes.prefix
+      ), 0))
+    `;
+  });
+  /** The same for what a restored backup brought here. */
+  const noteBroughtOver = sql<{ readonly key: string }>`
+    SELECT old.value AS key FROM builtin_issue_sources o, json_each(o.keys_json) old
+  `.pipe(Effect.flatMap((rows) => noteGivenOut(rows.map(({ key }) => key))));
+
   const keepPage = Effect.fn("LinearTicketImport.keepPage")(function* (
     projectId: ProjectId,
     linear: LinearImport,
@@ -322,6 +360,7 @@ const make = Effect.gen(function* () {
             ON CONFLICT (project_id, source_id) DO NOTHING
           `;
         }
+        yield* noteGivenOut(page.tickets.flatMap(({ key, formerKeys }) => [key, ...formerKeys]));
         yield* sql`
           UPDATE ticket_imports SET cursor = ${page.next}, read_all = ${page.next === null ? 1 : 0}
           WHERE project_id = ${projectId}
@@ -347,27 +386,21 @@ const make = Effect.gen(function* () {
       SELECT DISTINCT prefix FROM ticket_import_tickets
       WHERE project_id = ${job.project_id} AND prefix IS NOT NULL ORDER BY prefix
     `;
-    // A ticket's keys from before it changed teams were given out too.
-    const former = yield* sql<{ readonly key: string; readonly here: number }>`
-      SELECT old.value AS key, 0 AS here FROM builtin_issue_sources o, json_each(o.keys_json) old
-      UNION ALL
-      SELECT old.value, 1 FROM ticket_import_tickets t, json_each(
+    // Under their keys from before they changed teams Linear goes on giving out numbers too.
+    const former = yield* sql<{ readonly prefix: string }>`
+      SELECT DISTINCT s.prefix FROM ticket_import_tickets t
+      JOIN json_each(
         CASE t.ticket_json WHEN '' THEN '{}' ELSE t.ticket_json END, '$.formerKeys') old
+      JOIN builtin_issue_scopes s ON old.value LIKE s.prefix || '-%'
       WHERE t.project_id = ${job.project_id}
     `;
-    const wanted = new Set(prefixes.map(({ prefix }) => prefix));
-    const known = new Map<string, number>();
-    const scopes = new Set(
-      (yield* sql<{ readonly prefix: string }>`SELECT prefix FROM builtin_issue_scopes`).map(
-        ({ prefix }) => prefix,
-      ),
+    yield* noteBroughtOver;
+    const known = new Map(
+      (yield* sql<{ readonly prefix: string; readonly highest: number }>`
+        SELECT prefix, highest FROM ticket_import_numbers
+      `).map(({ prefix, highest }) => [prefix, highest]),
     );
-    for (const { key, here } of former) {
-      const [, prefix, number] = KEY.exec(key) ?? [];
-      if (prefix === undefined) continue;
-      known.set(prefix, Math.max(known.get(prefix) ?? 0, Number(number)));
-      if (here === 1 && scopes.has(prefix)) wanted.add(prefix);
-    }
+    const wanted = new Set([...prefixes, ...former].map(({ prefix }) => prefix));
     const firstNumbers: Record<string, number> = {};
     for (const prefix of wanted) {
       firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix, known.get(prefix));
@@ -441,19 +474,6 @@ const make = Effect.gen(function* () {
     }
     return fetched;
   });
-
-  /**
-   * Keeps every counter past the keys that tickets had in Linear, also from before they changed
-   * teams, by the thousands `firstFreeNumber` counts in. Those of one ticket, or of all.
-   */
-  const raisePastKeys = (sourceId: string | null) => sql`
-    UPDATE builtin_issue_scopes SET next_number = MAX(next_number, COALESCE((
-      SELECT (MAX(CAST(SUBSTR(old.value, LENGTH(builtin_issue_scopes.prefix) + 2) AS INTEGER)) + 1499) / 1000 * 1000
-      FROM builtin_issue_sources o, json_each(o.keys_json) old
-      WHERE old.value LIKE builtin_issue_scopes.prefix || '-%'
-        AND (${sourceId} IS NULL OR o.source_id = ${sourceId})
-    ), 0))
-  `;
 
   /** The state's name under `prefix`, added when it has none like it. */
   const stateIn = Effect.fn("LinearTicketImport.stateIn")(function* (
@@ -552,7 +572,6 @@ const make = Effect.gen(function* () {
           } satisfies BackupTicket,
           at === "changed",
         );
-        yield* raisePastKeys(ticket.id);
         yield* settle(job, row.source_id, at, unread);
       }),
     );
@@ -571,7 +590,7 @@ const make = Effect.gen(function* () {
         WHERE prefix = ${prefix}
       `;
     }
-    yield* raisePastKeys(null);
+    yield* noteBroughtOver;
   });
 
   const bring = Effect.fn("LinearTicketImport.bring")(function* (

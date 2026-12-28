@@ -794,6 +794,12 @@ describe("LinearTicketImport", () => {
         },
         { id: "p-shed", name: "Shed", issues: [linearIssue("X-3")] },
         { id: "p-barn", name: "Barn", issues: [linearIssue("LATER-3")] },
+        // Nothing of a ticket in the trash comes over, but its numbers were given out.
+        {
+          id: "p-attic",
+          name: "Attic",
+          issues: [linearIssue("ATTIC-1", { trashed: true, previousIdentifiers: ["X-3600"] })],
+        },
       ],
       files: {},
     };
@@ -808,9 +814,10 @@ describe("LinearTicketImport", () => {
       const counters = sql`
         SELECT prefix, next_number FROM builtin_issue_scopes WHERE prefix <> 'GEN' ORDER BY prefix
       `;
+      // Known from the look, before that ticket is here.
       yield* look;
       yield* over("p-shed");
-      expect(yield* counters).toEqual([{ prefix: "X", next_number: 1000 }]);
+      expect(yield* counters).toEqual([{ prefix: "X", next_number: 3000 }]);
       yield* bring;
       expect(yield* counters).toEqual([
         { prefix: "MOB", next_number: 1000 },
@@ -818,6 +825,9 @@ describe("LinearTicketImport", () => {
       ]);
       yield* over("p-barn");
       expect(yield* counters).toContainEqual({ prefix: "LATER", next_number: 3000 });
+      yield* act({ _tag: "look", sourceId: "p-attic" }, MEADOW);
+      yield* settled;
+      expect(yield* counters).toContainEqual({ prefix: "X", next_number: 5000 });
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
