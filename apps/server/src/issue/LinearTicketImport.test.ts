@@ -1008,6 +1008,31 @@ describe("LinearTicketImport", () => {
     ),
   );
 
+  it.effect("keeps a canceled ticket from a completed one whose state has the same name", () =>
+    Effect.gen(function* () {
+      yield* lookAndBring;
+      const stateOf = (key: string) => Effect.map(ticket(key), ({ state }) => state);
+      expect(yield* stateOf("DEMO-1")).toMatchObject({ name: "Done", closeReason: "completed" });
+      expect(yield* stateOf("DEMO-2")).toMatchObject({
+        name: "Done (Linear)",
+        closeReason: "canceled",
+      });
+      expect(yield* stateOf("DEMO-3")).toMatchObject({ name: "Canceled", closeReason: "canceled" });
+    }).pipe(
+      Effect.provide(
+        freshServer(
+          linearStandIn(
+            world([
+              linearIssue("DEMO-1", { state: { name: "Done", type: "completed" } }),
+              linearIssue("DEMO-2", { state: { name: "Done", type: "canceled" } }),
+              linearIssue("DEMO-3", { state: { name: "Canceled", type: "canceled" } }),
+            ]),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("counts a key a ticket had before it changed teams as given out", () => {
     const linear: LinearWorld = {
       projects: [

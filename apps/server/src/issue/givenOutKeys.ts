@@ -22,14 +22,18 @@ const noteHighest = Effect.fn("givenOutKeys.noteHighest")(function* (
   workspace: string,
   highest: ReadonlyMap<string, number>,
 ) {
-  for (const [prefix, number] of highest) {
-    yield* sql`
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      for (const [prefix, number] of highest) {
+        yield* sql`
       INSERT INTO ticket_import_numbers (prefix, workspace, highest)
       VALUES (${prefix}, ${workspace}, ${number})
       ON CONFLICT (prefix, workspace) DO UPDATE SET highest = MAX(highest, excluded.highest)
     `;
-  }
-  yield* raiseCounters(sql);
+      }
+      yield* raiseCounters(sql);
+    }),
+  );
 });
 
 /** Moves every counter here to the next thousand with 500 to spare, as `firstFreeNumber` counts. */
