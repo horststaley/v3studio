@@ -5,7 +5,7 @@ import {
   needsYouQuestionItem,
 } from "@t3tools/client-runtime/state/needs-you";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";

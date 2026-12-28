@@ -22,7 +22,6 @@
 // run's summary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
-
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -38,9 +37,11 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
 
@@ -409,16 +410,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const records = raw.toString().split("\0");
     const trailing = records.pop();
     const paths = records.filter((_, i) => i % 2);
+    // Staging replaces Git's zero destination ID with a blob ID. Hash the modes
+    // and worktree bytes so staging an unchanged edit keeps the passing result.
     const regular =
-      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+      /^:((?:100644|100755|000000) (?:100644|100755|000000)) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+    const modes = records.filter((_, i) => i % 2 === 0).map((meta) => regular.exec(meta)?.[1]);
     // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
     const needsPatch =
       trailing !== "" ||
       records.length % 2 !== 0 ||
-      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+      modes.includes(undefined) ||
+      paths.some((file) => file.includes("\uFFFD"));
     const tracked = needsPatch
       ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
-      : yield* hashFiles(paths, raw);
+      : yield* hashFiles(paths, Buffer.from(modes.join("\0")));
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
@@ -647,9 +652,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
-  );
+  const i18nApps = [
+    { dir: "apps/web", sources: ["@t3tools/web"] },
+    { dir: "apps/mobile", sources: ["@t3tools/mobile"] },
+    { dir: "apps/desktop", sources: ["@t3tools/desktop"] },
+  ].flatMap(({ dir, sources }) => (sources.some((name) => affected.includes(name)) ? [dir] : []));
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -691,7 +698,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
-    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(i18nApps.length > 0 ? [command("i18n", ["run", "i18n:check", ...i18nApps])] : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [

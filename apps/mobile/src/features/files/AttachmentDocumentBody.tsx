@@ -1,13 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
-
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
-import { LoadRemoteContentButton } from "./LoadRemoteContentButton";
-import { useHtmlRemoteContent } from "./useHtmlRemoteContent";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -15,6 +12,8 @@ import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
+import { LoadRemoteContentButton } from "./LoadRemoteContentButton";
+import { useHtmlRemoteContent } from "./useHtmlRemoteContent";
 
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
@@ -36,11 +35,13 @@ export function AttachmentDocumentBody(props: {
     | "retry"
     | "revision"
     | "refresh"
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   /** Identifies the file shown, which a reused screen can change. */
   readonly documentKey: string;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
@@ -96,9 +97,23 @@ export function AttachmentDocumentBody(props: {
   }
   if (!document.uri) return null;
   if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+    return (
+      <EpubFilePreview
+        key={document.uri}
+        uri={document.uri}
+        name={props.name}
+        {...document.loadEvents}
+      />
+    );
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={document.uri}
+        environmentId={props.environmentId}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return (
@@ -109,6 +124,8 @@ export function AttachmentDocumentBody(props: {
         name={props.name}
         environmentId={props.environmentId}
         htmlRender={props.htmlRender}
+        onCite={props.onCite}
+        loadEvents={document.loadEvents}
       />
     );
   }
@@ -134,6 +151,8 @@ function RemoteContentHtml(props: {
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
+  readonly onCite: ((text: string) => boolean) | undefined;
+  readonly loadEvents: ReturnType<typeof useAttachmentDocument>["loadEvents"] | undefined;
 }) {
   const remote = useHtmlRemoteContent({
     environmentId: props.environmentId,
@@ -142,7 +161,7 @@ function RemoteContentHtml(props: {
     renew: props.renew,
   });
   if (!props.htmlRender) {
-    return <WorkspaceFileWebPreview uri={remote.uri} remote={remote} />;
+    return <WorkspaceFileWebPreview uri={remote.uri} remote={remote} {...props.loadEvents} />;
   }
   return (
     <View className="flex-1">
@@ -151,6 +170,8 @@ function RemoteContentHtml(props: {
         uri={remote.uri ?? props.uri}
         title={props.name}
         nested={false}
+        onCite={props.onCite}
+        {...props.loadEvents}
       />
       <LoadRemoteContentButton remote={remote} />
     </View>

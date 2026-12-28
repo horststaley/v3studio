@@ -1,5 +1,5 @@
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 /** What has been picked and typed on a waiting item's card, before its answer is sent. */
 export type NeedsYouDraft =

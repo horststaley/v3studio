@@ -19,15 +19,14 @@ import {
   withValue,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
-  EnvironmentId,
-  type ProjectId,
-  resolveEnvironmentMachineKind,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
   type WorkflowSettingsOutside,
   WorkflowSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import { usePreventRemove, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";

@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueWriterRef,
   type IssueWriter,

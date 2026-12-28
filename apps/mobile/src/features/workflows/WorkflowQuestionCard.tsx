@@ -5,7 +5,9 @@ import {
   type WorkflowPicturedStep,
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
+import { askedAgo } from "@t3tools/client-runtime/relative-time";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { T, Var, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -132,12 +134,7 @@ export function WorkflowQuestionCard(props: {
             {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
           </Text>
           <Text className="text-xs text-foreground-muted">
-            <T>
-              asked{" "}
-              <Var>
-                <RelativeTime timestamp={question.askedAt} />
-              </Var>
-            </T>
+            <RelativeTime timestamp={question.askedAt} sentence={askedAgo} />
           </Text>
         </View>
       )}

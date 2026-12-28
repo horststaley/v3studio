@@ -1,5 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PreviewInstallBrowserResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewInstallBrowserResult } from "@t3tools/contracts/preview";
 import { useState } from "react";
 
 import { previewEnvironment } from "../../state/preview";

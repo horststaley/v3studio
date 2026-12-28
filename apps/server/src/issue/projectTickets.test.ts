@@ -1,12 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  IssueTrackerKind,
-  NO_PROJECT_ID,
-  ProjectId,
-  type IssueState,
-  type OrchestrationProjectShell,
-  type ProjectTicketsResult,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, NO_PROJECT_ID, type IssueState } from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { ProjectTicketsResult } from "@t3tools/contracts/projectTickets";
 import type {
   IssueTrackerApi,
   StandaloneIssueTrackerApi,

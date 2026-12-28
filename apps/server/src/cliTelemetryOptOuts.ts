@@ -27,6 +27,8 @@ const CLI_TELEMETRY_OPT_OUTS = {
   // Kiro CLI: usage data and error reports to AWS. 3.8.2's binary names it beside Q_DISABLE_TELEMETRY,
   // which the Amazon Q Developer CLI it grew from reads as off; its docs name neither.
   KIRO_DISABLE_TELEMETRY: "1",
+  // GitHub Copilot CLI: usage events to GitHub and sign-in events to Microsoft. Only "true" counts.
+  COPILOT_TELEMETRY_DISABLED: "true",
 } as const;
 
 export function applyCliTelemetryOptOuts(env: NodeJS.ProcessEnv): void {

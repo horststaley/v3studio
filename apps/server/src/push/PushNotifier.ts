@@ -1,18 +1,15 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A plain digest, with no service to wire.
 import * as NodeCrypto from "node:crypto";
 
+import { type AuthSessionId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PushRegisterInput, PushRegisterResult } from "@t3tools/contracts/push";
 import {
-  type AuthSessionId,
-  ProjectId,
-  type PushRegisterInput,
-  type PushRegisterResult,
-  ThreadId,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   type WorkflowQuestion,
   WorkflowReferenceKind,
   type WorkflowRunSubject,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

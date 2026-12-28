@@ -1,4 +1,4 @@
-import type { WorkflowStep } from "@t3tools/contracts";
+import type { WorkflowStep } from "@t3tools/contracts/workflow";
 
 // How the loop's gate steps read in runs made before its workflow worded them itself: the step
 // kept the words "The gate refused" or "The gate passed", and the warden's reply as its result.

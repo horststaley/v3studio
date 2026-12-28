@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
 import { afterEach } from "vite-plus/test";
 
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
