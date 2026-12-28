@@ -1,0 +1,22 @@
+# What v3studio-update works on. setup.sh installs this as /etc/v3studio-update.conf, root's alone.
+# Lines of NAME=value, read as shell by root.
+
+# The GitHub repository. Whoever can put code on its main can put it on this server.
+REPO=horststaley/v3studio
+
+# The server: its systemd service, the port it answers on here, and its folder of data, the one
+# that holds `userdata`. It runs as the service's `User=`.
+SERVICE=v3studio.service
+PORT=3774
+BASE_DIR=/home/OWNER/.v3studio
+
+# The Node that the service runs, and the folders the build finds node, npx, git, cargo and a C
+# compiler in. Each must be one that only root can change.
+NODE=/usr/local/bin/node
+BUILD_PATH=/usr/local/bin:/usr/bin:/bin
+
+# The account whose podman runs the loop's boxes. Leave it empty on a machine with none.
+BOX_USER=loop-agent
+
+# How long a new version may take to answer, its database steps included.
+START_SECONDS=900

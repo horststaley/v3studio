@@ -1,0 +1,12 @@
+# The machine tests/update.sh runs on: Ubuntu with systemd, a node, and stand-ins for the build's tools.
+# container.sh builds it, from a folder holding `node` and the repository's `loop`.
+ARG BASE
+FROM ${BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus sudo curl git openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY node loop/update/tests/npx loop/update/tests/cargo /usr/local/bin/
+RUN chown root:root /usr/local/bin/* && chmod 0755 /usr/local/bin/*
+COPY loop /src/loop
+USER root
+ENTRYPOINT []
+CMD ["/sbin/init"]

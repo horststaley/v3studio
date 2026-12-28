@@ -1,0 +1,8 @@
+# v3studio-update: the user V3 Studio runs as may put a reviewed commit on the server, as root, with
+# no password. Installed as /etc/sudoers.d/v3studio-update, mode 0440, by setup.sh, with OWNER replaced
+# by that user. See README.md.
+#
+# The script takes only options and a commit's 40 hex digits, and does its work in a unit of
+# systemd's, so nothing else of the caller's reaches it.
+Defaults!/usr/local/sbin/v3studio-update env_reset, !setenv
+OWNER ALL = (root) NOPASSWD: NOSETENV: /usr/local/sbin/v3studio-update

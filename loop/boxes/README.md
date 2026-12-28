@@ -733,7 +733,8 @@ it if it was already running without them, which stops the boxes it runs); sets 
 disk quota; gives the proxy's log its own filesystem; installs the launcher, its links
 (`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config with the owner's uid
 (if none is there; it says so if an existing config names another) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
-unit. It's safe to run again.
+unit. It's safe to run again. Later versions of these programs come with the server's, by
+`v3studio-update` (`loop/update/README.md`), but for the units and the sudoers line.
 
 Then by hand: edit the config's paths, projects, checkouts, repos and images; put the warden's policies,
 config (with the owner's uid in `callers`), App key and V3 Studio token in `/var/lib/loop-warden`

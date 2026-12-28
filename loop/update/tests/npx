@@ -1,0 +1,20 @@
+#!/bin/bash
+# A stand-in for `npx pnpm@… install`, and for the vp it installs. `dep` is at the lockfile's version.
+set -euo pipefail
+[[ $1 == --yes && $2 == pnpm@9.9.9 && $3 == install ]]
+mkdir -p node_modules/dep apps/server/node_modules
+echo '{"name":"dep","type":"module","exports":"./index.js"}' >node_modules/dep/package.json
+echo "export const version = '$(sed -n 's/^dep: //p' pnpm-lock.yaml)';" >node_modules/dep/index.js
+ln -sfn ../../../node_modules/dep apps/server/node_modules/dep
+[[ " $* " != *" --prod "* ]] || exit 0
+mkdir -p node_modules/.bin
+cat >node_modules/.bin/vp <<'END'
+#!/bin/bash
+set -euo pipefail
+[[ ! -e fail-build ]] || { echo "this commit doesn't build" >&2; exit 1; }
+mkdir -p apps/server/dist
+cp apps/server/server.mjs apps/server/dist/bin.mjs
+cp apps/server/behave.json apps/server/dist/
+if [[ -e odd-output ]]; then . ./odd-output; fi
+END
+chmod +x node_modules/.bin/vp

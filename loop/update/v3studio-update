@@ -1,0 +1,606 @@
+#!/bin/bash -p
+# Puts a commit of main on this machine's V3 Studio server, or goes back to a copy. See README.md.
+# Installed as /usr/local/sbin/v3studio-update by setup.sh, which also sources it for its functions.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 022
+
+NAME=v3studio-update
+SELF=/usr/local/sbin/$NAME
+CONFIG=/etc/$NAME.conf
+STATE=/var/lib/$NAME
+LOGS=/var/log/$NAME
+BUILDER=v3studio-build
+WORK=/var/lib/$BUILDER
+ROOT=/opt/v3studio
+KEEP=3
+# The loop's programs, where loop/boxes/setup.sh puts them. One that isn't installed stays so.
+PROGRAMS=(
+  /usr/local/libexec/loop-box/loop-box
+  /usr/local/bin/loop-proxy
+  /usr/local/bin/loop-warden
+)
+# In the order they start. Each one's program is /usr/local/bin/<name>.
+SERVICES=(loop-warden loop-proxy)
+dry=0
+
+say() { printf '%s\n' "$*"; }
+die() {
+  say "$NAME: $*" >&2
+  exit 1
+}
+# Names a step. In a dry run that's all: it answers no, and its caller returns.
+step() {
+  if ((dry)); then
+    say "would: $*"
+    return 1
+  fi
+  say "$*"
+}
+
+usage() {
+  cat >&2 <<END
+usage: sudo $NAME [--dry-run] [--wait MINUTES] COMMIT
+       sudo $NAME [--dry-run] [--wait MINUTES] [--old-database] --back COMMIT
+       sudo $NAME --recover
+COMMIT is all 40 hex digits. --wait is the longest to wait for agents to finish: 60 if left out.
+END
+  exit 2
+}
+
+root_only() { [[ $(stat -c %u -- "$1") == 0 ]] && (((8#$(stat -c %a -- "$1") & 8#022) == 0)); }
+
+read_config() {
+  if [[ ! -f $CONFIG || -L $CONFIG ]] || ! root_only "$CONFIG"; then
+    die "$CONFIG must be a file only root can change"
+  fi
+  BOX_USER=''
+  # shellcheck source=config.example source-path=SCRIPTDIR
+  . "$CONFIG"
+  [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "$CONFIG: REPO isn't owner/name"
+  [[ $SERVICE =~ ^[A-Za-z0-9_.@-]+\.service$ ]] || die "$CONFIG: SERVICE isn't a service's name"
+  [[ $PORT =~ ^[0-9]+$ && $START_SECONDS =~ ^[0-9]+$ ]] || die "$CONFIG: PORT and START_SECONDS are numbers"
+  [[ $BASE_DIR == /* && $NODE == /* ]] || die "$CONFIG: BASE_DIR and NODE are full paths"
+  root_only "$(realpath -e -- "$NODE")" || die "$NODE isn't root's alone, and root runs it"
+  DATA=$BASE_DIR/userdata
+  server_user=$(systemctl show --property User --value "$SERVICE")
+  if [[ -z $server_user || $server_user == root ]] || ! id -u "$server_user" >/dev/null; then
+    die "$SERVICE names no ordinary user to run as"
+  fi
+  server_home=$(getent passwd "$server_user" | cut -d: -f6)
+}
+
+# Whatever touches the server user's files runs as that user, so a link planted there leads root
+# nowhere. Root only holds the other end of a pipe.
+as_server() {
+  runuser -u "$server_user" -- env -i HOME="$server_home" PATH="$PATH" LC_ALL=C.UTF-8 "$@" 9>&-
+}
+
+# One expression over the JSON on stdin, `d`. A list prints a line each, with no control characters.
+json() {
+  "$NODE" -e "const d = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+    for (const line of [$1].flat()) console.log(String(line).replace(/[\\x00-\\x1f\\x7f-\\x9f]/g, '?'));"
+}
+github() {
+  curl -q -fsS --proto '=https' --max-time 60 --retry 2 -A "$NAME" \
+    -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/$1"
+}
+
+installed_commit() { basename -- "$(readlink -- "$ROOT/current")"; }
+list_copies() {
+  find "$STATE/copies" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
+    grep -E '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{40}$' | sort || true
+}
+
+# --- Before anything stops ---
+
+check_commit() {
+  local place bad page lines runs='' green="['success', 'neutral', 'skipped']"
+  say "Asking GitHub about $commit"
+  place=$(github "compare/main...$commit?per_page=1" | json d.status) ||
+    die "GitHub knows no such commit in $REPO, or didn't answer"
+  [[ $place == identical || $place == behind ]] || die "$commit isn't on main of $REPO"
+  # An older commit may not know the database's newest steps. If the installed one isn't on
+  # GitHub, as a first version built by hand may not be, there is nothing to compare.
+  if place=$(github "compare/$installed...$commit?per_page=1" 2>/dev/null | json d.status 2>/dev/null); then
+    [[ $place != behind ]] || die "$commit is older than what is installed: use --back"
+  fi
+
+  # The suites too: a job that waits for another has no check until that one is done. A suite with
+  # no checks is an app's that never ran any.
+  bad=$(github "commits/$commit/check-suites?per_page=100" | json "
+    d.total_count > 100 ? 'more suites than one page' : d.check_suites
+      .filter((s) => s.app.slug === 'github-actions' || s.latest_check_runs_count > 0)
+      .filter((s) => s.status !== 'completed' || !$green.includes(s.conclusion))
+      .map((s) => s.app.slug + ' is ' + (s.conclusion ?? s.status))") || die "GitHub didn't answer"
+  for page in 1 2 3 4 5 6 7 8 9 10; do
+    lines=$(github "commits/$commit/check-runs?per_page=100&page=$page" |
+      json "d.check_runs.map((r) => (r.conclusion ?? r.status) + ' ' + r.name)") || die "GitHub didn't answer"
+    [[ -n $lines ]] || break
+    runs+=$lines$'\n'
+    ((page < 10)) || die "$commit has more checks than this reads"
+  done
+  bad+=$'\n'$(grep -vE '^(success|neutral|skipped) |^$' <<<"$runs" || true)
+  bad+=$'\n'$(github "commits/$commit/status?per_page=100" | json "
+    d.total_count > 0 && d.state !== 'success' ? 'commit statuses: ' + d.state : []") || die "GitHub didn't answer"
+  bad=$(grep . <<<"$bad" || true)
+  [[ -z $bad ]] || die "not every check on $commit is green:"$'\n'"$bad"
+  grep -q '^success ' <<<"$runs" || die "GitHub ran no check on $commit"
+}
+
+# Runs as the build account, in its own unit and an empty folder, its HOME.
+build_steps() {
+  set -euo pipefail
+  local repo=$1 commit=$2 pnpm crate
+  cd "$HOME"
+  git init -q src
+  cd src
+  git -c http.followRedirects=false fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
+  # The vendored references are no part of the build.
+  git sparse-checkout set --no-cone '/*' '!/.repos/'
+  git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+  [[ $(git rev-parse HEAD) == "$commit" ]]
+  pnpm=$(node -p 'require("./package.json").packageManager')
+  [[ $pnpm =~ ^pnpm@[0-9.]+ ]]
+  pnpm=${BASH_REMATCH[0]}
+  npx --yes "$pnpm" install --frozen-lockfile --filter 't3...' \
+    --filter '@t3tools/loop-workflows...' --filter '@t3tools/scripts...'
+  node_modules/.bin/vp run --filter t3 build
+  mkdir bin
+  for crate in loop/boxes loop/boxes/proxy loop/warden; do
+    CARGO_TARGET_DIR=$HOME/target cargo build --release --locked --manifest-path "$crate/Cargo.toml"
+  done
+  cp "$HOME"/target/release/loop-{box,proxy,warden} bin/
+  # What the server and the workflow files load at run time, without the build's tools: a third.
+  find . -name node_modules -prune -exec rm -rf {} +
+  npx --yes "$pnpm" install --prod --frozen-lockfile --filter-prod 't3...' \
+    --filter-prod '@t3tools/loop-workflows...'
+  find . -name .bin -type d -prune -exec rm -rf {} +
+  node apps/server/dist/bin.mjs --version
+  rm -rf .git apps/web/dist
+}
+
+build() {
+  step "Fetch and build $commit as $BUILDER" || return 0
+  new_work
+  systemd-run --quiet --wait --collect --pipe --unit="$NAME-build" --uid="$BUILDER" --gid="$BUILDER" \
+    -p WorkingDirectory="$WORK/work" -p ReadWritePaths="$WORK/work" -p ProtectSystem=strict \
+    -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
+    -p RuntimeMaxSec=1h -p Nice=10 \
+    -E HOME="$WORK/work" -E PATH="$BUILD_PATH" -E CARGO_HOME="$WORK/work/cargo" -E CI=true -E VP_GIT_HOOKS=0 \
+    /bin/bash -c "$(declare -f build_steps); build_steps \"\$@\"" build "$REPO" "$commit" </dev/null ||
+    die "the build failed; nothing changed"
+  take "$WORK/work/src" "$ROOT/versions/$commit"
+}
+
+# An empty folder for the build account, in one it can't change.
+new_work() {
+  rm -rf "${WORK:?}/work"
+  install -d -m 0700 -o "$BUILDER" -g "$BUILDER" "$WORK/work"
+}
+
+# Copies a tree the build account made, once nothing of its runs, to one of root's: plain files,
+# folders and links that stay inside.
+take() {
+  local from=$1 to=$2 odd
+  [[ -d $from && ! -L $from ]] || die "the build left no folder"
+  odd=$(find "$from" \( ! -type f ! -type d ! -type l -o -type l -lname '/*' \) -print -quit)
+  [[ -z $odd ]] || die "the build left something other than files, folders and relative links: $odd"
+  odd=$(find "$from" -type l -print0 | xargs -0 -r realpath -m -- |
+    awk -v inside="$from/" 'index($0, inside) != 1 && !odd { odd = $0 } END { print odd }')
+  [[ -z $odd ]] || die "the build left a link that leads outside it, to $odd"
+  rm -rf "${to:?}.partial"
+  install -d -m 0700 "$to.partial"
+  cp -RP --preserve=mode,timestamps -- "$from/." "$to.partial/"
+  chmod -R u+rwX,go+rX,go-w,a-s -- "$to.partial"
+  sync -f "$to.partial"
+  mv -T -- "$to.partial" "$to"
+}
+
+# The unit and sudo files under a version's loop folder, each with its digest.
+units_of() {
+  (cd "$1/loop" && find . -type f \( -name '*.service' -o -name '*.socket' -o -name '*.timer' \
+    -o -name '*.mount' -o -name '*.sudoers' \) -exec sha256sum {} + | sort)
+}
+check_units() {
+  local changed
+  step "Check that $commit changes no unit or sudo file" || return 0
+  changed=$(comm -3 <(sort "$STATE/units") <(units_of "$ROOT/versions/$commit") |
+    awk '{ sub(/^\.\//, "loop/", $2); print $2 }' | sort -u)
+  [[ -z $changed ]] || die "nothing changed: $commit has other unit or sudo files than those set up here, and" \
+    "they need the owner's password (README.md, \"When it stops for a unit or sudo file\"):"$'\n'"$changed"
+  cmp -s "$ROOT/versions/$commit/loop/update/$NAME" "$SELF" ||
+    say "Note: $commit has another $NAME than the one installed. loop/update/setup.sh installs it."
+}
+
+check_room() {
+  local need free
+  step "Check that the disk has room for the copy" || return 0
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  need=$(as_server bash -c 'cd "$1" && stat -L -c %s -- statev2.sqlite*' room "$DATA" </dev/null |
+    awk '{ n += $1 } END { printf "%d", n + 2 ^ 30 }') || die "can't read $server_user's database; nothing changed"
+  for free in "$(df --output=avail -B1 "$STATE" | tail -n 1)" \
+    "$(as_server df --output=avail -B1 "$DATA" </dev/null | tail -n 1)"; do
+    ((free > need)) || die "the copy needs $((need >> 20)) MiB of room, and there are $((free >> 20)); nothing changed"
+  done
+}
+
+# --- What is at work ---
+
+query() {
+  as_server "$NODE" --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 10000 });
+    for (const row of db.prepare(process.argv[2]).all())
+      console.log(String(Object.values(row)[0]).replace(/[\x00-\x1f\x7f-\x9f]/g, "?"));
+  ' "$DATA/statev2.sqlite" "$1" </dev/null
+}
+
+# Names each agent at work, a line each. Fails when it can't tell.
+at_work() {
+  query "SELECT 'workflow step ' || s.name || ' of \"' || r.title || '\"' FROM workflow_steps s
+    JOIN workflow_runs r USING (run_id)
+    WHERE s.kind = 'agent' AND s.status = 'running' AND r.ended_at IS NULL
+    UNION SELECT 'thread \"' || coalesce(t.title, r.thread_id) || '\"' FROM orchestration_v2_projection_runs r
+    LEFT JOIN orchestration_v2_projection_threads t USING (thread_id)
+    WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')" || return 1
+  [[ -n $BOX_USER ]] || return 0
+  runuser -u "$BOX_USER" -- env -i HOME="$(getent passwd "$BOX_USER" | cut -d: -f6)" PATH="$PATH" \
+    XDG_RUNTIME_DIR="/run/user/$(id -u "$BOX_USER")" podman ps --format 'box {{.Names}}' </dev/null 9>&-
+}
+
+wait_idle() {
+  local names last=''
+  while :; do
+    names=$(at_work) || die "can't tell whether an agent is at work; nothing changed"
+    [[ -n $names ]] || return 0
+    ((!dry)) || break
+    ((SECONDS < deadline)) || die "agents are still at work after $wait minutes; nothing changed:"$'\n'"$names"
+    [[ $names == "$last" ]] || say "Waiting for:"$'\n'"$names"
+    last=$names
+    sleep 5
+  done
+  say "At work now:"$'\n'"$names"
+}
+
+# --- The change, and its undo ---
+
+# How far the change got, for `undo`, which runs in another process and maybe after a restart.
+journal() {
+  printf 'STAGE=%s\nCOPY=%s\n' "$1" "$copy" >"$STATE/journal.new"
+  sync "$STATE/journal.new"
+  mv -f "$STATE/journal.new" "$STATE/journal"
+  sync "$STATE"
+}
+
+stop_server() {
+  step "Stop $SERVICE" || return 0
+  journal stopping
+  systemctl stop "$SERVICE"
+}
+
+answers() {
+  systemctl is-active --quiet "$SERVICE" &&
+    curl -q -fsS --noproxy '*' --max-time 5 -o /dev/null "http://127.0.0.1:$PORT/.well-known/t3/environment" 2>/dev/null
+}
+# The server answers that address only once its database steps are done.
+start_server() {
+  local until
+  systemctl reset-failed "$SERVICE" 2>/dev/null || true
+  systemctl start "$SERVICE" || return 1
+  until=$((SECONDS + START_SECONDS))
+  while ((SECONDS < until)); do
+    if answers; then
+      sleep 3
+      ! answers || return 0
+    fi
+    [[ $(systemctl show --property ActiveState --value "$SERVICE") != failed ]] || return 1
+    (($(systemctl show --property NRestarts --value "$SERVICE") < 3)) || return 1
+    sleep 1
+  done
+  return 1
+}
+# What the server said of its trouble, without the pairing link it prints as it starts.
+why() {
+  journalctl --unit "$SERVICE" --since "@$1" --no-pager --output cat |
+    grep -iE 'error|fail|migrat|cannot|refus' | grep -viE 'pair|token|secret' | tail -n 15 | cut -c 1-300 || true
+}
+
+copy_state() {
+  step "Copy the database, the settings and the programs to $STATE/copies/$copy" || return 0
+  local to=$STATE/copies/$copy.partial program
+  install -d -m 0700 "$to" "$to/bin"
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_server bash -c 'set -e; cd "$1"; files=()
+    for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json; do
+      [[ ! -e $f ]] || files+=("$f"); done
+    [[ ${files[0]} == statev2.sqlite ]]; exec tar -chf - -- "${files[@]}"' copy "$DATA" </dev/null >"$to/data.tar"
+  query 'SELECT migration_id || name FROM effect_sql_migrations ORDER BY migration_id' >"$to/migrations"
+  for program in "${PROGRAMS[@]}"; do
+    [[ ! -e $program ]] || install -m 0755 "$program" "$to/bin/"
+  done
+  sync -f "$to"
+  mv -T "$to" "$STATE/copies/$copy"
+}
+
+# Puts in a version's programs and points `current` at it. Each is one rename, so none is half there.
+put_programs() {
+  local from=$1 version=$2 program new
+  for program in "${PROGRAMS[@]}"; do
+    new=$from/${program##*/}
+    if [[ ! -e $program || ! -e $new ]] || cmp -s "$new" "$program"; then continue; fi
+    say "Putting in $program"
+    install -m 0755 "$new" "$program.new" && mv -f "$program.new" "$program" || return 1
+  done
+  ln -sfn "versions/$version" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"
+}
+
+# Restarts each of the loop's services that runs a program since replaced, or that failed.
+restart_services() {
+  local service pid
+  for service in "${SERVICES[@]}"; do
+    case $(systemctl show --property ActiveState --value "$service") in
+      inactive) continue ;;
+      active)
+        pid=$(systemctl show --property MainPID --value "$service")
+        [[ $(readlink "/proc/$pid/exe") != "/usr/local/bin/$service" ]] || continue
+        ;;
+    esac
+    say "Restarting $service"
+    systemctl reset-failed "$service" 2>/dev/null || true
+    if ! { systemctl restart "$service" && sleep 3 && systemctl is-active --quiet "$service"; }; then
+      say "$service didn't start: journalctl --unit $service" >&2
+      return 1
+    fi
+  done
+}
+
+# Puts a copy's database and settings back. What was there is kept beside them, in
+# update-replaced-<copy>, not removed. Run again after it was cut short, it keeps the first.
+put_data() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_server bash -c 'set -e; cd "$1"; kept=update-replaced-${2:?}; back=.update-restore
+    for old in update-replaced-*; do [[ $old == "$kept" ]] || rm -rf -- "./${old:?}"; done
+    rm -rf .update-restore; mkdir -m 0700 "$back"; tar -xf - -C "$back"; [[ -f $back/statev2.sqlite ]]
+    sync -f "$back"; mkdir -m 0700 -p "$kept"
+    for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json; do
+      [[ -e $kept/.whole || ! -e $f || -e $kept/$f ]] || mv -- "$f" "$kept/$f"; done
+    touch "$kept/.whole"
+    rm -f statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json
+    mv -- "$back"/* .; rmdir "$back"; sync -f .' put "$DATA" "$1" <"$STATE/copies/$1/data.tar"
+}
+
+# Finishes what the journal says was cut short, the way back. It ends with the server started.
+undo() {
+  local STAGE='' COPY='' ok=1
+  # shellcheck source=/dev/null
+  . "$STATE/journal"
+  copy=$COPY
+  say "The update stopped at '$STAGE': putting the server back"
+  if [[ $STAGE == started ]] && answers; then
+    say "The server answers after all, so $(installed_commit) stays. Its database may hold new work."
+    rm -f "${STATE:?}/journal"
+    return 0
+  fi
+  if [[ $STAGE == switching || $STAGE == started ]]; then
+    systemctl stop "$SERVICE" || true
+    put_programs "$STATE/copies/$copy/bin" "${copy#*-}" || ok=0
+    if [[ $STAGE == started ]]; then
+      put_data "$copy" || ok=0
+    fi
+    restart_services || ok=0
+    ((!ok)) || journal undone
+  fi
+  if ((ok)) && start_server; then
+    say "The server runs $(installed_commit) again, with its database as it was"
+    rm -rf "${STATE:?}/journal" "${STATE:?}/copies/${copy:?}" "${STATE:?}/copies/${copy:?}.partial"
+    return 0
+  fi
+  # A machine that is shutting down starts nothing: the next run goes on from here.
+  if ((ok)) && [[ $(systemctl is-system-running) != stopping ]]; then rm -f "${STATE:?}/journal"; fi
+  systemctl start "$SERVICE" || true
+  say "$NAME: THE SERVER IS NOT BACK. The copy from before is $STATE/copies/$copy;" \
+    "journalctl --unit $SERVICE says what the server says" >&2
+  return 1
+}
+
+switch() {
+  step "Put in $commit: the server and the workflow files, and each of the loop's programs that differs" || return 0
+  journal switching
+  put_programs "$bin" "$commit" || die "couldn't put in the programs"
+  restart_services || die "a service of the loop didn't start with its new program"
+}
+
+start_new() {
+  local since
+  if ((old_database)); then
+    ! step "Put back the database and settings of $from" || {
+      journal started
+      put_data "$from" || die "couldn't put back the database of $from"
+    }
+  fi
+  step "Start $SERVICE and wait for it to answer, $START_SECONDS seconds at most" || return 0
+  journal started
+  since=$(date +%s)
+  start_server || {
+    why "$since"
+    die "$commit didn't start and answer"
+  }
+  rm -f "${STATE:?}/journal"
+  say "$commit answers"
+  check_workflows "$since"
+}
+
+# The new version has answered, so its database may hold new work: from here on, nothing is undone.
+check_workflows() {
+  local shown='' had trouble
+  trouble=$(journalctl --unit "$SERVICE" --since "@$1" --no-pager --output cat |
+    grep -A 5 'workflow definitions file was not loaded' | cut -c 1-300 || true)
+  had=$(query "SELECT count(*) FROM workflow_runs WHERE status != 'skipped'") || had=0
+  if [[ -z $trouble && $had != 0 ]]; then
+    trouble="the workflow list is empty or can't be read"
+    for _ in 1 2 3 4 5 6; do
+      shown=$(as_server "$NODE" "$ROOT/current/apps/server/dist/bin.mjs" workflow list --json \
+        --base-dir "$BASE_DIR" </dev/null) || shown=''
+      if [[ $shown == \[*[!\[\]\ ]* ]]; then
+        trouble=''
+        break
+      fi
+      sleep 5
+    done
+  fi
+  [[ -n $trouble ]] || return 0
+  say "$NAME: $commit is in and answers, BUT ITS WORKFLOWS DON'T WORK:"$'\n'"$trouble" >&2
+  say "Nothing was undone, since the server may hold new work. To go back: sudo $NAME --back $installed" >&2
+  exit 3
+}
+
+# Only what this script made, by the names it gives.
+prune() {
+  local copies version log
+  rm -rf "${STATE:?}"/copies/*.partial "${ROOT:?}"/versions/*.partial "${WORK:?}/work"
+  mapfile -t copies < <(list_copies)
+  while ((${#copies[@]} > KEEP)); do
+    rm -rf "${STATE:?}/copies/${copies[0]:?}"
+    copies=("${copies[@]:1}")
+  done
+  for version in "$ROOT"/versions/*; do
+    version=${version##*/}
+    [[ $version =~ ^[0-9a-f]{40}$ && $version != "$(installed_commit)" ]] || continue
+    [[ " ${copies[*]/#*Z-/} " == *" $version "* ]] || rm -rf "${ROOT:?}/versions/${version:?}"
+  done
+  while read -r log; do
+    rm -f "${LOGS:?}/${log:?}"
+  done < <(find "$LOGS" -maxdepth 1 -name '*.log' -type f -printf '%f\n' | sort | head -n -20)
+}
+
+# --- The parts ---
+
+# The work itself, in the unit `front` starts: with no caller's environment, folder or files, and
+# not ended with the server that its caller may run under.
+inside() {
+  local mode=$1 changed
+  dry=$2 wait=$3 commit=$4 old_database=$5
+  local installed bin from='' now
+  copy=''
+  if [[ -e $STATE/journal ]]; then
+    ((!dry)) || die "an earlier update was cut short; the next run, or --recover, puts the server back"
+    undo || say "Going on, since a new version may be what helps"
+  fi
+  if [[ $mode == recover ]]; then
+    say "No update is unfinished"
+    return
+  fi
+  installed=$(installed_commit)
+  if [[ $commit == "$installed" ]] && ((!old_database)); then
+    say "$commit is what is installed"
+    return
+  fi
+
+  if [[ $mode == back ]]; then
+    from=$(list_copies | grep -- "-$commit\$" | tail -n 1) ||
+      die "there is no copy of $commit. The copies are:"$'\n'"$(list_copies)"
+    bin=$STATE/copies/$from/bin
+    now=$(query 'SELECT migration_id || name FROM effect_sql_migrations ORDER BY migration_id') ||
+      die "can't read the database; nothing changed"
+    if ((old_database)); then
+      say "The database and settings of ${from%%-*} (UTC) go back. All that was done since then leaves the" \
+        "server; it stays in a new copy."
+    elif ! changed=$(diff "$STATE/copies/$from/migrations" - <<<"$now"); then
+      say "$changed"
+      die "nothing changed: the database took steps since that $commit doesn't know. With --old-database," \
+        "the one of ${from%%-*} (UTC) goes back, and what was done since then is only in a new copy."
+    fi
+  else
+    bin=$ROOT/versions/$commit/bin
+    check_commit
+    [[ -d $ROOT/versions/$commit ]] || build
+  fi
+  check_units
+  check_room
+
+  local deadline=$((SECONDS + wait * 60))
+  copy=$(date -u +%Y%m%dT%H%M%SZ)-$installed
+  while :; do
+    wait_idle
+    stop_server
+    # Something may have started between the look and the stop.
+    ((!dry)) || break
+    changed=$(at_work) || die "can't tell whether an agent is at work"
+    [[ -n $changed ]] || break
+    say "Work started just before the stop, so the server starts again:"$'\n'"$changed"
+    start_server || die "$SERVICE didn't start again"
+    rm -f "${STATE:?}/journal"
+  done
+  copy_state
+  switch
+  start_new
+  ((dry)) || say "Done: the server runs $commit. Before it: $installed, kept as $STATE/copies/$copy"
+}
+
+# After the work ended in any way, also killed: the unit's ExecStopPost.
+after() {
+  local failed=0
+  ((!$1)) || return 0
+  systemctl stop "$NAME-build.service" 2>/dev/null || true
+  if [[ -e $STATE/journal ]]; then undo || failed=1; fi
+  prune
+  return "$failed"
+}
+
+front() {
+  local mode=update commit='' wait=60 old_database=0 log pid status=0
+  while (($#)); do
+    case $1 in
+      --dry-run) dry=1 ;;
+      --wait)
+        [[ ${2:-} =~ ^[0-9]{1,4}$ ]] || usage
+        wait=$((10#$2))
+        shift
+        ;;
+      --back) mode=back ;;
+      --old-database) old_database=1 ;;
+      --recover) mode=recover ;;
+      *)
+        [[ -z $commit && $1 =~ ^[0-9a-f]{40}$ ]] || usage
+        commit=$1
+        ;;
+    esac
+    shift
+  done
+  if [[ $mode == recover ]]; then [[ -z $commit ]] || usage; else [[ -n $commit ]] || usage; fi
+  ((!old_database)) || [[ $mode == back ]] || usage
+  [[ $EUID == 0 ]] || die "run it with sudo"
+  read_config
+  [[ $(systemctl show --property ActiveState --value "$NAME.service") == inactive ]] ||
+    die "another update is at work; its log is the newest in $LOGS"
+
+  log=$LOGS/$(date -u +%Y%m%dT%H%M%SZ)-$$.log
+  install -m 0640 -g "$(id -g "$server_user")" /dev/null "$log"
+  systemd-run --quiet --wait --collect --unit="$NAME" --description="Update V3 Studio" \
+    -p StandardInput=null -p StandardOutput="append:$log" -p StandardError="append:$log" \
+    -p TimeoutStopSec=2h -p ExecStopPost="$SELF --after $dry" \
+    "$SELF" --inside "$mode" "$dry" "$wait" "${commit:-none}" "$old_database" </dev/null &
+  pid=$!
+  trap 'say "It goes on without you. Its log: $log" || true; exit 130' INT TERM HUP
+  tail -n +1 -f --pid="$pid" "$log" || true
+  wait "$pid" || status=$?
+  exit "$status"
+}
+
+main() {
+  cd /
+  case ${1:-} in
+    --inside | --after)
+      # Only systemd can put a process in this unit, so no caller reaches these with sudo.
+      [[ $(</proc/self/cgroup) == *"/$NAME.service" ]] || usage
+      read_config
+      exec 9>"$STATE/lock"
+      flock -w 30 9 || die "another update is at work"
+      "${1#--}" "${@:2}"
+      ;;
+    *) front "$@" ;;
+  esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
