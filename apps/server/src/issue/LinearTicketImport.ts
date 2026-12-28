@@ -345,8 +345,31 @@ const make = Effect.gen(function* () {
       SELECT DISTINCT prefix FROM ticket_import_tickets
       WHERE project_id = ${job.project_id} AND prefix IS NOT NULL ORDER BY prefix
     `;
+    // A ticket's keys from before it changed teams were given out too.
+    const former = yield* sql<{ readonly key: string; readonly here: number }>`
+      SELECT old.value AS key, 0 AS here FROM builtin_issue_sources o, json_each(o.keys_json) old
+      UNION ALL
+      SELECT old.value, 1 FROM ticket_import_tickets t, json_each(
+        CASE t.ticket_json WHEN '' THEN '{}' ELSE t.ticket_json END, '$.formerKeys') old
+      WHERE t.project_id = ${job.project_id}
+    `;
+    const wanted = new Set(prefixes.map(({ prefix }) => prefix));
+    const known = new Map<string, number>();
+    const scopes = new Set(
+      (yield* sql<{ readonly prefix: string }>`SELECT prefix FROM builtin_issue_scopes`).map(
+        ({ prefix }) => prefix,
+      ),
+    );
+    for (const { key, here } of former) {
+      const [, prefix, number] = KEY.exec(key) ?? [];
+      if (prefix === undefined) continue;
+      known.set(prefix, Math.max(known.get(prefix) ?? 0, Number(number)));
+      if (here === 1 && scopes.has(prefix)) wanted.add(prefix);
+    }
     const firstNumbers: Record<string, number> = {};
-    for (const { prefix } of prefixes) firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix);
+    for (const prefix of wanted) {
+      firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix, known.get(prefix));
+    }
     const readers = { ...fromJson<Readers>(job.readers), [job.workspace]: job.account_id };
     yield* sql`
       UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)},

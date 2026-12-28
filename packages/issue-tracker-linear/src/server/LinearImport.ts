@@ -496,12 +496,18 @@ export const make = Effect.fn("LinearImport.make")(function* (options: {
       (data) => data.organization.urlKey,
     ),
 
-    /** The first thousand safely past every number Linear has given out under `prefix`. */
-    firstFreeNumber: Effect.fn("LinearImport.firstFreeNumber")(function* (prefix: string) {
+    /**
+     * The first thousand safely past every number Linear has given out under `prefix`. It can't be
+     * asked about one whose ticket is in another team now, so the highest known is passed in.
+     */
+    firstFreeNumber: Effect.fn("LinearImport.firstFreeNumber")(function* (
+      prefix: string,
+      known = 0,
+    ) {
       const free = (thousands: number) =>
         Effect.map(reaches(prefix, thousands * 1000 - SPARE_NUMBERS + 1), (reached) => !reached);
-      let taken = 0;
-      let open = 1;
+      let taken = Math.ceil((known + SPARE_NUMBERS) / 1000) - 1;
+      let open = taken + 1;
       while (!(yield* free(open))) {
         taken = open;
         open *= 2;

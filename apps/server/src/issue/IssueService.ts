@@ -550,9 +550,21 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const pastAccount = (projectId: ProjectId, tracker: IssueTrackerKind) =>
+    bindings.pastAccount(projectId, tracker).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project's issue tracker binding could not be read.",
+            cause,
+          }),
+      ),
+    );
+
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
-   * references with the environment's credential. The tracker decides what the account may change.
+   * references with the account it last read that tracker with. The tracker decides what the account may change.
    */
   const requireStandaloneProject = (
     ref: IssueScopeRef,
@@ -562,24 +574,23 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return readShell(ref.projectId).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
-          onSome: (project) =>
-            Effect.succeed({
-              project,
-              api,
-              // No binding names an account, so the tracker's first one serves.
-              accountId: null,
-              tracker: ref.tracker,
-              host: api.standalone.host,
-              scope: ref.scope.trim(),
-              writable: true,
-            }),
-        }),
-      ),
-    );
+    return Effect.gen(function* () {
+      const project = yield* readShell(ref.projectId);
+      if (Option.isNone(project)) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      // What it still names there was on the account it used; without one, the tracker's first.
+      const accountId = (yield* pastAccount(ref.projectId, ref.tracker)) ?? null;
+      return {
+        project: project.value,
+        api: asIssueTrackerAccount(api, accountId),
+        accountId,
+        tracker: ref.tracker,
+        host: api.standalone.host,
+        scope: ref.scope.trim(),
+        writable: true,
+      };
+    });
   };
 
   /**
@@ -1432,43 +1443,6 @@ const make = Effect.gen(function* () {
       ];
       const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
-      if (accounts.length === 0) {
-        // No project is bound to the tracker: the caller's project, the No project included,
-        // reads the link with the environment's credential.
-        if (preferredProjectId === undefined) {
-          return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
-        }
-        const served = yield* requireStandaloneProject(
-          { projectId: preferredProjectId, tracker, scope: link.scope },
-          standalone.api,
-        );
-        const issue = yield* served.api
-          .getIssue({
-            cwd: served.project.workspaceRoot,
-            host: served.host,
-            scope: link.scope,
-            key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")));
-        const canonicalUrl = parseUrl(issue.url);
-        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        if (canonical === null || canonical.workspace !== standalone.link.workspace) {
-          return yield* new IssueOperationError({
-            operation: "resolveUrl",
-            reason: "not-found",
-            detail: "This issue URL does not belong to the connected workspace.",
-          });
-        }
-        return {
-          projectId: served.project.id,
-          tracker: served.tracker,
-          host: served.host,
-          scope: served.scope,
-          key: link.key,
-          writable: served.writable,
-          issue: toDetail(served, issue),
-        };
-      }
       let failure: IssueError | null = null;
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
@@ -1490,6 +1464,45 @@ const make = Effect.gen(function* () {
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
+        }
+      }
+      // No project is bound to the tracker with the account that is left: the caller's project, the
+      // No project included, reads the link with the one it used, or the environment's.
+      const past =
+        preferredProjectId === undefined
+          ? undefined
+          : yield* pastAccount(preferredProjectId, tracker);
+      if (accounts.length === 0 && preferredProjectId === undefined) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      if (
+        preferredProjectId !== undefined &&
+        (accounts.length === 0 || (past !== undefined && !accounts.includes(past)))
+      ) {
+        const served = yield* requireStandaloneProject(
+          { projectId: preferredProjectId, tracker, scope: link.scope },
+          standalone.api,
+        );
+        const issue = yield* served.api
+          .getIssue({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: link.scope,
+            key: link.key,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+        const canonicalUrl = parseUrl(issue.url);
+        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
+        if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+          return {
+            projectId: served.project.id,
+            tracker: served.tracker,
+            host: served.host,
+            scope: served.scope,
+            key: link.key,
+            writable: served.writable,
+            issue: toDetail(served, issue),
+          };
         }
       }
       return yield* (

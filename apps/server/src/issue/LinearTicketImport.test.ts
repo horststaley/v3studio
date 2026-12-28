@@ -132,6 +132,7 @@ const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const serverLayer = (
   linear: Pick<ReturnType<typeof linearStandIn>, "answer">,
   keyOf: (account: IssueTrackerAccountId | null) => string | null = () => KEY,
+  tracker = linearTracker,
 ) => {
   const http = HttpClient.make((request, url) =>
     Effect.promise(() =>
@@ -164,7 +165,7 @@ const serverLayer = (
     Layer.effect(
       IssueTrackerRegistry.IssueTrackerRegistry,
       Effect.map(BuiltInIssueTracker.make, (builtIn) =>
-        IssueTrackerRegistry.fromTrackers([linearTracker, builtIn]),
+        IssueTrackerRegistry.fromTrackers([tracker, builtIn]),
       ),
     ),
     Layer.succeed(
@@ -744,6 +745,75 @@ describe("LinearTicketImport", () => {
       ),
     ),
   );
+
+  it.effect("counts a key a ticket had before it changed teams as given out", () => {
+    const linear: LinearWorld = {
+      projects: [
+        {
+          id: "p-garden",
+          name: "Garden",
+          issues: [linearIssue("MOB-7", { previousIdentifiers: ["GEN-1200", "OLD-1600"] })],
+        },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("OLD-3")] },
+      ],
+      files: {},
+    };
+    return Effect.gen(function* () {
+      // V3 Studio has GEN from the start. OLD it gets with a later project.
+      expect((yield* look).preview?.nextKeys).toEqual(["MOB-1000", "GEN-2000"]);
+      yield* bring;
+      yield* act({ _tag: "look", sourceId: "p-shed" });
+      expect((yield* settled).preview?.nextKeys).toEqual(["OLD-3000"]);
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
+  it.effect("keeps asking Linear with the account the project used, once it has moved", () => {
+    const second = IssueTrackerAccountId.make("second");
+    const asked: Array<string | null> = [];
+    const read = linearTracker.getIssue;
+    const tracker: StandaloneIssueTrackerApi = {
+      ...linearTracker,
+      getIssue: (input) =>
+        Effect.flatMap(IssueTrackerAccount, (account) => {
+          asked.push(account);
+          // The first account is another workspace's, with a ticket of the same key.
+          return Effect.map(read(input), (issue) =>
+            account === null ? { ...issue, url: issue.url.replace("/demo/", "/other/") } : issue,
+          );
+        }),
+    };
+    const linear = linearStandIn(world([linearIssue("DEMO-1")]));
+    return Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
+      const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+      const updatedAt = "2026-01-01T00:00:00.000Z";
+      const stays = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-2" };
+      yield* bindings.addAccount({ tracker: LINEAR, accountId: second, createdAt: updatedAt });
+      yield* bindings.set({
+        projectId: GARDEN,
+        binding: { tracker: LINEAR, scope: "DEMO", accountId: second },
+        updatedAt,
+      });
+      yield* bindings.set({
+        projectId: MEADOW,
+        binding: { tracker: LINEAR, scope: "SHED" },
+        updatedAt,
+      });
+      yield* act({ _tag: "look", sourceId: "p-garden", accountId: second });
+      yield* settled;
+      yield* bring;
+      yield* act({ _tag: "move" });
+      expect(yield* issues.detail(stays)).toMatchObject({ tracker: LINEAR });
+      expect(asked).toEqual([second]);
+      const pasted = yield* issues.resolveUrl("https://linear.app/demo/issue/DEMO-2", GARDEN);
+      expect(pasted).toMatchObject({ projectId: GARDEN, tracker: LINEAR });
+      expect(asked).toEqual([second, null, second]);
+      // One whose account is gone falls back on the first.
+      yield* bindings.removeAccount({ tracker: LINEAR, accountId: second });
+      yield* issues.detail({ ...stays, refresh: true });
+      expect(asked.at(-1)).toBeNull();
+    }).pipe(Effect.provide(freshServer(linear, () => KEY, tracker)));
+  });
 
   it.effect("counts the runs still going with Linear, and what one of them invoked with it", () => {
     const about = (projectId: ProjectId) =>
