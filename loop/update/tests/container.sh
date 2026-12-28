@@ -6,6 +6,8 @@ node=$(realpath -e "${1:?usage: sudo $0 NODE}")
 loop=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 base=$(sed -n 's/^ARG BASE=//p' "$loop/boxes/image/Containerfile")
 name=v3studio-update-test
+# Kept through sudo, the caller's would get files of root's, and its own podman would fail on them.
+unset XDG_RUNTIME_DIR
 context=$(mktemp -d)
 cleanup() {
   podman rm --force --ignore --time 0 "$name" >/dev/null
