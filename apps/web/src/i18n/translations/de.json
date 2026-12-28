@@ -23738,6 +23738,17 @@
     ]
   ],
   "386c93588f61a166": "Nichts Neues übernommen",
+  "8d7369a4dc90e198": [["fresh"], " übernehmen, ", ["changed"], " aktualisieren"],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket aktualisieren"],
+        "other": [["count"], " Tickets aktualisieren"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -23745,6 +23756,26 @@
       {
         "one": [["count"], " Ticket übernommen"],
         "other": [["count"], " Tickets übernommen"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket wird aktualisiert"],
+        "other": [["count"], " Tickets werden aktualisiert"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ticket wurde aktualisiert"],
+        "other": [["count"], " Tickets wurden aktualisiert"]
       }
     ]
   ],

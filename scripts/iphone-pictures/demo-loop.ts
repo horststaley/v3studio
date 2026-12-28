@@ -172,10 +172,6 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
     yield* fs.makeDirectory(workspace);
     projects.push({ id: yield* addProject(title, workspace), prefix });
   }
-  // On no tracker, for the tickets that the stand-in for Linear has.
-  const toolHouse = path.join(baseDir, "workspace", "tool-house");
-  yield* fs.makeDirectory(toolHouse);
-  yield* addProject("Tool house", toolHouse);
   yield* Effect.try({
     try: () => {
       const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });

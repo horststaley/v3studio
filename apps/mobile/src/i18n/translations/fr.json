@@ -712,6 +712,17 @@
     ]
   ],
   "386c93588f61a166": "Rien de nouveau n’a été transféré",
+  "8d7369a4dc90e198": ["Transférer ", ["fresh"], ", mettre à jour ", ["changed"]],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mettre à jour ", ["count"], " ticket"],
+        "other": ["Mettre à jour ", ["count"], " tickets"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -719,6 +730,26 @@
       {
         "one": [["count"], " ticket transféré"],
         "other": [["count"], " tickets transférés"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket sera mis à jour"],
+        "other": [["count"], " tickets seront mis à jour"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket mis à jour"],
+        "other": [["count"], " tickets mis à jour"]
       }
     ]
   ],

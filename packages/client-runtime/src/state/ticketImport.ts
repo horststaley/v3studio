@@ -91,30 +91,73 @@ function titleOf(job: TicketImport, resolve: M): string {
         : msg`Stopped after ${{ done: handled }} of ${{ total: read }}`,
     );
   }
-  const counts = job.preview ?? job.result;
-  const coming = counts === null ? 0 : counts.fresh + counts.changed;
-  if (job.step === "looked") {
-    if (coming === 0) return resolve(msg("Nothing new to bring over"));
-    return resolve(
-      msg`${plural(
-        { count: coming },
-        {
-          one: part`${{ count: coming }} ticket will come over`,
-          other: part`${{ count: coming }} tickets will come over`,
-        },
-      )}`,
+  const { fresh, changed } = job.preview ?? job.result ?? { fresh: 0, changed: 0 };
+  const looked = job.step === "looked";
+  const parts: Array<Msg | string> = [];
+  if (fresh > 0) {
+    parts.push(
+      looked
+        ? msg`${plural(
+            { count: fresh },
+            {
+              one: part`${{ count: fresh }} ticket will come over`,
+              other: part`${{ count: fresh }} tickets will come over`,
+            },
+          )}`
+        : msg`${plural(
+            { count: fresh },
+            {
+              one: part`${{ count: fresh }} ticket came over`,
+              other: part`${{ count: fresh }} tickets came over`,
+            },
+          )}`,
     );
   }
-  if (coming === 0) return resolve(msg("Nothing new came over"));
-  return resolve(
-    msg`${plural(
-      { count: coming },
+  if (changed > 0) {
+    parts.push(
+      looked
+        ? msg`${plural(
+            { count: changed },
+            {
+              one: part`${{ count: changed }} ticket will be brought up to date`,
+              other: part`${{ count: changed }} tickets will be brought up to date`,
+            },
+          )}`
+        : msg`${plural(
+            { count: changed },
+            {
+              one: part`${{ count: changed }} ticket was brought up to date`,
+              other: part`${{ count: changed }} tickets were brought up to date`,
+            },
+          )}`,
+    );
+  }
+  if (parts.length === 0) {
+    parts.push(looked ? msg("Nothing new to bring over") : msg("Nothing new came over"));
+  }
+  return parts.map((text) => resolve(text)).join(" · ");
+}
+
+/** What the confirm of a preview does, in as few words as fit a button. */
+function bringLabel(fresh: number, changed: number): Msg | string {
+  if (fresh > 0 && changed > 0) return msg`Bring ${{ fresh }} over, update ${{ changed }}`;
+  if (changed > 0) {
+    return msg`${plural(
+      { count: changed },
       {
-        one: part`${{ count: coming }} ticket came over`,
-        other: part`${{ count: coming }} tickets came over`,
+        one: part`Bring ${{ count: changed }} ticket up to date`,
+        other: part`Bring ${{ count: changed }} tickets up to date`,
       },
-    )}`,
-  );
+    )}`;
+  }
+  if (fresh === 0) return msg("Go on");
+  return msg`${plural(
+    { count: fresh },
+    {
+      one: part`Bring ${{ count: fresh }} ticket over`,
+      other: part`Bring ${{ count: fresh }} tickets over`,
+    },
+  )}`;
 }
 
 function notesOf(job: TicketImport, resolve: M, time: (iso: string) => string): string[] {
@@ -316,26 +359,16 @@ function buttonsOf(
         ...button(msg("Start again"), look),
         ...back,
       ];
-    case "looked": {
-      const coming = (job.preview?.fresh ?? 0) + (job.preview?.changed ?? 0);
+    case "looked":
       return [
         ...button(
-          coming === 0
-            ? msg("Go on")
-            : msg`${plural(
-                { count: coming },
-                {
-                  one: part`Bring ${{ count: coming }} ticket over`,
-                  other: part`Bring ${{ count: coming }} tickets over`,
-                },
-              )}`,
+          bringLabel(job.preview?.fresh ?? 0, job.preview?.changed ?? 0),
           { _tag: "bring" },
           true,
         ),
         ...button(msg("Look again"), look),
         ...back,
       ];
-    }
     case "brought":
       return [
         ...(job.moved

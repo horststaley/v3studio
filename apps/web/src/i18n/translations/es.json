@@ -23671,6 +23671,17 @@
     ]
   ],
   "386c93588f61a166": "No se trajo nada nuevo",
+  "8d7369a4dc90e198": ["Traer ", ["fresh"], ", actualizar ", ["changed"]],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Actualizar ", ["count"], " ticket"],
+        "other": ["Actualizar ", ["count"], " tickets"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -23678,6 +23689,26 @@
       {
         "one": ["Se trajo ", ["count"], " ticket"],
         "other": ["Se trajeron ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se actualizará ", ["count"], " ticket"],
+        "other": ["Se actualizarán ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se actualizó ", ["count"], " ticket"],
+        "other": ["Se actualizaron ", ["count"], " tickets"]
       }
     ]
   ],

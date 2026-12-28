@@ -91,8 +91,7 @@ describe("ticketImportPage", () => {
 
   it("previews what comes, and names nothing that is not lost", () => {
     const looked = page({ preview });
-    expect(looked.title).toBe("4 tickets will come over");
-    expect(looked.buttons[0]).toMatchObject({ label: "Bring 4 tickets over", primary: true });
+    expect(looked.buttons[0]).toMatchObject({ primary: true });
     const section = (key: string) => looked.sections.find((one) => one.key === key);
     expect(section("staying")?.lines.map(({ value }) => value)).toEqual(["8", "1"]);
     expect(section("tickets")?.note).toContain("SHED-1000");
@@ -109,6 +108,30 @@ describe("ticketImportPage", () => {
       ["Tickets in Linear's trash", "2"],
       ["Cycles", "5"],
     ]);
+  });
+
+  it.each([
+    [2, 0, "2 tickets will come over", "Bring 2 tickets over", "2 tickets came over"],
+    [
+      0,
+      1,
+      "1 ticket will be brought up to date",
+      "Bring 1 ticket up to date",
+      "1 ticket was brought up to date",
+    ],
+    [
+      1,
+      2,
+      "1 ticket will come over · 2 tickets will be brought up to date",
+      "Bring 1 over, update 2",
+      "1 ticket came over · 2 tickets were brought up to date",
+    ],
+    [0, 0, "Nothing new to bring over", "Go on", "Nothing new came over"],
+  ])("tells %i new from %i already here", (fresh, changed, before, label, after) => {
+    const looked = page({ preview: { ...preview, fresh, changed } });
+    expect([looked.title, looked.buttons[0]!.label]).toEqual([before, label]);
+    const result = { fresh, changed, unchanged: 0, trash: 0, left: [], files: [], cutShort: [] };
+    expect(page({ step: "brought", result }).title).toBe(after);
   });
 
   it("names each ticket and file that didn't come, with why", () => {

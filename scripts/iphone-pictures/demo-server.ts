@@ -7,8 +7,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { startLinear } from "./demo-linear.ts";
 import { encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
-import { LINEAR_KEY, LINEAR_KEY_FILE, startLinear } from "./demo-linear.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -42,11 +42,7 @@ export const startDemo = Effect.fn("startDemo")(
       yield* encodeJson(yield* serverSettings),
     );
 
-    const linear = yield* startLinear;
-    const secrets = path.join(baseDir, "userdata", "secrets");
-    yield* fs.makeDirectory(secrets);
-    yield* fs.writeFileString(path.join(secrets, LINEAR_KEY_FILE), LINEAR_KEY);
-
+    const linear = yield* startLinear(baseDir);
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -60,7 +56,7 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: { T3CODE_LINEAR_API_URL: linear },
+            env: linear.env,
             extendEnv: true,
           },
         ),
@@ -106,6 +102,7 @@ export const startDemo = Effect.fn("startDemo")(
       run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
     yield* serve;
+    yield* linear.bringOver(port);
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     yield* ask("naming", "naming");

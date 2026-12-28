@@ -23677,6 +23677,17 @@
     ]
   ],
   "386c93588f61a166": "Nada de novo foi trazido",
+  "8d7369a4dc90e198": ["Trazer ", ["fresh"], ", atualizar ", ["changed"]],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizar ", ["count"], " ticket"],
+        "other": ["Atualizar ", ["count"], " tickets"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -23684,6 +23695,26 @@
       {
         "one": [["count"], " ticket foi trazido"],
         "other": [["count"], " tickets foram trazidos"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket será atualizado"],
+        "other": [["count"], " tickets serão atualizados"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket foi atualizado"],
+        "other": [["count"], " tickets foram atualizados"]
       }
     ]
   ],

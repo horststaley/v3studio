@@ -25,7 +25,24 @@
       "control:Look"
     ],
     "shows": "12 tickets will come over",
-    "on": ["duo-folded", "pro-upright"]
+    "on": ["duo-folded", "duo-open"]
+  },
+  {
+    "name": "linear-bring",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:V3 Studio",
+      "control:Bring tickets over from Linear",
+      "control:Linear project",
+      "The old shed (OLD)",
+      "control:Goes to",
+      "control:Tool house",
+      "control:Look",
+      "control:Bring 12 tickets over"
+    ],
+    "shows": "12 tickets came over",
+    "on": ["pro-upright"]
   },
   {
     "name": "linear-result",
@@ -34,21 +51,11 @@
       "control:Source control & issues",
       "control:V3 Studio",
       "control:Bring tickets over from Linear",
-      "control:Bring 12 tickets over"
+      "control:Goes to",
+      "control:Fish pond"
     ],
-    "shows": "12 tickets came over",
-    "on": ["duo-folded", "pro-upright"]
-  },
-  {
-    "name": "linear-reopened",
-    "press": [
-      "control:Settings",
-      "control:Source control & issues",
-      "control:V3 Studio",
-      "control:Bring tickets over from Linear"
-    ],
-    "shows": "12 tickets came over",
-    "on": ["duo-open", "duo-open-turned"]
+    "shows": "5 tickets came over",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
   },
   {
     "name": "linear-ask",
@@ -57,9 +64,11 @@
       "control:Source control & issues",
       "control:V3 Studio",
       "control:Bring tickets over from Linear",
+      "control:Goes to",
+      "control:Fish pond",
       "control:Use V3 Studio for this project"
     ],
-    "shows": "Use V3 Studio for Tool house's tickets?",
+    "shows": "Use V3 Studio for Fish pond's tickets?",
     "on": ["duo-folded", "pro-upright"]
   },
   {
@@ -68,12 +77,10 @@
       "control:Settings",
       "control:Source control & issues",
       "control:V3 Studio",
-      "control:Bring tickets over from Linear",
-      "control:Use V3 Studio for this project",
-      "control:Use V3 Studio for this project"
+      "control:Bring tickets over from Linear"
     ],
     "shows": "This project uses V3 Studio's tickets now.",
-    "on": ["pro-upright"]
+    "on": ["duo-folded", "pro-upright"]
   },
   {
     "name": "linear-ticket",
@@ -81,10 +88,10 @@
       "control:Issues",
       "control:By project",
       "Project:",
-      "control:Tool house",
-      "A sign for the door"
+      "control:Boat house",
+      "A name for the boat"
     ],
     "shows": "It should look like this",
-    "on": ["pro-upright"]
+    "on": ["duo-folded", "duo-open", "pro-upright"]
   }
 ]

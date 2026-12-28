@@ -23366,6 +23366,17 @@
     ]
   ],
   "386c93588f61a166": "Nothing new came over",
+  "8d7369a4dc90e198": ["Bring ", ["fresh"], " over, update ", ["changed"]],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bring ", ["count"], " ticket up to date"],
+        "other": ["Bring ", ["count"], " tickets up to date"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -23373,6 +23384,26 @@
       {
         "one": [["count"], " ticket came over"],
         "other": [["count"], " tickets came over"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket will be brought up to date"],
+        "other": [["count"], " tickets will be brought up to date"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket was brought up to date"],
+        "other": [["count"], " tickets were brought up to date"]
       }
     ]
   ],

@@ -783,6 +783,19 @@
     ]
   ],
   "386c93588f61a166": "Nie przeniesiono nic nowego",
+  "8d7369a4dc90e198": ["Przenieś ", ["fresh"], ", zaktualizuj ", ["changed"]],
+  "a1d9f7f2395c975a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizuj ", ["count"], " zgłoszenie"],
+        "few": ["Zaktualizuj ", ["count"], " zgłoszenia"],
+        "many": ["Zaktualizuj ", ["count"], " zgłoszeń"],
+        "other": ["Zaktualizuj ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
   "ab0fe7a8210c92ac": [
     [
       "count",
@@ -792,6 +805,30 @@
         "few": ["Przeniesiono ", ["count"], " zgłoszenia"],
         "many": ["Przeniesiono ", ["count"], " zgłoszeń"],
         "other": ["Przeniesiono ", ["count"], " zgłoszenia"]
+      }
+    ]
+  ],
+  "3d5c592a1678ba15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zgłoszenie zostanie zaktualizowane"],
+        "few": [["count"], " zgłoszenia zostaną zaktualizowane"],
+        "many": [["count"], " zgłoszeń zostanie zaktualizowanych"],
+        "other": [["count"], " zgłoszenia zostanie zaktualizowane"]
+      }
+    ]
+  ],
+  "fb0cb2d3056d9633": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano ", ["count"], " zgłoszenie"],
+        "few": ["Zaktualizowano ", ["count"], " zgłoszenia"],
+        "many": ["Zaktualizowano ", ["count"], " zgłoszeń"],
+        "other": ["Zaktualizowano ", ["count"], " zgłoszenia"]
       }
     ]
   ],
