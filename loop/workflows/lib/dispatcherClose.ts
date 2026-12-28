@@ -137,6 +137,7 @@ export const dispatcherClose = (
       yield* T3.title(`Close ${displayKey} as ${as}`);
       const answer = yield* ask("close", {
         kind: "close",
+        label: { title: "Asking the owner to close it" },
         title: `Close ${displayKey} as ${as}?`,
         choices: [
           { value: "Yes", description: `Move it to ${state} in the tracker.` },
