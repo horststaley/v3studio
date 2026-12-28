@@ -175,7 +175,7 @@ export const mergeWords = (asked: {
   return {
     title,
     approves: [
-      "CI passed and every reviewer approved this head. Merge it once the gate passes.",
+      "CI passed and every reviewer approved. Merges exactly this version.",
       asked.note ?? "",
       title === whole ? "" : why,
     ]

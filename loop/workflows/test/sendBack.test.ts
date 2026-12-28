@@ -71,6 +71,27 @@ const heads = (world: World) => world.github.merges.map((merge) => merge.sha);
 const stopped = (world: World) => world.github.comments.get(7)?.map(({ body }) => body) ?? [];
 
 describe("a version the owner sends back", () => {
+  it("asks about the new version also when a permit would let it merge", async () => {
+    let permitted = false;
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          gate: () =>
+            permitted
+              ? { allow: true, reasons: [] }
+              : { allow: false, reasons: ["merge: refused, no permit allows it"] },
+        },
+        answer: (name) => {
+          if (name !== `merge/${H1}`) return "Hold";
+          permitted = true;
+          return back("Name the button Save.");
+        },
+      }),
+    );
+    expect(asked(ended.world)).toEqual([`merge/${H1}`, `merge/${H2}`]);
+    expect(heads(ended.world)).toEqual([]);
+  });
+
   it("twice, then merges: each comes back checked, reviewed and asked about anew", async () => {
     const ended = await runTicket(
       scenario({

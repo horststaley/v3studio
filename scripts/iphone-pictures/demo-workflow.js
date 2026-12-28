@@ -11,8 +11,11 @@ const askMerge = (name, ticket, pull) =>
     kind: "merge",
     title: `Merge ${ticket}?`,
     choices: [
-      { value: "Merge", description: "The gate takes your yes for this head only." },
-      { value: "Hold", description: "The run stops without merging." },
+      {
+        value: "Merge",
+        description: "CI passed and every reviewer approved. Merges exactly this version.",
+      },
+      { value: "Hold", description: "Don't merge it; the run stops." },
       {
         value: "Send it back",
         description: "Type what to change. Then everything is checked again.",
@@ -20,6 +23,7 @@ const askMerge = (name, ticket, pull) =>
       },
     ],
     data: {
+      head: String(pull).repeat(20),
       body: `Merge demo/garden#${pull} into main at ${String(pull).repeat(20)}`,
       advice: { choice: "Send it back" },
     },

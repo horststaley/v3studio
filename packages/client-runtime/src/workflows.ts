@@ -103,7 +103,12 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
       : [],
     body: (() => {
       const body = text(field(field(question.request, "data"), "body"));
-      return body === null ? null : oldGateRefusal(body);
+      const head = text(field(field(question.request, "data"), "head"));
+      if (body === null) return null;
+      // The loop's warden takes a merge only with its whole commit in the text, so it's cut here.
+      return head !== null && body.endsWith(` at ${head}`)
+        ? `${body.slice(0, -head.length)}${workflowShortCommit(head)}`
+        : oldGateRefusal(body);
     })(),
     links: Array.isArray(links)
       ? links.flatMap((link) => {

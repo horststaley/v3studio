@@ -68,6 +68,12 @@ describe("the end of a job's log", () => {
     }
   });
 
+  it("leaves out what a variable for a secret is set to, also without a digit", () => {
+    expect(end("DB_PASSWORD=correcthorsebattery\nexport API_TOKEN='onlylettershere'")).toBe(
+      "DB_PASSWORD=[removed]\nexport API_TOKEN='[removed]'",
+    );
+  });
+
   it("keeps a type or a name in an error, which is no secret", () => {
     const error = "Type '{ token: string; password: undefined }' is not assignable";
     expect(end(error)).toBe(error);

@@ -27,6 +27,11 @@ const PRINTED: ReadonlyArray<readonly [RegExp, string]> = [
     /((?:password|passwd|secret|token|credential|(?:api|access|private|secret)[_-]?key)s?["']?[ \t]{0,4}[:=][ \t]{0,4}["']?)(?=[^\s"',;]{0,200}\d)[^\s"',;]{12,}/gi,
     "$1[removed]",
   ],
+  // One set as a variable, such as `DB_PASSWORD=…`, needs no digit.
+  [
+    /(\b[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIALS?|_KEY)=["']?)[^\s"',;]{12,}/g,
+    "$1[removed]",
+  ],
 ];
 
 /**

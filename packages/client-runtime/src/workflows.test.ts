@@ -442,6 +442,18 @@ describe("readWorkflowQuestion", () => {
     expect(read(undefined)).toBeNull();
   });
 
+  it("shows the commit a merge question is about by its first seven characters", () => {
+    const head = "0123456789abcdef0123456789abcdef01234567";
+    const read = (body: string) =>
+      readWorkflowQuestion(question("r", { choices: [], data: { body, head } })).body;
+    expect(read(`Merge demo/garden#21 into main at ${head}`)).toBe(
+      "Merge demo/garden#21 into main at 0123456",
+    );
+    expect(read(`See https://example.com/${head} first`)).toBe(
+      `See https://example.com/${head} first`,
+    );
+  });
+
   it("reads the choice that takes the dispatcher's advice, when it is one of the question's", () => {
     const read = (advice: unknown) =>
       readWorkflowQuestion(question("r", { choices: ["Merge", "Send it back"], data: { advice } }))

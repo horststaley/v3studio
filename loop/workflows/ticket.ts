@@ -718,6 +718,10 @@ export const ticket = workflow(
       }
       return null;
     });
+    // The heads the owner sent back, none of which is reviewed, gated or merged again, and what
+    // they last asked to change.
+    const returned = new Set<string>();
+    let wanted = "";
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
      * head), `conflict`, the checks that failed on it after all or what the owner sent it back for
@@ -729,12 +733,14 @@ export const ticket = workflow(
       held: string | null,
       small: number,
     ) {
-      // Screens no one who can see looked at: the owner decides before the gate is asked.
-      if (held !== null && !askedHeads.has(head)) {
+      // The owner decides before the gate is asked, which a permit could let through: on screens no
+      // one who can see looked at, and on what came of a version they sent back.
+      const first = held ?? (returned.size > 0 ? "You sent an earlier version back." : null);
+      if (first !== null && !askedHeads.has(head)) {
         if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
         }
-        const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
+        const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, first), small);
         if (back !== null) return back;
       }
       for (let attempt = 1; ; attempt++) {
@@ -852,10 +858,6 @@ export const ticket = workflow(
     // to go on in.
     const tally: Array<{ round: number; points: number }> = [];
     let asked: number | undefined;
-    // The heads the owner sent back, none of which is reviewed, gated or merged again, and what
-    // they last asked to change.
-    const returned = new Set<string>();
-    let wanted = "";
     /**
      * Sends `head` back to the builder for what the owner wants changed, an instruction every
      * later agent gets too. The round that follows is over the settings' own.
