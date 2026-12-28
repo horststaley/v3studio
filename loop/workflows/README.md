@@ -488,7 +488,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - puts a new proposal in the place of an open one (`replaces`, the old one's run). The new card's
   own run takes the old one back once its card is up (`in-place`), so the owner has no moment
   without a card, and one that never gets a card leaves the old one up. If the owner answered the old
-  one first, that answer stands and the new card is taken back, which the dispatcher is told. A
+  one first, that answer stands and the new card is taken back, which the dispatcher is told. If they
+  answered both in that moment, only the old one's answer counts, unless it was No. A
   change to a ticket always takes the place of the dispatcher's open change to that ticket, named or
   not, so an answer can't bring back an older text; other kinds only when named.
 - puts one line of advice under an open question of one of the project's ticket runs, or under a

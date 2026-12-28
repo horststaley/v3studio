@@ -317,7 +317,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   body: Schema.optional(Schema.String),
                   // Optional for the same reason; absent too when the ticket never ran.
                   ran: Schema.optional(Schema.Struct({ line: Schema.String, yes: Schema.String })),
-                  // Optional for the same reason: one without it is known by its web address.
+                  // Optional for the same reason.
                   issue: Schema.optional(T3.Issue),
                 }),
                 label: { title: "Reading the ticket it would change", ...kept },
@@ -376,11 +376,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       // dispatcher no longer stands by, and leave the newer one out of date.
       const answer = yield* inPlace(run, "proposal", card, {
         replaces: proposal.replaces,
-        ...(changing === undefined
+        // A run from before `issue` takes none back; a newer one still takes back its card.
+        ...(before?.issue === undefined
           ? {}
           : {
               changes: {
-                ticket: before?.issue ?? changing,
+                ticket: before.issue,
                 workflow: PROPOSALS,
                 keyPrefix: keys.dispatcherProposals(proposal.projectId),
               },

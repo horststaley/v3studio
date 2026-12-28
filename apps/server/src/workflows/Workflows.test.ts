@@ -901,6 +901,15 @@ const sorted = [
       return Option.match(again, { onNone: () => "never", onSome: (it) => `then ${it.choice}` });
     }),
   ),
+  workflow(
+    "wantingSoon",
+    { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+    Effect.fn(function* () {
+      yield* ask("wanted", { title: "Wanted?", choices: ["Yes", "No"], timeout: "1 minute" });
+      yield* ask("again", { title: "Still wanted?", choices: ["Yes", "No"] });
+      return "done";
+    }),
+  ),
   /** Asks to merge a pull request's head, then to allow a policy, as the warden reads them. */
   workflow(
     "warded",
@@ -3973,8 +3982,14 @@ it.effect("a step reads how a question ended, of a run going or over", () =>
           choice: "Yes",
           asking: yield* askingOf(answered, "wanted"),
         });
+        const yes = {
+          state: "answered",
+          choice: "Yes",
+          at: yield* Effect.map(DateTime.now, DateTime.formatIso),
+        };
+        assert.deepStrictEqual(yield* endOf(answered, "wanted"), yes);
         yield* workflows.waitFor(answered, status("completed"));
-        assert.deepStrictEqual(yield* endOf(answered, "wanted"), { state: "answered" });
+        assert.deepStrictEqual(yield* endOf(answered, "wanted"), yes);
 
         const other = yield* asks("e2");
         yield* workflows.withdraw(other, "wanted", { by: "t3 CLI", reason: "Not now" });
@@ -3985,6 +4000,26 @@ it.effect("a step reads how a question ended, of a run going or over", () =>
         yield* workflows.cancel(other);
         yield* workflows.waitFor(other, status("cancelled"));
         assert.deepStrictEqual(yield* endOf(other, "again"), { state: "none" });
+
+        // Words too long to be kept whole leave how it ended readable.
+        const long = '"'.repeat(9_000);
+        const wordy = yield* asks("e3");
+        yield* workflows.withdraw(wordy, "wanted", { by: "t3 CLI", reason: long });
+        yield* workflows.waitFor(wordy, (run) => run.detail === "again");
+        assert.deepInclude(yield* endOf(wordy, "wanted"), { state: "withdrawn", by: "t3 CLI" });
+        yield* workflows.answer(wordy, "again", {
+          choice: "No",
+          reason: long,
+          asking: yield* askingOf(wordy, "again"),
+        });
+        yield* workflows.waitFor(wordy, status("completed"));
+        assert.deepInclude(yield* endOf(wordy, "again"), { state: "answered", choice: "No" });
+
+        const { runId: late } = yield* workflows.start("wantingSoon", {}, { idempotencyKey: "e4" });
+        yield* workflows.waitFor(late, (run) => run.detail === "wanted");
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.waitFor(late, (run) => run.detail === "again");
+        assert.deepStrictEqual(yield* endOf(late, "wanted"), { state: "expired" });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

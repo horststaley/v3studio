@@ -73,7 +73,7 @@ import {
   type ReadQuestionEnd,
 } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
-import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
+import { answerProblem, type AskAnswer, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
   type Issue,
@@ -1578,7 +1578,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             : undefined;
       if (ended === undefined) return { state: "none" };
       if (ended.withdrawn !== undefined) return { state: "withdrawn", ...ended.withdrawn };
-      return { state: ended.expired ? "expired" : "answered" };
+      if (ended.expired) return { state: "expired" };
+      const { choice, answeredAt } = ended.value as AskAnswer<string>;
+      return { state: "answered", choice, at: answeredAt ?? null };
     },
   );
   const advise: Workflows["Service"]["advise"] = Effect.fn("Workflows.advise")(

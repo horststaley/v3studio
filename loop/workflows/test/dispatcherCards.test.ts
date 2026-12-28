@@ -64,6 +64,15 @@ const put = (workflows: Service, kind: Kind, payload: Record<string, unknown>) =
   });
 const ends = (workflows: Service, runId: string) =>
   workflows.waitFor(runId, (run) => ENDED.includes(run.status)).pipe(Effect.timeout("30 seconds"));
+/** Waits until a card has looked for the one it replaces. */
+const placed = (workflows: Service, runId: string) =>
+  workflows.get(runId).pipe(
+    Effect.repeat({
+      until: ({ steps }) =>
+        steps.some((one) => one.name === "in-place" && one.status === "completed"),
+    }),
+    Effect.timeout("30 seconds"),
+  );
 const say = (workflows: Service, runId: string, name: Kind, choice: string) =>
   Effect.gen(function* () {
     const { questions } = yield* workflows.get(runId);
@@ -248,7 +257,7 @@ describe("a newer card in the place of an open one", () => {
           replaces: { run: old.runId, question: "proposal" },
         });
         expect((yield* ends(workflows, runId)).detail).toBe(
-          "Taken back: the owner had already answered the card it was to replace",
+          "Nothing was done: the owner had already answered the card it was to replace",
         );
         expect(yield* open(workflows)).toEqual([]);
         expect(w.tickets.size).toBe(1);
@@ -257,7 +266,78 @@ describe("a newer card in the place of an open one", () => {
       }),
     );
     expect(last(w)).toContain('It said: "Filed GEN-1901, approved".');
-    expect(last(w)).toContain("Taken back: the owner had already answered");
+    expect(last(w)).toContain("Nothing was done: the owner had already answered");
+  });
+
+  it("never acts beside the old one when the owner answers both before that one goes", async () => {
+    const w = await on((workflows) =>
+      Effect.gen(function* () {
+        for (const [first, filed] of [
+          ["Yes", 0],
+          ["No", 1],
+        ] as const) {
+          for (let turn = 0; turn < 3; turn++) {
+            const old = yield* put(workflows, "proposal", TICKET);
+            const { runId } = yield* put(workflows, "proposal", {
+              ...TICKET,
+              replaces: { run: old.runId, question: "proposal" },
+            });
+            yield* say(workflows, old.runId, "proposal", first);
+            yield* say(workflows, runId, "proposal", "Yes");
+            const [before, after] = [
+              yield* ends(workflows, old.runId),
+              yield* ends(workflows, runId),
+            ];
+            const both = [before, after].filter((run) => run.detail?.startsWith("Filed "));
+            // The old one may have gone before its answer came.
+            expect(both, `${first} ${turn}`).toHaveLength(1);
+            if (before.detail !== GAVE_WAY) {
+              expect(both[0]?.runId).toBe(filed === 0 ? old.runId : runId);
+            }
+          }
+        }
+      }),
+    );
+    expect(w.tickets.size).toBe(6);
+  });
+
+  it("goes too when the one it replaces was itself to replace one answered first", async () => {
+    await on((workflows, w) =>
+      Effect.gen(function* () {
+        const first = yield* put(workflows, "proposal", TICKET);
+        const inPlaceOf = (run: string) => ({
+          ...TICKET,
+          replaces: { run, question: "proposal" },
+        });
+        yield* say(workflows, first.runId, "proposal", "Yes");
+        const second = yield* start(workflows, "proposal", inPlaceOf(first.runId));
+        const third = yield* start(workflows, "proposal", inPlaceOf(second));
+        for (const runId of [second, third]) {
+          expect((yield* ends(workflows, runId)).detail).toMatch(/^Nothing was done: /);
+        }
+        expect(yield* open(workflows)).toEqual([]);
+        expect(w.tickets.size).toBe(1);
+      }),
+    );
+  });
+
+  it("is the only one left when several replace the same one at once", async () => {
+    await on((workflows) =>
+      Effect.gen(function* () {
+        const old = yield* put(workflows, "proposal", TICKET);
+        const made = yield* Effect.forEach(
+          [1, 2, 3],
+          () =>
+            start(workflows, "proposal", {
+              ...TICKET,
+              replaces: { run: old.runId, question: "proposal" },
+            }),
+          { concurrency: "unbounded" },
+        );
+        for (const runId of made) yield* placed(workflows, runId);
+        expect(yield* open(workflows)).toHaveLength(1);
+      }),
+    );
   });
 
   it("stays up when the old one went without an answer", async () => {
@@ -270,15 +350,7 @@ describe("a newer card in the place of an open one", () => {
           ...TICKET,
           replaces: { run: old.runId, question: "proposal" },
         });
-        yield* workflows
-          .waitFor(runId, () => true)
-          .pipe(
-            Effect.andThen(workflows.get(runId)),
-            Effect.repeat({
-              until: ({ steps }) =>
-                steps.some((one) => one.name === "in-place" && one.status === "completed"),
-            }),
-          );
+        yield* placed(workflows, runId);
         expect(yield* open(workflows)).toEqual([runId]);
       }),
     );
@@ -322,6 +394,27 @@ describe("two cards to change one ticket", () => {
     expect(w.tickets.get(ticket)?.body).toBe("It drops the last item. Round once an order.");
   });
 
+  it("are apart when the older was answered before the newer was proposed", async () => {
+    let ticket = "";
+    const w = await on((workflows, w) =>
+      Effect.gen(function* () {
+        ticket = w.file({ key: "GEN-205", title: "Fix the cart", body: "It drops items." });
+        const older = yield* put(workflows, "proposal", change(ticket, "Round every line"));
+        // The tracker takes no change, so the run waits, its card answered.
+        w.readOnly(true);
+        yield* say(workflows, older.runId, "proposal", "Yes");
+        expect((yield* ends(workflows, older.runId)).status).toBe("paused");
+        w.readOnly(false);
+        const newer = yield* put(workflows, "proposal", change(ticket, "Round once an order"));
+        yield* placed(workflows, newer.runId);
+        expect(yield* open(workflows)).toEqual([newer.runId]);
+        yield* say(workflows, newer.runId, "proposal", "Yes");
+        expect((yield* ends(workflows, newer.runId)).detail).toBe("Changed GEN-205, approved");
+      }),
+    );
+    expect(w.tickets.get(ticket)?.body).toBe("It drops the last item. Round once an order.");
+  });
+
   it("proposed at the same moment leave one open", async () => {
     await on((workflows, w) =>
       Effect.gen(function* () {
@@ -338,6 +431,28 @@ describe("two cards to change one ticket", () => {
           if (runId !== newest) expect((yield* ends(workflows, runId)).detail).toBe(GAVE_WAY);
         }
         expect(yield* open(workflows)).toEqual([newest]);
+      }),
+    );
+  });
+
+  it("leave the newest open when they name the same card to replace", async () => {
+    await on((workflows, w) =>
+      Effect.gen(function* () {
+        const ticket = w.file({ key: "GEN-205", title: "Fix the cart", body: "It drops items." });
+        for (let turn = 0; turn < 3; turn++) {
+          const old = yield* put(workflows, "proposal", change(ticket, "Round every line"));
+          const replaces = { run: old.runId, question: "proposal" };
+          const made = yield* Effect.forEach(
+            ["one", "two", "three"],
+            (what) => start(workflows, "proposal", { ...change(ticket, what), replaces }),
+            { concurrency: "unbounded" },
+          );
+          for (const runId of made) yield* placed(workflows, runId);
+          const newest = (yield* workflows.list({ limit: 100 })).find((run) =>
+            made.includes(run.runId),
+          )!.runId;
+          expect(yield* open(workflows)).toEqual([newest]);
+        }
       }),
     );
   });

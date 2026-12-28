@@ -492,13 +492,12 @@ const closedDetail = (woke: typeof Woke.Type) => {
   return woke.expired ? "timed out" : null;
 };
 /** How a closed question ended, from the detail and result its step keeps. */
-export const closedAs = (
-  detail: string | null,
-  result: Schema.Json,
-): Pick<typeof Woke.Type, "expired" | "withdrawn"> => {
+export const closedAs = (detail: string | null, result: Schema.Json): typeof Woke.Type => {
   const kept = Option.getOrUndefined(decodeWithdrawn(result));
   // An answered question's step has no detail.
-  return kept === undefined ? { expired: detail !== null } : { expired: true, ...kept };
+  return kept === undefined
+    ? { expired: detail !== null, value: result }
+    : { expired: true, value: null, ...kept };
 };
 export const wakeOf = (name: string) => DurableDeferred.make(`wait/${name}`, { success: Woke });
 const finite = [Schema.isFinite()] as const;
@@ -942,10 +941,17 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
       execute: Effect.gen(function* () {
         yield* run.store.stepEnded(run.runId, name, "completed", closedDetail(woke));
         yield* labelled(run, name, options.label, returned);
-        if (!woke.expired) yield* run.store.stepResult(run.runId, name, woke.value);
+        // A question's is kept as data however long its reason, as `questionEnd` reads it.
+        if (!woke.expired) {
+          const kept =
+            options.request === undefined ? woke.value : WorkflowStore.reasonCut(woke.value);
+          yield* run.store.stepResult(run.runId, name, kept);
+        }
         // Kept as data, so the history can say who withdrew the question and why.
         else if (woke.withdrawn !== undefined) {
-          yield* run.store.stepResult(run.runId, name, { withdrawn: woke.withdrawn });
+          yield* run.store.stepResult(run.runId, name, {
+            withdrawn: WorkflowStore.reasonCut(woke.withdrawn),
+          });
         }
         // Last, so `questionEnd` always finds how it ended in the wait or in the step.
         yield* run.store.waitClosed(run.runId, name);
