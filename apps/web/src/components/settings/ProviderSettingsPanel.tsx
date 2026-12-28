@@ -818,7 +818,11 @@ export function EnvironmentProviderSettings({
               <ScrollArea scrollFade chainVerticalScroll hideScrollbars radius="none">
                 <nav
                   aria-label={gt`Providers`}
-                  className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
+                  className={cn(
+                    "flex gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col @min-[48rem]/providers:flex-nowrap",
+                    // Sideways, "More agents" and what it opens could be out of sight.
+                    agents.more.length > 0 ? "w-full flex-wrap" : "w-max",
+                  )}
                 >
                   {agents.shown.map(renderRow)}
                   {agents.more.length > 0 ? (
@@ -843,6 +847,8 @@ export function EnvironmentProviderSettings({
             tabIndex={-1}
             className="min-w-0 outline-none @min-[48rem]/providers:min-h-0"
           >
+            {/* Its name and switch, not its middle: an agent's settings can be taller than the window. */}
+            <div data-settings-scroll-target />
             {openRow ? (
               <ScrollArea
                 key={openRow.instanceId}
