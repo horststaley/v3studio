@@ -4,7 +4,7 @@ import type {
   WorkflowSettingsCheckItem,
   WorkflowSettingsOutside,
   WorkflowSettingsValues,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 
 import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";

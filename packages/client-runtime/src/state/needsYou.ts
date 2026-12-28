@@ -1,12 +1,12 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   WorkflowQuestion,
   WorkflowRun,
   WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   readWorkflowQuestion,
@@ -74,7 +74,7 @@ export function needsYouThreadKey(environmentId: string, threadId: string): stri
 
 /**
  * What a question's run is about, saying it once: a ticket's run is most often titled by its
- * ticket, and a thread with no title and address says nothing.
+ * ticket, and a subject with no name but its kind, as a thread without a title, says nothing.
  */
 export function needsYouAbout(
   { run, subject }: NeedsYouQuestion,
@@ -82,7 +82,7 @@ export function needsYouAbout(
 ): ReadonlyArray<string> {
   const title = run === null ? [] : [workflowRunTitle(run, undefined, locale)];
   return subject === null ||
-    (subject.title === "" && subject.url === null) ||
+    subject.label === run?.subject?.kind ||
     run?.title.includes(subject.label) === true ||
     (subject.title !== "" && run?.title.includes(subject.title) === true)
     ? title

@@ -257,7 +257,7 @@ const config: ExpoConfig = {
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.2",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production builds fingerprint their native projects.
     policy: runtimeVersionPolicy,
@@ -478,6 +478,7 @@ const config: ExpoConfig = {
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
+    "./plugins/withAndroidOptionalHardwareFeatures.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     // Clerk's Android module used to skip this check for every project; ML Kit's speech library needs it.
     "./plugins/withAndroidKotlinMetadataCheck.cjs",

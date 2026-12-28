@@ -1,13 +1,11 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type WorkflowQuestion,
-  type WorkflowRun,
-  type WorkflowRunSubject,
-  type WorkflowStep,
-  type WorkflowSummary,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkflowQuestion,
+  WorkflowRun,
+  WorkflowRunSubject,
+  WorkflowStep,
+  WorkflowSummary,
+} from "@t3tools/contracts/workflow";
 import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 

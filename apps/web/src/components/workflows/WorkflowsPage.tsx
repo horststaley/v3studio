@@ -1,17 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import type { WorkflowListTab } from "@t3tools/client-runtime/workflow-list";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
-
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
+import { useFileCopy } from "../files/useFileCopy";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -33,17 +34,18 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { WorkflowSettingsPage } from "./WorkflowSettingsPage";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
-import { WorkflowStartMenu } from "./WorkflowStartMenu";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "./workflowPane.logic";
+import { WorkflowSettingsPage } from "./WorkflowSettingsPage";
+import { WorkflowStartMenu } from "./WorkflowStartMenu";
 
 const COPY_PATH = "copy-path";
+const COPY_FILE = "copy-file";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
@@ -169,6 +171,7 @@ export function WorkflowsPage() {
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
   const fileMenu = useFileContextMenu(fileEnvironmentId);
+  const copyFile = useFileCopy(fileEnvironmentId);
   /** What a right click on the open file's name offers: its path, and the editors on that machine. */
   const showFileMenu = (event: MouseEvent) => {
     const api = readLocalApi();
@@ -182,12 +185,17 @@ export function WorkflowsPage() {
       workspaceRoot: directory,
     };
     void api.contextMenu
-      .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
-        x: event.clientX,
-        y: event.clientY,
-      })
+      .show(
+        [
+          { id: COPY_PATH, label: gt`Copy path` },
+          ...(copyFile ? [{ id: COPY_FILE, label: gt`Copy file` }] : []),
+          ...fileMenu.buildItems(target),
+        ],
+        { x: event.clientX, y: event.clientY },
+      )
       .then((picked) => {
         if (picked === null) return;
+        if (picked === COPY_FILE) return copyFile?.(directory, path);
         if (picked === COPY_PATH) {
           return void writeTextToClipboard(path).catch((error: unknown) => {
             toastManager.add(
@@ -344,7 +352,10 @@ export function WorkflowsPage() {
                   if (value === null) return;
                   if (value === "") select({ definitions: "all" });
                   else if (settingsOpen) select({ env: value, settings: true });
-                  else select(editing ? { env: value, definitions: true } : { env: value });
+                  else
+                    select(
+                      editing ? { env: value, definitions: true } : { env: value, ...scopeView },
+                    );
                 }}
               >
                 <SelectTrigger
@@ -444,7 +455,9 @@ export function WorkflowsPage() {
                       }
                     >
                       {label === null ? null : (
-                        <h2 className="truncate text-sm font-medium">{label}</h2>
+                        <h2 dir="auto" className="truncate text-sm font-medium">
+                          {label}
+                        </h2>
                       )}
                       <WorkflowDefinitionEditor
                         environmentId={owner}

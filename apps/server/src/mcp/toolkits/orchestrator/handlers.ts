@@ -1,24 +1,19 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
-
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { continueLinkedStep } from "../../linkedWorkflowStep.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import { continueLinkedStep } from "../../linkedWorkflowStep.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
-const groupsHidden = Effect.map(
-  McpInvocationContext.McpInvocationContext,
-  (scope) => scope.threadGroups !== true,
-);
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
 
 const handlers = {
@@ -86,9 +81,11 @@ const handlers = {
           Effect.mapError((cause) => {
             return new OrchestratorMcpFailure({
               code:
-                cause.reason === "unmatched"
+                cause.reason === "unmatched" && cause.unmatchedKind !== "foreground_subagent"
                   ? "task_not_found"
-                  : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                  : cause.reason === "unmatched" ||
+                      cause.reason === "unsupported" ||
+                      cause.reason === "user_action_unsupported"
                     ? "invalid_request"
                     : "orchestration_error",
               message: cause.message,
@@ -181,9 +178,13 @@ const handlers = {
       }),
     ),
     (_input, _environmentId, listed) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
-      ),
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => ({
+        ...listed,
+        threads: listed.threads.map((thread) => {
+          const row = OrchestratorMcpService.threadListRowFor(scope, listed.projectId, thread);
+          return scope.threadGroups === true ? row : withoutGroup(row);
+        }),
+      })),
   ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
@@ -193,10 +194,11 @@ const handlers = {
         return yield* service.readThread(scope, input);
       }),
     ),
-    (_input, _environmentId, read) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
-      ),
+    (input, _environmentId, read) =>
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => {
+        const page = OrchestratorMcpService.threadReadPageFor(scope, input, read);
+        return scope.threadGroups === true ? page : { ...page, thread: withoutGroup(page.thread) };
+      }),
   ),
   t3_thread_update: McpToolAccess.writesThreads(
     (input) => [input.threadId],

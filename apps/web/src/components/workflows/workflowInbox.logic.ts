@@ -10,7 +10,12 @@ import {
   workflowReferenceThreadId,
   type WorkflowQuestionView,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion, WorkflowRun, WorkflowRunSubject } from "@t3tools/contracts";
+import type {
+  WorkflowQuestion,
+  WorkflowRun,
+  WorkflowRunSubject,
+} from "@t3tools/contracts/workflow";
+import { foldSearchText } from "@t3tools/shared/path";
 
 /** A question open on a run: what a row is decided by. */
 export interface WorkflowInboxAsk {
@@ -85,20 +90,20 @@ export function workflowInboxItems(
     readonly titleOf: (run: WorkflowRun) => string;
   },
 ): ReadonlyArray<WorkflowInboxItem> {
-  const words = options.text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldSearchText(options.text.trim()).split(/\s+/).filter(Boolean);
   const matches = (listed: WorkflowListRow) => {
     const { run } = listed.node;
     const question = workflowFirstQuestion(listed.node);
-    const haystack = [
-      question === undefined ? "" : readWorkflowQuestion(question).title,
-      run.title,
-      options.titleOf(run),
-      run.workflow,
-      listed.project ?? "",
-      ...(run.tags ?? []),
-    ]
-      .join(" ")
-      .toLowerCase();
+    const haystack = foldSearchText(
+      [
+        question === undefined ? "" : readWorkflowQuestion(question).title,
+        run.title,
+        options.titleOf(run),
+        run.workflow,
+        listed.project ?? "",
+        ...(run.tags ?? []),
+      ].join(" "),
+    );
     return words.every((word) => haystack.includes(word));
   };
   const items: WorkflowInboxItem[] = [];

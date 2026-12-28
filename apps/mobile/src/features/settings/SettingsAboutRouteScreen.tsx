@@ -4,7 +4,6 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsRow } from "./components/SettingsRow";

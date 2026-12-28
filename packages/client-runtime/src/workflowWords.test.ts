@@ -5,7 +5,7 @@ import {
   type WorkflowRunReference,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import {

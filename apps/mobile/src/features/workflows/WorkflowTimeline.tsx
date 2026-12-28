@@ -3,35 +3,36 @@ import {
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowWithdrawal,
-  workflowFailureCause,
   workflowOneLine,
-  workflowRunDetail,
   workflowRunNow,
+  workflowStepTime,
+  type WorkflowBeat,
+  type WorkflowFeedRow,
+  type WorkflowRunNode,
+  workflowFailureCause,
+  workflowRunDetail,
   workflowBeatText,
   workflowFeedBeats,
   workflowFeedHeadings,
   workflowSectionText,
   workflowStepText,
-  workflowStepTime,
   workflowTogetherName,
-  type WorkflowBeat,
-  type WorkflowFeedRow,
-  type WorkflowRunNode,
   type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
-import { readableWorkflowStepName, type WorkflowQuestion } from "@t3tools/contracts";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
-
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { readableWorkflowStepName } from "@t3tools/contracts/workflow";
+import { Fragment } from "react";
+import { SymbolView } from "../../components/ui/AppSymbol";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
@@ -146,7 +147,7 @@ function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) 
 }
 
 const VERB_TONE = {
-  working: "text-primary",
+  working: "text-primary-text",
   input: "text-warning-foreground",
   quiet: "text-foreground-muted",
 } as const;

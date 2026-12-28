@@ -1,5 +1,5 @@
 import { workflowWakeDays } from "@t3tools/client-runtime/workflow-list";
-import type { WorkflowStep } from "@t3tools/contracts";
+import type { WorkflowStep } from "@t3tools/contracts/workflow";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -30,8 +30,11 @@ export function WorkflowWakeLog({ steps }: { readonly steps: ReadonlyArray<Workf
               {time}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-medium break-words">{why}</span>
+              <span dir="auto" className="block font-medium break-words">
+                {why}
+              </span>
               <span
+                dir="auto"
                 className={cn(
                   "line-clamp-3 break-words",
                   status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",

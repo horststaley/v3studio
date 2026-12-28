@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   workflowChatOf,
   workflowListTitle,
@@ -8,35 +9,35 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   workflowAnswer,
-  workflowFeedBeats,
   workflowPausedBeat,
+  workflowResultLines,
+  workflowRunState,
+  type WorkflowBeat,
+  type WorkflowRunNode,
+  withWorkflowRun,
+  workflowFeedBeats,
   workflowNameLabel,
   workflowFailureCause,
   workflowPauseAction,
   workflowShownResult,
   workflowResultWords,
   workflowResultBeyondWords,
-  workflowResultLines,
   workflowPausedStepLabel,
   workflowRunNowMs,
   workflowRunOutcome,
   workflowPauseDetail,
   workflowPauseLine,
-  workflowRunState,
   workflowPicturedSteps,
   workflowStepTitle,
   workflowSubjectOpens,
-  type WorkflowBeat,
-  type WorkflowRunNode,
-  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { T, Var, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -44,23 +45,23 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
-import { ScreenNotice } from "../../components/ui/ScreenNotice";
-import { useNowMinuteMs } from "../../lib/clock";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Card, Details, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
+import { Card, reportFailure, workflowRunFeedOf, Details } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS } from "./WorkflowsScreen";
 import { WorkflowWakeLog } from "./WorkflowWakeLog";
 import { useWorkflowSubjectOpener } from "./WorkflowSubject";
+import { WorkflowTimeline } from "./WorkflowTimeline";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
+import { useNowMinuteMs } from "../../lib/clock";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { workflowSubjectProject } from "./WorkflowMarkdown";
 import { WorkflowQuestionCard, type WorkflowQuestionReason } from "./WorkflowQuestionCard";
-import { WorkflowTimeline } from "./WorkflowTimeline";
 
 export type WorkflowRunParams = {
   readonly environmentId: string;
@@ -264,12 +265,7 @@ function RunBody(props: {
           </Text>
         </View>
         <Text className="text-xs text-foreground-muted">
-          <T>
-            <Var>{props.workflow}</Var> · started{" "}
-            <Var>
-              <RelativeTime timestamp={run.startedAt} />
-            </Var>
-          </T>
+          <RelativeTime timestamp={run.startedAt} sentence={workflowStartedAgo(props.workflow)} />
         </Text>
         {subjectOpens === null || openSubject === null ? null : (
           <Pressable
@@ -277,7 +273,7 @@ function RunBody(props: {
             onPress={openSubject}
             className="self-start pt-1 active:opacity-60"
           >
-            <Text className="text-sm text-primary" numberOfLines={1}>
+            <Text className="text-sm text-primary-text" numberOfLines={1}>
               {subjectOpens}
             </Text>
           </Pressable>

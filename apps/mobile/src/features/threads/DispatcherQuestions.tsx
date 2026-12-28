@@ -8,7 +8,8 @@ import {
   type NeedsYouQuestion,
 } from "@t3tools/client-runtime/state/needs-you";
 import { dispatcherStopped } from "@t3tools/client-runtime/workflow-settings";
-import type { OrchestrationV2WorkflowOrigin, ProjectId } from "@t3tools/contracts";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";

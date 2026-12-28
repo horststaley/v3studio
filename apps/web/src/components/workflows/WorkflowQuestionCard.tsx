@@ -12,7 +12,8 @@ import {
   type WorkflowPicturedStep,
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
@@ -23,7 +24,7 @@ import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -38,7 +39,7 @@ export function useNowMs(): number {
 }
 
 export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs(), useMessages());
+  return formatRelativeTimeLabel(value, useMessages(), useNowMs());
 }
 
 /**
@@ -70,7 +71,7 @@ export function WorkflowStepPictures(props: {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {pictures.map((picture, index) => {
             const url = urls[index] ?? null;
-            const when = formatRelativeTimeLabel(picture.takenAt, nowMs, m);
+            const when = formatRelativeTimeLabel(picture.takenAt, m, nowMs);
             return (
               <figure key={picture.attachmentId} className="min-w-0">
                 {url === null ? (

@@ -1,3 +1,4 @@
+import { hasCloudPublicConfig } from "../cloud/connectStart";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -8,7 +9,6 @@ import {
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
-import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -16,34 +16,33 @@ import {
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useNavigationState, useNavigation } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-import { hasCloudPublicConfig } from "../cloud/connectStart";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import {
-  SettingsEnvironmentFilterPills,
   useSettingsEnvironmentMenu,
+  SettingsEnvironmentFilterPills,
 } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { openSettings } from "./settings-navigation";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
-import { settingsConnections } from "./SettingsRouteScreen.logic";
-import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
-import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
+import { useWorkspaceMenusInPage } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
+import { openSettings } from "./settings-navigation";
+import { settingsConnections } from "./SettingsRouteScreen.logic";
+import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
+import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -158,6 +157,13 @@ function useConnectionRows(account?: SettingsListRow): SettingsListRow[] {
       value: `${Object.keys(savedConnectionsById).length}`,
       valuePosition: "trailing",
       target: "SettingsEnvironments",
+    },
+    SettingsAccess: {
+      id: "SettingsAccess",
+      icon: "person.2",
+      label: gt`Sharing & access`,
+      disabled: Object.keys(savedConnectionsById).length === 0,
+      target: "SettingsAccess",
     },
     SettingsNotifications: {
       id: "SettingsNotifications",
@@ -296,6 +302,7 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
                 onPress: openWorkflowSettings,
               },
             ]),
+        serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
       ],
     },
     {

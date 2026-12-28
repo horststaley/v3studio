@@ -10,7 +10,8 @@ import * as NodePath from "node:path";
 
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { IssueDetail, WorkflowRunReference, WorkflowStep } from "@t3tools/contracts";
+import type { IssueDetail } from "@t3tools/contracts/issue";
+import type { WorkflowRunReference, WorkflowStep } from "@t3tools/contracts/workflow";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,7 @@ import WorkflowOpenedRunReceiptsMigration from "../../../apps/server/src/persist
 import WorkflowRunTagIndexMigration from "../../../apps/server/src/persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunReferenceLookupMigration from "../../../apps/server/src/persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../../../apps/server/src/persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../../../apps/server/src/persistence/Migrations/182_WorkflowStepMessage.ts";
 import { WorkflowAgents } from "../../../apps/server/src/workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../../../apps/server/src/workflows/WorkflowEngine.ts";
 import {
@@ -419,6 +421,7 @@ export const MIGRATIONS = WorkflowsMigration.pipe(
   Effect.andThen(WorkflowRunTagIndexMigration),
   Effect.andThen(WorkflowRunReferenceLookupMigration),
   Effect.andThen(WorkflowRunResultPreviewsMigration),
+  Effect.andThen(WorkflowStepMessageMigration),
 );
 
 const listen = (server: NodeNet.Server) =>

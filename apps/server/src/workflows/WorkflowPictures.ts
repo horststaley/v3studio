@@ -4,7 +4,7 @@
  * checks it, keeps it among its attachments, and records on it who took it, the commit the step's
  * checkout started at and when. The step shows its pictures, and one line on those refused.
  */
-import type { WorkflowStepPicture } from "@t3tools/contracts";
+import type { WorkflowStepPicture } from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

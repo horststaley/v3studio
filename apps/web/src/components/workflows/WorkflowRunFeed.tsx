@@ -7,18 +7,14 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentId,
-  readableWorkflowStepName,
-  ThreadId,
-  type ScopedThreadRef,
-  type WorkflowQuestion,
-  type WorkflowRun,
-  type WorkflowRunReference,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkflowQuestion,
+  WorkflowRun,
+  WorkflowRunReference,
+} from "@t3tools/contracts/workflow";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { plainLine } from "@t3tools/shared/String";
 import {
   getMessages,
   msg,
@@ -43,14 +39,16 @@ import {
   SquareIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { secondTick } from "@t3tools/client-runtime/clock";
+import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { visibleClock } from "../../lib/visibleClock";
 import {
-  useAssistantMessageText,
   useQuietThreadShellSelector,
+  useThreadModelSelection,
+  useAssistantMessageText,
   useQuietThreadVisibleTurnItems,
 } from "../../state/entities";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -73,21 +71,30 @@ import {
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowFlowFocus,
+  workflowPausedBeat,
+  workflowResultLines,
+  workflowRunNow,
+  workflowRunState,
+  workflowWithdrawal,
+  workflowSaidStart,
+  workflowStepReferences,
+  workflowStepTime,
+  workflowOneLine,
+  type WorkflowBeat,
+  type WorkflowFeedRow,
+  type WorkflowQuickSteps,
+  type WorkflowRunNode,
+  type WorkflowRunTone,
   workflowPauseAction,
   workflowPauseDetail,
   workflowPausedStepLabel,
-  workflowPausedBeat,
   workflowResultBeyondWords,
   workflowLatestReplyId,
-  workflowResultLines,
   workflowRunNowMs,
-  workflowRunNow,
   workflowRunDetail,
   workflowRunOutcome,
-  workflowRunState,
   workflowShownResult,
   workflowResultWords,
-  workflowWithdrawal,
   workflowBeatText,
   workflowCommitUrl,
   workflowFailureCause,
@@ -95,23 +102,14 @@ import {
   workflowFeedHeadings,
   workflowNameLabel,
   workflowRunTitle,
-  workflowSaidStart,
   workflowSectionText,
   workflowShortCommit,
   workflowStepCommits,
   workflowStepDetails,
   workflowStepText,
-  workflowStepReferences,
-  workflowStepTime,
   workflowStepTitle,
   workflowTogetherName,
-  workflowOneLine,
   workflowPicturedSteps,
-  type WorkflowBeat,
-  type WorkflowFeedRow,
-  type WorkflowQuickSteps,
-  type WorkflowRunNode,
-  type WorkflowRunTone,
   type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
@@ -119,6 +117,9 @@ import { hasWorkflowLinkText } from "./workflowInbox.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { WorkflowWakeLog } from "./WorkflowWakeLog";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+import { readableWorkflowStepName } from "@t3tools/contracts/workflow";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { plainLine } from "@t3tools/shared/String";
 import {
   RelativeLabel,
   useNowMs,
@@ -165,8 +166,9 @@ const noTick = () => 0;
 /** The clock a run is told by: to the second while it is under way, to the minute after. */
 function useRunNowMs(live: boolean): number {
   const minute = useNowMs();
+  const clock = visibleClock(secondTick, useOwnerWindow());
   const second = useSyncExternalStore(
-    live ? secondTick.subscribe : never,
+    live ? clock.subscribe : never,
     live ? secondTick.getSnapshot : noTick,
     live ? secondTick.getSnapshot : noTick,
   );
@@ -272,7 +274,7 @@ export function WorkflowRunFeed({
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const clockMs = useRunNowMs(node.run.endedAt === null);
+  const clockMs = toServerClock(environmentId, useRunNowMs(node.run.endedAt === null));
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = workflowRunNowMs(node.run, clockMs);
   const panel = useRef<HTMLElement | null>(null);
@@ -1006,6 +1008,7 @@ function TimelineRow({
         >
           {lead === undefined ? null : <span className="self-center">{lead}</span>}
           <span
+            dir="auto"
             className={cn(
               "min-w-0 truncate text-sm",
               live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
@@ -1016,6 +1019,7 @@ function TimelineRow({
         </span>
         {note || aside ? (
           <span
+            dir="auto"
             className={cn(
               "min-w-0 truncate text-xs",
               asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
@@ -1511,10 +1515,6 @@ function WorkflowTimeline({
   );
 }
 
-const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.instanceId;
-const selectShellModel = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.model;
 const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
   if (shell?.hasPendingUserInput === true) return "input";
   if (shell?.hasPendingApprovals === true) return "approval";
@@ -1627,11 +1627,9 @@ function WorkflowBeatRow({
     beat.kind === "agent" && beat.thread !== null
       ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
       : null;
-  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
-  const modelSlug = useQuietThreadShellSelector(
-    under || said === null ? threadRef : null,
-    selectShellModel,
-  );
+  const modelSelection = useThreadModelSelection(threadRef);
+  const modelInstanceId = modelSelection?.instanceId ?? null;
+  const modelSlug = under || said === null ? (modelSelection?.model ?? null) : null;
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
@@ -1802,7 +1800,9 @@ function CardHead({
           <span className="grid h-6 shrink-0 place-items-center">{mark}</span>
         )}
         {/* Wrapped, not cut: a step's outcome is the workflow's words, and the panel has room. */}
-        <div className="min-w-0 flex-1 text-base leading-6 font-semibold break-words">{name}</div>
+        <div dir="auto" className="min-w-0 flex-1 text-base leading-6 font-semibold break-words">
+          {name}
+        </div>
         {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
       </div>
       {sub === undefined || sub === null || sub === "" ? null : (
@@ -2269,8 +2269,9 @@ function WorkflowAgentCard({
     beat.thread === null
       ? null
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
-  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
-  const modelSlug = useQuietThreadShellSelector(threadRef, selectShellModel);
+  const modelSelection = useThreadModelSelection(threadRef);
+  const modelInstanceId = modelSelection?.instanceId ?? null;
+  const modelSlug = modelSelection?.model ?? null;
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
@@ -2471,7 +2472,9 @@ function DecisionLink({
       <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
         <T context="the workflow run waits on a person">Needs you</T>
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
+      <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
+        {view.title}
+      </span>
       <span className="text-xs text-muted-foreground">
         <RelativeLabel value={question.askedAt} />
       </span>

@@ -1,11 +1,10 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   WorkflowRun,
   WorkflowRunsSnapshot,
   WorkflowStep,
   WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

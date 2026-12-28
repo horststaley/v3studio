@@ -12,35 +12,35 @@ import {
   workflowNeedsPerson,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
-import { use, useState, type ReactNode } from "react";
+import { useState, use, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { RelativeTime } from "../../components/RelativeTime";
-import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { ScreenContent } from "../../components/ui/ScreenContent";
-import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useNowMinuteMs } from "../../lib/clock";
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { AppBar } from "../../components/ui/AppBar";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { reportFailure } from "./WorkflowStepCard";
 import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
@@ -58,7 +58,7 @@ const TABS = [
 export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
   failed: "text-danger-foreground",
-  working: "text-primary",
+  working: "text-primary-text",
   quiet: "text-foreground-muted",
   done: "text-foreground-muted",
 };

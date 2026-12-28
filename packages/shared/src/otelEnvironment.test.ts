@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-
 import * as OtelEnvironment from "./otelEnvironment.ts";
 
 const load = (env: Record<string, string>) =>

@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
 
-import { T3ProjectFile } from "@t3tools/contracts";
+import { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 
 const OUTPUT = NodePath.join(import.meta.dirname, "..", "schema", "t3.schema.json");
 

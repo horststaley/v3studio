@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type WorkflowQuestion,
-  type WorkflowRun,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion, WorkflowRun } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -233,9 +228,19 @@ describe("needsYouItems", () => {
     // An item with no name but its title.
     const page = { label: "Release notes", title: "Release notes", url: "https://example.com/n" };
     expect(about("Nightly check", page)).toEqual(["Release notes", "Nightly check"]);
-    expect(about("Nightly check", { label: "thread", title: "", url: null })).toEqual([
-      "Nightly check",
-    ]);
+    // A ticket known by its address alone still has its key; a thread like that has no name.
+    const unnamed = { key: "k", address: {}, title: "", url: null };
+    const nightly = { ...run("run-1"), title: "Nightly check" };
+    const asked = (kind: string, label: string) =>
+      needsYouAbout(
+        {
+          run: { ...nightly, subject: { ...unnamed, kind } },
+          subject: { label, title: "", url: null },
+        } as NeedsYouQuestion,
+        "en-US",
+      );
+    expect(asked("issue", "LUM-42")).toEqual(["LUM-42", "Nightly check"]);
+    expect(asked("thread", "thread")).toEqual(["Nightly check"]);
   });
 
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {

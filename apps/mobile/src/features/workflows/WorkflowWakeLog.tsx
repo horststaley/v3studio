@@ -1,5 +1,5 @@
 import { workflowWakeDays } from "@t3tools/client-runtime/workflow-list";
-import type { WorkflowStep } from "@t3tools/contracts";
+import type { WorkflowStep } from "@t3tools/contracts/workflow";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 

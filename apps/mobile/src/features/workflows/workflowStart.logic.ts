@@ -1,5 +1,5 @@
 import { workflowsToStart } from "@t3tools/client-runtime/workflows";
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 
 /** The environments with something a person can start, in the order given; one with workflows off has none. */
 export function workflowStartSections<

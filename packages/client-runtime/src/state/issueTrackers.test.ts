@@ -3,9 +3,8 @@ import {
   IssueTrackerKind,
   type IssueTrackerConnection,
   type IssueTrackerProjectBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   boundIssueTrackerScopes,
   issueTrackerBindingFor,

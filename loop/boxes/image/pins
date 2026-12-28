@@ -11,8 +11,8 @@ CODEX_VERSION=0.178.0
 CODEX_SHA512=07ffab9d71aa0bae5324edbd3c4dfc4765bfabe7dd51ede5ffe10cb52b4c2f9976fb444758efbef14da7398333dba09821e5cee1bfe6e9e425b866e2f54a5bfa
 
 # The dev container's tools: Node (the repo's engines version), GitHub's CLI, and Rust.
-NODE_VERSION=26.14.0
-NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
+NODE_VERSION=26.15.1
+NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
 GH_VERSION=2.107.0
 GH_SHA256=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
 # Rust's standalone installer, the whole toolchain in one download, so nothing is fetched later

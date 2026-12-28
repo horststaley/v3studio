@@ -1,12 +1,7 @@
 import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type WorkflowQuestion,
-  type WorkflowRun,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion, WorkflowRun } from "@t3tools/contracts/workflow";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

@@ -5,7 +5,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -13,12 +12,13 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
-
-import { WorkflowListed, type WorkflowStep } from "@t3tools/contracts";
-
+import * as Activity from "effect/workflow/Activity";
+import * as DurableClock from "effect/workflow/DurableClock";
+import * as DurableDeferred from "effect/workflow/DurableDeferred";
+import * as Workflow from "effect/workflow/Workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
+import { WorkflowListed, type WorkflowStep } from "@t3tools/contracts/workflow";
 import { checkOptions, durationOf } from "./options.ts";
-import { checkLabel, END_LABEL, labelEnd, labelStart, type StepLabel } from "./stepLabel.ts";
 import {
   EngineLink,
   forStep,
@@ -35,16 +35,19 @@ import {
   type WebhookTrigger,
 } from "./triggers.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
-import { WorkflowPictures } from "./WorkflowPictures.ts";
 import {
   type SubjectInput,
   subjectReference,
+  plainForge,
   unavailable,
   WorkflowForge,
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
+import * as Exit from "effect/Exit";
+import { checkLabel, END_LABEL, labelEnd, labelStart, type StepLabel } from "./stepLabel.ts";
+import { WorkflowPictures } from "./WorkflowPictures.ts";
 import { plainLine } from "@t3tools/shared/String";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
@@ -1572,7 +1575,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const store = yield* WorkflowStore.WorkflowStore;
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
-      const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      // The body runs on the engine's fiber, which reads BigInts; its forge calls must not.
+      const forge = plainForge(
+        Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable),
+      );
       const pictures = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowPictures));
       yield* Activity.make({
         name: "run/begin",
@@ -1650,6 +1656,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
                 }),
               ),
         ),
+        Effect.provideService(WorkflowForge, forge),
         Effect.provideService(
           RunContext,
           RunContext.of({

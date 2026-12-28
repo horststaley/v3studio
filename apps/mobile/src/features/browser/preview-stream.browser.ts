@@ -5,11 +5,10 @@ import {
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
-  type PreviewStreamLoginRequest,
   type PreviewStreamPointer,
   type PreviewStreamViewport,
+  type PreviewStreamLoginRequest,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-
 import type {
   PreviewStreamConfiguration,
   PreviewStreamMessage,
@@ -149,6 +148,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   let touch: {
     start: PointerEvent;
     last: PointerEvent;
+    readonly startedInPage: boolean;
     panning: boolean;
     placing: boolean;
   } | null = null;
@@ -499,8 +499,14 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "down", button));
       return;
     }
-    touch = { start: event, last: event, panning: false, placing };
     const point = pagePoint(event.clientX, event.clientY, false);
+    touch = {
+      start: event,
+      last: event,
+      startedInPage: point !== null,
+      panning: false,
+      placing,
+    };
     if (!point || placing) {
       probe = null;
       return;
@@ -601,7 +607,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (!ended || ended.start.pointerId !== event.pointerId) return;
     touch = null;
     const answered = probe;
-    if (cancelled || ended.panning) {
+    // A release can land past the slop with no pointermove before it.
+    const moved =
+      Math.hypot(event.clientX - ended.start.clientX, event.clientY - ended.start.clientY) >=
+      TAP_SLOP_PX;
+    // A placing tap needs no control, so it checks for itself that it is on the page.
+    if (cancelled || ended.panning || moved || !(ended.placing || ended.startedInPage)) {
       if (answered) answered.end = "panned";
       return;
     }

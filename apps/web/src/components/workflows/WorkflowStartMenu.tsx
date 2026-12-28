@@ -9,7 +9,8 @@ import {
   workflowStartStep,
   workflowsToStart,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlayIcon } from "lucide-react";

@@ -1,17 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthSessionId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import {
-  AuthSessionId,
-  type AuthEnvironmentScope,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-  EnvironmentId,
-  ProjectId,
-  type RepositoryIdentity,
-  ThreadId,
-  WorkflowRunStepNames,
-  WorkflowRunStepRead,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { WorkflowRunStepNames, WorkflowRunStepRead } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

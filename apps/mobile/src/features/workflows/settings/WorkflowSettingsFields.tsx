@@ -10,14 +10,10 @@ import {
   withSlot,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ProviderOptionDescriptor,
-  ProviderOptionSelection,
-  WorkflowSettingsField,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import { useNavigation } from "@react-navigation/native";
 import {
   buildTraitsTriggerDisplay,
