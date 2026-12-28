@@ -154,7 +154,10 @@ export const ownerSays = (instructions: ReadonlyArray<Instruction>) =>
         .map((given) => `After round ${given.round}:\n\n${quoted(given.text)}`)
         .join("\n\n")}`;
 
-/** The lines that differ between two texts, from the first to the last that does. */
+/**
+ * The lines that differ between two texts, from the first to the last that does; both whole when
+ * only blank lines do.
+ */
 const differing = (was: string, now: string) => {
   const [before, after] = [was.split("\n"), now.split("\n")];
   const shorter = Math.min(before.length, after.length);
@@ -163,7 +166,9 @@ const differing = (was: string, now: string) => {
   let end = 0;
   while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
   const part = (lines: ReadonlyArray<string>) => lines.slice(start, lines.length - end).join("\n");
-  return { was: part(before), now: part(after) };
+  const parts = { was: part(before), now: part(after) };
+  // Blank lines alone say nothing by themselves.
+  return `${parts.was}${parts.now}`.trim() === "" ? { was, now } : parts;
 };
 
 /** What the owner changed in the ticket, as round `round` saw it: 0 before the first. */

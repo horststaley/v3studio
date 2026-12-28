@@ -317,6 +317,19 @@ describe("a ticket whose text no one approved anew", () => {
     expect(merged(ended.world)).toEqual([H2]);
   });
 
+  it("tells the dispatcher of an edit under the open merge card too, and merges as asked", async () => {
+    const ended = await run(
+      { [`merge/${H1}`]: [{ body: NEW, edit: true }] },
+      { asks: true, answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined) },
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(kinds(ended.world)).toEqual(["edited"]);
+    expect(step(ended, "ticket/1/gate/2")?.outcome).toContain("edited without your Yes");
+    expect(heard(ended.world, "in blue")).toEqual([]);
+    expect(ended.world.agentStarts).toEqual(["dispatch", "build", ...REVIEWS(1)]);
+    expect(merged(ended.world)).toEqual([H1]);
+  });
+
   it("takes the approved text, not an edit made after it", async () => {
     const ended = await run({ build: [{ body: NEW }, { body: NEWER, edit: true }] });
     for (const name of REVIEWS(1)) expect(given(ended.world, name)).toBe(NEW);
@@ -365,6 +378,14 @@ describe("what changed in a ticket", () => {
     expect(changeOf(was, { title: "U", body: was.body.replace("- one", "* one") }, 1)).toEqual({
       round: 1,
       title: { was: "T", now: "U" },
+    });
+  });
+
+  it("is both texts whole when only blank lines differ, as beside HTML", () => {
+    const [was, now] = ["<p>In blue.</p>\nRules", "<p>In blue.</p>\n\nRules"];
+    expect(changeOf({ title: "T", body: was }, { title: "T", body: now }, 1).text).toEqual({
+      was,
+      now,
     });
   });
 });

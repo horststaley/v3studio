@@ -141,9 +141,8 @@ get wrong:
 - Every later agent gets the new text in place of the old, and each part that changed as it was and
   as it is, quoted. It wins over the plan, an earlier finding or an older instruction of the owner
   only where they rest on that part.
-- The looks before a build, fix or review also read the tracker while the project's dispatcher is on.
-  An edit no one approved changes nothing: the look queues one event for the dispatcher, once for
-  each text.
+- Each look also reads the tracker while the project's dispatcher is on. An edit no one approved
+  changes nothing: the look queues one event for the dispatcher, once for each text.
 - A change found at the merge sends the same head to another round. When the owner had said Merge to
   it, that answer stands once every reviewer approves the head again, since a merge question is asked
   once for a head. The step says why nothing merged yet, and the dispatcher is told.

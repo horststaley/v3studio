@@ -100,8 +100,6 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
   readonly has: Text;
   /** When the last Yes the run knows of was kept: one from before the run changes nothing. */
   readonly known: string | null;
-  /** Whether to read the tracker too, for an edit no one approved. */
-  readonly tracker: boolean;
   /** The round whose merge the owner already said yes to, if they did. */
   readonly merging?: number | undefined;
 }) {
@@ -111,8 +109,8 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
   let edited = false;
   const on = yield* dispatcherOn(loop, name, issue.projectId);
   const news = { runId: run.id, title: run.title, detail: null, status: null, pauses: 0 };
-  if (asked.tracker && on) {
-    // One that can't be read now is looked at again before the next step.
+  if (on) {
+    // For an edit no one approved. A tracker that can't be read now is read again at the next look.
     const now = Option.getOrUndefined(yield* Effect.option(issues.read(issue)));
     if (now !== undefined && !reads(now, approved ?? has)) {
       // The owner may have approved it since the first read: the tracker is written before that.

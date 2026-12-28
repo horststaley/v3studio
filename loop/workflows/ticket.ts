@@ -549,7 +549,6 @@ export const ticket = workflow(
           run: { id: run.id, title: `${issue.displayKey} ${issue.title}` },
           has,
           known,
-          tracker: merge === undefined,
           merging: merge?.approved === true ? round : undefined,
         }),
       );
