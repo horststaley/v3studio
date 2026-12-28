@@ -132,7 +132,7 @@ v3studio workflow store set <key> '<json>'
 
 The Workflows tab is on the phone and, through **Open workflows** in the command palette, on the web and desktop. **Running** lists what is under way or needs you; **All** adds what has ended.
 
-- **By project**: Runs sit under their project's name, and those of no project under **Other runs**. Each row says what the run is, where it stands and since when. A run that needs an answer, failed or paused comes first in its project. The machine's name shows only when there is more than one.
+- **By project**: Runs sit under their project's name, and those of no project under **Other runs**. Each row says what the run is, where it stands and since when. A run that needs an answer, failed or paused comes first, below only its dispatcher. The machine's name shows only when there is more than one.
 - **A dispatcher**: Its row says what it is doing, such as "Waiting for news", or "Off", and when it last wrote. It opens the dispatcher's chat; **Its log** opens its run, with one line for each time it woke, newest first. A project that never had a dispatcher has no such row.
 - **Background runs**: "Show 12 background runs" at the end of the list opens the newest 500 of the rest, and the list itself holds as many runs of work; one that needs you is there however old it is. `v3studio workflow list` finds older ones.
 - **A run that needs you**: A tap opens its question, to answer right there.
