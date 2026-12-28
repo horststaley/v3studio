@@ -22,7 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
-import { cancel, runs, signalAll, start, withdraw, link } from "./stepServices.ts";
+import { cancel, questionEnd, runs, signalAll, start, withdraw, link } from "./stepServices.ts";
 import {
   type InRun,
   invoke,
@@ -934,6 +934,16 @@ const sorted = [
       const after = yield* ask("after", { title: "Done?", choices: ["Yes"] });
       return Option.match(after, { onNone: () => "never", onSome: (it) => it.choice });
     }),
+  ),
+  /** Says how a run's question stands. */
+  workflow(
+    "endReader",
+    {
+      version: 1,
+      payload: Schema.Struct({ run: Schema.String, name: Schema.String }),
+      returns: Schema.Json,
+    },
+    (payload) => step("read", { returns: Schema.Json, ...once }, questionEnd(payload)),
   ),
   /** Withdraws another run's question from a step. */
   workflow(
@@ -3931,6 +3941,50 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         const again = (yield* workflows.get(runId)).steps.find((step) => step.name === "again");
         assert.equal(again?.detail, "withdrawn by t3 CLI");
         assert.deepStrictEqual(again?.result, { withdrawn: { by: "t3 CLI", reason: null } });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a step reads how a question ended, of a run going or over", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        let reads = 0;
+        const endOf = Effect.fn(function* (run: string, name: string) {
+          const { runId } = yield* workflows.start(
+            "endReader",
+            { run, name },
+            { idempotencyKey: `end-${++reads}` },
+          );
+          return (yield* workflows.waitFor(runId, status("completed"))).result;
+        });
+        const asks = Effect.fn(function* (key: string) {
+          const { runId } = yield* workflows.start("wanting", {}, { idempotencyKey: key });
+          yield* workflows.waitFor(runId, (run) => run.detail === "wanted");
+          return runId;
+        });
+        const answered = yield* asks("e1");
+        assert.deepStrictEqual(yield* endOf(answered, "wanted"), { state: "open" });
+        assert.deepStrictEqual(yield* endOf(answered, "again"), { state: "none" });
+        yield* workflows.answer(answered, "wanted", {
+          choice: "Yes",
+          asking: yield* askingOf(answered, "wanted"),
+        });
+        yield* workflows.waitFor(answered, status("completed"));
+        assert.deepStrictEqual(yield* endOf(answered, "wanted"), { state: "answered" });
+
+        const other = yield* asks("e2");
+        yield* workflows.withdraw(other, "wanted", { by: "t3 CLI", reason: "Not now" });
+        const withdrawn = { state: "withdrawn", by: "t3 CLI", reason: "Not now" };
+        assert.deepStrictEqual(yield* endOf(other, "wanted"), withdrawn);
+        yield* workflows.waitFor(other, (run) => run.detail === "again");
+        assert.deepStrictEqual(yield* endOf(other, "wanted"), withdrawn);
+        yield* workflows.cancel(other);
+        yield* workflows.waitFor(other, status("cancelled"));
+        assert.deepStrictEqual(yield* endOf(other, "again"), { state: "none" });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

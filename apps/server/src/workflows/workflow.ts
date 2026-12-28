@@ -479,12 +479,26 @@ export const Woke = Schema.Struct({
   /** For an answer to a question, the asking of it the answer named. */
   asking: Schema.optional(Schema.String),
 });
+const decodeWithdrawn = Schema.decodeUnknownOption(
+  Schema.Struct({
+    withdrawn: Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
+  }),
+);
 const closedDetail = (woke: typeof Woke.Type) => {
   if (woke.withdrawn !== undefined) {
     const { by, reason } = woke.withdrawn;
     return `withdrawn by ${by}${reason === null ? "" : `: ${reason}`}`;
   }
   return woke.expired ? "timed out" : null;
+};
+/** How a closed question ended, from the detail and result its step keeps. */
+export const closedAs = (
+  detail: string | null,
+  result: Schema.Json,
+): Pick<typeof Woke.Type, "expired" | "withdrawn"> => {
+  const kept = Option.getOrUndefined(decodeWithdrawn(result));
+  // An answered question's step has no detail.
+  return kept === undefined ? { expired: detail !== null } : { expired: true, ...kept };
 };
 export const wakeOf = (name: string) => DurableDeferred.make(`wait/${name}`, { success: Woke });
 const finite = [Schema.isFinite()] as const;
@@ -926,7 +940,6 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     yield* Activity.make({
       name: `wait/${name}/close`,
       execute: Effect.gen(function* () {
-        yield* run.store.waitClosed(run.runId, name);
         yield* run.store.stepEnded(run.runId, name, "completed", closedDetail(woke));
         yield* labelled(run, name, options.label, returned);
         if (!woke.expired) yield* run.store.stepResult(run.runId, name, woke.value);
@@ -934,6 +947,8 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         else if (woke.withdrawn !== undefined) {
           yield* run.store.stepResult(run.runId, name, { withdrawn: woke.withdrawn });
         }
+        // Last, so `questionEnd` always finds how it ended in the wait or in the step.
+        yield* run.store.waitClosed(run.runId, name);
         yield* run.store.runResumed(run.runId);
       }),
     });

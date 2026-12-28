@@ -2,6 +2,7 @@
 // server's `t3_dispatch` starts one of these runs for the dispatcher's thread; its card asks the
 // owner, and only their Yes moves the ticket.
 import { inline, spelled } from "./briefs.ts";
+import { inPlace, Replaces, unanswered } from "./dispatcherCards.ts";
 import * as keys from "./keys.ts";
 import { type Loop, readProject } from "./projects.ts";
 
@@ -105,10 +106,11 @@ export const dispatcherClose = (
         as: Schema.Literals(["Done", "Cancelled"]),
         /** Why, in the dispatcher's own words. */
         why: Schema.String,
+        replaces: Replaces,
       }),
       asks: { close: "Close a ticket" },
     },
-    Effect.fn(function* ({ projectId, ticket, as, why }) {
+    Effect.fn(function* ({ projectId, ticket, as, why, replaces }, run) {
       yield* T3.title(`Close a ticket as ${as}`);
       const before = yield* step(
         "before",
@@ -134,7 +136,7 @@ export const dispatcherClose = (
       if ("refused" in before) return yield* stop(before.refused);
       const { displayKey, state } = before;
       yield* T3.title(`Close ${displayKey} as ${as}`);
-      const answer = yield* ask("close", {
+      const card = ask("close", {
         kind: "close",
         title: `Close ${displayKey} as ${as}?`,
         choices: [
@@ -147,8 +149,12 @@ export const dispatcherClose = (
         links: /^https?:\/\//.test(before.url) ? [{ label: displayKey, url: before.url }] : [],
         timeout: WAITS,
       });
+      const answer = yield* inPlace(run, "close", card, { replaces });
       if (Option.isNone(answer)) {
-        return { text: `The owner didn't answer within ${WAITS}, so ${displayKey} stays open` };
+        return yield* unanswered(run, "close", {
+          ranOut: `The owner didn't answer within ${WAITS}, so ${displayKey} stays open`,
+          takenBack: `It was taken back before the owner answered, so ${displayKey} stays open`,
+        });
       }
       if (answer.value.choice !== "Yes") {
         return { text: `The owner said no, so ${displayKey} stays open` };

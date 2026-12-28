@@ -24,6 +24,7 @@ import {
   WorkflowForge,
   WorkflowForgeError,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
+import { issueReference, noteReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
@@ -289,7 +290,12 @@ export const world = (
         }),
       read: (address) =>
         Effect.suspend(() => {
-          if (held === undefined) return Effect.map(found(address), detailOf);
+          // The run is then about the ticket too, as the server's own read makes it.
+          if (held === undefined) {
+            return Effect.map(found(address), detailOf).pipe(
+              Effect.tap((detail) => noteReference(issueReference(detail, detail))),
+            );
+          }
           held();
           return Effect.never;
         }),

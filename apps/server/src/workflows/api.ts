@@ -14,6 +14,7 @@ export {
   experiment,
   link,
   pictures,
+  questionEnd,
   runs,
   signal,
   signalAll,

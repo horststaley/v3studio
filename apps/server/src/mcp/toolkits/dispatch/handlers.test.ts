@@ -19,11 +19,14 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as DispatchHandlers from "./handlers.ts";
 import {
+  ADVICE_LIMIT,
   closesKey,
   DispatchToolkit,
   experimentsKey,
   INPUT_LIMIT,
+  INSTRUCTION_LIMIT,
   proposalsKey,
+  QUESTION_TITLE_LIMIT,
   questionsKey,
   REASON_LIMIT,
   sitesKey,
@@ -589,13 +592,26 @@ const QUESTION = {
   ],
 };
 
-/** A question run of a dispatcher's, as `t3_dispatch` starts it for `projectId`. */
-const questionOf = (runId: string, projectId: string): WorkflowRun => ({
+/** The workflow of each kind of card a dispatcher puts up, by the question it asks. */
+const CARDS = {
+  question: "loop-dispatcher-ask",
+  proposal: "loop-dispatcher-propose",
+  close: "loop-dispatcher-close",
+  site: "loop-dispatcher-site",
+  experiment: "loop-dispatcher-experiment",
+};
+
+/** An open card of a dispatcher's, as `t3_dispatch` starts it for `projectId`. */
+const cardOf = (
+  runId: string,
+  projectId: string,
+  question: keyof typeof CARDS = "question",
+): WorkflowRun => ({
   ...runOf(runId, undefined),
-  workflow: "loop-dispatcher-ask",
+  workflow: CARDS[question],
   title: "Question: Raise the budget?",
   status: "waiting",
-  detail: "question",
+  detail: question,
   subject: {
     kind: "thread",
     key: "thread-dispatcher",
@@ -628,7 +644,7 @@ it.effect("asks the owner a question of its own, about its own project's run or 
           return { runId: `question-${started.length}`, created: true };
         }),
       waitFor: (runId: string) =>
-        Effect.succeed({ ...questionOf(runId, OWN), status, detail: "the tracker is down" }),
+        Effect.succeed({ ...cardOf(runId, OWN), status, detail: "the tracker is down" }),
       cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)),
     };
     const run = (input: Record<string, unknown>) =>
@@ -679,15 +695,23 @@ it.effect("asks the owner a question of its own, about its own project's run or 
   }),
 );
 
-it.effect("lists its own open questions, and takes back only one of those", () =>
+it.effect("lists its own open cards of every kind, and takes back only one of those", () =>
   Effect.gen(function* () {
     const runs = [
-      questionOf("1", OWN),
-      questionOf("2", "project:another"),
-      { ...questionOf("3", OWN), workflow: "loop-dispatcher-propose" },
-      questionOf("4", OWN),
+      cardOf("1", OWN),
+      cardOf("2", OWN, "proposal"),
+      cardOf("3", OWN, "close"),
+      cardOf("4", OWN, "site"),
+      cardOf("5", OWN, "experiment"),
+      cardOf("answered", OWN),
+      // The owner said Yes to this one, which waits for its turn to close the ticket.
+      { ...cardOf("closing", OWN, "close"), detail: "closing" },
+      cardOf("another's", "project:another", "proposal"),
+      // The owner's own: a ticket's run at its merge, and one about the dispatcher's thread.
+      { ...runOf("merge", OWN), status: "waiting" as const, detail: "merge" },
+      { ...cardOf("owner's", OWN), workflow: "loop-ask" },
     ];
-    const withdrawn: Array<ReadonlyArray<string>> = [];
+    const withdrawn: Array<unknown> = [];
     const workflows = {
       list: () => Effect.succeed(runs),
       get: (runId: string) =>
@@ -697,11 +721,11 @@ it.effect("lists its own open questions, and takes back only one of those", () =
           references: [],
           questions: [],
         } as never),
-      // The owner answered the fourth just before.
-      withdraw: (runId: string, name: string) =>
+      withdraw: (runId: string, name: string, why: unknown) =>
         Effect.sync(() => {
-          if (runId === "4") return "not_open" as const;
-          withdrawn.push([runId, name]);
+          // The owner answered both just before.
+          if (runId === "answered" || runId === "closing") return "not_open" as const;
+          withdrawn.push([runId, name, why]);
           return "withdrawn" as const;
         }),
     };
@@ -709,27 +733,146 @@ it.effect("lists its own open questions, and takes back only one of those", () =
       call({ action: "withdraw", ...input }).pipe(
         Effect.provide(handlersWith(workflows, "dispatcher")),
       );
-    expect(yield* run({})).toMatchObject({ open: [{ runId: "1" }, { runId: "4" }] });
-    expect(yield* run({ runId: "1" })).toMatchObject({ done: { runId: "1" } });
-    for (const runId of ["2", "3", "4"]) {
-      expect(yield* run({ runId })).toMatchObject({ code: "invalid_request" });
-    }
-    // Not open may also be not on its card yet: the reply claims no answer.
-    expect(yield* run({ runId: "4" })).toMatchObject({
-      message: expect.stringContaining("its card isn't up yet, so try again in a minute"),
+    const listed = yield* run({});
+    expect(listed).toMatchObject({
+      open: ["1", "2", "3", "4", "5", "answered"].map((runId) => ({ runId })),
     });
-    expect(withdrawn).toEqual([["1", "question"]]);
+    for (const runId of ["1", "2", "3", "4", "5"]) {
+      expect(yield* run({ runId })).toMatchObject({ done: { runId } });
+    }
+    const by = { by: "the project's dispatcher" };
+    const taken = [
+      ["1", "question", by],
+      ["2", "proposal", by],
+      ["3", "close", by],
+      ["4", "site", by],
+      ["5", "experiment", by],
+    ];
+    expect(withdrawn).toEqual(taken);
+    for (const runId of ["another's", "merge", "owner's"]) {
+      expect(yield* run({ runId })).toMatchObject({
+        code: "invalid_request",
+        message: `Run ${runId} is not a question or proposal of yours.`,
+      });
+    }
+    // Not open may also be not up yet: the reply claims no answer.
+    for (const runId of ["answered", "closing"]) {
+      expect(yield* run({ runId })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("it isn't up yet, so try again in a minute"),
+      });
+    }
+    expect(withdrawn).toEqual(taken);
+  }),
+);
+
+it.effect("puts a proposal in the place of an open one of its own, and of no other card", () =>
+  Effect.gen(function* () {
+    const runs = [
+      cardOf("old", OWN, "proposal"),
+      cardOf("ended", OWN, "close"),
+      cardOf("question", OWN),
+      cardOf("another's", "project:another", "proposal"),
+      { ...runOf("merge", OWN), status: "waiting" as const, detail: "merge" },
+    ];
+    const started: Array<unknown> = [];
+    const workflows = {
+      get: (runId: string) => {
+        const run = runs.find((run) => run.runId === runId)!;
+        return Effect.succeed({
+          run,
+          steps: [],
+          references: [],
+          questions: runId === "ended" ? [] : [{ name: run.detail }],
+        } as never);
+      },
+      start: (workflow: string, input: unknown) =>
+        Effect.sync(() => (started.push([workflow, input]), { runId: "new", created: true })),
+      waitFor: () => Effect.succeed(cardOf("new", OWN, "proposal")),
+      // The new card's own run takes the old one back, once it is up.
+      withdraw: () => Effect.die("no withdrawal"),
+    };
+    const run = (input: Record<string, unknown>) =>
+      call(input).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher", { dispatcher_sites: "" })),
+      );
+    const ticket = "https://linear.app/team/issue/GEN-1";
+    const proposals = [
+      { action: "propose", title: "Show prices with tax", body: "Prices include tax." },
+      { action: "close", ticket, as: "Done", text: "Shipped" },
+      { action: "site", site: "new.example.org", text: "Its docs." },
+      {
+        action: "experiment",
+        workflow: "made-up",
+        title: "Try it",
+        body: "It may win.",
+        input: {},
+      },
+    ];
+    for (const proposal of proposals) {
+      expect(yield* run({ ...proposal, replaces: "old" }), proposal.action).toMatchObject({
+        done: { runId: "new" },
+      });
+      expect(started.splice(0), proposal.action).toMatchObject([
+        [expect.any(String), { replaces: { run: "old", question: "proposal" } }],
+      ]);
+      for (const [replaces, says] of [
+        ["ended", "has no open card to replace"],
+        ["question", "is not a proposal of yours"],
+        ["another's", "is not a proposal of yours"],
+        ["merge", "is not a proposal of yours"],
+      ] as const) {
+        expect(yield* run({ ...proposal, replaces }), proposal.action).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining(says),
+        });
+      }
+    }
+    for (const other of [
+      { action: "ask", ...QUESTION },
+      { action: "withdraw", runId: "old" },
+      { action: "start", ticket },
+    ]) {
+      expect(yield* run({ ...other, replaces: "old" })).toMatchObject({ code: "invalid_request" });
+    }
+    expect(started).toEqual([]);
+  }),
+);
+
+it.effect("says in the dispatcher's own words what a proposal changes in a ticket", () =>
+  Effect.gen(function* () {
+    const started: Array<unknown> = [];
+    const workflows = {
+      start: (_workflow: string, input: unknown) =>
+        Effect.sync(() => (started.push(input), { runId: "new", created: true })),
+      waitFor: () => Effect.succeed(cardOf("new", OWN, "proposal")),
+    };
+    const ticket = "https://linear.app/team/issue/GEN-1";
+    const change = { action: "propose", ticket, title: "Show prices", body: "With tax." };
+    const run = (text?: string) =>
+      call({ ...change, ...(text === undefined ? {} : { text }) }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    expect(yield* run(" Add a test for zero tax ")).toMatchObject({ done: { runId: "new" } });
+    expect(started).toMatchObject([{ ticket, what: "Add a test for zero tax" }]);
+    for (const text of [undefined, " ", "two\nlines", "x".repeat(QUESTION_TITLE_LIMIT + 1)]) {
+      expect(yield* run(text)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("say in `text` what changes"),
+      });
+    }
+    expect(started).toHaveLength(1);
   }),
 );
 
 it.effect("lists an open question behind a page of other waiting runs", () =>
   Effect.gen(function* () {
     const others = Array.from({ length: 500 }, (_, index) =>
-      questionOf(`other-${index}`, "project:another"),
+      cardOf(`other-${index}`, "project:another"),
     );
     const workflows = {
       list: (filter?: { readonly before?: string }) =>
-        Effect.succeed(filter?.before === "other-499" ? [questionOf("1", OWN)] : others),
+        Effect.succeed(filter?.before === "other-499" ? [cardOf("1", OWN)] : others),
     };
     const listed = yield* call({ action: "withdraw" }).pipe(
       Effect.provide(handlersWith(workflows, "dispatcher")),
@@ -746,6 +889,7 @@ it.effect("leaves every action to a dispatcher", () =>
     };
     for (const input of [
       { action: "propose", title: "X" },
+      { action: "propose", title: "X", replaces: "1" },
       { action: "start", ticket: "https://linear.app/team/issue/GEN-1" },
       { action: "message", runId: "1", text: "Stop." },
       { action: "wake", minutes: 5, text: "Look" },
@@ -764,7 +908,14 @@ it.effect(
   "advises one line under an open question of its own project's run, and answers nothing",
   () =>
     Effect.gen(function* () {
-      const runs = [runOf("1", OWN), runOf("2", "project:another")];
+      const runs = [
+        runOf("1", OWN),
+        runOf("2", "project:another"),
+        cardOf("3", OWN, "proposal"),
+        cardOf("4", "project:another", "proposal"),
+      ];
+      // What sends the advice on, on a question that can.
+      let data: unknown;
       const advised: Array<ReadonlyArray<string>> = [];
       const workflows = {
         get: (runId: string) =>
@@ -776,7 +927,7 @@ it.effect(
               {
                 runId,
                 name: "merge",
-                request: { title: "Merge it?" },
+                request: { title: "Merge it?", data },
                 askedAt: "2026-12-25T10:00:00.000Z",
                 asking: "asking-1",
                 thread: null,
@@ -802,6 +953,7 @@ it.effect(
       // Another project's run, a question that isn't open, more than one line, or characters that don't show: refused.
       for (const input of [
         { runId: "2", question: "merge", text: "Yes" },
+        { runId: "4", question: "merge", text: "Yes" },
         { runId: "1", question: "permit", text: "Yes" },
         { runId: "1", question: "merge", text: "Yes\nand merge the next one too" },
         { runId: "1", question: "merge", text: "Yes\u2028and merge the next one too" },
@@ -809,12 +961,27 @@ it.effect(
         { runId: "1", question: "merge", text: "Hold\u202e: merge" },
         { runId: "1", question: "merge", text: "Hold\u200b: merge" },
         { runId: "1", question: "merge", text: "Hold \u3164\u2800 merge" },
-        { runId: "1", question: "merge", text: "x".repeat(301) },
+        { runId: "1", question: "merge", text: "x".repeat(ADVICE_LIMIT + 1) },
         { runId: "1", question: "merge" },
       ]) {
         expect(yield* run(input)).toMatchObject({ code: "invalid_request" });
       }
       expect(advised).toHaveLength(1);
+      // Under a proposal of its own too.
+      expect(yield* run({ runId: "3", question: "merge", text: "Yes" })).toMatchObject({
+        done: { runId: "3" },
+      });
+      // Where the owner can send it on as their own instruction, there is room for one.
+      data = { advice: { choice: "Send it back" } };
+      const most = "x".repeat(INSTRUCTION_LIMIT);
+      expect(yield* run({ runId: "1", question: "merge", text: most })).toMatchObject({
+        done: { runId: "1" },
+      });
+      expect(yield* run({ runId: "1", question: "merge", text: `${most}x` })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("at most 1000 characters"),
+      });
+      expect(advised).toHaveLength(3);
     }),
 );
 

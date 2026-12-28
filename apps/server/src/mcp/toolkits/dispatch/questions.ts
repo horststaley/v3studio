@@ -1,5 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { WorkflowReferenceKind, type WorkflowRun } from "@t3tools/contracts/workflow";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,13 +9,10 @@ import { aboutTicketOf } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { QUESTION_LIMIT, QUESTION_TITLE_LIMIT, questionsKey } from "./tools.ts";
 
-/** The loop's workflow of a dispatcher's own questions, and the step of it that asks. */
+/** The loop's workflow of a dispatcher's own questions. */
 const QUESTIONS = "loop-dispatcher-ask";
-const QUESTION = "question";
 /** How long a question is waited for to reach its card. */
 const ASK_WAITS = "1 minute";
-/** How many runs a read lists at once. */
-const PAGE = 500;
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -46,11 +43,6 @@ export const aboutDispatcher = Effect.fn("dispatch.aboutDispatcher")(function* (
     },
   };
 });
-
-const askedFor = (run: WorkflowRun, projectId: string) =>
-  run.workflow === QUESTIONS &&
-  run.subject?.kind === WorkflowReferenceKind.thread &&
-  (run.subject.address as { readonly projectId?: unknown } | null)?.projectId === projectId;
 
 /** Asks the owner a question of the dispatcher's own, on a card. */
 export const ask = Effect.fn("dispatch.ask")(function* (
@@ -144,43 +136,4 @@ export const ask = Effect.fn("dispatch.ask")(function* (
     return { runId, status, text: "It was asked, and has ended: a message says how." };
   }
   return { runId, status, text: `Not asked: ${detail ?? "it ended first"}` };
-});
-
-/** The project's questions that wait for the owner, newest first. */
-export const openQuestions = Effect.fn("dispatch.openQuestions")(function* (
-  workflows: Workflows.Workflows["Service"],
-  projectId: string,
-) {
-  const found: Array<WorkflowRun> = [];
-  let before: string | undefined;
-  for (;;) {
-    const waiting: ReadonlyArray<WorkflowRun> = yield* workflows
-      .list({ status: "waiting", limit: PAGE, ...(before === undefined ? {} : { before }) })
-      .pipe(Effect.mapError(refused));
-    found.push(...waiting.filter((run) => askedFor(run, projectId)));
-    before = waiting.at(-1)?.runId;
-    if (waiting.length < PAGE) return found;
-  }
-});
-
-/** Takes back an open question of the dispatcher's own. */
-export const takeBack = Effect.fn("dispatch.takeBack")(function* (
-  workflows: Workflows.Workflows["Service"],
-  projectId: string,
-  runId: string,
-) {
-  const found = yield* workflows.get(runId).pipe(Effect.mapError(refused));
-  if (!askedFor(found.run, projectId)) {
-    return yield* invalid(`Run ${runId} is not a question of yours.`);
-  }
-  // Closed in one write, so an answer that came first stands and is still told.
-  const outcome = yield* workflows
-    .withdraw(runId, QUESTION, { by: "the project's dispatcher" })
-    .pipe(Effect.mapError(refused));
-  if (outcome === "not_open") {
-    return yield* invalid(
-      "That question isn't open: its card isn't up yet, so try again in a minute, or it has ended, and a message says how.",
-    );
-  }
-  return { runId, status: "running" as const, text: "Taken back: its card is gone." };
 });

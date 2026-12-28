@@ -313,7 +313,7 @@ describe("a project's dispatcher proposing an experiment", () => {
       Effect.gen(function* () {
         const first = yield* propose(workflows, { input: { ...INPUT, hold: "wait" } });
         expect((yield* propose(workflows)).detail).toBe(
-          "Another experiment you proposed is still open: wait for the owner's answer, or cancel it",
+          "Another experiment you proposed is still open: wait for the owner's answer, take it back, or name it in `replaces`",
         );
         yield* answer(workflows, first.runId, "Yes");
         const going =

@@ -325,7 +325,8 @@ export const stuck = (
         },
         { value: "Stop", description: "The run stops, and the PR stays open." },
       ],
-      data: { body: asked.body },
+      // The dispatcher's advice under it goes, as the card shows it, as the owner's instruction.
+      data: { body: asked.body, advice: { choice: INSTRUCT } },
       timeout: asked.timeout,
     }),
     goOn,

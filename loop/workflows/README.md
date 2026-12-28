@@ -55,7 +55,9 @@ head the warden gated.
    points not each fewer than the round's before asks the owner sooner (`unsettled/<round>`), at
    most once in five rounds. Both questions offer to go on, to go on with an instruction, or to
    stop. An instruction counts only from an app the owner signed in to, and the builder, its proof
-   steps and every reviewer get it in every later round, quoted as the owner's own words. An
+   steps and every reviewer get it in every later round, quoted as the owner's own words. A
+   dispatcher's advice under either question has a button that sends it as that instruction,
+   exactly as the card shows it; until the owner presses it, it is only advice. An
    approval may name small points: it stays an approval, and they go to the round's page, the
    merge question's Merge choice and the PR description's own "Known limits from review" section.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
@@ -82,8 +84,9 @@ head the warden gated.
    reviewed, gated or merged again: the warden refuses it too, since the newest answer about that
    head isn't Merge. Nor is a head they were asked about before it, also after a Merge. If the
    builder pushes nothing, or goes back to one of these, the owner is asked whether to try again
-   (`unchanged/<round>`). A dispatcher's advice under the question has a
-   button that sends the PR back with that advice as the reason, exactly as the card shows it.
+   (`unchanged/<round>`). A dispatcher's advice under the merge question has a button that sends
+   the PR back with that advice as the reason, and under `unchanged/<round>` one that goes on with
+   it as the owner's instruction, each exactly as the card shows it.
 
    A clean round doesn't get this far while a message of the project's dispatcher waits that must
    be fixed before the merge (`messages/<round>`, `messages/<round>/merge`): the builder gets it in
@@ -387,7 +390,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   changes it, with the project's labels; a change is made only if the ticket is still the
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
-  filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
+  filed, and a change's title says in a few of the dispatcher's words what changes. The Yes is
+  kept under `loop/dispatcher/<project>/approved/` with the ticket's address
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
   that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
@@ -406,8 +410,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   are told to no one. The card waits as long as the project's other questions ("Time for your
   answer" in its settings), and no answer counts as no. At most five are open at once: each run counts those
   started before it, so two asked together can't both take the last place. One that fails before
-  its card is up, as when the tracker can't be read, ends and says why, so it holds no place. The
-  dispatcher can take one back. One whose project has no dispatcher on any more (turned off, or its
+  its card is up, as when the tracker can't be read, ends and says why, so it holds no place. One
+  whose project has no dispatcher on any more (turned off, or its
   entry moved) is taken back by the watcher's next look, or, when no project has one on and so no
   watcher looks, by the next `loop-sweep`.
   The answer is kept whole under `loop/dispatcher-answers/<run id>/`, as a run's list entry cuts
@@ -475,6 +479,22 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   on a card or going at a time, one started by hand of a workflow it lists included, and it takes
   no place in the owner's number. The watcher tells the dispatcher once when it ends, pauses or
   asks. One that reached a limit has ended, and nothing resumes it: more takes a new card.
+- takes back an open card it put up itself for the project: a question or a proposal of any kind
+  (`withdraw`; without a run it lists them). The engine closes the card in one write, so an answer
+  that came first stands, is acted on and is told. The run ends saying that the dispatcher took it
+  back, does nothing else, and wakes no one. A card taken back by anyone else, or a run cancelled
+  by anyone, the dispatcher too, is still told. It can't take back a question of a ticket's run,
+  the owner's, or another project's.
+- puts a new proposal in the place of an open one (`replaces`, the old one's run). The new card's
+  own run takes the old one back once its card is up (`in-place`), so the owner has no moment
+  without a card, and one that never gets a card leaves the old one up. If the owner answered the old
+  one first, that answer stands and the new card is taken back, which the dispatcher is told. A
+  change to a ticket always takes the place of the dispatcher's open change to that ticket, named or
+  not, so an answer can't bring back an older text; other kinds only when named.
+- puts one line of advice under an open question of one of the project's ticket runs, or under a
+  card of its own: at most 300 characters, or 1,000 where the owner can send it on as their own
+  instruction (steps 5 and 6). It answers nothing. The dispatcher is told never to ask the owner to
+  copy or paste text, but to put it there.
 - sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
   that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
   tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled
