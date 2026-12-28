@@ -94,6 +94,13 @@ export const matches = (approval: typeof Approval.Type, now: Reads) =>
 export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
   store.entry(keys.dispatcherApproval(name, issue), Approval);
 
+/** The ticket a run is about, as the tracker the run uses names it. */
+const ticketOf = (run: Listed) =>
+  run.subject?.address as
+    | { readonly tracker?: unknown; readonly scope?: unknown; readonly key?: unknown }
+    | null
+    | undefined;
+
 /** Whether run `runId` takes the owner's changes to its ticket: one from before it could has none. */
 export const followsTicket = (runId: string) =>
   store.entry(keys.followsTicket(runId), Schema.Literal(true));
@@ -206,17 +213,17 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   const OFF = "your project's dispatcher is off now, or its entry is in another project";
 
   /**
-   * The project entry's ticket runs going now, read a page at a time, of its V3 project only.
+   * The ticket runs going now of a V3 project, of one entry or all, read a page at a time.
    * Every going status in one read, paged by when each run started, which never changes: a run
    * resumed, failed or asking while the pages are read is still on its page.
    */
-  const goingRuns = Effect.fn("goingRuns")(function* (name: string, project: string) {
-    const found = new Map<string, { readonly key: string }>();
+  const goingRuns = Effect.fn("goingRuns")(function* (project: string, name?: string) {
+    const found = new Map<string, Listed>();
     let before: string | undefined;
     for (;;) {
       const page = yield* T3.runs({
         workflow: ticketWorkflow,
-        keyPrefix: keys.ticketRuns(name),
+        ...(name === undefined ? {} : { keyPrefix: keys.ticketRuns(name) }),
         status: GOING,
         limit: RUNS_PAGE,
         ...(before === undefined ? {} : { before }),
@@ -236,16 +243,6 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           .map((one) => ({ ...one, ...keys.ticketTry(one.key) }))
           .filter((one) => one.ticket === keys.ticketRun(name, issue))
           .toSorted((a, b) => b.attempt - a.attempt),
-    );
-
-  /**
-   * Whether a run about this very ticket is going. One that began before the project moved to
-   * another tracker is about the ticket there, though its key is the same.
-   */
-  const goingAbout = (issue: Issue) =>
-    Effect.map(
-      T3.runs({ workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 }),
-      (runs) => runs.length > 0,
     );
 
   /**
@@ -273,10 +270,15 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   dispatcherClose(loop, {
     actingNow,
     ownTicket,
-    // By the ticket it is about, so also one started by hand, or under another entry's name; and
-    // by its key, so also one that goes on with the tracker the project had before.
-    isGoing: Effect.fn("isGoing")(function* (name, issue) {
-      return (yield* goingAbout(issue)) || (yield* triesOf(name, issue)).some(going);
+    // By the ticket it is about, so also one started by hand, or under another entry's name. One
+    // that goes on with the tracker the project had before names the ticket there, by its key here.
+    isGoing: Effect.fn("isGoing")(function* (issue) {
+      const about = { workflow: ticketWorkflow, subject: issue, status: GOING, limit: 1 };
+      if ((yield* T3.runs(about)).length > 0) return true;
+      return (yield* goingRuns(issue.projectId)).some((run) => {
+        const its = ticketOf(run);
+        return its?.scope === issue.scope && its.key === issue.key;
+      });
     }),
     off: OFF,
   });
@@ -339,8 +341,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                           detail.displayKey,
                           last,
                           // One about the ticket on another tracker reads no change made here.
-                          Option.isSome(yield* followsTicket(last.id).get) &&
-                            (yield* goingAbout(detail)),
+                          ticketOf(last)?.tracker === detail.tracker &&
+                            Option.isSome(yield* followsTicket(last.id).get),
                         ),
                       }),
                 };
@@ -724,7 +726,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                 refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
               };
             }
-            const goingNow = yield* goingRuns(who.name, who.project);
+            const goingNow = yield* goingRuns(who.project, who.name);
             if (goingNow.length >= who.runs) {
               return {
                 refused: `${goingNow.length} runs are going, the owner's number is ${who.runs}: wait for one to end`,

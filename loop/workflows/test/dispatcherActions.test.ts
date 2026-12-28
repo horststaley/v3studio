@@ -303,7 +303,7 @@ describe("a project's dispatcher proposing and starting", () => {
               "stand-in-picked",
               { project: "example", issue: before },
               {
-                idempotencyKey: keys.ticketRun("example", before),
+                idempotencyKey: "by hand too",
                 subject: issueReference({ ...before, tracker: IssueTrackerKind.make("before") }),
               },
             );
