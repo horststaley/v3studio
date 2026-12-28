@@ -562,7 +562,7 @@ export const statusLine = (
     return `Missed ${missed.length} of ${total} steps${twice}: ${named.join(", ")}${more}`;
   }
   const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
-  const lost = lostPresses === 0 ? "" : `. Lost tab presses, pressed again: ${lostPresses}`;
+  const lost = lostPresses === 0 ? "" : `. Lost tab presses: ${lostPresses}`;
   const known = knownFaults.length === 0 ? "" : `. Known faults: ${knownFaults.length}`;
   const crashed = crashes.length === 0 ? "" : `. Crashes: ${crashes.length}`;
   const black = blackScreens === 0 ? "" : `. Black screens: ${blackScreens}`;

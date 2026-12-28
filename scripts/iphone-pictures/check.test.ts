@@ -493,18 +493,18 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
-      "All 44 steps passed, 2 only when tried again alone. Lost tab presses, pressed again: 3",
+      "All 44 steps passed, 2 only when tried again alone. Lost tab presses: 3",
     );
     const most = {
       missed: [],
-      lostPresses: 100,
+      lostPresses: 1000,
       knownFaults: ["a", "b", "c"],
-      crashes: ["d"],
-      blackScreens: 3,
+      crashes: Array.from({ length: 100 }, () => "d"),
+      blackScreens: 10,
     };
     const passed = statusLine(444, most, 400);
     assert.isAtMost(passed.length, 140);
-    assert.match(passed, /: 100\. Known faults: 3\. Crashes: 1\. Black screens: 3$/);
+    assert.match(passed, /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10$/);
     const long = statusLine(
       444,
       { ...most, missed: Array.from({ length: 100 }, () => miss("a".repeat(20))) },
