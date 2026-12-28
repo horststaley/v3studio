@@ -554,16 +554,24 @@ export const startedOutcome =
             points: ["If it did start, it may have used credits."],
           };
 
-/** How far a proof is, from how its project's properties stand, as `since` splits a result. */
+/**
+ * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`
+ * may leave out some that count as this proof's; `stood` has them all, so none it didn't change
+ * gives the time of a change.
+ */
 export const progressOf = (
   listed: ReadonlyArray<Standing>,
   before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
   at: string,
+  stood = before,
 ): ProofProgress => {
-  const marks = new Map(before.map((property) => [property.id, property.mark]));
-  const own = listed.filter(
-    (property) => property.id === "" || marks.get(property.id) !== property.mark,
-  );
+  const changedFrom = (than: typeof before) => {
+    const marks = new Map(than.map((property) => [property.id, property.mark]));
+    return listed.filter(
+      (property) => property.id === "" || marks.get(property.id) !== property.mark,
+    );
+  };
+  const own = changedFrom(before);
   const standing = (of: ReadonlyArray<Standing>, outcome: Property["outcome"]) =>
     of.filter((property) => property.outcome === outcome).length;
   const stand = (outcome: Property["outcome"]) => standing(own, outcome);
@@ -575,7 +583,7 @@ export const progressOf = (
     open: own.length - proved - refuted - unresolved,
     earlier: listed.length - own.length,
     earlierRefuted: standing(listed, "refuted") - refuted,
-    changed: own.reduce<string | null>(
+    changed: changedFrom(stood).reduce<string | null>(
       (last, { updated }) =>
         updated !== null && (last === null || updated > last) ? updated : last,
       null,

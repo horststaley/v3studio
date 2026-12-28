@@ -1,0 +1,29 @@
+# Files that can't change what the iPhone app or its demo server does. A pull request with no other
+# file gets its "iPhone check" without a run; one with a file that isn't listed here is run.
+# Each line is a git glob from the repository's root.
+docs/**
+*.md
+**/README.md
+.github/*.md
+LICENSE
+**/*.test.ts
+**/*.test.tsx
+.agents/**
+.claude/**
+.cursor/**
+.devcontainer/**
+.macroscope/**
+.repos/**
+.vscode/**
+.github/ISSUE_TEMPLATE/**
+.github/readme/**
+.github/triage/**
+apps/desktop/**
+apps/web/**
+evals/**
+infra/**
+loop/*.md
+loop/boxes/**
+loop/warden/**
+native/hyprland-snap-shot/**
+native/kde-snap-shot/**

@@ -75,6 +75,9 @@ prepare() {
   tar x -C /sim/tree
   rm -rf /sim/tree/scripts/iphone-pictures
   cp -r /opt/pictures /sim/tree/scripts/iphone-pictures
+  # What the check runs its commands with: a commit under check doesn't bring its own.
+  mkdir -p /sim/tree/scripts/scenarios
+  cp --remove-destination /opt/shell.ts /sim/tree/scripts/scenarios/shell.ts
   cd /sim/tree
   say "installing the commit's packages"
   VP_GIT_HOOKS=0 pnpm_config_store_dir=/sim/pnpm-store pnpm install --frozen-lockfile \
@@ -103,8 +106,22 @@ check() { # COMMIT BUILD-COMMIT
     --bundle-output "$app/main.jsbundle" --assets-dest "$app"
   # The app reads its version and variant from here; Xcode's build wrote those of its own commit.
   NODE_ENV=production node node_modules/expo-constants/scripts/getAppConfig.js "$PWD" "$app/EXConstants.bundle"
+  walk "$app" "$1" "$2"
+}
+
+# Ends with 4 when the walk came to its end and missed steps, which `again` can try once more.
+walk() { # APP COMMIT BUILD-COMMIT [--again]
+  local app=$1 commit=$2 build=$3
+  shift 3
   cd /sim/tree
-  exec node scripts/iphone-pictures/check.ts --app "$app" --out /sim/out --commit "$1" --build "$2"
+  node scripts/iphone-pictures/check.ts --app "$app" --out /sim/out --commit "$commit" --build "$build" \
+    --own-pages /in/steps "$@" && return
+  [ -f /sim/out/walked.json ] && exit 4
+  exit 1
+}
+
+again() { # COMMIT BUILD-COMMIT
+  walk "$(ls -d /sim/app/*.app)" "$1" "$2" --again
 }
 
 # Whether more than PERCENT of the second picture isn't as in the first. x86Sim answers 1 for that alone.
@@ -203,7 +220,7 @@ case ${1:-} in
   setup-phones) setup_phones ;;
   setup-mac) setup_mac ;;
   prepare) prepare ;;
-  check) shift; check "$@" ;;
+  check | again) "$@" ;;
   mac) mac ;;
   *) echo "job.sh: no job ${1:-}" >&2; exit 2 ;;
 esac
