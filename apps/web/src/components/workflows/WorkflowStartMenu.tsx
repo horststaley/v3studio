@@ -5,9 +5,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   workflowLabel,
-  workflowStartGroups,
   workflowStartInput,
   workflowStartStep,
+  workflowsToStart,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowSummary } from "@t3tools/contracts/workflow";
@@ -29,26 +29,18 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuItemLabel,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
-import { WorkflowChip } from "./WorkflowRunFeed";
 import { startDrafts } from "./workflowStartDrafts";
 
-/** Start, beside Definitions: each workflow the server has, started after a confirm or a payload. */
+/** Start: the workflows a person can start as they are; beside the definitions, every one. */
 export function WorkflowStartMenu({
   environmentId,
+  every = false,
   onStarted,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly every?: boolean;
   readonly onStarted: (runId: string) => void;
 }) {
   const gt = useGT();
@@ -56,14 +48,12 @@ export function WorkflowStartMenu({
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
   // By name: the dialog follows the definition as it changes, and closes if it goes.
   const [picked, setPicked] = useState<string | null>(null);
-  const workflows = live.data?.workflows ?? [];
+  const known = live.data?.workflows ?? [];
+  const workflows = every ? known : workflowsToStart(known);
   const pickedWorkflow = workflows.find((workflow) => workflow.name === picked);
   if (!canStart || workflows.length === 0) return null;
-  // Those that run by themselves can still be started by hand, but are kept apart as automatic.
-  const groups = workflowStartGroups(workflows);
   const item = (workflow: WorkflowSummary) => (
     <MenuItem key={workflow.name} onClick={() => setPicked(workflow.name)}>
-      <WorkflowChip name={workflow.name} />
       <span className="flex min-w-0 flex-col">
         <MenuItemLabel>{workflowLabel(workflow)}</MenuItemLabel>
         {workflow.triggers.length === 0 ? null : (
@@ -96,20 +86,7 @@ export function WorkflowStartMenu({
           <ChevronDownIcon />
         </MenuTrigger>
         <MenuPopup align="end" className="max-w-96">
-          {groups.byHand.map(item)}
-          {groups.automatic.length === 0 ? null : (
-            <>
-              {groups.byHand.length === 0 ? null : <MenuSeparator />}
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T context="heading over workflows that start on their own triggers">
-                    Run by themselves
-                  </T>
-                </MenuGroupLabel>
-                {groups.automatic.map(item)}
-              </MenuGroup>
-            </>
-          )}
+          {workflows.map(item)}
         </MenuPopup>
       </Menu>
       {pickedWorkflow === undefined ? null : (

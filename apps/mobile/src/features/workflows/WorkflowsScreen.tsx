@@ -1,75 +1,60 @@
+import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
 import {
-  defaultWorkflowListTab,
-  groupWorkflowRuns,
-  listedWorkflowRuns,
-  workflowChip,
-  workflowQuestionKinds,
-  workflowRunAsksKind,
-  workflowRunLists,
-  workflowRunNow,
-  workflowRunState,
+  workflowList,
+  workflowListOpensOn,
+  workflowListWords,
+  type WorkflowList,
+  type WorkflowListRow,
   type WorkflowListTab,
-  type WorkflowRunNode,
-  type WorkflowRunTone,
+} from "@t3tools/client-runtime/workflow-list";
+import {
+  workflowFirstQuestion,
   workflowLabel,
-  workflowNameLabel,
-  workflowRunTitle,
-  workflowStartGroups,
-  workflowStartStep,
+  workflowNeedsPerson,
+  type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts/workflow";
+import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useNavigation } from "@react-navigation/native";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState, use, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { useNowMinuteMs } from "../../lib/clock";
 import { useEnvironments } from "../../state/environments";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { reportFailure } from "./WorkflowStepCard";
 import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { workflowStartSections } from "./workflowStart.logic";
 import { startDrafts } from "./workflowStartDrafts";
 
 const TABS = [
-  {
-    value: "needs-you",
-    label: msg({ context: "tab, workflow runs waiting on the user" })`Needs you`,
-  },
   { value: "running", label: msg({ context: "tab, workflow runs under way" })`Running` },
   { value: "all", label: msg({ context: "tab, all workflow runs" })`All` },
 ] as const satisfies ReadonlyArray<{
   readonly value: WorkflowListTab;
   readonly label: string | Msg;
 }>;
-
-const NOTHING: Record<WorkflowListTab, string> = {
-  "needs-you": msg("Nothing waits on you."),
-  running: msg("Nothing is running."),
-  all: msg("No runs yet."),
-};
 
 export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
@@ -79,89 +64,91 @@ export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   done: "text-foreground-muted",
 };
 
-// The same few colours every time for one workflow, so a list is read by its marks.
-const CHIP_CLASS = [
-  "bg-primary/15 text-primary-text",
-  "bg-warning/20 text-warning-foreground",
-  "bg-danger/15 text-danger-foreground",
-  "bg-subtle-strong text-foreground-secondary",
-  "bg-foreground/10 text-foreground",
-] as const;
-
-export function WorkflowChip(props: { readonly name: string }) {
-  const chip = workflowChip(props.name);
-  const [surface, text] = (CHIP_CLASS[chip.tone % CHIP_CLASS.length] ?? CHIP_CLASS[0]).split(" ");
+function RunRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly row: WorkflowListRow;
+  readonly workflows: ReadonlyArray<WorkflowSummary>;
+  /** The project's name, on a row that stands under no heading of it. */
+  readonly project?: string | null;
+}) {
+  const { environmentId, row } = props;
+  const { node } = row;
+  const { run } = node;
+  const navigation = useNavigation();
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs(run.endedAt === null);
+  const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
+    navigation.dispatch(StackActions.push("Thread", thread)),
+  );
+  const words = workflowListWords(row, props.workflows, m, { locale, nowMs });
+  const openRun = () => navigation.navigate("WorkflowRun", { environmentId, runId: run.runId });
+  const question = workflowFirstQuestion(node);
+  const openChat =
+    row.kind === "dispatcher" && !workflowNeedsPerson(node) && run.thread !== undefined
+      ? threadOpener(run.thread)
+      : null;
+  const open =
+    question !== undefined
+      ? () =>
+          navigation.navigate("NeedsYouItem", {
+            item: needsYouQuestionKey(environmentId, question),
+          })
+      : (openChat ?? openRun);
   return (
-    <View className={cn("h-5 w-6 items-center justify-center rounded-md", surface)}>
-      <Text className={cn("font-t3-bold text-3xs", text)}>{chip.letters}</Text>
+    <View className="flex-row items-center border-b border-border-subtle">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[words.title, props.project, words.state?.word, words.line]
+          .filter(Boolean)
+          .join(", ")}
+        className="min-w-0 flex-1 gap-0.5 px-5 py-3 active:bg-subtle"
+        onPress={open}
+      >
+        <View className="flex-row items-baseline gap-3">
+          <Text
+            className="min-w-0 flex-1 font-t3-medium text-base text-foreground"
+            numberOfLines={2}
+          >
+            {words.title}
+          </Text>
+          {words.since === null ? null : (
+            <Text className="text-xs text-foreground-muted">
+              <RelativeTime timestamp={words.since} />
+            </Text>
+          )}
+        </View>
+        <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+          {words.state === null ? null : (
+            <Text className={cn("font-t3-medium text-sm", WORKFLOW_TONE_CLASS[words.state.tone])}>
+              {`${words.state.word}  `}
+            </Text>
+          )}
+          {words.line}
+        </Text>
+        {props.project == null ? null : (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.project}
+          </Text>
+        )}
+      </Pressable>
+      {openChat === null ? null : (
+        <View className="pr-4">
+          <Button
+            size="compact"
+            tone="text"
+            label={gt({ context: "opens the log of what a project's dispatcher did" })`Its log`}
+            accessibilityLabel={gt`${{ dispatcher: words.title }}: its log`}
+            onPress={openRun}
+          />
+        </View>
+      )}
     </View>
   );
 }
 
-function RunRow(props: {
-  readonly node: WorkflowRunNode;
-  /** What a person calls the run's workflow. */
-  readonly workflow: string;
-  /** What the run is called. */
-  readonly title: string;
-  readonly onOpen: () => void;
-  /** Null when the run has no subject, or one this device cannot open. */
-  readonly onOpenSubject: (() => void) | null;
-}) {
-  const { run } = props.node;
-  const m = useMessages();
-  const state = workflowRunState(props.node, m);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${props.title}, ${state.word}`}
-      className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
-      onPress={props.onOpen}
-    >
-      <View className="flex-row items-center gap-2">
-        <WorkflowChip name={run.workflow} />
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {props.workflow}
-        </Text>
-        <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
-          {state.word}
-        </Text>
-      </View>
-      <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
-        {props.title}
-      </Text>
-      {run.subject === undefined ? null : (
-        <Pressable
-          accessibilityRole="link"
-          disabled={props.onOpenSubject === null}
-          onPress={props.onOpenSubject ?? undefined}
-          hitSlop={6}
-          className="self-start active:opacity-60"
-        >
-          <Text
-            className={cn(
-              "text-xs",
-              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary-text",
-            )}
-            numberOfLines={1}
-          >
-            {workflowSubjectLine(run.subject)}
-          </Text>
-        </Pressable>
-      )}
-      <View className="flex-row items-center gap-2">
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {workflowRunNow(props.node, m)}
-        </Text>
-        <Text className="text-xs text-foreground-muted">
-          <RelativeTime timestamp={run.updatedAt} />
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-/** One environment's workflows, each with Start: at a tap after a confirm, or in the payload sheet. */
+/** One environment's workflows a person can start, each with Start, which asks to confirm. */
 function WorkflowStartList(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string | null;
@@ -189,10 +176,6 @@ function WorkflowStartList(props: {
     }
   };
   const ask = (workflow: WorkflowSummary) => {
-    if (workflowStartStep(workflow) === "payload") {
-      // Not a push: a second tap before the sheet is up finds it rather than stacking another.
-      return navigation.navigate("WorkflowStart", { environmentId, workflow: workflow.name });
-    }
     // Taken as the confirm opens, not as it's answered: two confirms open at once send one key.
     const { key } = startDrafts.read(environmentId, workflow.name);
     Dialog.alert(gt`Start ${{ name: workflowLabel(workflow) }}?`, gt`A new run of it starts now.`, [
@@ -203,13 +186,11 @@ function WorkflowStartList(props: {
       },
     ]);
   };
-  const groups = workflowStartGroups(props.workflows);
-  const row = (workflow: WorkflowSummary, automatic: boolean) => (
+  const row = (workflow: WorkflowSummary) => (
     <View
       key={workflow.name}
       className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
     >
-      <WorkflowChip name={workflow.name} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="font-t3-medium text-base text-foreground" numberOfLines={2}>
           {workflowLabel(workflow)}
@@ -219,11 +200,6 @@ function WorkflowStartList(props: {
             {workflow.description}
           </Text>
         )}
-        {automatic ? (
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {gt`Automatic · ${{ triggers: workflow.triggers.join(", ") }}`}
-          </Text>
-        ) : null}
       </View>
       {canStart ? (
         <Button
@@ -244,106 +220,77 @@ function WorkflowStartList(props: {
           ? gt`Start a run`
           : gt`Start a run on ${{ environment: props.label }}`}
       </Text>
-      {groups.byHand.map((workflow) => row(workflow, false))}
-      {groups.automatic.length === 0 ? null : (
+      {props.workflows.map(row)}
+    </View>
+  );
+}
+
+/** One environment's runs in the picked list, by project, with the background ones at its end. */
+function EnvironmentRuns(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly workflows: ReadonlyArray<WorkflowSummary>;
+  readonly list: WorkflowList;
+}) {
+  const gt = useGT();
+  const [showBackground, setShowBackground] = useState(false);
+  const { projects, background } = props.list;
+  const row = (one: WorkflowListRow, project?: string | null) => (
+    <RunRow
+      key={one.node.run.runId}
+      environmentId={props.environmentId}
+      row={one}
+      workflows={props.workflows}
+      project={project}
+    />
+  );
+  return (
+    <View>
+      {props.label === null ? null : (
+        <Text className="px-5 pt-5 font-t3-medium text-xs text-foreground-muted">
+          {props.label}
+        </Text>
+      )}
+      {projects.map(({ key, title, rows }) => (
+        <View key={key}>
+          {title === null && projects.length === 1 ? null : (
+            <Text
+              accessibilityRole="header"
+              className="px-5 pb-1 pt-5 font-t3-bold text-sm text-foreground"
+              numberOfLines={1}
+            >
+              {title ?? gt({ context: "heading over workflow runs in no project" })`Other runs`}
+            </Text>
+          )}
+          {rows.map((one) => row(one))}
+        </View>
+      ))}
+      {background.length === 0 ? null : (
         <>
-          <Text className="px-5 pb-1 pt-4 font-t3-medium text-xs text-foreground-muted">
-            {gt({
-              context: "heading over workflows that start on their own triggers",
-            })`Run by themselves`}
-          </Text>
-          {groups.automatic.map((workflow) => row(workflow, true))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showBackground }}
+            className="items-center px-5 py-4 active:opacity-60"
+            onPress={() => setShowBackground(!showBackground)}
+          >
+            <Text className="text-sm text-foreground-muted">
+              {showBackground
+                ? gt`Hide background runs`
+                : gt`${plural(
+                    { count: background.length },
+                    {
+                      one: part`Show ${{ count: background.length }} background run`,
+                      other: part`Show ${{ count: background.length }} background runs`,
+                    },
+                  )}`}
+            </Text>
+          </Pressable>
+          {showBackground ? background.map((one) => row(one, one.project)) : null}
         </>
       )}
     </View>
   );
 }
-
-/** One environment's runs in the picked list. */
-function EnvironmentRuns(props: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string | null;
-  readonly snapshot: WorkflowRunsSnapshot;
-  readonly tab: WorkflowListTab;
-  /** The kind of question to narrow Needs you to; null for every run in it. */
-  readonly kind: string | null;
-}) {
-  const navigation = useNavigation();
-  const gt = useGT();
-  const m = useMessages();
-  const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
-  const [showSkipped, setShowSkipped] = useState(false);
-  const { snapshot, tab } = props;
-  const visible = listedWorkflowRuns(snapshot.runs, showSkipped);
-  const inTab = workflowRunLists(
-    groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
-  )[tab];
-  const kind = tab === "needs-you" ? props.kind : null;
-  const locale = useFormattingLocale();
-  const labelOf = (name: string) => workflowNameLabel(name, snapshot.workflows);
-  const listed =
-    kind === null
-      ? inTab
-      : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
-  return (
-    <View>
-      {props.label === null ? null : (
-        <Text className="px-5 pb-1 pt-3 font-t3-medium text-xs text-foreground-muted">
-          {props.label}
-        </Text>
-      )}
-      {listed.length === 0 ? (
-        <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
-          {kind === null ? m(NOTHING[tab]) : gt`No questions of this kind wait on you.`}
-        </Text>
-      ) : (
-        listed.map((node) => (
-          <RunRow
-            key={node.run.runId}
-            node={node}
-            workflow={labelOf(node.run.workflow)}
-            title={workflowRunTitle(node.run, snapshot.workflows, locale)}
-            onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
-            onOpen={() =>
-              navigation.navigate("WorkflowRun", {
-                environmentId: props.environmentId,
-                runId: node.run.runId,
-              })
-            }
-          />
-        ))
-      )}
-      {tab === "all" && visible.skipped > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          className="items-center px-5 py-4"
-          onPress={() => setShowSkipped(!showSkipped)}
-        >
-          <Text className="text-xs text-foreground-muted">
-            {showSkipped
-              ? gt`Hide runs with nothing to do`
-              : gt`Show ${{ count: visible.skipped }} with nothing to do`}
-          </Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-const TAB_ORDER: ReadonlyArray<WorkflowListTab> = ["needs-you", "running", "all"];
-
-/** What waits on a person in each environment, as the kinds of question are counted from. */
-const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
-  snapshots.map((snapshot) => ({
-    workflows: snapshot.workflows,
-    nodes: workflowRunLists(
-      groupWorkflowRuns(
-        snapshot.workflows,
-        listedWorkflowRuns(snapshot.runs, false).runs,
-        snapshot.questions,
-      ),
-    )["needs-you"],
-  }));
 
 /** The Workflows tab: its header, with the settings, over the runs. */
 export function WorkflowsScreen(props: { readonly headerTrailing?: ReactNode }) {
@@ -377,7 +324,7 @@ export function WorkflowsScreen(props: { readonly headerTrailing?: ReactNode }) 
   );
 }
 
-/** What waits on you first, in every environment this device is connected to. */
+/** The runs of every environment this device is connected to, and what can be started there. */
 function WorkflowRuns() {
   const { environments, isReady } = useEnvironments();
   const configs = useServerConfigs();
@@ -390,8 +337,8 @@ function WorkflowRuns() {
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const threads = useThreadShells();
+  const projects = useProjects();
   if (isReady && environments.length === 0) {
     return (
       <ScreenNotice>
@@ -439,31 +386,28 @@ function WorkflowRuns() {
     />
   ));
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
-  // Open on the most pressing list any environment has.
-  const opening =
-    TAB_ORDER.find((candidate) =>
-      withRuns.some(
-        ({ snapshot }) =>
-          defaultWorkflowListTab(
-            groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
-          ) === candidate,
-      ),
-    ) ?? "all";
+  const opening = withRuns.some(({ snapshot }) => workflowListOpensOn(snapshot) === "running")
+    ? "running"
+    : "all";
   const shown = tab ?? opening;
-  // The pick stays when its last question is answered: the rest must not appear in its place.
-  const kind =
-    shown === "needs-you" && AsyncResult.isSuccess(preferences)
-      ? (preferences.value.workflowQuestionKind ?? null)
-      : null;
-  const kinds =
-    shown === "needs-you"
-      ? workflowQuestionKinds(needsYouSources(withRuns.map(({ snapshot }) => snapshot)), kind)
-      : [];
-  const pickKind = (next: string | undefined) => {
-    // Held here, so answering the kind's last question does not move the list on.
-    setTab("needs-you");
-    void savePreferences({ workflowQuestionKind: next });
-  };
+  // Chosen once, so a run that starts or ends never swaps the list being read.
+  if (tab === null && settled && withRuns.length > 0) setTab(opening);
+  const threadByKey = new Map(
+    threads.map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
+  );
+  const projectByKey = new Map(
+    projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project]),
+  );
+  const lists = withRuns.flatMap(({ environment, snapshot }) => {
+    const list = workflowList(snapshot, shown, {
+      environmentId: environment.environmentId,
+      threadOf: (...key) => threadByKey.get(JSON.stringify(key)),
+      projectTitle: (...key) => projectByKey.get(JSON.stringify(key))?.title ?? null,
+    });
+    return list.projects.length === 0 && list.background.length === 0
+      ? []
+      : [{ environment, snapshot, list }];
+  });
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -495,7 +439,7 @@ function WorkflowRuns() {
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Edit workflow code.`}
           />
         ) : null
       ) : (
@@ -508,38 +452,18 @@ function WorkflowRuns() {
               role="tab"
             />
           </View>
-          {kinds.length === 0 ? null : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-5 pb-2"
-            >
-              <Chip
-                label={gt({ context: "filter, every kind of workflow question" })`All kinds`}
-                selected={kind === null}
-                onPress={() => pickKind(undefined)}
-              />
-              {kinds.map((candidate) => (
-                <Chip
-                  key={candidate.kind}
-                  label={`${
-                    candidate.label ??
-                    gt({ context: "workflow questions that have no kind" })`Other`
-                  } ${candidate.count}`}
-                  selected={kind === candidate.kind}
-                  onPress={() => pickKind(candidate.kind)}
-                />
-              ))}
-            </ScrollView>
-          )}
-          {withRuns.map(({ environment, snapshot }) => (
+          {lists.length === 0 ? (
+            <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
+              {shown === "running" ? gt`No work is under way.` : gt`No work yet.`}
+            </Text>
+          ) : null}
+          {lists.map(({ environment, snapshot, list }) => (
             <EnvironmentRuns
               key={environment.environmentId}
               environmentId={environment.environmentId}
               label={environments.length > 1 ? environment.label : null}
-              snapshot={snapshot}
-              tab={shown}
-              kind={kind}
+              workflows={snapshot.workflows}
+              list={list}
             />
           ))}
         </>

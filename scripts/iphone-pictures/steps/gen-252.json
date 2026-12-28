@@ -1,0 +1,38 @@
+[
+  {
+    "name": "work-by-project",
+    "press": ["control:Workflows"],
+    "shows": "Garden dispatcher, Waiting for news",
+    "gone": "Start a run"
+  },
+  {
+    "name": "background-runs",
+    "press": ["control:Workflows", "Show 10 background runs"],
+    "shows": "Watching the garden's tickets"
+  },
+  {
+    "name": "failed-wake-up",
+    "press": ["control:Workflows", "Wake-up: Ask again about the frost dates"],
+    "shows": "Its chat could not be reached"
+  },
+  {
+    "name": "dispatcher-chat",
+    "press": ["control:Workflows", "Garden dispatcher, Waiting for news"],
+    "shows": "control:Add attachment"
+  },
+  {
+    "name": "dispatcher-log",
+    "press": ["control:Workflows", "Garden dispatcher: its log"],
+    "shows": "DEMO-9 merged"
+  },
+  {
+    "name": "ticket-run",
+    "press": ["control:Workflows", "DEMO-26: Warn before the first frost"],
+    "shows": "Reviewer 1 is reviewing"
+  },
+  {
+    "name": "needs-you-projects",
+    "press": ["control:Needs you"],
+    "shows": "Greenhouse"
+  }
+]

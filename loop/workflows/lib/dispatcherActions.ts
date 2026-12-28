@@ -289,6 +289,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         ticket: Schema.optional(Schema.String),
       }),
       asks: PROPOSAL_ASKS,
+      listed: "background",
     },
     Effect.fn(function* (proposal) {
       yield* T3.title(`Proposal: ${cut(spelled(proposal.title), 120)}`);
@@ -340,6 +341,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       const text = { title: proposal.title.trim(), body: proposal.body.trim() };
       const answer = yield* ask("proposal", {
         kind: "proposal",
+        label: { title: "Asking the owner to approve it" },
         title: cut(
           before === null
             ? `File this ticket? ${spelled(text.title)}`
@@ -467,7 +469,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       const asApproved = reads(written, text);
       yield* step(
         "approved",
-        { returns: Schema.Void, label: kept },
+        { returns: Schema.Void, label: { title: "Keeping the owner's Yes", ...kept } },
         asApproved
           ? Effect.flatMap(Effect.sync(Date.now), (now) =>
               approvalOf(written.name, written).set({
@@ -505,6 +507,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         why: Schema.String,
       }),
       asks: { site: "Allow a site" },
+      listed: "background",
     },
     Effect.fn(function* ({ projectId, site, why }, run) {
       yield* T3.title(`Site: ${site}`);
@@ -528,6 +531,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (another) return yield* stop(`The owner has a card for ${site} already`);
       const answer = yield* ask("site", {
         kind: "site",
+        label: { title: "Asking the owner to allow the site" },
         title: `Let ${who.name}'s dispatcher reach ${site}?`,
         choices: [
           { value: "Allow this site", description: `It may use ${site} from now on.` },
@@ -613,13 +617,14 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         /** What it is for, in the dispatcher's own words. */
         text: Schema.String,
       }),
+      listed: "background",
     },
     Effect.fn(function* ({ projectId, minutes, text }) {
       const who = yield* acting({ projectId });
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, sets itself a wake-up");
       }
-      yield* T3.title(`Wake-up for ${who.name}'s dispatcher`);
+      yield* T3.title(`Wake-up: ${cut(spelled(text), 120)}`);
       yield* sleep("until", Duration.minutes(minutes));
       return { text };
     }),
@@ -637,6 +642,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         /** The ticket, by its web address. */
         ticket: Schema.String,
       }),
+      listed: "background",
     },
     Effect.fn(function* (asked, run) {
       if ((yield* acting(asked)) === null) {

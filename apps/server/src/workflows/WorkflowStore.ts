@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
@@ -584,9 +585,14 @@ export class WorkflowStore extends Context.Service<
     readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
     /** Whether the run started under `key` was a skipped one the sweep has deleted. */
     readonly runPruned: (workflow: string, key: string) => Effect.Effect<boolean>;
+    /**
+     * The runs a list holds, newest first. With no `status`, runs of the `apart` workflows are
+     * counted apart, so they push no other run out.
+     */
     readonly runs: (
       status: WorkflowRunStatus | undefined,
       result?: "preview",
+      apart?: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     /** Runs by what they are a run of and what they were started as, newest first. */
     readonly runsWhere: (filter: {
@@ -602,6 +608,8 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
+      /** Only the last started run of each title, by workflow. */
+      readonly lastOfTitle?: boolean | undefined;
       /** Only runs listed after this run, by id: older, or as old and started before it. */
       readonly before?: string | undefined;
       /** At most this many. Defaults to 500. */
@@ -1933,6 +1941,8 @@ export const make = Effect.gen(function* () {
         kind: string;
         status: string;
         started_at: string;
+        detail: string | null;
+        group_name: string | null;
         done: number;
         failed: number;
       }>`
@@ -1943,10 +1953,10 @@ export const make = Effect.gen(function* () {
             AND kind != 'queue'
           GROUP BY run_id
         )
-        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed,
-          (SELECT l.title FROM workflow_step_labels l
-           WHERE l.run_id = s.run_id AND l.name = s.name) AS title
+        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, s.detail, counts.done,
+          counts.failed, l.title, l.group_name
         FROM counts CROSS JOIN workflow_steps s
+        LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         WHERE s.rowid = COALESCE(
           -- With steps in parallel, one still running is the current one, not the last started;
           -- the one the run says it waits for first, so the two read as the same step.
@@ -1969,11 +1979,12 @@ export const make = Effect.gen(function* () {
       const candidates = yield* sql<{
         run_id: string;
         name: string;
+        kind: string;
         detail: string | null;
         run_detail: string;
         title: string | null;
       }>`
-        SELECT f.run_id, f.name, f.detail, r.detail AS run_detail, l.title
+        SELECT f.run_id, f.name, f.kind, f.detail, r.detail AS run_detail, l.title
         FROM workflow_steps AS f
         JOIN workflow_runs AS r ON r.run_id = f.run_id
         LEFT JOIN workflow_step_labels AS l ON l.run_id = f.run_id AND l.name = f.name
@@ -1982,12 +1993,13 @@ export const make = Effect.gen(function* () {
           AND substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
         ORDER BY f.started_at DESC, f.rowid DESC
       `;
-      const failedSteps = new Map<string, { name: string; title?: string }>();
+      const failedSteps = new Map<string, { name: string; kind: string; title?: string }>();
       for (const row of candidates) {
         if (failedSteps.has(row.run_id)) continue;
         if (!workflowPausedBy(row.run_detail, row.name, row.detail)) continue;
         failedSteps.set(row.run_id, {
           name: row.name,
+          kind: row.kind,
           ...(row.title === null ? {} : { title: row.title }),
         });
       }
@@ -2003,6 +2015,11 @@ export const make = Effect.gen(function* () {
               kind: row.kind,
               status: row.status,
               startedAt: row.started_at,
+              ...(row.group_name === null ? {} : { group: row.group_name }),
+              // A sleep's detail is when it wakes.
+              ...(row.kind === "sleep" && row.status === "running" && row.detail !== null
+                ? { wakesAt: row.detail }
+                : {}),
             },
             ...(failedSteps.has(row.run_id) ? { failedStep: failedSteps.get(row.run_id)! } : {}),
           },
@@ -2225,6 +2242,15 @@ export const make = Effect.gen(function* () {
             ]),
         ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
+        ...(filter.lastOfTitle === true
+          ? [
+              sql`NOT EXISTS (
+                SELECT 1 FROM workflow_runs n
+                WHERE n.workflow = r.workflow AND n.title IS r.title
+                  AND (n.started_at, n.rowid) > (r.started_at, r.rowid)
+              )`,
+            ]
+          : []),
         ...(filter.before === undefined
           ? []
           : [
@@ -2249,8 +2275,15 @@ export const make = Effect.gen(function* () {
         ORDER BY started_at DESC, rowid DESC LIMIT ${filter.limit ?? 500}
       `.pipe(Effect.orDie);
     }),
-    runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {
+    runs: Effect.fn("WorkflowStore.runs")(function* (status, result, apart = []) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
+      const newest = (where: Statement.Fragment) => sql`
+        SELECT * FROM (
+          SELECT ${columns}, rowid AS start_order FROM workflow_runs
+          WHERE NOT (status = 'skipped' AND parent_run_id IS NULL) AND ${where}
+          ORDER BY started_at DESC, rowid DESC LIMIT 500
+        )
+      `;
       const rows = yield* (
         status === undefined
           ? // Skipped runs are counted apart, so a trigger that skips most of what it brings does
@@ -2259,11 +2292,12 @@ export const make = Effect.gen(function* () {
             // rowid breaks ties: of a burst of runs sharing one started_at, the newest are kept.
             sql<RunSummaryRow>`
               SELECT ${summaryColumns} FROM (
-                SELECT * FROM (
-                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
-                  WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
-                  ORDER BY started_at DESC, rowid DESC LIMIT 500
-                )
+                ${
+                  apart.length === 0
+                    ? newest(sql`1 = 1`)
+                    : sql`${newest(sql`NOT ${sql.in("workflow", apart)}`)}
+                      UNION ALL ${newest(sql.in("workflow", apart))}`
+                }
                 UNION ALL
                 SELECT * FROM (
                   SELECT ${columns}, rowid AS start_order FROM workflow_runs

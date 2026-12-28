@@ -1,9 +1,10 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  NeedsYouItem,
-  NeedsYouQuestion,
-  NeedsYouThread,
+import {
+  needsYouAbout,
+  type NeedsYouItem,
+  type NeedsYouQuestion,
+  type NeedsYouThread,
 } from "@t3tools/client-runtime/state/needs-you";
 import {
   buildPendingUserInputAnswers,
@@ -20,16 +21,21 @@ import {
   seedUserInputDraftAnswers,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
+import {
+  workflowPicturedSteps,
+  workflowStepTitle,
+  workflowSubjectOpens,
+} from "@t3tools/client-runtime/workflows";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
 import { draftAfterAnswer, type NeedsYouDraft } from "../../state/needs-you-drafts";
@@ -43,7 +49,7 @@ import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
 import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
 import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "../workflows/WorkflowSubject";
+import { useWorkflowSubjectOpener } from "../workflows/WorkflowSubject";
 
 export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
   const index = useAtomValue(
@@ -76,6 +82,8 @@ function QuestionCard({
   readonly onAnswered?: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { environmentId, question } = item;
   const detail = useEnvironmentQuery(
@@ -92,30 +100,11 @@ function QuestionCard({
   // Only a ticket or pull request: a proposal's dispatcher thread is no subject of its own.
   const subject = item.subject === null ? undefined : item.run?.subject;
   const openSubject = subject === undefined ? null : subjectOpener(subject);
+  const subjectOpens = subject === undefined ? null : workflowSubjectOpens(subject, m);
   const openThread = question.thread === null ? null : threadOpener(question.thread);
   return (
     <>
-      <Context
-        item={item}
-        lines={[
-          ...(subject === undefined ? [] : [workflowSubjectLine(subject)]),
-          ...(item.run === null ? [] : [item.run.title]),
-        ]}
-      />
-      <View className="flex-row flex-wrap gap-2 px-5 pt-2">
-        <Button
-          size="compact"
-          label={gt`Open run`}
-          onPress={() =>
-            navigation.dispatch(
-              StackActions.push("WorkflowRun", { environmentId, runId: question.runId }),
-            )
-          }
-        />
-        {openSubject === null || subject === undefined ? null : (
-          <Button size="compact" label={workflowSubjectLine(subject)} onPress={openSubject} />
-        )}
-      </View>
+      <Context item={item} lines={needsYouAbout(item, locale)} />
       <View className="px-3.5 py-3">
         <WorkflowQuestionCard
           environmentId={environmentId}
@@ -136,6 +125,20 @@ function QuestionCard({
             onAnswered?.();
           }}
         />
+      </View>
+      <View className="flex-row flex-wrap gap-2 px-5 pb-3">
+        <Button
+          size="compact"
+          label={gt`See the work`}
+          onPress={() =>
+            navigation.dispatch(
+              StackActions.push("WorkflowRun", { environmentId, runId: question.runId }),
+            )
+          }
+        />
+        {openSubject === null || subjectOpens === null ? null : (
+          <Button size="compact" label={subjectOpens} onPress={openSubject} />
+        )}
       </View>
     </>
   );

@@ -1,29 +1,10 @@
-import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
 import { T, part, plural, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { RelativeLabel } from "../workflows/WorkflowQuestionCard";
-
-function KindLabel({ item }: { readonly item: NeedsYouItem }) {
-  const tone =
-    item.kind === "question"
-      ? "bg-primary/10 text-primary"
-      : item.request === "approval"
-        ? "bg-warning/12 text-warning-foreground"
-        : "bg-info/12 text-info-foreground";
-  return (
-    <span className={cn("shrink-0 rounded px-1.5 text-2xs leading-4.5 font-medium", tone)}>
-      {item.kind === "question" ? (
-        <T context="a workflow's question, in the Needs you list">Workflow</T>
-      ) : item.request === "approval" ? (
-        <T context="a thread waiting for approval, in the Needs you list">Approval</T>
-      ) : (
-        <T context="a thread waiting for the user's answer, in the Needs you list">Input</T>
-      )}
-    </span>
-  );
-}
 
 function ItemRow({
   item,
@@ -38,7 +19,9 @@ function ItemRow({
   readonly serverLabel: string | null;
   readonly onSelect: () => void;
 }) {
-  const where = item.kind === "question" ? (item.run?.title ?? null) : item.thread.title;
+  const locale = useFormattingLocale();
+  const where =
+    item.kind === "question" ? needsYouAbout(item, locale).join(" · ") : item.thread.title;
   return (
     <li>
       <button
@@ -52,13 +35,9 @@ function ItemRow({
         )}
       >
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <KindLabel item={item} />
           <span className="min-w-0 truncate font-medium text-foreground/80 empty:hidden">
             {project}
           </span>
-          {item.kind === "question" && item.subject !== null ? (
-            <span className="min-w-0 truncate">{item.subject.label}</span>
-          ) : null}
           <span className="ms-auto shrink-0">
             <RelativeLabel value={item.since} />
           </span>
@@ -72,9 +51,9 @@ function ItemRow({
             <T>Waiting for your answer</T>
           )}
         </span>
-        {where === null && serverLabel === null ? null : (
+        {where === "" && serverLabel === null ? null : (
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {where === null ? null : <span className="min-w-0 truncate">{where}</span>}
+            {where === "" ? null : <span className="min-w-0 truncate">{where}</span>}
             {serverLabel === null ? null : (
               <span className="shrink-0 rounded border px-1">{serverLabel}</span>
             )}

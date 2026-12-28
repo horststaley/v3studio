@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
+  workflowChatOf,
+  workflowListTitle,
+  workflowProjectOf,
+} from "@t3tools/client-runtime/workflow-list";
+import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   workflowAnswer,
@@ -17,7 +22,6 @@ import {
   workflowShownResult,
   workflowResultWords,
   workflowResultBeyondWords,
-  workflowRunTitle,
   workflowPausedStepLabel,
   workflowRunNowMs,
   workflowRunOutcome,
@@ -25,6 +29,7 @@ import {
   workflowPauseLine,
   workflowPicturedSteps,
   workflowStepTitle,
+  workflowSubjectOpens,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
@@ -41,14 +46,16 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { cn } from "../../lib/cn";
+import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Card, reportFailure, workflowRunFeedOf, Details } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
-import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { WORKFLOW_TONE_CLASS } from "./WorkflowsScreen";
+import { WorkflowWakeLog } from "./WorkflowWakeLog";
+import { useWorkflowSubjectOpener } from "./WorkflowSubject";
 import { WorkflowTimeline } from "./WorkflowTimeline";
 import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -68,6 +75,8 @@ function RunBody(props: {
   readonly workflow: string;
   /** What the run is called. */
   readonly title: string;
+  /** Whether it is a project's dispatcher, read as the times it was woken. */
+  readonly dispatcher: boolean;
 }) {
   const { environmentId, node } = props;
   const { run } = node;
@@ -141,10 +150,13 @@ function RunBody(props: {
           ),
         ),
     );
+  const subjectOpens = run.subject === undefined ? null : workflowSubjectOpens(run.subject, m);
   const openSubject = run.subject === undefined ? null : subjectOpener(run.subject);
   const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
     navigation.dispatch(StackActions.push("Thread", thread)),
   );
+  const chat = workflowChatOf(run, props.dispatcher, detail.data?.steps);
+  const openChat = chat === null ? null : threadOpener(chat);
   const openStep = (step: string) =>
     navigation.dispatch(
       StackActions.push("WorkflowStep", {
@@ -156,7 +168,7 @@ function RunBody(props: {
     );
 
   const state = workflowRunState(node, m);
-  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs);
+  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs, m);
   const feed = read?.rows ?? null;
   const beats = workflowFeedBeats(feed ?? []);
   const questionOf = (beat: WorkflowBeat) =>
@@ -252,31 +264,29 @@ function RunBody(props: {
             {state.word}
           </Text>
         </View>
-        <View className="flex-row items-center gap-2">
-          <WorkflowChip name={run.workflow} />
-          <Text className="text-xs text-foreground-muted">
-            <RelativeTime timestamp={run.startedAt} sentence={workflowStartedAgo(props.workflow)} />
-          </Text>
-        </View>
-        {run.subject === undefined ? null : (
+        <Text className="text-xs text-foreground-muted">
+          <RelativeTime timestamp={run.startedAt} sentence={workflowStartedAgo(props.workflow)} />
+        </Text>
+        {subjectOpens === null || openSubject === null ? null : (
           <Pressable
             accessibilityRole="link"
-            disabled={openSubject === null}
-            onPress={openSubject ?? undefined}
-            className="flex-row items-center gap-1.5 self-start pt-1 active:opacity-60"
+            onPress={openSubject}
+            className="self-start pt-1 active:opacity-60"
           >
-            <Text
-              className={cn(
-                "text-sm",
-                openSubject === null ? "text-foreground-secondary" : "text-primary-text",
-              )}
-              numberOfLines={1}
-            >
-              {workflowSubjectLine(run.subject)}
+            <Text className="text-sm text-primary-text" numberOfLines={1}>
+              {subjectOpens}
             </Text>
           </Pressable>
         )}
       </View>
+      {openChat === null ? null : (
+        <Button
+          tone={props.dispatcher ? "primary" : "secondary"}
+          fullWidth
+          label={gt`Open its chat`}
+          onPress={openChat}
+        />
+      )}
       {feed === null ? (
         <>
           <Text className="px-1 text-sm text-foreground-muted">
@@ -286,6 +296,15 @@ function RunBody(props: {
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
         </>
+      ) : props.dispatcher && !all ? (
+        <View className="gap-4">
+          {run.status === "paused" ? pause : null}
+          {node.questions.map((asked) => question(asked))}
+          <WorkflowWakeLog steps={detail.data?.steps ?? []} onOpenStep={openStep} />
+          {(detail.data?.steps.length ?? 0) > 0 ? (
+            <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
+          ) : null}
+        </View>
       ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
         // Paused before any step shown: the pause is all there is to say, and all steps reach
         // any bookkeeping it has.
@@ -381,12 +400,32 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   const locale = useFormattingLocale();
+  const m = useMessages();
+  const threads = useThreadShells();
+  const projects = useProjects();
+  const project =
+    node === undefined
+      ? null
+      : workflowProjectOf(node.run, {
+          environmentId,
+          threadOf: (at, id) =>
+            threads.find((thread) => thread.environmentId === at && thread.id === id),
+          projectTitle: (at, id) =>
+            projects.find((one) => one.environmentId === at && one.id === id)?.title ?? null,
+        }).title;
   const workflow =
     node === undefined ? null : workflowNameLabel(node.run.workflow, snapshot?.workflows);
+  const dispatcher =
+    snapshot?.workflows.find((one) => one.name === node?.run.workflow)?.listed === "dispatcher";
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={workflow ?? gt({ context: "noun, page title for one workflow run" })`Run`}
+        // A dispatcher goes by one name, its project's, which the page's heading says.
+        title={
+          workflow === null || dispatcher
+            ? gt({ context: "noun, page title for one workflow run" })`Run`
+            : workflow
+        }
         onBack={() => {
           if (navigation.canGoBack()) navigation.goBack();
         }}
@@ -413,7 +452,8 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           environmentId={environmentId}
           node={node}
           workflow={workflow ?? node.run.workflow}
-          title={workflowRunTitle(node.run, snapshot.workflows, locale)}
+          title={workflowListTitle(node.run, project, snapshot.workflows, m, locale)}
+          dispatcher={dispatcher}
         />
       )}
     </View>

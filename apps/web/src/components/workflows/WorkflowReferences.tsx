@@ -64,7 +64,7 @@ export function WorkflowReferenceChip({
   readonly reference: Shown;
   /** It shows in the pane now, so another click closes it. */
   readonly open: boolean;
-  /** On a step, where the label is enough. */
+  /** Where the label is enough: on a step, or beside a title that says the rest. */
   readonly small?: boolean;
   readonly onOpen: (opener: HTMLButtonElement) => void;
 }) {

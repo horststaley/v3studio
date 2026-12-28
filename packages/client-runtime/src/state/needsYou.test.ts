@@ -8,7 +8,9 @@ import {
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
+  needsYouAbout,
   needsYouItems,
+  type NeedsYouQuestion,
   needsYouQuestionKey,
   needsYouThreadKey,
   needsYouUnlisted,
@@ -209,6 +211,42 @@ describe("needsYouItems", () => {
       projectId: null,
       subject: { label: "thread", title: "", url: null },
     });
+  });
+
+  it("says once what a question's run is about", () => {
+    const about = (title: string, subject: NeedsYouQuestion["subject"]) =>
+      needsYouAbout({ run: { ...run("run-1"), title }, subject } as NeedsYouQuestion, "en-US");
+    const ticket = { label: "LUM-42", title: "Faster cache", url: "https://example.com/LUM-42" };
+    expect(about("LUM-42 Faster cache", ticket)).toEqual(["LUM-42 Faster cache"]);
+    // Titled by the ticket's other number, as one imported from another tracker has.
+    expect(about("OLD-7: Faster cache", ticket)).toEqual(["OLD-7: Faster cache"]);
+    expect(about("Nightly check", ticket)).toEqual(["LUM-42 Faster cache", "Nightly check"]);
+    // A run with no title of its own is known by its workflow and when it began, not by its key.
+    expect(about(`${run("run-1").workflow} loop/tries/${"0a".repeat(16)}/`, null)).toEqual([
+      expect.stringMatching(/^[A-Z][a-z ]+ · \w+ \d+, [\d:]+\s[AP]M$/),
+    ]);
+    // Its key can hold the ticket it was started for, which its shown title then does not.
+    const key = `trigger:["issues","garden",[],""]:https://example.com/LUM-42`;
+    expect(about(`${run("run-1").workflow} ${key}`, ticket)).toEqual([
+      "LUM-42 Faster cache",
+      expect.stringContaining(" · "),
+    ]);
+    // An item with no name but its title.
+    const page = { label: "Release notes", title: "Release notes", url: "https://example.com/n" };
+    expect(about("Nightly check", page)).toEqual(["Release notes", "Nightly check"]);
+    // A ticket known by its address alone still has its key; a thread like that has no name.
+    const unnamed = { key: "k", address: {}, title: "", url: null };
+    const nightly = { ...run("run-1"), title: "Nightly check" };
+    const asked = (kind: string, label: string) =>
+      needsYouAbout(
+        {
+          run: { ...nightly, subject: { ...unnamed, kind } },
+          subject: { label, title: "", url: null },
+        } as NeedsYouQuestion,
+        "en-US",
+      );
+    expect(asked("issue", "LUM-42")).toEqual(["LUM-42", "Nightly check"]);
+    expect(asked("thread", "thread")).toEqual(["Nightly check"]);
   });
 
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {

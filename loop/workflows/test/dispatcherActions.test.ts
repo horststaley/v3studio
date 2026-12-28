@@ -535,7 +535,7 @@ describe("a project's dispatcher proposing and starting", () => {
       }),
     );
     expect(wakes(w.turns).at(-1)?.prompt).toContain(
-      'The run "Wake-up for example\'s dispatcher" ended. It said: "Look at the nightly run".',
+      'The run "Wake-up: Look at the nightly run" ended. It said: "Look at the nightly run".',
     );
   });
 

@@ -30,7 +30,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
-import { WORKFLOW_TONE_TEXT } from "./WorkflowRunProgress";
+import { WORKFLOW_TONE_TEXT } from "./workflowTone";
 import type { WorkflowThreadTarget } from "./WorkflowRunFeed";
 
 // Reads the minute tick because the compiler caches a render-time Date.now() on the timestamp.

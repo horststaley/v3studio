@@ -6,6 +6,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeSqlite from "node:sqlite";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { addChat, clock } from "./demo-dispatcher.ts";
 import { demoTickets } from "./demo-tickets.ts";
 
 const KIMI = "accounts/fireworks/models/kimi-k3p1-pro";
@@ -165,13 +166,18 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
     }),
   );
-  const demo = path.join(baseDir, "workflows", "demo.ts");
-  const questions = yield* fs.readFileString(demo);
+  const runs = yield* fs.readFileString(path.join(import.meta.dirname, "demo-workflow.js"));
   yield* fs.writeFileString(
-    demo,
-    `import { LOOP } from "./loop/lib/projects.ts";\nT3.settings("loop", LOOP);\n${questions}`,
+    path.join(baseDir, "workflows", "demo.ts"),
+    [
+      `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
+      `import { LOOP } from "./loop/lib/projects.ts";`,
+      `T3.settings("loop", LOOP);`,
+      runs,
+    ].join("\n"),
   );
 
+  const minutesAgo = yield* clock;
   // Two projects with tickets of the server's own tracker, and one that has none yet.
   const projects = [
     { id: project, prefix: "GEN" },
@@ -192,12 +198,13 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           "2026-01-01T00:00:00.000Z",
           project,
         );
+        addChat(db, project, checkout, minutesAgo);
       } finally {
         db.close();
       }
     },
     catch: (cause) =>
-      new ScenarioError({ message: `The demo projects have no tracker: ${String(cause)}` }),
+      new ScenarioError({ message: `The demo projects have no tracker or chat: ${String(cause)}` }),
   });
   const tickets = path.join(baseDir, "tickets.json");
   yield* fs.writeFileString(
@@ -205,7 +212,10 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
     yield* encodeJson(yield* demoTickets({ garden: project, workshop })),
   );
   yield* cli("tickets", "import", "--base-dir", baseDir, tickets);
-  return { garden: project };
+  // One with no tracker and no dispatcher.
+  const glass = path.join(baseDir, "workspace", "greenhouse");
+  yield* fs.makeDirectory(glass);
+  return { garden: project, greenhouse: yield* addProject("Greenhouse", glass) };
 });
 
 /** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */

@@ -104,7 +104,7 @@ export interface AppBarProps {
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */
   readonly guardBack?: boolean;
   /**
-   * Back for a page whose parent is the workspace list. Hidden in split view, where the list is
+   * Back for a page whose parent is the workspace list. Hidden where a split view has the list
    * beside the page; shown even when the page opened with nothing beneath it.
    */
   readonly onBackToList?: () => void;

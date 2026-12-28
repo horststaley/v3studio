@@ -735,7 +735,7 @@ const readLink = (name: string, link: unknown): AskLink => {
 /**
  * A question a person answers with one of `choices`; `None` when the timeout passes first. `data`
  * is the same facts as the title, for whatever lays the question out. `kind` is one of the
- * workflow's `asks`, which lists filter by; any other kind is asked the same and listed as Other.
+ * workflow's `asks`, which lists filter by; any other kind is asked the same.
  */
 export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
   name: string,

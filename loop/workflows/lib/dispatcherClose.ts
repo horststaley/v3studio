@@ -107,6 +107,7 @@ export const dispatcherClose = (
         why: Schema.String,
       }),
       asks: { close: "Close a ticket" },
+      listed: "background",
     },
     Effect.fn(function* ({ projectId, ticket, as, why }) {
       yield* T3.title(`Close a ticket as ${as}`);
@@ -136,6 +137,7 @@ export const dispatcherClose = (
       yield* T3.title(`Close ${displayKey} as ${as}`);
       const answer = yield* ask("close", {
         kind: "close",
+        label: { title: "Asking the owner to close it" },
         title: `Close ${displayKey} as ${as}?`,
         choices: [
           { value: "Yes", description: `Move it to ${state} in the tracker.` },
