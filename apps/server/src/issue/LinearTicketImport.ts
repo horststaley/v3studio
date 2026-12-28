@@ -901,9 +901,15 @@ const make = Effect.gen(function* () {
       return yield* refused("There is no other tracker to go back to.");
     }
     const before = yield* decodeBinding(job.moved_from);
-    if (before?.tracker === LINEAR && !(yield* isConnected(before.accountId ?? null))) {
+    // Disconnecting an account forgets what was bound to it, and the next one in its place may be
+    // another workspace's.
+    if (
+      before !== null &&
+      (yield* bindings.pastAccount(projectId, before.tracker)) !== (before.accountId ?? null)
+    ) {
+      const name = trackerName(before);
       return yield* refused(
-        "The Linear account this project used isn't connected any more. Connect Linear, then pick it for the project in its tracker settings.",
+        `The ${name} account this project used was disconnected since. Connect ${name}, then pick it for the project in its tracker settings.`,
       );
     }
     yield* connections.bindProject({ projectId, binding: before });

@@ -918,7 +918,6 @@ describe("LinearTicketImport", () => {
       world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
     );
     const oldLink = "https://linear.app/demo/issue/DEMO-1/some-title";
-    let key: string | null = KEY;
     return Effect.gen(function* () {
       const issues = yield* IssueService.IssueService;
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -976,11 +975,6 @@ describe("LinearTicketImport", () => {
       expect(yield* issues.projectScope(GARDEN)).toMatchObject({ tracker: V3 });
 
       yield* TestClock.adjust("1 hour");
-      key = null;
-      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
-        detail: expect.stringContaining("isn't connected any more"),
-      });
-      key = KEY;
       expect(yield* act({ _tag: "go-back" })).toMatchObject({ moved: false, goBackTo: null });
       expect((yield* connections.list).bindings).toEqual({
         [GARDEN]: { tracker: LINEAR, scope: "DEMO" },
@@ -989,7 +983,15 @@ describe("LinearTicketImport", () => {
       expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
         detail: "There is no other tracker to go back to.",
       });
-    }).pipe(Effect.provide(freshServer(linear, () => key)));
+
+      // The account connected in place of the one it used may be another workspace's.
+      yield* act({ _tag: "move" });
+      yield* connections.connect({ tracker: LINEAR, token: null });
+      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
+        detail: expect.stringContaining("The Linear account this project used was disconnected"),
+      });
+      expect((yield* connections.list).bindings).toMatchObject({ [GARDEN]: { tracker: V3 } });
+    }).pipe(Effect.provide(freshServer(linear)));
   });
 
   it.effect(
