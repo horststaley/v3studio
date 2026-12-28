@@ -54,6 +54,16 @@ describe("the addresses in a ticket's text", () => {
     ],
     ["an autolink", `<${AT}/plan>`, `${AT}/plan`, "plan", "<HERE>"],
     ["one in code", `\`${AT}/plan\``, `${AT}/plan`, "plan", "`HERE`"],
+    ["one in spaced code", `\` ${AT}/plan \``, `${AT}/plan`, "plan", "` HERE `"],
+    [
+      "one in a code block",
+      `~~~sh\ncurl ${AT}/plan\n~~~`,
+      `${AT}/plan`,
+      "plan",
+      "~~~sh\ncurl HERE\n~~~",
+    ],
+    ["one in indented code", `Try:\n\n    ${AT}/plan`, `${AT}/plan`, "plan", "Try:\n\n    HERE"],
+    ["one in a list", `- ${AT}/plan`, `${AT}/plan`, "plan", "- [plan.png](HERE)"],
     ["one in a tag", `<img src="${AT}/plan">`, `${AT}/plan`, "plan", '<img src="HERE">'],
     ["a definition", `[1]: ${AT}/plan`, `${AT}/plan`, "plan", "[1]: HERE"],
   ])("reads and replaces %s", (_, text, address, name, replaced) => {

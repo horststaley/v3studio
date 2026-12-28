@@ -56,7 +56,7 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       ReadonlyMap<ProjectId, IssueTrackerProjectBinding>,
       IssueTrackerBindingsRepositoryError
     >;
-    /** The accounts a project read a tracker with before it left it, the last one first. */
+    /** The accounts still connected that a project read a tracker with before, the last one first. */
     readonly pastAccounts: (
       projectId: ProjectId,
       tracker: IssueTrackerKind,
@@ -74,9 +74,9 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       readonly restore?: boolean;
     }) => Effect.Effect<void, IssueTrackerBindingsRepositoryError>;
     /**
-     * Unbinds every project that pointed at one account, when its credential is removed, and
-     * forgets an added account and what was bound to it before, unless `keepAccount` is set. A
-     * null account is the tracker's first, which has no row.
+     * Unbinds every project that pointed at one account, when its credential is removed. Unless
+     * `keepAccount` is set, an added account is forgotten, and what was bound to it before counts
+     * as disconnected. A null account is the tracker's first, which has no row.
      */
     readonly removeAccount: (input: {
       readonly tracker: IssueTrackerKind;
@@ -108,6 +108,12 @@ function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
       ? PersistenceDecodeError.fromSchemaError(decodeOperation, cause)
       : new PersistenceSqlError({ operation: sqlOperation, cause });
 }
+
+/**
+ * What a past binding's account becomes once it is disconnected. Nobody can sign in to it, so work
+ * that began with it stays on that tracker and is refused there, also when another is connected.
+ */
+const DISCONNECTED = IssueTrackerAccountId.make("disconnected");
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -201,7 +207,9 @@ const make = Effect.gen(function* () {
       (projectId, tracker) =>
         sql<{ readonly account_id: IssueTrackerAccountId | null }>`
           SELECT account_id FROM issue_tracker_past_bindings
-          WHERE project_id = ${projectId} AND tracker = ${tracker} ORDER BY id DESC
+          WHERE project_id = ${projectId} AND tracker = ${tracker}
+            AND account_id IS NOT ${DISCONNECTED}
+          ORDER BY id DESC
         `.pipe(Effect.map((rows) => rows.map((row) => row.account_id))),
       Effect.mapError(
         (cause) => new PersistenceSqlError({ operation: "pastIssueTrackerAccounts", cause }),
@@ -247,8 +255,10 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
             if (keepAccount === true) return;
-            // Nobody can sign in to it any more, so runs that began with it use what is left.
-            yield* sql`DELETE FROM issue_tracker_past_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
+            yield* sql`
+              UPDATE issue_tracker_past_bindings SET account_id = ${DISCONNECTED}
+              WHERE tracker = ${tracker} AND account_id IS ${accountId}
+            `;
             if (accountId !== null) {
               yield* sql`DELETE FROM issue_tracker_accounts WHERE tracker = ${tracker} AND account_id = ${accountId}`;
             }

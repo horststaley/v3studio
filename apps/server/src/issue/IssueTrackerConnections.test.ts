@@ -287,12 +287,11 @@ describe("IssueTrackerConnections", () => {
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: null }));
       expect(yield* whenItBegan).toEqual({ stayed: binding, moved: binding });
 
-      // Once it's gone nobody can read with it, so such work uses what the project has.
+      // Once it's gone nobody can read with it, and such work still doesn't change trackers.
       removable = true;
       yield* connections.connect({ tracker: LINEAR, token: null });
-      expect(yield* whenItBegan).toEqual({
-        moved: { tracker: BuiltInIssueTracker.KIND, scope: "ENG" },
-      });
+      expect(yield* whenItBegan).toEqual({ moved: { ...binding, accountId: "disconnected" } });
+      expect(yield* bindings.pastAccounts(moved, LINEAR)).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
 

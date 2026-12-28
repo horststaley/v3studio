@@ -991,6 +991,15 @@ describe("LinearTicketImport", () => {
 
   it.effect("moves the project on its own word, takes old links along, and can go back", () => {
     let workspace = "demo";
+    let asked: string | null = null;
+    const tracker: StandaloneIssueTrackerApi = {
+      ...linearTracker,
+      getIssue: (input) =>
+        Effect.flatMap(IssueTrackerAccount, (account) => {
+          asked = account;
+          return linearTracker.getIssue(input);
+        }),
+    };
     const linear = linearStandIn({
       ...world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
       get workspace() {
@@ -1075,8 +1084,14 @@ describe("LinearTicketImport", () => {
       expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
         detail: expect.stringContaining("The Linear account this project used was disconnected"),
       });
+      // A run that began before stays with Linear, where that account has no key any more, also once
+      // another is connected in its place.
+      yield* connections.connect({ tracker: LINEAR, token: "another key" });
+      expect(yield* before(issues.projectScope(GARDEN))).toMatchObject({ tracker: LINEAR });
+      yield* before(issues.detail({ ...kept, refresh: true }));
+      expect(asked).toBe("disconnected");
       expect((yield* connections.list).bindings).toMatchObject({ [GARDEN]: { tracker: V3 } });
-    }).pipe(Effect.provide(freshServer(linear)));
+    }).pipe(Effect.provide(freshServer(linear, () => KEY, tracker)));
   });
 
   it.effect(
