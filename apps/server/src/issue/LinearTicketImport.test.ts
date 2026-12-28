@@ -780,6 +780,43 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
+  it.effect("counts such a key too when its prefix came here after the look", () => {
+    const linear: LinearWorld = {
+      projects: [
+        {
+          id: "p-garden",
+          name: "Garden",
+          issues: [linearIssue("MOB-7", { previousIdentifiers: ["OLD-1600", "NEW-1600"] })],
+        },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("OLD-3")] },
+        { id: "p-barn", name: "Barn", issues: [linearIssue("NEW-3")] },
+      ],
+      files: {},
+    };
+    const over = (sourceId: string) =>
+      act({ _tag: "look", sourceId }, MEADOW).pipe(
+        Effect.andThen(settled),
+        Effect.andThen(act({ _tag: "bring" }, MEADOW)),
+        Effect.andThen(settled),
+      );
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const counters = sql`
+        SELECT prefix, next_number FROM builtin_issue_scopes WHERE prefix <> 'GEN' ORDER BY prefix
+      `;
+      yield* look;
+      yield* over("p-shed");
+      expect(yield* counters).toEqual([{ prefix: "OLD", next_number: 1000 }]);
+      yield* bring;
+      expect(yield* counters).toEqual([
+        { prefix: "MOB", next_number: 1000 },
+        { prefix: "OLD", next_number: 3000 },
+      ]);
+      yield* over("p-barn");
+      expect(yield* counters).toContainEqual({ prefix: "NEW", next_number: 3000 });
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
   it.effect("keeps asking Linear with the account the project used, once it has moved", () => {
     const second = IssueTrackerAccountId.make("second");
     const asked: Array<string | null> = [];

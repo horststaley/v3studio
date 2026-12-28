@@ -442,6 +442,19 @@ const make = Effect.gen(function* () {
     return fetched;
   });
 
+  /**
+   * Keeps every counter past the keys that tickets had in Linear, also from before they changed
+   * teams, by the thousands `firstFreeNumber` counts in. Those of one ticket, or of all.
+   */
+  const raisePastKeys = (sourceId: string | null) => sql`
+    UPDATE builtin_issue_scopes SET next_number = MAX(next_number, COALESCE((
+      SELECT (MAX(CAST(SUBSTR(old.value, LENGTH(prefix) + 2) AS INTEGER)) + 1499) / 1000 * 1000
+      FROM builtin_issue_sources o, json_each(o.keys_json) old
+      WHERE old.value LIKE builtin_issue_scopes.prefix || '-%'
+        AND (${sourceId} IS NULL OR o.source_id = ${sourceId})
+    ), 0))
+  `;
+
   /** The state's name under `prefix`, added when it has none like it. */
   const stateIn = Effect.fn("LinearTicketImport.stateIn")(function* (
     prefix: string,
@@ -539,6 +552,7 @@ const make = Effect.gen(function* () {
           } satisfies BackupTicket,
           at === "changed",
         );
+        yield* raisePastKeys(ticket.id);
         yield* settle(job, row.source_id, at, unread);
       }),
     );
@@ -557,6 +571,7 @@ const make = Effect.gen(function* () {
         WHERE prefix = ${prefix}
       `;
     }
+    yield* raisePastKeys(null);
   });
 
   const bring = Effect.fn("LinearTicketImport.bring")(function* (
