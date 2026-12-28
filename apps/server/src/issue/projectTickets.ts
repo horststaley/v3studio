@@ -9,20 +9,21 @@ import {
   IssueRef,
   IssueTrackerKind,
   NO_PROJECT_ID,
-  PullRequestRef,
-  WorkflowReferenceKind,
   type IssueError,
   type IssueLinkedPullRequest,
   type IssueListEntry,
   type IssueState,
-  type ProjectTicket,
-  type ProjectTicketGroup,
-  type ProjectTicketPullRequest,
-  type ProjectTicketRun,
-  type ProjectTicketsInput,
-  type ProjectTicketsResult,
-  type WorkflowRunStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type {
+  ProjectTicket,
+  ProjectTicketGroup,
+  ProjectTicketPullRequest,
+  ProjectTicketRun,
+  ProjectTicketsInput,
+  ProjectTicketsResult,
+} from "@t3tools/contracts/projectTickets";
+import { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { WorkflowReferenceKind, type WorkflowRunStatus } from "@t3tools/contracts/workflow";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

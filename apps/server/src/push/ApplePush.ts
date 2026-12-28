@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp2 from "node:http2";
 
-import type { PushEnvironment } from "@t3tools/contracts";
+import type { PushEnvironment } from "@t3tools/contracts/push";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

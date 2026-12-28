@@ -171,43 +171,43 @@ export function reconcileStackScreens<T extends { readonly key: string }>(
   return screens;
 }
 
-export interface ColumnScreens<T> {
-  /** The column's pages these screens were made for. */
-  readonly observedRoutes: readonly T[];
-  /** Those pages, and the ones still animating away. */
-  readonly routes: readonly T[];
-  readonly completed: ReadonlySet<string>;
-  /** The native screen of a page that took over another's, by route key. */
-  readonly screenKeys: ReadonlyMap<string, string>;
+export interface DetailScreenKeys {
+  /** The Settings page shown beside the list, on a screen that swaps its content. */
+  readonly slot: string | undefined;
+  /** The native screen of each mounted route that isn't on one named after itself. */
+  readonly byRoute: Readonly<Record<string, string>>;
 }
 
+export const detailScreenKey = (keys: DetailScreenKeys, routeKey: string): string =>
+  keys.byRoute[routeKey] ?? routeKey;
+
 /**
- * The column's screens once it shows `detail`. A first page that `swaps` takes over the native
- * screen of the first page it replaces; that page and any above it just go. A page keeps its screen
- * from then on, at any width: the native stack can't replace a screen below the top one, and
- * closes the top page instead.
+ * Which native screen each detail route is on. A page keeps its screen for as long as it is open:
+ * moving it to another would remount it, and unfolding would lose what was typed there. Beside the
+ * list, the next Settings page takes over the screen of the one it replaces.
  */
-export function reconcileColumnScreens<T extends { readonly key: string }>(
-  previous: ColumnScreens<T>,
-  detail: readonly T[],
-  swaps: (route: T) => boolean,
-): ColumnScreens<T> {
-  const active = new Set(detail.map((route) => route.key));
-  const first = detail[0] && swaps(detail[0]) ? detail[0] : undefined;
-  const routes = reconcileStackScreens(previous.routes, detail, previous.completed).filter(
-    (route) => !first || active.has(route.key) || !swaps(route),
-  );
-  const retained = new Set(routes.map((route) => route.key));
-  const screenKeys = new Map([...previous.screenKeys].filter(([key]) => retained.has(key)));
-  const replaced = previous.observedRoutes[0];
-  if (first && replaced && replaced.key !== first.key && swaps(replaced))
-    screenKeys.set(first.key, previous.screenKeys.get(replaced.key) ?? replaced.key);
-  return {
-    observedRoutes: detail,
-    routes,
-    completed: new Set([...previous.completed].filter((key) => active.has(key))),
-    screenKeys,
+export function nextDetailScreenKeys(
+  previous: DetailScreenKeys,
+  mounted: ReadonlySet<string>,
+  routes: readonly { readonly key: string }[],
+  slot: string | undefined,
+): DetailScreenKeys {
+  const byRoute: Record<string, string> = {};
+  const taken = new Set<string>();
+  const place = (routeKey: string, screenKey: string) => {
+    taken.add(screenKey);
+    if (screenKey !== routeKey) byRoute[routeKey] = screenKey;
   };
+  for (const { key } of routes) if (mounted.has(key)) place(key, detailScreenKey(previous, key));
+  for (const { key } of routes) {
+    if (mounted.has(key)) continue;
+    let screenKey =
+      key === slot && previous.slot !== undefined ? detailScreenKey(previous, previous.slot) : key;
+    // A page can come back while another is on the screen it had.
+    while (taken.has(screenKey)) screenKey = `${screenKey}+`;
+    place(key, screenKey);
+  }
+  return { slot, byRoute };
 }
 
 /** Whether a route is presented over the stack (a sheet or modal) rather than pushed. */

@@ -4,16 +4,16 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collapsedSplitTransition,
+  detailScreenKey,
   nativeStackPopAction,
   nativeWorkspacePopAction,
   nativeWorkspacePopCount,
+  nextDetailScreenKeys,
   projectStackPresentation,
   projectWorkspaceStack,
   partitionStackPresentations,
-  reconcileColumnScreens,
   reconcileStackScreens,
   type CollapsedSplitColumn,
-  type ColumnScreens,
 } from "./workspace-stack-projection";
 
 const requireNavigation = NodeModule.createRequire(
@@ -279,28 +279,6 @@ describe("v5 stack handoff", () => {
     const updated = { ...thread, params: { threadId: "another-thread" } };
     expect(reconcileStackScreens([home, thread], [home, updated])).toEqual([home, updated]);
   });
-  it("keeps a Settings page's native screen when the list beside it folds away or comes back", () => {
-    const page = (name: string) => ({ key: name, name });
-    const [environments, voice, advanced] = ["Environments", "Voice", "VoiceAdvanced"].map(page);
-    let column: ColumnScreens<ReturnType<typeof page>> = {
-      observedRoutes: [],
-      routes: [],
-      completed: new Set(),
-      screenKeys: new Map(),
-    };
-    const show = (beside: boolean, ...detail: ReturnType<typeof page>[]) => {
-      column = reconcileColumnScreens(column, detail, () => beside);
-      return column.routes.map(({ key }) => column.screenKeys.get(key) ?? key);
-    };
-
-    expect(show(true, environments!)).toEqual(["Environments"]);
-    // Voice, picked in the list, swaps in on the screen that Environments had.
-    expect(show(true, voice!)).toEqual(["Environments"]);
-    const open = show(true, voice!, advanced!);
-    expect(open).toEqual(["Environments", "VoiceAdvanced"]);
-    expect(show(false, voice!, advanced!)).toEqual(open);
-    expect(show(true, voice!, advanced!)).toEqual(open);
-  });
   it("keeps card pushes inside the modal they belong to", () => {
     const secondModal = { ...settings, key: "another-settings" };
     expect(
@@ -309,5 +287,25 @@ describe("v5 stack handoff", () => {
         (route) => route.name === "Settings",
       ),
     ).toEqual([[home, thread], [settings, legal], [secondModal]]);
+  });
+});
+
+describe("detail screen keys", () => {
+  const providers = { key: "providers" };
+  const tools = { key: "tools" };
+  const none = { slot: undefined, byRoute: {} };
+  const mounted = (...routes: { key: string }[]) => new Set(routes.map(({ key }) => key));
+
+  it("keeps a page on its native screen when the window folds or unfolds", () => {
+    const folded = nextDetailScreenKeys(none, mounted(), [providers], undefined);
+    const unfolded = nextDetailScreenKeys(folded, mounted(providers), [providers], "providers");
+    expect(detailScreenKey(unfolded, "providers")).toBe(detailScreenKey(folded, "providers"));
+
+    // Beside the list the next page takes the screen over, and keeps it once folded.
+    const swapped = nextDetailScreenKeys(unfolded, mounted(providers), [tools], "tools");
+    expect(detailScreenKey(swapped, "tools")).toBe("providers");
+    const refolded = nextDetailScreenKeys(swapped, mounted(tools), [tools, providers], undefined);
+    expect(detailScreenKey(refolded, "tools")).toBe("providers");
+    expect(detailScreenKey(refolded, "providers")).not.toBe("providers");
   });
 });

@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectId, WorkflowRunSubject } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 
 import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -60,7 +61,7 @@ export function WorkflowMarkdown(props: {
         ],
         ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
       }}
-      linkFilePaths={false}
+      localFileLinks={false}
       // A held-back picture shows as the bar that loads it, not as the empty box it would fill;
       // null leaves one that may load to the native view.
       serverFetchesImage={() => true}

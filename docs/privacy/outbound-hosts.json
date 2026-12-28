@@ -61,6 +61,9 @@
     "api.github.com": {
       "audit": ["U1", "U4", "U5", "C5", "C7", "O3", "I1"]
     },
+    "api.gtx.dev": {
+      "notContacted": "the default host of the General Translation library inside the Wrapped page's bundle; the page loads its translations from the app and sets no project, so it's never fetched"
+    },
     "api.linear.app": {
       "audit": ["C7"]
     },
@@ -122,6 +125,9 @@
       "audit": ["U3"],
       "reachedBy": "az, which forge discovery starts (C7, packages/source-control-azure-devops/src/server/AzureDevOpsCli.ts: `return { command: \"az\", args: [] }`), and whose own update check runs on its first command after an install or update, with no switch to turn it off"
     },
+    "bford.info": {
+      "notContacted": "a doc link in a code comment"
+    },
     "bitbucket.org": {
       "audit": ["C7"]
     },
@@ -130,6 +136,9 @@
     },
     "cdn.agentclientprotocol.com": {
       "audit": ["C6"]
+    },
+    "cdn.gtx.dev": {
+      "notContacted": "the default host of the General Translation library inside the Wrapped page's bundle; the page loads its translations from the app and sets no project, so it's never fetched"
     },
     "chatgpt.com": {
       "audit": ["C4", "C5", "C14", "C16"]
@@ -204,6 +213,9 @@
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "developers.openai.com": {
+      "notContacted": "documentation the user opens from a link"
+    },
+    "docs.cloud.google.com": {
       "notContacted": "documentation the user opens from a link"
     },
     "docs.microsoft.com": {
@@ -452,6 +464,9 @@
     "raw.githubusercontent.com": {
       "audit": ["C5", "C7", "O2", "I1"]
     },
+    "react.dev": {
+      "notContacted": "React's error decoder link inside the Wrapped page's bundle, shown as text in an error message, never fetched"
+    },
     "region1.v2.argotunnel.com": {
       "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
@@ -521,6 +536,9 @@
     "ssh.dev.azure.com": {
       "audit": ["C7"]
     },
+    "ssh.github.com": {
+      "audit": ["C7"]
+    },
     "staging.git.cafe": {
       "audit": ["C7"]
     },
@@ -583,6 +601,9 @@
     },
     "vercel.com": {
       "audit": ["O2"]
+    },
+    "vercel.link": {
+      "notContacted": "text the server compares a pull request comment against, never fetched"
     },
     "visualstudio.com": {
       "audit": ["C7"]
@@ -679,6 +700,9 @@
     },
     "x.ai": {
       "audit": ["C16"]
+    },
+    "xcode.app": {
+      "notContacted": "`Xcode.app`, a macOS app's folder named in a code comment"
     },
     "yourteam.atlassian.net": {
       "notContacted": "a placeholder in an input field"

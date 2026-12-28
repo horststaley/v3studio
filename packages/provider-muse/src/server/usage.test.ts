@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { PROVIDER_UPDATE_CHECK_OPT_OUTS } from "@t3tools/provider-core/server/instanceEnvironment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -17,6 +16,7 @@ import { MuseSettings } from "../settings.ts";
 import * as MuseSdk from "./sdk.ts";
 import * as MuseUsageHome from "./MuseUsageHome.ts";
 import { museUsageFormat, museUsageReader } from "./usage.ts";
+import { PROVIDER_UPDATE_CHECK_OPT_OUTS } from "@t3tools/provider-core/server/instanceEnvironment";
 
 vi.mock("./sdk.ts", { spy: true });
 

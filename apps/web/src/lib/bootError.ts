@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 const FALLBACK_TRIAGE_COMMAND = "t3 triage";
 // CLI_RELEASE_REPOSITORY in @t3tools/shared/cliRelease, written out: this page loads before any package.

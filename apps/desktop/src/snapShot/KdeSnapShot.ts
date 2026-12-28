@@ -6,13 +6,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as Schema from "effect/Schema";
-import { APP_ID, APP_SCHEME } from "@t3tools/shared/brand";
-import type { DesktopCaptureHelperState } from "@t3tools/contracts";
-
+import type { DesktopCaptureHelperState } from "@t3tools/contracts/ipc";
 import { escapeDesktopEntryExecArgument } from "../app/DesktopLinuxUrlHandler.ts";
 import type { LinuxWindowSnapshot } from "./LinuxSnapShot.ts";
 import { CaptureSetupRequiredError, readPortalPng } from "./linuxCaptureSession.ts";
 import { startNativeCaptureFeedback } from "./NativeCaptureFeedback.ts";
+import { APP_ID, APP_SCHEME } from "@t3tools/shared/brand";
+
 export { isKdeCaptureSession } from "./linuxCaptureSession.ts";
 
 export const KDE_CAPTURE_EXECUTABLE = "t3-kde-snap-shot";

@@ -2,26 +2,23 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
-  type TerminalWriteInput,
-  ProjectId,
-  ThreadId,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -46,8 +43,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { expect } from "vite-plus/test";
-
-import { applyCliUpdateCheckOptOuts } from "../cliUpdateCheckOptOuts.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -81,6 +76,7 @@ import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { applyCliUpdateCheckOptOuts } from "../cliUpdateCheckOptOuts.ts";
 
 const POWERSHELL_ARGS = [
   "-NoLogo",
@@ -2293,6 +2289,39 @@ it.layer(
       expect(spawnEnv?.GH_NO_UPDATE_NOTIFIER).toBe("1");
       expect(spawnEnv?.GH_NO_EXTENSION_UPDATE_NOTIFIER).toBe("1");
       expect(spawnEnv?.GLAB_CHECK_UPDATE).toBe("0");
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "drops the npm prefix of the nvm Node that started T3",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/.nvm/versions/node/v22",
+      kept: false,
+    },
+    {
+      name: "drops the npm prefix of the Homebrew Node that started T3",
+      platform: "darwin" as const,
+      execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      prefix: "/opt/homebrew",
+      kept: false,
+    },
+    {
+      name: "keeps an npm prefix the user set",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/custom-prefix",
+      kept: true,
+    },
+  ])("$name", ({ platform, execPath, prefix, kept }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { npm_node_execpath: execPath, npm_config_prefix: prefix },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+      yield* manager.open(openInput());
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env?.npm_config_prefix).toBe(kept ? prefix : undefined);
     }),
   );
 

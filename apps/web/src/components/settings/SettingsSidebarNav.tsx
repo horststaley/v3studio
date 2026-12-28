@@ -33,15 +33,14 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SmartphoneIcon,
-  WorkflowIcon,
   WrenchIcon,
   XIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
-
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -70,12 +69,11 @@ import {
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
-  useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
-import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -168,7 +166,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
     useWorkflowEnvironmentIds().length > 0,
   );
   const results = searchSettings(query, searchableItems, m);

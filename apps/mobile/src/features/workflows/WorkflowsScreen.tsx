@@ -3,55 +3,55 @@ import {
   groupWorkflowRuns,
   listedWorkflowRuns,
   workflowChip,
-  workflowLabel,
-  workflowNameLabel,
-  workflowRunTitle,
   workflowQuestionKinds,
   workflowRunAsksKind,
   workflowRunLists,
   workflowRunNow,
   workflowRunState,
-  workflowStartGroups,
-  workflowStartStep,
   type WorkflowListTab,
   type WorkflowRunNode,
   type WorkflowRunTone,
+  workflowLabel,
+  workflowNameLabel,
+  workflowRunTitle,
+  workflowStartGroups,
+  workflowStartStep,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { use, useState, type ReactNode } from "react";
+import { useState, use, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { RelativeTime } from "../../components/RelativeTime";
-import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { ScreenContent } from "../../components/ui/ScreenContent";
-import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
-import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { AppBar } from "../../components/ui/AppBar";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useServerConfigs } from "../../state/entities";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { reportFailure } from "./WorkflowStepCard";
 import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
 import { workflowStartSections } from "./workflowStart.logic";
 import { startDrafts } from "./workflowStartDrafts";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
   {
@@ -74,14 +74,14 @@ const NOTHING: Record<WorkflowListTab, string> = {
 export const WORKFLOW_TONE_CLASS: Record<WorkflowRunTone, string> = {
   input: "text-warning-foreground",
   failed: "text-danger-foreground",
-  working: "text-primary",
+  working: "text-primary-text",
   quiet: "text-foreground-muted",
   done: "text-foreground-muted",
 };
 
 // The same few colours every time for one workflow, so a list is read by its marks.
 const CHIP_CLASS = [
-  "bg-primary/15 text-primary",
+  "bg-primary/15 text-primary-text",
   "bg-warning/20 text-warning-foreground",
   "bg-danger/15 text-danger-foreground",
   "bg-subtle-strong text-foreground-secondary",
@@ -141,7 +141,7 @@ function RunRow(props: {
           <Text
             className={cn(
               "text-xs",
-              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary",
+              props.onOpenSubject === null ? "text-foreground-secondary" : "text-primary-text",
             )}
             numberOfLines={1}
           >

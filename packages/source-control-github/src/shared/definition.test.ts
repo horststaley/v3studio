@@ -1,8 +1,7 @@
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
-import { rebrandText } from "@t3tools/shared/brand";
 import { describe, expect, it } from "vite-plus/test";
-
-import { APP_SIGN_IN, definition } from "./definition.ts";
+import { definition, APP_SIGN_IN } from "./definition.ts";
+import { rebrandText } from "@t3tools/shared/brand";
 
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
@@ -135,14 +134,26 @@ describe("GitHub media URLs", () => {
       fetchUrl: "https://raw.githubusercontent.com/owner/repo/main/docs/shot.png",
       fileName: "shot.png",
     });
-    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")?.fetchUrl).toBe(
-      "https://github.com/owner/repo/assets/45952064/1a1842fb",
-    );
+    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual({
+      fetchUrl: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+      fileName: "1a1842fb",
+      kind: "unknown",
+      immutable: true,
+    });
     expect(media("https://media.githubusercontent.com/media/owner/repo/main/a.mp4")).toEqual({
       fetchUrl: "https://media.githubusercontent.com/media/owner/repo/main/a.mp4",
       fileName: "a.mp4",
     });
     expect(media("https://raw.githubusercontent.com/o/r/main/100%.png")?.fileName).toBe("100%.png");
+    expect(
+      media("https://github.com/owner/repo/releases/download/v1%2Btest/shot%20%231%25.png?x=1#a"),
+    ).toEqual({
+      fetchUrl: "https://github.com/owner/repo/releases/download/v1%2Btest/shot%20%231%25.png",
+      fileName: "shot #1%.png",
+    });
+    expect(
+      media("https://www.github.com/owner/repo/releases/download/release%2Fv1/shot.png")?.fetchUrl,
+    ).toBe("https://github.com/owner/repo/releases/download/release%2Fv1/shot.png");
   });
 
   it("claims nothing a request without a credential loads just as well", () => {
@@ -152,6 +163,8 @@ describe("GitHub media URLs", () => {
       "https://github.com/owner/repo/pull/1",
       "https://github.com/owner/repo/blob/main/",
       "https://objects.githubusercontent.com/github-production-user-asset/shot.png",
+      "https://user:password@github.com/owner/repo/releases/download/v1/shot.png",
+      "https://github.com/owner/repo/releases/download/v1/shot%2Fprivate.png",
     ]) {
       expect(media(url), url).toBeNull();
     }
@@ -162,5 +175,30 @@ describe("GitHub app sign-in", () => {
   it("keeps upstream's app name through the build's rename, to match its install link", () => {
     expect(rebrandText(APP_SIGN_IN.appName)).toBe("T3\u00a0Code for GitHub");
     expect(APP_SIGN_IN.installUrl).toContain("/apps/t3-code-for-github/");
+  });
+});
+
+describe("GitHub repository page URLs", () => {
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url), false);
+
+  it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
+    expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(
+      "https://github.com/o/r",
+    );
+    expect(repositoryUrl("https://github.com/o/r.git?ref=main")).toBe("https://github.com/o/r.git");
+    expect(repositoryUrl("https://github.com/o/r/pulls")).toBe("https://github.com/o/r");
+    expect(repositoryUrl("https://github.com/o/r/security/advisories")).toBe(
+      "https://github.com/o/r",
+    );
+    expect(repositoryUrl("https://token@acme.ghe.com:8443/o/r/releases/tag/v1?x=1#y")).toBe(
+      "https://token@acme.ghe.com:8443/o/r",
+    );
+    for (const url of [
+      "https://github.com/orgs/pingdotgg/discussions",
+      "https://github.com/pulls/review-requested?query=foo",
+      "https://github.com/o/r/commit-list",
+    ]) {
+      expect(repositoryUrl(url), url).toBeNull();
+    }
   });
 });
