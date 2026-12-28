@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../../../apps/server/src/persistence/Migrations/110_Workflows.ts";
@@ -202,7 +203,7 @@ export interface Scenario {
     | undefined;
   /**
    * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
-   * question before it is answered, or a wait by its name.
+   * question before it is answered, a wait by its name, or `reading` as it reads its ticket.
    */
   readonly tells?: (
     at: string,
@@ -1050,6 +1051,8 @@ export const runTicket = async (scenario: Scenario) => {
     }),
   });
   let server: Workflows.Workflows["Service"] | undefined;
+  /** The run being driven. */
+  let driven: string | undefined;
   const toldAt = new Set<string>();
   const rewrittenAt = new Set<string>();
   let yeses = 0;
@@ -1096,7 +1099,11 @@ export const runTicket = async (scenario: Scenario) => {
     issues: {
       ...unavailable.issues,
       list: () => Effect.succeed(scenario.listed ?? []),
-      read: () => Effect.sync(() => ticketDetail(world)),
+      read: () =>
+        Effect.gen(function* () {
+          if (driven !== undefined) yield* tell(driven, "reading");
+          return ticketDetail(world);
+        }),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
       setState: (_, name) =>
         Effect.suspend(() => {
@@ -1152,17 +1159,23 @@ export const runTicket = async (scenario: Scenario) => {
       until?: string,
     ) {
       server = workflows;
-      // A short sleep leaves the run running, so its step is looked for.
+      driven = runId;
+      // A short sleep leaves the run running, so its step is looked for at each change.
       if (scenario.tells !== undefined) {
-        yield* Effect.gen(function* () {
-          for (;;) {
-            const { steps } = yield* workflows.get(runId);
-            for (const step of steps) {
-              if (step.kind === "sleep" && step.status === "running") yield* tell(runId, step.name);
-            }
-            yield* Effect.sleep("50 millis");
-          }
-        }).pipe(Effect.ignore, Effect.forkScoped);
+        yield* workflows.watch.pipe(
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const { steps } = yield* workflows.get(runId);
+              for (const step of steps) {
+                if (step.kind === "sleep" && step.status === "running") {
+                  yield* tell(runId, step.name);
+                }
+              }
+            }),
+          ),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
       }
       for (;;) {
         const run = yield* workflows

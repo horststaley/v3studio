@@ -7,12 +7,22 @@ const ITEM = /^([*+-]|\d{1,9}[.)])([ \t]+|$)/;
 /** A line that starts as HTML does, whose text Markdown may leave as it is written. */
 const HTML = /^[\s>*+\-\d.)]*<(?:[a-z][a-z\d-]*(?:[\s/>]|$)|[!?/])/im;
 
-/**
- * A line that quotes what may be code, whose lines `asSeen` doesn't follow into the quote, or a list
- * mark alone, below which a blank line above the quote can decide what is code.
- */
-const QUOTED_CODE =
-  /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>(?:.*(?:`{3}|~{3}|(?: {5}|\t)[ \t]*[^ \t\r\n])|(?:.*[ \t>])?(?:[*+-]|\d{1,9}[.)])[ \t]*(?:\r|$))/m;
+/** A line that says where a link goes, `[a]: b`, below which text doesn't go on as elsewhere. */
+const LINK = /^[\s>*+\-\d.)]*\[(?:[^\\\]]|\\[^])+\]:/m;
+
+/** A line that quotes, also in a list. */
+const QUOTE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*>/;
+/** One that quotes what may be code, whose lines `asSeen` doesn't follow into the quote. */
+const QUOTED_CODE = new RegExp(
+  `${QUOTE.source}.*(?:\`{3}|~{3}|(?: {5}|\\t)[ \\t]*[^ \\t\\r\\n])`,
+  "m",
+);
+
+/** A line that makes a heading of the text right above it, and is text itself under a blank line. */
+const UNDERLINE = /^[ \t]*(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)*(?:=+|--)[ \t]*(?:\r|$)/m;
+
+/** The line under a table's head: a blank line that comes or goes makes or ends the table. */
+const TABLE = /^(?=.*[|:])(?=.*-)(?:[ \t>*+\-|:]|\d{1,9}[.)])+$/m;
 
 /** The column `space` ends at when it starts at column `from`: a tab goes to the next fourth. */
 const column = (space: string, from: number) =>
@@ -35,6 +45,8 @@ const asSeen = (body: string) => {
   let items: ReadonlyArray<number> = [];
   let fence: { readonly mark: string; readonly under: number } | undefined;
   let last: "blank" | "text" | "code" | "mark" = "blank";
+  /** Whether the last line quotes, or goes on right below one that does. */
+  let quoted = false;
   for (const raw of body.split(/\r\n?|\n/)) {
     // Only what Markdown takes for space: it leaves others, as a no-break space, in the text.
     const text = raw.replace(/^[ \t]+/, "");
@@ -89,9 +101,19 @@ const asSeen = (body: string) => {
       return undefined;
     }
     if (next !== null || last === "blank") open = undefined;
+    const quote = QUOTE.test(raw);
+    const apart = last === "blank" || gap.length > 0;
     if (code && last === "code") lines.push(...gap);
-    // The blank line above decides here whether this one is code, or in the item over it.
-    else if ((code && last === "blank") || (left !== undefined && at >= left)) lines.push("");
+    // The blank line above decides here whether this one is code, or in the item over it, or
+    // what a quote beside it reads as.
+    else if (
+      (last === "blank" && code) ||
+      (apart && (quote || quoted)) ||
+      (left !== undefined && at >= left)
+    ) {
+      lines.push("");
+    }
+    quoted = quote || (quoted && !apart);
     gap = [];
     left = undefined;
     items = inside;
@@ -116,6 +138,8 @@ const asSeen = (body: string) => {
       if (rest === "" && whole.length < said.length) return undefined;
       if (wide > 4) last = "code";
       next = wide > 4 || RULE.test(rest) ? null : ITEM.exec(rest);
+      // One that starts at another number than 1 may be text here too, as right under a line.
+      if (next !== null && /^(?!1[.)])\d/.test(rest)) return undefined;
     }
     lines.push(last === "code" ? line : line.replace(/[ \t]+$/, ""));
     const mark = last === "code" ? undefined : FENCE.exec(rest)?.[1];
@@ -129,7 +153,8 @@ const asSeen = (body: string) => {
 
 export const sameText = (one: string, other: string) => {
   if (one === other) return true;
-  if ([one, other].some((text) => HTML.test(text) || QUOTED_CODE.test(text))) return false;
+  const unsure = [HTML, LINK, QUOTED_CODE, TABLE, UNDERLINE];
+  if ([one, other].some((text) => unsure.some((sign) => sign.test(text)))) return false;
   const seen = asSeen(one);
   return seen !== undefined && seen === asSeen(other);
 };

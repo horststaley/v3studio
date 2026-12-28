@@ -23,6 +23,7 @@ describe("the state a closed ticket moves to", () => {
       [closed("Duplicate", "duplicate"), closed("Not planned", "not-planned")],
       "Not planned",
     ],
+    ["Azure DevOps's", [closed("Resolved"), closed("Closed"), closed("Removed")], "Removed"],
     ["a tracker's that gives no reason", [closed("Cancelled")], "Cancelled"],
     ["none", [closed("Done", "completed"), closed("Duplicate", "canceled")], undefined],
   ])("is, when it won't be done, %s", (_, states, state) => {

@@ -268,7 +268,8 @@ export const ticket = workflow(
     const p = yield* step(
       "project",
       { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
-      readProject(loop, name),
+      // First of all, so a message is kept from here on.
+      Effect.andThen(messages.open(run.id), readProject(loop, name)),
     );
     // Only their names, for the warden's gate. It reads what V3 Studio shows of a step, which cuts
     // a long result short, and the settings above hold whole briefs. A run from before this step
@@ -288,7 +289,6 @@ export const ticket = workflow(
         // Read before the ticket, so a Yes kept in between counts as newer than what is read.
         const approval = yield* approvalOf(name, issue).get;
         const read = yield* ticketFacts(issue);
-        yield* messages.open(run.id);
         yield* followsTicket(run.id).set(true);
         return {
           ...read,

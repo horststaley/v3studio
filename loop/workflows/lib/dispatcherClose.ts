@@ -7,8 +7,6 @@ import { type Loop, readProject } from "./projects.ts";
 
 const { workflow, step, ask, stop, issues, within } = T3;
 type IssueDetail = typeof T3.IssueDetail.Type;
-/** What a workflow's body runs with. */
-type InRun = ReturnType<typeof T3.sleep> extends Effect.Effect<void, never, infer R> ? R : never;
 /** What a step's own code may use. */
 type InStep =
   Parameters<typeof T3.step>[2] extends Effect.Effect<unknown, unknown, infer R> ? R : never;
@@ -19,7 +17,7 @@ export const CLOSES = "loop-dispatcher-close";
 const WAITS = "7 days";
 
 /** What the trackers call the state of a ticket that won't be done, and why it closed. */
-const CANCELLED = /^(cancell?ed|not[ -]planned)$/i;
+const CANCELLED = /^(cancell?ed|not[ -]planned|removed)$/i;
 
 /** The tracker's own state for `as`, or undefined when it has none. */
 export const closedState = (
@@ -46,10 +44,8 @@ export const closedState = (
 
 export const dispatcherClose = (
   loop: Loop,
-  /** The entry whose dispatcher is on and going for a V3 Studio project, as a step. */
-  acting: (asked: { readonly projectId: string }) => Effect.Effect<Acting | null, never, InRun>,
   the: {
-    /** The same, read inside a step. */
+    /** The entry whose dispatcher is on and going for a V3 Studio project now. */
     readonly actingNow: (projectId: string) => Effect.Effect<Acting | null, never, InStep>;
     readonly ownTicket: (
       who: Acting,
@@ -58,28 +54,30 @@ export const dispatcherClose = (
     ) => ReturnType<typeof issues.bound>;
     /** Whether a run of the ticket is going. */
     readonly isGoing: (issue: IssueDetail) => Effect.Effect<boolean, never, InStep>;
-    /** Said when the dispatcher was turned off since the run began. */
+    /** Said when there is none. */
     readonly off: string;
   },
 ) => {
   /** The ticket at `url` with the state it would move to, or why it can't be closed now. */
   const closable = Effect.fn("closable")(function* (
-    who: Acting,
+    projectId: string,
     url: string,
     as: "Done" | "Cancelled",
     moving: boolean,
   ) {
+    const who = yield* the.actingNow(projectId);
+    if (who === null) return { refused: the.off };
+    const { done } = yield* readProject(loop, who.name);
     const ticket = { project: who.project, url };
     const detail = yield* issues.read(ticket);
     if (!(yield* the.ownTicket(who, ticket, detail))) {
       return { refused: `${detail.displayKey} isn't one of your project's tickets` };
     }
-    const { done } = yield* readProject(loop, who.name);
     const state = closedState(detail.states, as, done);
     if (detail.state.category === "closed") {
       // The step that moves it may have, before it was run again.
       return moving && detail.state.name === state
-        ? { detail, state }
+        ? { ticket, detail, state }
         : { refused: `${detail.displayKey} is closed` };
     }
     if (state === undefined) {
@@ -89,7 +87,7 @@ export const dispatcherClose = (
     if (yield* the.isGoing(detail)) {
       return { refused: `${detail.displayKey}'s run is still going: end the run first` };
     }
-    return { detail, state };
+    return { ticket, detail, state };
   });
 
   return workflow(
@@ -112,12 +110,6 @@ export const dispatcherClose = (
     },
     Effect.fn(function* ({ projectId, ticket, as, why }) {
       yield* T3.title(`Close a ticket as ${as}`);
-      const who = yield* acting({ projectId });
-      if (who === null) {
-        return yield* stop(
-          "Only a project's dispatcher, while it is on, asks to close its tickets",
-        );
-      }
       const before = yield* step(
         "before",
         {
@@ -133,7 +125,7 @@ export const dispatcherClose = (
           label: { title: "Reading the ticket", bookkeeping: true },
         },
         Effect.gen(function* () {
-          const found = yield* closable(who, ticket, as, false);
+          const found = yield* closable(projectId, ticket, as, false);
           if (found.refused !== undefined) return { refused: found.refused };
           const { detail, state } = found;
           return { displayKey: detail.displayKey, title: detail.title, url: detail.url, state };
@@ -186,9 +178,7 @@ export const dispatcherClose = (
           Effect.gen(function* () {
             // The card may have waited days: moved for the dispatcher and ticket as they are now,
             // and only to the state the owner read.
-            const now = yield* the.actingNow(projectId);
-            if (now === null) return { refused: the.off };
-            const found = yield* closable(now, ticket, as, true);
+            const found = yield* closable(projectId, ticket, as, true);
             if (found.refused !== undefined) return { refused: found.refused };
             if (found.state !== state) {
               return {
@@ -196,7 +186,7 @@ export const dispatcherClose = (
               };
             }
             if (found.detail.state.name !== state) {
-              yield* issues.setState({ project: now.project, url: ticket }, state);
+              yield* issues.setState(found.ticket, state);
             }
             return { state };
           }),

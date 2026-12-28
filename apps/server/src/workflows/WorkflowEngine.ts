@@ -159,6 +159,8 @@ const isAdvice = (value: unknown): value is { readonly text: string; readonly at
 const runMessagesKey = (runId: string) => `run-messages/${runId}/`;
 const RunMessages = Schema.Struct({
   merging: Schema.Boolean,
+  /** The run's own key, once it has a message: the loop finds a run that ended with some by it. */
+  key: Schema.optional(Schema.String),
   messages: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -1585,7 +1587,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           );
           if (held.messages.length >= MESSAGES_KEPT || size > MESSAGES_SIZE) return "full" as const;
           const messages = [...held.messages, { id, at, text, beforeMerge, given: null }];
-          yield* keyValues.set(key, yield* Effect.orDie(encodeRunMessages({ ...held, messages })));
+          yield* keyValues.set(
+            key,
+            yield* Effect.orDie(encodeRunMessages({ ...held, key: run.idempotency_key, messages })),
+          );
           return "kept" as const;
         }),
       );

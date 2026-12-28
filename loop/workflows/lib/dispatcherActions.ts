@@ -260,7 +260,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
 
   dispatcherQuestions(loop, acting, ownTicket);
   dispatcherExperiments(loop, acting, actingNow, OFF);
-  dispatcherClose(loop, acting, {
+  dispatcherClose(loop, {
     actingNow,
     ownTicket,
     // By the ticket it is about, so also one started by hand, or under another entry's name.

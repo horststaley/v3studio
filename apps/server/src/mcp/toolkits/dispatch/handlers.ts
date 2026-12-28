@@ -358,13 +358,13 @@ const message = Effect.fn("dispatch.message")(function* (
       return {
         runId,
         status: found.run.status,
-        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so has it too.${read === "" ? "" : `${read}; it gets it again.`}`,
+        text: `Kept: no builder at work can take it now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so has it too.${read === "" ? "" : `${read}; it gets it again.`}`,
       };
     case "merging":
       return yield* invalid(`${atMerge(runId, found.questions)}${unkept}`);
     case "full":
       return yield* invalid(
-        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that, or shorter.${unkept}`,
+        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that.${unkept}`,
       );
     case "ended":
       return yield* invalid(`Not kept: run ${runId} has ended.${unkept}`);
@@ -373,7 +373,7 @@ const message = Effect.fn("dispatch.message")(function* (
         `${
           found.questions.some((question) => question.name.startsWith("merge/"))
             ? atMerge(runId, found.questions)
-            : `Not kept: run ${runId} keeps no messages, as it began before runs did or hasn't read its ticket yet. Its builder takes one only while its step runs, and none is at work now.`
+            : `Not kept: run ${runId} keeps no messages, as it began before runs did, or only just now. Its builder takes one only while its step runs on this server, and none does now.`
         }${unkept}`,
       );
   }
