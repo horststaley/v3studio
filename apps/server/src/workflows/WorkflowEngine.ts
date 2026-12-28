@@ -1566,7 +1566,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const claimed = (yield* store.waitsClaimed(runId)).find((wait) => wait.name === name);
       const step = (yield* store.steps(runId)).find((one) => one.name === name);
       if (step?.kind !== "ask") return { state: "none" };
-      const asked = step.started_at;
+      const asked = (open ?? claimed)?.opened_at ?? step.started_at;
       if (open !== undefined) return { state: "open", asked };
       const ended =
         claimed !== undefined

@@ -1494,6 +1494,15 @@ export const make = Effect.gen(function* () {
               ON CONFLICT (run_id, name) DO NOTHING
               RETURNING name
             `;
+            if (wait.requestJson !== null) {
+              // Its step says from when it could be answered, also once its wait is gone.
+              yield* sql`
+                UPDATE workflow_steps SET started_at = waits.opened_at
+                FROM workflow_waits AS waits
+                WHERE workflow_steps.run_id = ${wait.runId} AND workflow_steps.name = ${wait.name}
+                  AND waits.run_id = workflow_steps.run_id AND waits.name = workflow_steps.name
+              `;
+            }
             if (rows.length === 0) return rows;
             // Kept with the step, as its wait is not: a reader sees what was asked beside the answer.
             // A question asked again under its name drops the earlier answer, so a read never pairs
