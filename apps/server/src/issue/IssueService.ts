@@ -287,6 +287,13 @@ export class IssueService extends Context.Service<
       input: IssueDetailInput & { readonly brief?: boolean },
     ) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
+    /**
+     * What a reference names now: its ticket may have come over from another tracker since, or be
+     * named by a key it had there.
+     */
+    readonly followed: (
+      ref: IssueRef & { readonly host: string },
+    ) => Effect.Effect<IssueRef & { readonly host: string }, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
@@ -444,7 +451,7 @@ const make = Effect.gen(function* () {
         .map((project) => project.scope.toLowerCase()),
     );
     const used = yield* own.issues
-      .scopesOf(everyProject ? { notIn: [] } : { in: projectId })
+      .scopesOf(everyProject ? { notIn: [] } : yield* ticketsIn(projectId))
       .pipe(Effect.mapError(toIssueError("listProjects")));
     return [
       ...supported,
@@ -452,6 +459,56 @@ const make = Effect.gen(function* () {
         .filter((scope) => !bound.has(scope.toLowerCase()))
         .map((scope) => ownTicketsAt(own.api, shell, scope)),
     ];
+  });
+
+  /** Every read of a binding, so one that fails is never taken for a project without one. */
+  const bindingUnread = (cause: unknown) =>
+    new IssueOperationError({
+      operation: "listProjects",
+      detail: "The project's issue tracker binding could not be read.",
+      cause,
+    });
+  const readBindings = (projectId?: ProjectId) =>
+    bindings.list(projectId).pipe(Effect.mapError(bindingUnread));
+  /** The one a project last read a tracker it has left with, or undefined if it never did. */
+  const pastAccount = (projectId: ProjectId, tracker: IssueTrackerKind) =>
+    bindings.pastAccounts(projectId, tracker).pipe(
+      Effect.map((accounts) => accounts[0]),
+      Effect.mapError(bindingUnread),
+    );
+
+  /**
+   * One project's own tickets. Those that came over are for its agents and workflows only once it
+   * uses this tracker, which the owner decides in a step of its own; the owner's apps show them.
+   */
+  const ticketsIn = Effect.fn("IssueService.ticketsIn")(function* (projectId: ProjectId) {
+    if (yield* EveryProjectsTickets) return { in: projectId };
+    const binding = (yield* readBindings(projectId)).get(projectId);
+    return { in: projectId, withoutBroughtOver: binding?.tracker !== BuiltInIssueTracker.KIND };
+  });
+
+  /**
+   * The ticket of ours a key of Linear now names, once its project uses V3 Studio. Named
+   * by one project, only the owner's apps are led to another project's.
+   */
+  const broughtOverAs = Effect.fn("IssueService.broughtOverAs")(function* (named: {
+    readonly key: string;
+    readonly workspace?: string;
+    readonly projectId?: ProjectId;
+  }) {
+    const own = yield* ownTracker;
+    if (own === null) return undefined;
+    const all = yield* own.issues
+      .broughtOver(named)
+      .pipe(Effect.mapError(toIssueError("resolveUrl")));
+    const near = all.filter((ticket) => ticket.projectId === named.projectId);
+    const anywhere = named.projectId === undefined || (yield* EveryProjectsTickets);
+    for (const ticket of anywhere ? [...near, ...all] : near) {
+      if (ticket.projectId === null) continue;
+      const binding = (yield* readBindings(ticket.projectId)).get(ticket.projectId);
+      if (binding?.tracker === BuiltInIssueTracker.KIND) return ticket;
+    }
+    return undefined;
   });
 
   const ownTicketsAt = (
@@ -489,17 +546,7 @@ const make = Effect.gen(function* () {
           );
           if (shells.length === 0) return [];
           // One read per listing, not per project, and never cached so Settings changes apply.
-          const bound = yield* bindings.list(filter.projectId).pipe(
-            // A failed read is not an unbound project: that would list the git host's issues alone.
-            Effect.mapError(
-              (cause) =>
-                new IssueOperationError({
-                  operation: "listProjects",
-                  detail: "The project's issue tracker binding could not be read.",
-                  cause,
-                }),
-            ),
-          );
+          const bound = yield* readBindings(filter.projectId);
           return yield* Effect.forEach(
             shells,
             (project) =>
@@ -550,7 +597,8 @@ const make = Effect.gen(function* () {
 
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
-   * references with the environment's credential. The tracker decides what the account may change.
+   * references with the account it last read that tracker with. The tracker decides what the
+   * account may change.
    */
   const requireStandaloneProject = (
     ref: IssueScopeRef,
@@ -560,24 +608,23 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return readShell(ref.projectId).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
-          onSome: (project) =>
-            Effect.succeed({
-              project,
-              api,
-              // No binding names an account, so the tracker's first one serves.
-              accountId: null,
-              tracker: ref.tracker,
-              host: api.standalone.host,
-              scope: ref.scope.trim(),
-              writable: true,
-            }),
-        }),
-      ),
-    );
+    return Effect.gen(function* () {
+      const project = yield* readShell(ref.projectId);
+      if (Option.isNone(project)) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      // What it still names there was on the account it used; without one, the tracker's first.
+      const accountId = (yield* pastAccount(ref.projectId, ref.tracker)) ?? null;
+      return {
+        project: project.value,
+        api: asIssueTrackerAccount(api, accountId),
+        accountId,
+        tracker: ref.tracker,
+        host: api.standalone.host,
+        scope: ref.scope.trim(),
+        writable: true,
+      };
+    });
   };
 
   /**
@@ -592,6 +639,44 @@ const make = Effect.gen(function* () {
     ref.tracker === BuiltInIssueTracker.KIND && ref.key !== undefined
       ? requireOwnTicket(ref.scope, ref.key, ref.projectId)
       : requireScope(ref);
+
+  /**
+   * What a ticket kept from before its project moved here is now: a thread's link, or a row a
+   * workflow read. One another project still reads on its old tracker stays that project's. A key
+   * of ours that names no ticket of the project may be one that a ticket had there before.
+   */
+  const followed = Effect.fn("IssueService.followed")(function* <
+    R extends IssueScopeRef & { readonly key: string },
+  >(ref: R) {
+    if (ref.tracker === BuiltInIssueTracker.KIND) {
+      const own = yield* ownTracker;
+      const scope = ref.scope.trim().toUpperCase();
+      if (own === null) return ref;
+      const placed = yield* Effect.option(own.issues.projectOf({ scope, key: ref.key }));
+      // Another project's ticket with this key isn't one the caller can mean.
+      if (
+        Option.isSome(placed) &&
+        (placed.value === ref.projectId || (yield* EveryProjectsTickets))
+      ) {
+        return ref;
+      }
+    } else if (
+      ref.tracker !== BuiltInIssueTracker.LINEAR ||
+      (yield* readBindings(ref.projectId)).get(ref.projectId)?.tracker === ref.tracker
+    ) {
+      return ref;
+    }
+    const now = yield* broughtOverAs({ key: ref.key, projectId: ref.projectId });
+    return now === undefined
+      ? ref
+      : {
+          ...ref,
+          tracker: BuiltInIssueTracker.KIND,
+          host: BuiltInIssueTracker.HOST,
+          scope: now.scope,
+          key: now.key,
+        };
+  });
 
   /**
    * A ticket of V3 Studio's own, served by the project it belongs to. A caller that names another
@@ -669,12 +754,12 @@ const make = Effect.gen(function* () {
     Effect.mapError(projectsUnreadable),
   );
   /** A deleted project's tickets count as those of no project, so none is lost from every view. */
-  const ticketsOf = (projectId: ProjectId) =>
+  const ticketsOf = (projectId: ProjectId): Effect.Effect<IssueProjectFilter, IssueError> =>
     projectId === NO_PROJECT_ID
       ? projectTitles.pipe(
           Effect.map((titles): IssueProjectFilter => ({ notIn: [...titles.keys()] })),
         )
-      : Effect.succeed<IssueProjectFilter>({ in: projectId });
+      : ticketsIn(projectId);
   const placeOf = (titles: ReadonlyMap<ProjectId, string>, projectId: ProjectId | null) => {
     const projectTitle = projectId === null ? undefined : titles.get(projectId);
     return projectId === null || projectTitle === undefined
@@ -1351,30 +1436,36 @@ const make = Effect.gen(function* () {
         });
       }
       const { tracker, link } = parsed;
-      if (tracker === BuiltInIssueTracker.KIND) {
+      const own =
+        tracker === BuiltInIssueTracker.KIND
+          ? link
+          : standalone?.tracker === BuiltInIssueTracker.LINEAR
+            ? yield* broughtOverAs(standalone.link)
+            : undefined;
+      if (own !== undefined) {
         // The link names no project, so the ticket's own serves it, whichever project asked.
-        const served = yield* requireOwnTicket(link.scope, link.key, undefined).pipe(
+        const served = yield* requireOwnTicket(own.scope, own.key, undefined).pipe(
           Effect.provideService(EveryProjectsTickets, true),
         );
         if (served.project === NO_PROJECT && !(yield* EveryProjectsTickets)) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             reason: "not-found",
-            detail: `${link.key} belongs to no project.`,
+            detail: `${own.key} belongs to no project.`,
           });
         }
         const issue = yield* detail({
           projectId: served.project.id,
-          tracker,
+          tracker: BuiltInIssueTracker.KIND,
           scope: served.scope,
-          key: link.key,
+          key: own.key,
         }).pipe(Effect.provideService(EveryProjectsTickets, true));
         return {
           projectId: issue.projectId,
-          tracker,
+          tracker: BuiltInIssueTracker.KIND,
           host: issue.host,
           scope: issue.scope,
-          key: link.key,
+          key: own.key,
           writable: issue.writable,
           issue,
         };
@@ -1433,43 +1524,6 @@ const make = Effect.gen(function* () {
       ];
       const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
-      if (accounts.length === 0) {
-        // No project is bound to the tracker: the caller's project, the No project included,
-        // reads the link with the environment's credential.
-        if (preferredProjectId === undefined) {
-          return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
-        }
-        const served = yield* requireStandaloneProject(
-          { projectId: preferredProjectId, tracker, scope: link.scope },
-          standalone.api,
-        );
-        const issue = yield* served.api
-          .getIssue({
-            cwd: served.project.workspaceRoot,
-            host: served.host,
-            scope: link.scope,
-            key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")));
-        const canonicalUrl = parseUrl(issue.url);
-        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        if (canonical === null || canonical.workspace !== standalone.link.workspace) {
-          return yield* new IssueOperationError({
-            operation: "resolveUrl",
-            reason: "not-found",
-            detail: "This issue URL does not belong to the connected workspace.",
-          });
-        }
-        return {
-          projectId: served.project.id,
-          tracker: served.tracker,
-          host: served.host,
-          scope: served.scope,
-          key: link.key,
-          writable: served.writable,
-          issue: toDetail(served, issue),
-        };
-      }
       let failure: IssueError | null = null;
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
@@ -1493,6 +1547,47 @@ const make = Effect.gen(function* () {
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }
+      // No project is bound to the tracker with the account that is left: the caller's project, the
+      // No project included, reads the link with the one it used, or the environment's. One that is
+      // still on the tracker has had its turn above, with its own account.
+      const past =
+        preferredProjectId === undefined ||
+        onTracker.some((project) => project.project.id === preferredProjectId)
+          ? undefined
+          : yield* pastAccount(preferredProjectId, tracker);
+      if (accounts.length === 0 && preferredProjectId === undefined) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      if (
+        preferredProjectId !== undefined &&
+        (accounts.length === 0 || (past !== undefined && !accounts.includes(past)))
+      ) {
+        const served = yield* requireStandaloneProject(
+          { projectId: preferredProjectId, tracker, scope: link.scope },
+          standalone.api,
+        );
+        const issue = yield* served.api
+          .getIssue({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: link.scope,
+            key: link.key,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+        const canonicalUrl = parseUrl(issue.url);
+        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
+        if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+          return {
+            projectId: served.project.id,
+            tracker: served.tracker,
+            host: served.host,
+            scope: served.scope,
+            key: link.key,
+            writable: served.writable,
+            issue: toDetail(served, issue),
+          };
+        }
+      }
       return yield* (
         failure ??
         new IssueOperationError({
@@ -1504,19 +1599,27 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const follow =
+    <R extends IssueScopeRef & { readonly key: string }, A>(
+      call: (input: R) => Effect.Effect<A, IssueError>,
+    ) =>
+    (input: R) =>
+      Effect.flatMap(followed(input), call);
+
   return IssueService.of({
     list,
     summaries,
-    detail: traced("detail", detail),
-    linkMetadata: traced("linkMetadata", linkMetadata),
-    comments: traced("comments", comments),
+    detail: traced("detail", follow(detail)),
+    linkMetadata: traced("linkMetadata", follow(linkMetadata)),
+    followed,
+    comments: traced("comments", follow(comments)),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),
-    comment: interactive(traced("comment", comment)),
-    update: interactive(traced("update", update)),
-    setState: interactive(traced("setState", setState)),
-    react: interactive(traced("react", react)),
+    comment: interactive(traced("comment", follow(comment))),
+    update: interactive(traced("update", follow(update))),
+    setState: interactive(traced("setState", follow(setState))),
+    react: interactive(traced("react", follow(react))),
     projectTrackers,
     ownTicketCounts,
     ownTicketsInState,

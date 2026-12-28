@@ -132,6 +132,8 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  /** Came over from another tracker, so nobody opened it on this one. */
+  broughtOver: Schema.optionalKey(Schema.Boolean),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 
@@ -734,6 +736,19 @@ export const IssueTrackerConnectionList = Schema.Struct({
   bindings: Schema.Record(ProjectId, IssueTrackerProjectBinding),
   /** Projects bound with an added account. Absent from older servers. */
   accountBindings: Schema.optional(Schema.Record(ProjectId, IssueTrackerProjectBinding)),
+  /**
+   * Tickets that came over from another tracker into V3 Studio's own, in projects that use it now,
+   * so a link to the old one opens the new one. `keys` names each by every key it had there.
+   */
+  broughtOver: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        workspace: Schema.String,
+        projectId: ProjectId,
+        keys: Schema.Record(Schema.String, TrimmedNonEmptyString),
+      }),
+    ),
+  ),
 });
 export type IssueTrackerConnectionList = typeof IssueTrackerConnectionList.Type;
 

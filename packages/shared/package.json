@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./ticketFiles": "./src/ticketFiles.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
@@ -188,6 +189,7 @@
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",
+    "./markdownLiteralText": "./src/markdownLiteralText.ts",
     "./markdownRanges": "./src/markdownRanges.ts",
     "./threadFindText": "./src/threadFindText.ts",
     "./threadSearch": "./src/threadSearch.ts",

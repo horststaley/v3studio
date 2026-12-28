@@ -95,6 +95,10 @@ export const matches = (approval: typeof Approval.Type, now: Reads) =>
 export const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
   store.entry(keys.dispatcherApproval(name, issue), Approval);
 
+/** The ticket a run is about, as the tracker the run uses names it. */
+const ticketOf = (run: Listed) =>
+  run.subject?.address as { readonly tracker?: unknown } | null | undefined;
+
 /** Whether run `runId` takes the owner's changes to its ticket: one from before it could has none. */
 export const followsTicket = (runId: string) =>
   store.entry(keys.followsTicket(runId), Schema.Literal(true));
@@ -338,7 +342,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                         ran: ranBefore(
                           detail.displayKey,
                           last,
-                          Option.isSome(yield* followsTicket(last.id).get),
+                          // One about the ticket on another tracker reads no change made here.
+                          ticketOf(last)?.tracker === detail.tracker &&
+                            Option.isSome(yield* followsTicket(last.id).get),
                         ),
                       }),
                 };

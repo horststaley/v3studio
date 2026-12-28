@@ -24,6 +24,7 @@ import {
   sourceControlClients,
   type ReferenceAutolink,
 } from "@t3tools/client-runtime/source-control-clients";
+import { ticketFileAsset } from "@t3tools/client-runtime/ticket-files";
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -99,6 +100,9 @@ export function resolvePullRequestMediaUrl(
   return changeRequest ? resolveChangeRequestMediaUrl(url, changeRequest) : url;
 }
 
+const isLoadableMedia = (url: string) =>
+  /^https?:\/\//i.test(url) || ticketFileAsset(url)?.kind === "image";
+
 function MarkdownImage(props: {
   readonly href: string;
   readonly alt: string | null;
@@ -115,7 +119,7 @@ function MarkdownImage(props: {
       uri={media.uri}
       sourceKey={props.href}
       cacheKey={media.cacheKey}
-      unavailable={media.unavailable || !/^https?:\/\//i.test(props.href)}
+      unavailable={media.unavailable || !isLoadableMedia(props.href)}
       alt={props.alt}
       onPressPreview={(source) =>
         props.onPreview(
@@ -160,7 +164,7 @@ export function PullRequestMarkdown(props: {
     props.imageGroupMarkdown ?? props.markdown,
   ).flatMap((href) => {
     const uri = resolvePullRequestMediaUrl(href, changeRequest);
-    if (!/^https?:\/\//i.test(uri)) return [];
+    if (!isLoadableMedia(uri)) return [];
     if (videoMimeType({ name: uri.split(/[?#]/)[0] ?? uri, mimeType: "" }) !== null) return [];
     const item = pullRequestImageSource(uri, mediaContext);
     return !("uri" in item) || galleryImageMayLoad(mayLoad, href, item.uri) ? [item] : [];
@@ -269,6 +273,22 @@ function PullRequestMarkdownContent(props: {
   const resolveMediaUrl = (href: string) => resolvePullRequestMediaUrl(href, changeRequest);
   const openPullRequest = useOpenPullRequest();
   const openLink = (href: string) => {
+    const file = ticketFileAsset(href);
+    if (file && mediaContext) {
+      const { environmentId } = mediaContext;
+      const pdf = file.resource.attachmentId.endsWith("-pdf");
+      setPreview(
+        file.kind === "image"
+          ? { ...pullRequestImageSource(href, mediaContext), name: file.name }
+          : {
+              kind: pdf ? "pdf" : "document",
+              name: file.name,
+              environmentId,
+              resource: file.resource,
+            },
+      );
+      return;
+    }
     const link = resolveRelativeArtifactLink(href, props.artifactUrl);
     if (link) void tryOpenWebLink(link, "pull-request");
     else void openPullRequest(resolveMediaUrl(href));

@@ -24,6 +24,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { plainLine } from "@t3tools/shared/String";
+import { type RunKey, runKeysOf, setupSources } from "../issue/broughtOverKeys.ts";
+import { runTrackersSince } from "./runTrackers.ts";
 import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -141,6 +143,12 @@ export interface ReferenceInput {
   readonly title: string;
   readonly url?: string | null | undefined;
   readonly state?: string | null | undefined;
+}
+/** What runs are looked up by: an issue's address says in which project its key is read. */
+export interface SubjectFilter {
+  readonly kind: string;
+  readonly key: string;
+  readonly address?: Schema.Json | undefined;
 }
 interface ReferenceRow {
   readonly kind: string;
@@ -260,6 +268,12 @@ const labelPoints = (points: ReadonlyArray<string>) => {
     .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
   return kept.length === 0 ? null : jsonText(kept);
 };
+/** The project of an issue's address, as `issueReference` writes it. */
+const projectOf = (address: SubjectFilter["address"]) => {
+  const named = address as { readonly projectId?: unknown } | null | undefined;
+  return typeof named?.projectId === "string" ? named.projectId : null;
+};
+
 const subjectTitle = (title: string) => graphemePrefix(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -378,6 +392,8 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
+    /** Since when the run's trackers hold, or null for the ones projects have now. */
+    readonly trackersSince: (runId: string) => Effect.Effect<string | null>;
     /**
      * Marks the step running and returns how many times it has now been started. A thread the
      * step named before a turn there began is dropped: the thread may be another run's now, and
@@ -613,7 +629,7 @@ export class WorkflowStore extends Context.Service<
       /** Runs tagged with this. */
       readonly tag?: string | undefined;
       /** Runs about this or that touched it as an issue or pull request: its kind and key, or text that is its web address or key. */
-      readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+      readonly subject?: SubjectFilter | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
       /** Only the last started run of each title, by workflow. */
@@ -805,6 +821,8 @@ export const make = Effect.gen(function* () {
       PRIMARY KEY (run_id, name)
     )
   `.pipe(Effect.orDie);
+  // A ticket's runs are found by the keys it had before it came over, which this holds.
+  yield* setupSources(sql);
   const labelColumns = yield* sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info('workflow_step_labels')
   `.pipe(Effect.orDie);
@@ -836,16 +854,32 @@ export const make = Effect.gen(function* () {
   };
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
-    typeof subject === "string"
-      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
+  const subjectMatch = (subject: SubjectFilter | string, issueKeys: ReadonlyArray<RunKey>) => {
+    if (typeof subject === "string") {
+      return sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
           SELECT run_id FROM workflow_run_references
           WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
-        ))`
-      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
         ))`;
+    }
+    const under = (key: string, workspace: string | null) => {
+      const elsewhere = (projectId: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM builtin_issue_workspaces w
+        WHERE w.project_id = ${projectId} AND w.workspace <> ${workspace}
+      )`;
+      return sql`(
+        (subject_kind = ${subject.kind} AND subject_key = ${key}
+          AND NOT ${elsewhere(sql`json_extract(subject_json, '$.address.projectId')`)})
+        OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${key}
+            AND NOT ${elsewhere(sql`json_extract(address_json, '$.projectId')`)}
+        )
+      )`;
+    };
+    return issueKeys.length === 0
+      ? under(subject.key, null)
+      : sql.or(issueKeys.map(([, key, workspace]) => under(key, workspace)));
+  };
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
@@ -1336,6 +1370,9 @@ export const make = Effect.gen(function* () {
         sql`UPDATE workflow_runs SET tags_json = ${jsonText([...tags])} WHERE run_id = ${runId}`,
       );
     }),
+    trackersSince: Effect.fn("WorkflowStore.trackersSince")((runId: string) =>
+      runTrackersSince(sql, runId),
+    ),
     runSubject: Effect.fn("WorkflowStore.runSubject")(function* (runId, subject) {
       // What a step already learned of it stands in for what the workflow did not say.
       const known = (yield* sql<{ readonly title: string; readonly url: string | null }>`
@@ -2221,6 +2258,11 @@ export const make = Effect.gen(function* () {
       return rows[0];
     }),
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
+      const { subject } = filter;
+      const issueKeys =
+        typeof subject === "object" && subject.kind === WorkflowReferenceKind.issue
+          ? yield* runKeysOf(sql, [[subject.key, projectOf(subject.address)]])
+          : [];
       const prefix = filter.keyPrefix ?? null;
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
       const open = (kind: string) =>
@@ -2257,7 +2299,7 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
+        ...(subject === undefined ? [] : [subjectMatch(subject, issueKeys)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.lastOfTitle === true
           ? [

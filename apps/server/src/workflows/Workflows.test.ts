@@ -3654,7 +3654,9 @@ it.effect("an issue in a temporarily unreadable tracker scope still starts a run
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
         forge.unreadableIssueScopes.add(older.scope);
-        forge.open.push(older, issueAt("2000", "1970-01-01T00:01:45.000Z"));
+        // One that came over from another tracker was opened there, however late it was made.
+        const came = { ...issueAt("3000", "1970-01-01T00:01:50.000Z"), broughtOver: true };
+        forge.open.push(older, issueAt("2000", "1970-01-01T00:01:45.000Z"), came);
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
         const runs = yield* workflows.list();
@@ -4971,7 +4973,7 @@ it.effect("a run says what it is about, and is found by it", () =>
 it.effect("an item finds its runs past the newest 500 runs of every subject", () =>
   Effect.gen(function* () {
     const exposed = exposedStore();
-    const { boot, clock } = yield* harness(exposed.layer);
+    const { boot, clock, database } = yield* harness(exposed.layer);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -5039,6 +5041,66 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+
+        // A ticket that came over from Linear has its runs from there, and one there those from here.
+        const there = {
+          projectId: "p1",
+          tracker: "linear",
+          host: "linear.app",
+          scope: "OLD",
+          key: "OLD-3",
+        };
+        const here = {
+          ...there,
+          tracker: "v3studio",
+          host: "v3studio",
+          scope: "GEN",
+          key: "GEN-7",
+        };
+        // Another workspace's ticket, with the same key.
+        const other = { ...there, projectId: "p2" };
+        const runIds = [];
+        for (const subject of [there, here, other]) {
+          const { runId } = yield* workflows.start(
+            "about",
+            { subjects: [subject] },
+            { idempotencyKey: `${subject.projectId}-${subject.key}` },
+          );
+          yield* workflows.waitFor(runId, status("waiting"));
+          runIds.push(runId);
+        }
+        const [fromThere, fromHere, ofOther] = runIds as [string, string, string];
+        const runsOf = (issue: typeof there) =>
+          Effect.map(
+            workflows.about({
+              subject: "none",
+              issue: {
+                ...issue,
+                projectId: ProjectId.make(issue.projectId),
+                tracker: issue.tracker as never,
+              },
+            }),
+            ({ runs }) => runs.map((run) => run.runId).toSorted(),
+          );
+        assert.deepStrictEqual(yield* runsOf(here), [fromHere]);
+        const db = <A, E>(query: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+          Effect.flatMap(SqlClient.SqlClient, query).pipe(Effect.provide(database));
+        yield* db(
+          (sql) => sql`
+            INSERT INTO builtin_issue_sources
+              (prefix, number, source_id, workspace, keys_json, content, unread_json)
+            VALUES ('GEN', 7, 'id', 'demo', '["GEN-7","OLD-3"]', '', '[]')
+          `,
+        );
+        // While nothing says that a project used another workspace, its runs count.
+        const found = Effect.all([runsOf(here), runsOf(there), runsOf(other)]);
+        const both = [fromThere, fromHere].toSorted();
+        const all = [...both, ofOther].toSorted();
+        assert.deepStrictEqual(yield* found, [all, all, all]);
+        yield* db(
+          (sql) => sql`INSERT INTO builtin_issue_workspaces VALUES ('p1', 'demo'), ('p2', 'two')`,
+        );
+        assert.deepStrictEqual(yield* found, [both, all, [fromThere, ofOther].toSorted()]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

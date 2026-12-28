@@ -593,6 +593,9 @@
     "unlicense.org": {
       "notContacted": "a URL inside a bundled license text, shown as plain text in the open-source licenses view, never fetched or linked"
     },
+    "uploads.linear.app": {
+      "audit": ["C7"]
+    },
     "user-images.githubusercontent.com": {
       "audit": ["O2"]
     },

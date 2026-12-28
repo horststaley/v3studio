@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { ticketFileAsset } from "./ticketFiles.ts";
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
 export type PullRequestBodySegment =
@@ -259,6 +260,10 @@ function attachmentFromLine(
   resolveUrl: ((url: string) => string) | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
+  // Native text can't play a ticket's own video, so one alone on its line is lifted out of it.
+  const embed = standaloneMarkdownLink(trimmed.replace(/^!/u, ""));
+  if (embed !== null && ticketFileAsset(embed.url)?.kind === "video")
+    return { url: embed.url, media: "video", ...(embed.label ? { label: embed.label } : {}) };
   const isImage = resolveUrl !== undefined && trimmed.startsWith("![");
   const link = standaloneMarkdownLink(isImage ? trimmed.slice(1) : trimmed);
   const source = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
