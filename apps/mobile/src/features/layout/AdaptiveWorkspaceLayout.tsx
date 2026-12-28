@@ -15,6 +15,13 @@ import {
   type AdaptiveWorkspaceActions,
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
+import {
+  isNewSidebarPage,
+  requestSidebar,
+  sidebarOnNewPage,
+  sidebarSettles,
+  sidebarStartsToMove,
+} from "./floating-sidebar";
 import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -241,6 +248,9 @@ function useStableActions(actions: Required<AdaptiveWorkspaceActions>): Adaptive
     togglePrimarySidebar: () => latest.current.togglePrimarySidebar(),
     revealPrimarySidebar: () => latest.current.revealPrimarySidebar(),
     setPrimarySidebarVisible: (visible) => latest.current.setPrimarySidebarVisible(visible),
+    nativeSidebarStartsToMove: (comes) => latest.current.nativeSidebarStartsToMove(comes),
+    nativeSidebarSettles: (onScreen, arrived) =>
+      latest.current.nativeSidebarSettles(onScreen, arrived),
     openWorkspaceTab: (tab, options) => latest.current.openWorkspaceTab(tab, options),
     setAuxiliaryPaneWidth: (width) => latest.current.setAuxiliaryPaneWidth(width),
     setNativeInspectorWidth: (width) => latest.current.setNativeInspectorWidth(width),
@@ -330,24 +340,38 @@ function AdaptiveWorkspaceLayoutContent(
   const [overlaySidebar, setOverlaySidebar] = useState({
     active: baseLayout.variant === "medium",
     pathname,
-    visible: !nativeWorkspace && isWorkspaceListPath(pathname),
+    wanted: !nativeWorkspace && isWorkspaceListPath(pathname),
+    onScreen: false,
+    pending: false,
+    order: 0,
     keepOpenFor: null as string | null,
   });
   const overlayFlipped = overlaySidebar.active !== (baseLayout.variant === "medium");
-  if (overlayFlipped || (overlaySidebar.active && overlaySidebar.pathname !== pathname)) {
-    setOverlaySidebar({
-      active: baseLayout.variant === "medium",
-      pathname,
-      visible:
-        !(nativeWorkspace && overlayFlipped) &&
-        (isWorkspaceListPath(pathname) ||
-          (overlaySidebar.keepOpenFor !== null &&
-            overlaySidebar.keepOpenFor === props.workspaceRouteKey)),
-      keepOpenFor: null,
-    });
+  const sidebarPage = {
+    pathname,
+    routeKey: props.workspaceRouteKey,
+    isList: isWorkspaceListPath(pathname),
+  };
+  if (overlayFlipped || (overlaySidebar.active && isNewSidebarPage(overlaySidebar, sidebarPage))) {
+    const active = baseLayout.variant === "medium";
+    setOverlaySidebar(
+      nativeWorkspace && overlayFlipped
+        ? {
+            ...overlaySidebar,
+            active,
+            pathname,
+            wanted: false,
+            keepOpenFor: null,
+            // UIKit closes it as part of the turn, so a command would come in between.
+            pending: overlaySidebar.onScreen,
+          }
+        : { ...sidebarOnNewPage(overlaySidebar, sidebarPage), active, pathname },
+    );
   }
+  // UIKit's own columns say what is on the screen; the JS columns show what was asked for.
+  const overlaySidebarVisible = nativeWorkspace ? overlaySidebar.onScreen : overlaySidebar.wanted;
   const preferredSidebarVisible =
-    baseLayout.variant === "medium" ? overlaySidebar.visible : primarySidebarPreferredVisible;
+    baseLayout.variant === "medium" ? overlaySidebarVisible : primarySidebarPreferredVisible;
   const primarySidebarPinned = isPrimarySidebarPinned({
     pathname,
     nativeWorkspace,
@@ -497,11 +521,15 @@ function AdaptiveWorkspaceLayoutContent(
   };
   const setPrimarySidebarVisible = (visible: boolean) => {
     if (layout.variant === "medium") {
-      setOverlaySidebar((current) => ({ ...current, visible }));
+      setOverlaySidebar((current) => requestSidebar(current, visible));
     } else {
       setPrimarySidebarPreferredVisible(visible);
     }
   };
+  const nativeSidebarStartsToMove = (comes: boolean) =>
+    setOverlaySidebar((current) => sidebarStartsToMove(current, comes));
+  const nativeSidebarSettles = (onScreen: boolean, arrived: boolean) =>
+    setOverlaySidebar((current) => sidebarSettles(current, onScreen, current.active, arrived));
   const togglePrimarySidebar = () => {
     if (primarySidebarPinned) {
       return;
@@ -592,7 +620,7 @@ function AdaptiveWorkspaceLayoutContent(
     }
     if (layout.variant === "medium") {
       const opened = next.routes.at(-1 - overlays.length)?.key ?? null;
-      setOverlaySidebar((current) => ({ ...current, visible: true, keepOpenFor: opened }));
+      setOverlaySidebar((current) => requestSidebar(current, true, opened));
     }
     dispatchRootStackReset(navigation, state, next);
   };
@@ -960,7 +988,7 @@ function AdaptiveWorkspaceLayoutContent(
       ? primarySidebarPinned || primarySidebarPreferredVisible
       : panes.primarySidebarVisible;
   const sidebarInPortrait =
-    primarySidebarPinned || (baseLayout.variant === "medium" && overlaySidebar.visible);
+    primarySidebarPinned || (baseLayout.variant === "medium" && overlaySidebar.wanted);
   const sidebarByOrientation = useMemo(
     () =>
       sidebarOverRotates ? { landscape: sidebarInLandscape, portrait: sidebarInPortrait } : null,
@@ -977,6 +1005,8 @@ function AdaptiveWorkspaceLayoutContent(
     togglePrimarySidebar,
     revealPrimarySidebar,
     setPrimarySidebarVisible,
+    nativeSidebarStartsToMove,
+    nativeSidebarSettles,
     openWorkspaceTab,
     setAuxiliaryPaneWidth: setInspectorWidth,
     setNativeInspectorWidth: (width: number) =>
@@ -987,6 +1017,7 @@ function AdaptiveWorkspaceLayoutContent(
     [actions, layout, nativeInspectorWidth, workspacePageWidth],
   );
   const sidebarToggleable = layout.usesSplitView && !primarySidebarPinned && !workspacePage;
+  const sidebarOrder = nativeWorkspace ? overlaySidebar.order : 0;
   const paneState = useMemo(
     () => ({
       panes,
@@ -994,8 +1025,16 @@ function AdaptiveWorkspaceLayoutContent(
       primarySidebarSearchQuery,
       sidebarToggleable,
       sidebarByOrientation,
+      sidebarOrder,
     }),
-    [panes, fileInspector, primarySidebarSearchQuery, sidebarToggleable, sidebarByOrientation],
+    [
+      panes,
+      fileInspector,
+      primarySidebarSearchQuery,
+      sidebarToggleable,
+      sidebarByOrientation,
+      sidebarOrder,
+    ],
   );
 
   const inspectorSheet = (

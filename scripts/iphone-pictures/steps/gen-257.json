@@ -1,0 +1,168 @@
+[
+  {
+    "name": "restart-1",
+    "press": ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
+    "shows": "Kimi K3.1 Pro",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "start-thread",
+    "press": ["control:Chats", "Make Suspense transitions buttery", "control:Show sidebar"],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "thread-thread",
+    "press": [
+      "control:Chats",
+      "Put the command center in your pocket",
+      "control:Show sidebar",
+      "Make boot logs oddly beautiful",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "thread-settings",
+    "press": [
+      "control:Chats",
+      "Make Suspense transitions buttery",
+      "control:Show sidebar",
+      "control:Settings"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "restart-2",
+    "press": ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
+    "shows": "Kimi K3.1 Pro",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "start-settings",
+    "press": ["control:Settings", "control:Appearance", "control:Show sidebar"],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "settings-rows",
+    "press": [
+      "control:Settings",
+      "control:Keyboard",
+      "control:Show sidebar",
+      "control:Appearance",
+      "control:Show sidebar",
+      "control:Sharing & access",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "settings-same-row",
+    "press": [
+      "control:Settings",
+      "control:Keyboard",
+      "control:Show sidebar",
+      "control:Keyboard",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "settings-deep",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:Manage GitHub",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "settings-chats",
+    "press": ["control:Settings", "control:Appearance", "control:Show sidebar", "control:Chats"],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "restart-3",
+    "press": ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
+    "shows": "Kimi K3.1 Pro",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "start-prs",
+    "press": [
+      "control:PRs",
+      "control:Chats",
+      "Make remote coding feel local",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "prs-settings",
+    "press": ["control:PRs", "control:Settings", "control:Appearance", "control:Show sidebar"],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "tickets-list",
+    "press": ["control:Issues", "control:By project", "control:Show sidebar"],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "tickets-chats",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "control:Show sidebar",
+      "control:Chats",
+      "Put the command center in your pocket",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "tab-to-tab",
+    "press": [
+      "control:Chats",
+      "control:Settings",
+      "control:Chats",
+      "control:Settings",
+      "control:Chats"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "needs-you-chats",
+    "press": [
+      "control:Needs you",
+      "control:Chats",
+      "Make boot logs oddly beautiful",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  },
+  {
+    "name": "workflows-settings",
+    "press": [
+      "control:Workflows",
+      "control:Settings",
+      "control:Appearance",
+      "control:Show sidebar"
+    ],
+    "shows": "control:Needs you",
+    "on": ["duo-open-turned"]
+  }
+]
