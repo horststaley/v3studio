@@ -4846,15 +4846,15 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
             VALUES ('GEN', 7, 'id', 'demo', '["GEN-7","OLD-3"]', '', '[]')
           `,
         );
-        const both = [fromThere, fromHere].toSorted();
-        // Also while no project's workspace is known.
+        // While nothing says that a project used another workspace, its runs count.
         const found = Effect.all([runsOf(here), runsOf(there), runsOf(other)]);
-        const expected = [both, [...both, ofOther].toSorted(), [fromThere, ofOther].toSorted()];
-        assert.deepStrictEqual(yield* found, expected);
+        const both = [fromThere, fromHere].toSorted();
+        const all = [...both, ofOther].toSorted();
+        assert.deepStrictEqual(yield* found, [all, all, all]);
         yield* db(
           (sql) => sql`INSERT INTO builtin_issue_workspaces VALUES ('p1', 'demo'), ('p2', 'two')`,
         );
-        assert.deepStrictEqual(yield* found, expected);
+        assert.deepStrictEqual(yield* found, [both, all, [fromThere, ofOther].toSorted()]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

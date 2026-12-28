@@ -84,17 +84,19 @@ const workOf = Effect.fn("projectTickets.workOf")(function* (tickets: ReadonlyAr
     readonly address_json: string | null;
     readonly url: string | null;
   }>`
-    WITH RECURSIVE named (ticket, key, project_id) AS (
+    WITH RECURSIVE named (ticket, key, workspace) AS (
       SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(${BuiltInIssueTracker.jsonList(named)})
     ), ticket_runs AS (
       SELECT n.ticket, r.run_id FROM named n JOIN workflow_runs r ON r.subject_key = n.key
-      WHERE r.subject_kind = ${WorkflowReferenceKind.issue} AND (n.project_id IS NULL
-        OR n.project_id = json_extract(r.subject_json, '$.address.projectId'))
+      WHERE r.subject_kind = ${WorkflowReferenceKind.issue} AND NOT EXISTS (
+        SELECT 1 FROM builtin_issue_workspaces w WHERE w.workspace <> n.workspace
+          AND w.project_id = json_extract(r.subject_json, '$.address.projectId'))
       UNION
       SELECT n.ticket, ref.run_id FROM named n JOIN workflow_run_references ref ON ref.key = n.key
       WHERE ref.kind = ${WorkflowReferenceKind.issue} AND ref.origin = 'trigger'
-        AND (n.project_id IS NULL
-          OR n.project_id = json_extract(ref.address_json, '$.projectId'))
+        AND NOT EXISTS (
+          SELECT 1 FROM builtin_issue_workspaces w WHERE w.workspace <> n.workspace
+            AND w.project_id = json_extract(ref.address_json, '$.projectId'))
     ), newest AS (
       SELECT t.ticket, r.run_id, r.title, r.status, r.detail,
         ROW_NUMBER() OVER (PARTITION BY t.ticket ORDER BY r.started_at DESC, r.rowid DESC) AS place

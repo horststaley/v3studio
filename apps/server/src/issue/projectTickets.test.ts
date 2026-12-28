@@ -444,7 +444,8 @@ describe("a project's tickets", () => {
           (prefix, number, source_id, workspace, keys_json, content, unread_json)
         VALUES ('GEN', ${Number(bare.key.split("-")[1])}, 'id', 'demo', ${JSON.stringify([bare.key, "OLD-3"])}, '', '[]')
       `;
-      // One of another project may be another workspace's ticket.
+      // One of a project that used another workspace is about that one's ticket.
+      yield* sql`INSERT INTO builtin_issue_workspaces VALUES ('elsewhere', 'other')`;
       for (const [id, day, projectId] of [
         ["before", 1, ORCHARD],
         ["elsewhere", 3, "elsewhere"],

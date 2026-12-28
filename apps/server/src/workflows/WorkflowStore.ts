@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
@@ -845,19 +846,24 @@ export const make = Effect.gen(function* () {
           WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
         ))`;
     }
-    // The project a key holds for is null for any project.
-    const under = (key: string, projectId: string | null) => sql`(
-      (subject_kind = ${subject.kind} AND subject_key = ${key}
-        AND (${projectId} IS NULL OR json_extract(subject_json, '$.address.projectId') = ${projectId}))
-      OR run_id IN (
-        SELECT run_id FROM workflow_run_references
-        WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${key}
-          AND (${projectId} IS NULL OR json_extract(address_json, '$.projectId') = ${projectId})
-      )
-    )`;
+    const under = (key: string, workspace: string | null) => {
+      const elsewhere = (projectId: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM builtin_issue_workspaces w
+        WHERE w.project_id = ${projectId} AND w.workspace <> ${workspace}
+      )`;
+      return sql`(
+        (subject_kind = ${subject.kind} AND subject_key = ${key}
+          AND NOT ${elsewhere(sql`json_extract(subject_json, '$.address.projectId')`)})
+        OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${key}
+            AND NOT ${elsewhere(sql`json_extract(address_json, '$.projectId')`)}
+        )
+      )`;
+    };
     return issueKeys.length === 0
       ? under(subject.key, null)
-      : sql.or(issueKeys.map(([, key, projectId]) => under(key, projectId)));
+      : sql.or(issueKeys.map(([, key, workspace]) => under(key, workspace)));
   };
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;

@@ -27,19 +27,19 @@ export const setupSources = Effect.fn("setupSources")(function* (sql: SqlClient.
   `;
 }, Effect.orDie);
 
-/** One of the keys runs keep a ticket under, and the project it holds for, or null for any. */
-export type RunKey = readonly [ticket: string, key: string, projectId: string | null];
+/** One of the keys runs keep a ticket under, and the Linear workspace it is read in, if any. */
+export type RunKey = readonly [ticket: string, key: string, workspace: string | null];
 
 /**
  * Every key runs keep each of these tickets under, as `issueReference` writes them. A run goes on
  * with the tracker it began with, so one names a ticket in Linear and another the same one here.
- * Two Linear workspaces may use one key: a run's is read in the workspace its project used.
+ * A key with a workspace isn't for a run whose project is noted to have used another.
  */
 export const runKeysOf = (
   sql: SqlClient.SqlClient,
   tickets: ReadonlyArray<readonly [key: string, projectId: string | null]>,
 ) =>
-  sql<{ readonly ticket: string; readonly key: string; readonly project_id: string | null }>`
+  sql<{ readonly ticket: string; readonly key: string; readonly workspace: string | null }>`
     WITH asked AS (
       SELECT value ->> 0 AS ticket, value ->> 1 AS project_id
       FROM json_each(${JSON.stringify(tickets)})
@@ -50,24 +50,16 @@ export const runKeysOf = (
           LOWER(SUBSTR(old.value, 1, INSTR(old.value, '-') - 1)), old.value) AS there
       FROM builtin_issue_sources o, json_each(o.keys_json) old
     )
-    SELECT ticket, ticket AS key, NULL AS project_id FROM asked
+    SELECT ticket, ticket AS key, NULL AS workspace FROM asked
     UNION
-    SELECT a.ticket, p.there, w.project_id FROM asked a
-    JOIN pairs p ON p.here = a.ticket
-    JOIN builtin_issue_workspaces w ON w.workspace = p.workspace
+    SELECT a.ticket, p.there, p.workspace FROM asked a JOIN pairs p ON p.here = a.ticket
     UNION
-    -- When the ticket's own project couldn't learn its workspace, its own runs are the ticket's.
-    SELECT a.ticket, p.other, a.project_id FROM asked a
-    JOIN (
-      SELECT here AS one, there AS other FROM pairs UNION ALL SELECT there, here FROM pairs
-    ) p ON p.one = a.ticket
-    WHERE a.project_id IS NOT NULL
-      AND a.project_id NOT IN (SELECT project_id FROM builtin_issue_workspaces)
-    UNION
-    SELECT a.ticket, p.here, NULL FROM asked a
-    JOIN pairs p ON p.there = a.ticket
-    JOIN builtin_issue_workspaces w ON w.workspace = p.workspace AND w.project_id = a.project_id
+    SELECT a.ticket, p.here, NULL FROM asked a JOIN pairs p ON p.there = a.ticket
+    WHERE NOT EXISTS (
+      SELECT 1 FROM builtin_issue_workspaces w
+      WHERE w.project_id = a.project_id AND w.workspace <> p.workspace
+    )
   `.pipe(
-    Effect.map((rows) => rows.map((row): RunKey => [row.ticket, row.key, row.project_id])),
+    Effect.map((rows) => rows.map((row): RunKey => [row.ticket, row.key, row.workspace])),
     Effect.orDie,
   );
