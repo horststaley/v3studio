@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_chat/workflows")({
     env: sliceParam(raw.env),
     run: sliceParam(raw.run),
     ...readWorkflowPane(raw.pane, raw.tab),
-    ...(raw.view === "running" ? { view: "running" as const } : {}),
+    ...(raw.view === "running" || raw.view === "all" ? { view: raw.view } : {}),
     ...(raw.detail === "run" ? { detail: "run" as const } : {}),
     ...(raw.definitions === "all"
       ? { definitions: "all" as const }

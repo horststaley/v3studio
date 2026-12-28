@@ -134,9 +134,7 @@ describe("NeedsYouList", () => {
     );
     const rows = screen.getByRole("list", { name: "Waiting for you" }).getByRole("button");
     expect(rows.all().map((row) => row.element().textContent)).toEqual([
-      expect.stringMatching(
-        /^Lumen\s*LUM-42.*Merge “Faster thumbnail cache” into main\?.*Ship LUM-42.*VM$/,
-      ),
+      expect.stringMatching(/^Lumen.*Merge “Faster thumbnail cache” into main\?.*Ship LUM-42.*VM$/),
       expect.stringMatching(/^Lumen.*Waiting for your approval.*Speed up thumbnail cache.*VM$/),
       expect.stringMatching(/^Lumen.*Waiting for your answer.*Speed up thumbnail cache.*VM$/),
     ]);

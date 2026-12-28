@@ -1,6 +1,8 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { ChildProcessSpawner } from "effect/process";
 import * as NodeSqlite from "node:sqlite";
@@ -145,13 +147,18 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
     }),
   );
-  const demo = path.join(baseDir, "workflows", "demo.ts");
-  const questions = yield* fs.readFileString(demo);
+  const runs = yield* fs.readFileString(path.join(import.meta.dirname, "demo-workflow.js"));
   yield* fs.writeFileString(
-    demo,
-    `import { LOOP } from "./loop/lib/projects.ts";\nT3.settings("loop", LOOP);\n${questions}`,
+    path.join(baseDir, "workflows", "demo.ts"),
+    [
+      `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
+      `import { LOOP } from "./loop/lib/projects.ts";`,
+      `T3.settings("loop", LOOP);`,
+      runs,
+    ].join("\n"),
   );
 
+  const minutesAgo = yield* clock;
   // The server's own tracker, whose first prefix is GEN, so that labels and states have choices.
   yield* Effect.try({
     try: () => {
@@ -171,11 +178,103 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           "INSERT OR IGNORE INTO builtin_issue_labels (prefix, name) VALUES ('GEN', ?)",
         );
         for (const name of ["loop", "beds", "watering"]) label.run(name);
+        addChat(db, project, checkout, minutesAgo);
       } finally {
         db.close();
       }
     },
     catch: (cause) =>
-      new ScenarioError({ message: `The garden project has no tracker: ${String(cause)}` }),
+      new ScenarioError({
+        message: `The garden project has no tracker or chat: ${String(cause)}`,
+      }),
   });
+  return project;
 });
+
+const CHAT = "garden-dispatcher";
+type MinutesAgo = (minutes: number) => string;
+const clock = Effect.map(
+  DateTime.now,
+  (now): MinutesAgo =>
+    (minutes) =>
+      DateTime.formatIso(DateTime.subtract(now, { minutes })),
+);
+
+/** The dispatcher's chat, which the server reads on its next start, as it does the demo threads. */
+const addChat = (
+  db: NodeSqlite.DatabaseSync,
+  project: string,
+  checkout: string,
+  minutesAgo: MinutesAgo,
+) => {
+  const said = [
+    ["user", "Keep an eye on frost this week, please.", 95],
+    [
+      "assistant",
+      "I will. DEMO-21 warns before the first frost, so I started it before the others.",
+      94,
+    ],
+    ["user", "Which tickets need me today?", 13],
+    [
+      "assistant",
+      "Two. DEMO-12 is ready to merge, and DEMO-15 has a design for you to read. DEMO-21 and DEMO-22 go on without you.",
+      12,
+    ],
+  ] as const;
+  db.prepare(
+    `INSERT INTO projection_threads (
+       thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+       worktree_path, latest_turn_id, latest_user_message_at, created_at, updated_at
+     ) VALUES (?, ?, 'Garden dispatcher', ?, 'full-access', 'default', ?, ?, ?, ?, ?)`,
+  ).run(
+    CHAT,
+    project,
+    '{"instanceId":"claudeAgent","model":"claude-opus-5-6"}',
+    checkout,
+    `${CHAT}-turn`,
+    minutesAgo(13),
+    minutesAgo(600),
+    minutesAgo(12),
+  );
+  const message = db.prepare(
+    `INSERT INTO projection_thread_messages (
+       message_id, thread_id, turn_id, role, text, is_streaming, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+  );
+  for (const [index, [role, text, minutes]] of said.entries()) {
+    const at = minutesAgo(minutes);
+    message.run(`${CHAT}-${index}`, CHAT, `${CHAT}-turn`, role, text, at, at);
+  }
+};
+
+/** Makes the dispatcher's wakes turns in its chat, some time apart; no agent runs here. */
+export const giveChat = (dbPath: string) =>
+  Effect.flatMap(clock, (minutesAgo) =>
+    Effect.try({
+      try: () => {
+        const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
+        try {
+          const turns = db
+            .prepare(
+              `SELECT rowid AS id FROM workflow_steps
+             WHERE run_id = (SELECT run_id FROM workflow_runs WHERE workflow = 'demo-dispatcher')
+               AND status = 'completed' AND (name = 'thread' OR name LIKE 'wake/%')
+             ORDER BY rowid DESC`,
+            )
+            .all();
+          if (turns.length < 6) throw new Error(`it was woken ${turns.length} times`);
+          const turn = db.prepare(
+            `UPDATE workflow_steps SET kind = 'agent', thread_id = ?, started_at = ?, ended_at = ?
+           WHERE rowid = ?`,
+          );
+          for (const [index, { id }] of turns.entries()) {
+            turn.run(CHAT, minutesAgo(16 + index * 47), minutesAgo(15 + index * 47), id as number);
+          }
+        } finally {
+          db.close();
+        }
+      },
+      catch: (cause) =>
+        new ScenarioError({ message: `The dispatcher has no chat: ${String(cause)}` }),
+    }),
+  ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));

@@ -59,8 +59,8 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly entry?: string | undefined;
   /** One of the settings' long texts, open on a page of its own. */
   readonly brief?: string | undefined;
-  /** Only the work under way, instead of every run. */
-  readonly view?: "running";
+  /** The work under way, or every run; without it, the first while there is any. */
+  readonly view?: WorkflowListTab;
   /** The picked question's run shows in place of the question. */
   readonly detail?: "run";
 }
@@ -110,14 +110,18 @@ export function WorkflowsPage() {
   const run = search.run === undefined || allServers ? {} : { run: search.run };
   const settingsOpen = search.settings === true && !search.definitions;
   const editing = Boolean(search.definitions) || search.file !== undefined || settingsOpen;
-  const scope = search.view ?? "all";
+  const live = useEnvironmentQuery(
+    environmentId === null ? null : serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  );
+  const scope =
+    search.view ?? (live.data?.runs.some((run) => run.endedAt === null) ? "running" : "all");
   const scopeView = search.view === undefined ? {} : { view: search.view };
   const runOpen = search.detail === "run";
   // Opening or closing what is in place of a question keeps the list, with its place, under it.
   const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
   // The two views are one list in two scopes; the list keeps its own pick across the switch.
   const switchView = (next: WorkflowListTab) => {
-    if (next !== scope) go({ ...env, ...(next === "running" ? { view: next } : {}) });
+    if (next !== scope) go({ ...env, view: next });
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();

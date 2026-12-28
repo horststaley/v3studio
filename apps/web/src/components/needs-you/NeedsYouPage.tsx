@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  NeedsYouItem,
-  NeedsYouQuestion,
-  NeedsYouThread,
+import {
+  needsYouAbout,
+  type NeedsYouItem,
+  type NeedsYouQuestion,
+  type NeedsYouThread,
 } from "@t3tools/client-runtime/state/needs-you";
 import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -68,12 +69,11 @@ function QuestionPane({
             {projectTitle === null ? null : (
               <span className="font-medium text-foreground">{projectTitle}</span>
             )}
-            {item.subject === null ? null : (
-              <span className="min-w-0 truncate">
-                {[item.subject.label, item.subject.title].filter(Boolean).join(" ")}
+            {needsYouAbout(item).map((line) => (
+              <span key={line} className="min-w-0 truncate">
+                {line}
               </span>
-            )}
-            {item.run === null ? null : <span className="min-w-0 truncate">{item.run.title}</span>}
+            ))}
           </p>
         </div>
       }

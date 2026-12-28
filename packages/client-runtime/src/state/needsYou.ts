@@ -71,6 +71,19 @@ export function needsYouThreadKey(environmentId: string, threadId: string): stri
   return JSON.stringify(["thread", environmentId, threadId]);
 }
 
+/**
+ * What a question's run is about, saying it once: a ticket's run is most often titled by its
+ * ticket, and a thread with no title and address says nothing.
+ */
+export function needsYouAbout({ run, subject }: NeedsYouQuestion): ReadonlyArray<string> {
+  const title = run === null ? [] : [run.title];
+  return subject === null ||
+    (subject.title === "" && subject.url === null) ||
+    run?.title.includes(subject.label) === true
+    ? title
+    : [[subject.label, subject.title].filter(Boolean).join(" "), ...title];
+}
+
 function runSubject(run: WorkflowRun | null): {
   readonly subject: NeedsYouSubject | null;
   readonly projectId: ProjectId | null;

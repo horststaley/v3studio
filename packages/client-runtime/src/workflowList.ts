@@ -6,7 +6,6 @@ import type {
   WorkflowStep,
   WorkflowSummary,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -134,12 +133,13 @@ export function workflowList(
     title: rows[0]!.project,
     rows: [...rows].sort((left, right) => rank(left) - rank(right)),
   }));
-  const waits = (group: WorkflowListProject) =>
-    group.rows.some((row) => workflowNeedsPerson(row.node)) ? 0 : group.title === null ? 2 : 1;
+  const place = (group: WorkflowListProject) =>
+    (group.rows.some((row) => workflowNeedsPerson(row.node)) ? 0 : 2) +
+    (group.title === null ? 1 : 0);
   return {
     projects: groups.sort(
       (left, right) =>
-        waits(left) - waits(right) || (left.title ?? "").localeCompare(right.title ?? ""),
+        place(left) - place(right) || (left.title ?? "").localeCompare(right.title ?? ""),
     ),
     background,
   };
@@ -150,14 +150,6 @@ function put<K, V>(map: Map<K, V[]>, key: K, value: V) {
   if (known === undefined) map.set(key, [value]);
   else known.push(value);
 }
-
-/** When a thread's agent last wrote, or null when it hasn't, as far as this app knows. */
-const lastWrote = (thread: EnvironmentThreadShell): string | null => {
-  const latest = thread.source.latestVisibleMessage;
-  return latest?.role === "assistant"
-    ? DateTime.formatIso(latest.updatedAt)
-    : (thread.latestRun?.completedAt ?? null);
-};
 
 /** Since when a run is where it is: asked, stopped, begun its step, or ended. */
 const since = (node: WorkflowRunNode): string => {
@@ -209,7 +201,8 @@ export function workflowListWords(
         title,
         state: null,
         line: dispatcherLine(run, thread, resolve, clock),
-        since: thread === null ? null : lastWrote(thread),
+        // Its last turn's end is when it last wrote; while one goes on, when the chat last changed.
+        since: thread === null ? null : (thread.latestRun?.completedAt ?? thread.updatedAt),
       };
 }
 

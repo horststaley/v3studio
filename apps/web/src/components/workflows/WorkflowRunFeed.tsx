@@ -67,6 +67,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowReferenceThreadId,
   workflowRunChildren,
   readWorkflowQuestion,
   workflowAgentSummary,
@@ -338,7 +339,10 @@ export function WorkflowRunFeed({
   const chat = dispatcher ? workflowChatOf(run, steps) : null;
   /** A dispatcher reads as the times it was woken; all steps are its timeline, as any run's. */
   const log = dispatcher && !all;
-  const references = detail.data?.references ?? [];
+  // A thread with no title would be a chip that only says "thread"; the steps open their own.
+  const references = (detail.data?.references ?? []).filter(
+    (reference) => reference.title !== "" || workflowReferenceThreadId(reference) === null,
+  );
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
   const chip = (reference: WorkflowRunReference, small = false) => (

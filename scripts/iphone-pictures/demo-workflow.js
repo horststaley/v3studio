@@ -1,9 +1,27 @@
-// The questions waiting on the demo server, which loads this from its workflows folder and hands it
-// these globals.
-/* global T3, Effect, Schema */
-const { workflow, ask, title } = T3;
+// The runs on the demo server, which loads this from its workflows folder and hands it these globals.
+/* global T3, Effect, Schema, dispatcherSteps */
+const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
-const Demo = Schema.Struct({ kind: Schema.String });
+const Demo = Schema.Struct({ kind: Schema.String, project: Schema.String });
+
+/** The ticket a run is about, which puts the run in its project. */
+const ticket = (projectId, key, name) =>
+  Effect.andThen(
+    title(`${key}: ${name}`),
+    subject({
+      projectId,
+      tracker: "linear",
+      host: "linear.app",
+      scope: "DEMO",
+      key,
+      displayKey: key,
+      title: name,
+      url: `https://linear.app/demo/issue/${key}`,
+    }),
+  );
+const did = (name, label, value = null) =>
+  step(name, { returns: Schema.Json, label }, Effect.succeed(value));
+const forever = (name, label) => wait(name, { returns: Schema.Json, label });
 
 export const demo = workflow(
   "demo-ticket",
@@ -13,9 +31,9 @@ export const demo = workflow(
     payload: Demo,
     asks: { merge: "Merge this?", design: "Is the design right?", naming: "Naming" },
   },
-  Effect.fn(function* ({ kind }) {
+  Effect.fn(function* ({ kind, project }) {
     if (kind === "merge") {
-      yield* title("DEMO-12: Show the week's rain on the garden page");
+      yield* ticket(project, "DEMO-12", "Show the week's rain on the garden page");
       yield* ask("merge", {
         kind: "merge",
         title: "Merge DEMO-12, the week's rain on the garden page?",
@@ -35,7 +53,7 @@ export const demo = workflow(
         },
       });
     } else if (kind === "design") {
-      yield* title("DEMO-15: Water the beds by weather");
+      yield* ticket(project, "DEMO-15", "Water the beds by weather");
       yield* ask("design", {
         kind: "design",
         title: "Is this design right for DEMO-15?",
@@ -47,13 +65,112 @@ export const demo = workflow(
           body: `## Design\n\n${Array.from({ length: 14 }, (_, index) => `${index + 1}. The controller reads the forecast at 5 am and waters only the beds that will stay dry. If the forecast is missing it uses yesterday's.`).join("\n\n")}`,
         },
       });
+    } else if (kind === "review") {
+      yield* ticket(project, "DEMO-21", "Warn before the first frost");
+      yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
+      yield* did("build", {
+        title: "The builder is working",
+        outcome: () => "Opened a pull request",
+      });
+      yield* did("review/1", {
+        title: "Reviewer 1 is reviewing",
+        group: "Round 1",
+        outcome: () => "Reviewer 1 asked for 2 changes",
+      });
+      yield* forever("review/2", { title: "Reviewer 1 is reviewing", group: "Round 2" });
+    } else if (kind === "build") {
+      yield* ticket(project, "DEMO-22", "Print the bed labels");
+      yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
+      yield* forever("build", { title: "The builder is working" });
     } else {
-      yield* title("DEMO-18: Name the beds");
+      yield* ticket(project, "GLASS-3", "Name the beds");
       yield* ask("naming", {
         kind: "naming",
         title: "Can two beds have the same name?",
         choices: ["No, names are unique", "Yes, that's fine"],
       });
     }
+  }),
+);
+
+// A dispatcher as the loop's own reads: its steps have the same names and hold the same messages.
+// demo-loop.ts then makes the wakes' steps ones of an agent, in the thread it put there.
+const WAKES = [
+  [
+    '1. The run "DEMO-9 Count the seed packets" ended. It said: "Merged #41".',
+    "DEMO-9 is done. I started DEMO-21 next, since frost is due this week.",
+  ],
+  [
+    "1. Fewer runs are going than you may have at once.",
+    "I started DEMO-22, the smallest ticket that waits.",
+  ],
+  [
+    '1. The run "DEMO-15 Water the beds by weather" asks a question.',
+    "DEMO-15's design is ready for you to read. Nothing else waits on it.",
+  ],
+  [
+    '1. The owner answered your question "Which beds come first?" with "The herbs".',
+    "Thanks. I put the herbs first in DEMO-24.",
+  ],
+  [
+    '1. The run "DEMO-12 Show the week\'s rain on the garden page" asks a question.',
+    "DEMO-12 passed both reviews and is ready to merge.",
+  ],
+];
+
+export const dispatcher = workflow(
+  "demo-dispatcher",
+  {
+    version: 1,
+    title: "Project dispatcher",
+    payload: Demo,
+    listed: "dispatcher",
+    steps: dispatcherSteps,
+  },
+  Effect.fn(function* () {
+    yield* title("garden's dispatcher");
+    yield* did("thread", undefined, "I'm looking after the garden's tickets now.");
+    for (const [index, [text, answer]] of WAKES.entries()) {
+      yield* did(`batch/${index + 1}`, undefined, { count: 1, text: `News:\n${text}` });
+      yield* did(`wake/${index + 1}/0`, undefined, answer);
+    }
+    yield* forever(`events/${WAKES.length + 1}`);
+  }),
+);
+
+export const wakeUp = workflow(
+  "demo-wake-up",
+  {
+    version: 1,
+    title: "A dispatcher's wake-up",
+    payload: Schema.Struct({ minutes: Schema.Number }),
+    listed: "background",
+    // It stays failed for as long as the pictures take.
+    resumeAfter: ["12 hours"],
+  },
+  Effect.fn(function* ({ minutes }) {
+    yield* title("Wake-up for Garden's dispatcher");
+    if (minutes === 0) {
+      yield* step(
+        "tell",
+        { returns: Schema.Json, label: { title: "Telling the dispatcher" } },
+        Effect.fail(new Error("The dispatcher's chat could not be reached")),
+      );
+    }
+    yield* sleep("until", `${minutes} minutes`);
+  }),
+);
+
+export const watcher = workflow(
+  "demo-watcher",
+  {
+    version: 1,
+    title: "Watches a dispatcher's tickets",
+    payload: Demo,
+    listed: "background",
+  },
+  Effect.fn(function* () {
+    yield* title("Watching Garden's tickets");
+    yield* forever("news", { title: "Waiting for news" });
   }),
 );

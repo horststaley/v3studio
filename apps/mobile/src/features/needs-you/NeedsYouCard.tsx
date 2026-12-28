@@ -1,9 +1,10 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  NeedsYouItem,
-  NeedsYouQuestion,
-  NeedsYouThread,
+import {
+  needsYouAbout,
+  type NeedsYouItem,
+  type NeedsYouQuestion,
+  type NeedsYouThread,
 } from "@t3tools/client-runtime/state/needs-you";
 import {
   buildPendingUserInputAnswers,
@@ -94,13 +95,7 @@ function QuestionCard({
   const openThread = question.thread === null ? null : threadOpener(question.thread);
   return (
     <>
-      <Context
-        item={item}
-        lines={[
-          ...(subject === undefined ? [] : [workflowSubjectLine(subject)]),
-          ...(item.run === null ? [] : [item.run.title]),
-        ]}
-      />
+      <Context item={item} lines={needsYouAbout(item)} />
       <View className="px-3.5 py-3">
         <WorkflowQuestionCard
           environmentId={environmentId}

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { T, part, plural, useGT } from "gt-react-native";
 import { use, useEffect, useState } from "react";
@@ -29,7 +29,7 @@ function ItemRow(props: {
   const { item } = props;
   const gt = useGT();
   const project = useNeedsYouProjectTitle(item);
-  const where = item.kind === "question" ? (item.run?.title ?? null) : item.thread.title;
+  const where = item.kind === "question" ? needsYouAbout(item).join(" · ") : item.thread.title;
   const title =
     item.kind === "question"
       ? item.title
@@ -40,15 +40,7 @@ function ItemRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={[
-        project,
-        item.kind === "question" ? item.subject?.label : null,
-        title,
-        where,
-        props.serverLabel,
-      ]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={[project, title, where, props.serverLabel].filter(Boolean).join(", ")}
       className={cn(
         "gap-1 border-b border-l-2 border-b-border-subtle border-l-transparent px-5 py-3 active:bg-subtle",
         props.selected && "border-l-primary bg-subtle",
@@ -61,11 +53,6 @@ function ItemRow(props: {
             {project}
           </Text>
         )}
-        {item.kind === "question" && item.subject !== null ? (
-          <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {item.subject.label}
-          </Text>
-        ) : null}
         <Text className="ms-auto text-xs text-foreground-muted">
           <RelativeTime timestamp={item.since} />
         </Text>
@@ -73,7 +60,7 @@ function ItemRow(props: {
       <Text className="font-t3-medium text-base text-foreground" numberOfLines={2}>
         {title}
       </Text>
-      {where === null && props.serverLabel === null ? null : (
+      {where === "" && props.serverLabel === null ? null : (
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {[where, props.serverLabel].filter(Boolean).join(" · ")}
         </Text>

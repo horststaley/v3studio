@@ -13,7 +13,9 @@ import {
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
+  needsYouAbout,
   needsYouItems,
+  type NeedsYouQuestion,
   needsYouQuestionKey,
   needsYouThreadKey,
   needsYouUnlisted,
@@ -214,6 +216,17 @@ describe("needsYouItems", () => {
       projectId: null,
       subject: { label: "thread", title: "", url: null },
     });
+  });
+
+  it("says once what a question's run is about", () => {
+    const about = (title: string, subject: NeedsYouQuestion["subject"]) =>
+      needsYouAbout({ run: { ...run("run-1"), title }, subject } as NeedsYouQuestion);
+    const ticket = { label: "LUM-42", title: "Faster cache", url: "https://example.com/LUM-42" };
+    expect(about("LUM-42 Faster cache", ticket)).toEqual(["LUM-42 Faster cache"]);
+    expect(about("Nightly check", ticket)).toEqual(["LUM-42 Faster cache", "Nightly check"]);
+    expect(about("Nightly check", { label: "thread", title: "", url: null })).toEqual([
+      "Nightly check",
+    ]);
   });
 
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {

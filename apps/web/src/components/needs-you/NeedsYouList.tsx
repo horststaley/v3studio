@@ -1,4 +1,4 @@
-import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
 import { T, part, plural, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -18,7 +18,7 @@ function ItemRow({
   readonly serverLabel: string | null;
   readonly onSelect: () => void;
 }) {
-  const where = item.kind === "question" ? (item.run?.title ?? null) : item.thread.title;
+  const where = item.kind === "question" ? needsYouAbout(item).join(" · ") : item.thread.title;
   return (
     <li>
       <button
@@ -35,9 +35,6 @@ function ItemRow({
           <span className="min-w-0 truncate font-medium text-foreground/80 empty:hidden">
             {project}
           </span>
-          {item.kind === "question" && item.subject !== null ? (
-            <span className="min-w-0 truncate">{item.subject.label}</span>
-          ) : null}
           <span className="ms-auto shrink-0">
             <RelativeLabel value={item.since} />
           </span>
@@ -51,9 +48,9 @@ function ItemRow({
             <T>Waiting for your answer</T>
           )}
         </span>
-        {where === null && serverLabel === null ? null : (
+        {where === "" && serverLabel === null ? null : (
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {where === null ? null : <span className="min-w-0 truncate">{where}</span>}
+            {where === "" ? null : <span className="min-w-0 truncate">{where}</span>}
             {serverLabel === null ? null : (
               <span className="shrink-0 rounded border px-1">{serverLabel}</span>
             )}

@@ -16,6 +16,7 @@ import {
   workflowStepLabel,
   workflowStepOutcomeAmong,
   workflowPicturedSteps,
+  workflowReferenceLabel,
   workflowStepTitle,
   workflowRunNowMs,
   workflowRunTitle,
@@ -939,7 +940,13 @@ export function WorkflowInbox({
         runProblem={runProblem}
         boxRef={viewerBox}
         scrollRef={attachViewerScroll}
-        backTo={runShown ? "run" : "question"}
+        backTo={
+          !runShown
+            ? "question"
+            : current !== null && workflowInboxChat(current) !== null
+              ? "log"
+              : "run"
+        }
         onBack={closeLinked}
       />
     );
@@ -1515,6 +1522,7 @@ function InboxPreview({
                 >
                   <WorkflowReferenceChip
                     reference={reference}
+                    small={title.includes(workflowReferenceLabel(reference))}
                     open={isShown(reference)}
                     onOpen={(opener) => onOpenLink(reference, opener)}
                   />
@@ -1817,7 +1825,7 @@ function LinkedViewer({
   readonly environmentId: EnvironmentId;
   readonly tab: WorkflowPaneTab;
   /** What lies under the item, which Back returns to. */
-  readonly backTo: "run" | "question";
+  readonly backTo: "run" | "question" | "log";
   /** Null until the run's references load, or when the run has no such item. */
   readonly reference: WorkflowRunSubject | null;
   /** Why the item cannot show, once known: no run named, the run not loading, or no such item. */
@@ -1840,7 +1848,13 @@ function LinkedViewer({
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
         <Button size="compact" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
-          {backTo === "run" ? <T>Back to run</T> : <T>Back to question</T>}
+          {backTo === "log" ? (
+            <T context="opens the log of what a project's dispatcher did">Its log</T>
+          ) : backTo === "run" ? (
+            <T>Back to run</T>
+          ) : (
+            <T>Back to question</T>
+          )}
           <Kbd>Esc</Kbd>
         </Button>
         <span className="flex-1" />
