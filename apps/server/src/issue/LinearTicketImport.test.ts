@@ -2,7 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
+import {
+  IssueTrackerAccountId,
+  IssueTrackerKind,
+  type IssueTrackerProjectBinding,
+} from "@t3tools/contracts/issue";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { TicketImportAction } from "@t3tools/contracts/ticketImport";
 import { parseLinearIssueUrl } from "@t3tools/issue-tracker-linear/shared/issueUrl";
@@ -786,10 +790,10 @@ describe("LinearTicketImport", () => {
         {
           id: "p-garden",
           name: "Garden",
-          issues: [linearIssue("MOB-7", { previousIdentifiers: ["OLD-1600", "NEW-1600"] })],
+          issues: [linearIssue("MOB-7", { previousIdentifiers: ["X-1600", "LATER-1600"] })],
         },
-        { id: "p-shed", name: "Shed", issues: [linearIssue("OLD-3")] },
-        { id: "p-barn", name: "Barn", issues: [linearIssue("NEW-3")] },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("X-3")] },
+        { id: "p-barn", name: "Barn", issues: [linearIssue("LATER-3")] },
       ],
       files: {},
     };
@@ -806,14 +810,14 @@ describe("LinearTicketImport", () => {
       `;
       yield* look;
       yield* over("p-shed");
-      expect(yield* counters).toEqual([{ prefix: "OLD", next_number: 1000 }]);
+      expect(yield* counters).toEqual([{ prefix: "X", next_number: 1000 }]);
       yield* bring;
       expect(yield* counters).toEqual([
         { prefix: "MOB", next_number: 1000 },
-        { prefix: "OLD", next_number: 3000 },
+        { prefix: "X", next_number: 3000 },
       ]);
       yield* over("p-barn");
-      expect(yield* counters).toContainEqual({ prefix: "NEW", next_number: 3000 });
+      expect(yield* counters).toContainEqual({ prefix: "LATER", next_number: 3000 });
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
@@ -860,6 +864,21 @@ describe("LinearTicketImport", () => {
       const pasted = yield* issues.resolveUrl("https://linear.app/demo/issue/DEMO-2", GARDEN);
       expect(pasted).toMatchObject({ projectId: GARDEN, tracker: LINEAR });
       expect(asked).toEqual([second, null, second]);
+
+      // On Linear again, by hand and in another workspace, its links are read with that account.
+      const bind = (binding: IssueTrackerProjectBinding) =>
+        bindings.set({ projectId: GARDEN, binding, updatedAt });
+      yield* bind({ tracker: LINEAR, scope: "DEMO" });
+      asked.length = 0;
+      expect(
+        yield* Effect.flip(issues.resolveUrl("https://linear.app/demo/issue/DEMO-2", GARDEN)),
+      ).toMatchObject({ reason: "not-found" });
+      expect(asked).toEqual([null]);
+      // From there back to V3 Studio, the way back still leads to the account it moved from.
+      yield* bind({ tracker: V3, scope: "DEMO" });
+      expect(yield* act({ _tag: "go-back" })).toMatchObject({ moved: false });
+      expect((yield* bindings.list(GARDEN)).get(GARDEN)).toMatchObject({ accountId: second });
+
       // One whose account is gone falls back on the first.
       yield* bindings.removeAccount({ tracker: LINEAR, accountId: second });
       yield* issues.detail({ ...stays, refresh: true });

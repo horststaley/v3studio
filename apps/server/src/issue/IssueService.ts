@@ -463,8 +463,12 @@ const make = Effect.gen(function* () {
     });
   const readBindings = (projectId?: ProjectId) =>
     bindings.list(projectId).pipe(Effect.mapError(bindingUnread));
+  /** The one a project last read a tracker it has left with, or undefined if it never did. */
   const pastAccount = (projectId: ProjectId, tracker: IssueTrackerKind) =>
-    bindings.pastAccount(projectId, tracker).pipe(Effect.mapError(bindingUnread));
+    bindings.pastAccounts(projectId, tracker).pipe(
+      Effect.map((accounts) => accounts[0]),
+      Effect.mapError(bindingUnread),
+    );
 
   /**
    * One project's own tickets. Those that came over are for its agents and workflows only once it
@@ -1527,9 +1531,11 @@ const make = Effect.gen(function* () {
         }
       }
       // No project is bound to the tracker with the account that is left: the caller's project, the
-      // No project included, reads the link with the one it used, or the environment's.
+      // No project included, reads the link with the one it used, or the environment's. One that is
+      // still on the tracker has had its turn above, with its own account.
       const past =
-        preferredProjectId === undefined
+        preferredProjectId === undefined ||
+        onTracker.some((project) => project.project.id === preferredProjectId)
           ? undefined
           : yield* pastAccount(preferredProjectId, tracker);
       if (accounts.length === 0 && preferredProjectId === undefined) {

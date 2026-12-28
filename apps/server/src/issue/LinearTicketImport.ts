@@ -448,7 +448,7 @@ const make = Effect.gen(function* () {
    */
   const raisePastKeys = (sourceId: string | null) => sql`
     UPDATE builtin_issue_scopes SET next_number = MAX(next_number, COALESCE((
-      SELECT (MAX(CAST(SUBSTR(old.value, LENGTH(prefix) + 2) AS INTEGER)) + 1499) / 1000 * 1000
+      SELECT (MAX(CAST(SUBSTR(old.value, LENGTH(builtin_issue_scopes.prefix) + 2) AS INTEGER)) + 1499) / 1000 * 1000
       FROM builtin_issue_sources o, json_each(o.keys_json) old
       WHERE old.value LIKE builtin_issue_scopes.prefix || '-%'
         AND (${sourceId} IS NULL OR o.source_id = ${sourceId})
@@ -920,7 +920,7 @@ const make = Effect.gen(function* () {
     // another workspace's.
     if (
       before !== null &&
-      (yield* bindings.pastAccount(projectId, before.tracker)) !== (before.accountId ?? null)
+      !(yield* bindings.pastAccounts(projectId, before.tracker)).includes(before.accountId ?? null)
     ) {
       const name = trackerName(before);
       return yield* refused(

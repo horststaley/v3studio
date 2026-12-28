@@ -56,12 +56,12 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       ReadonlyMap<ProjectId, IssueTrackerProjectBinding>,
       IssueTrackerBindingsRepositoryError
     >;
-    /** The account a project last read a tracker it has left with, or undefined if it never did. */
-    readonly pastAccount: (
+    /** The accounts a project read a tracker with before it left it, the last one first. */
+    readonly pastAccounts: (
       projectId: ProjectId,
       tracker: IssueTrackerKind,
     ) => Effect.Effect<
-      IssueTrackerAccountId | null | undefined,
+      ReadonlyArray<IssueTrackerAccountId | null>,
       IssueTrackerBindingsRepositoryError
     >;
     /** Null unbinds. */
@@ -197,14 +197,14 @@ const make = Effect.gen(function* () {
         Effect.mapError(toSqlOrDecodeError("listIssueTrackerBindings", "IssueTrackerBinding")),
       ),
     ),
-    pastAccount: Effect.fn("IssueTrackerBindingsRepository.pastAccount")(
+    pastAccounts: Effect.fn("IssueTrackerBindingsRepository.pastAccounts")(
       (projectId, tracker) =>
         sql<{ readonly account_id: IssueTrackerAccountId | null }>`
           SELECT account_id FROM issue_tracker_past_bindings
-          WHERE project_id = ${projectId} AND tracker = ${tracker} ORDER BY id DESC LIMIT 1
-        `.pipe(Effect.map((rows) => rows[0]?.account_id)),
+          WHERE project_id = ${projectId} AND tracker = ${tracker} ORDER BY id DESC
+        `.pipe(Effect.map((rows) => rows.map((row) => row.account_id))),
       Effect.mapError(
-        (cause) => new PersistenceSqlError({ operation: "pastIssueTrackerAccount", cause }),
+        (cause) => new PersistenceSqlError({ operation: "pastIssueTrackerAccounts", cause }),
       ),
     ),
     set: Effect.fn("IssueTrackerBindingsRepository.set")(
