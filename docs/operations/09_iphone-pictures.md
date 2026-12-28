@@ -67,7 +67,8 @@ and pair with it (`scripts/mobile-showcase.ts`), and the loop's workflows. It ta
 on GitHub, walks the same pages as `check`, and posts the commit status `iPhone check` on that head:
 pending while it runs, then success only if every step passed, or failure with what was missed. A
 later push has no status until `gate` runs again. The status says that the steps passed, not that a
-person looked at the pictures.
+person looked at the pictures. The counts below, such as of crashes, are in the status of a success; a
+failure names the missed steps instead, and `report.txt` has the counts of both.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
