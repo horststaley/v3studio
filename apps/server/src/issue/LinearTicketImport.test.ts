@@ -625,6 +625,45 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
   });
 
+  it.effect("keeps a counter that a restore brings past what Linear gave out", () => {
+    const linear: LinearWorld = {
+      projects: [
+        {
+          id: "p-garden",
+          name: "Garden",
+          issues: [linearIssue("DEMO-12", { previousIdentifiers: ["OLD-1600"] })],
+        },
+        { id: "p-shed", name: "Shed", issues: [linearIssue("DEMO-1000")] },
+      ],
+      files: {},
+    };
+    const scope = (prefix: string) => ({
+      prefix,
+      nextNumber: 1000,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      states: [{ name: "Todo", category: "open" as const, closeReason: null }],
+      labels: [],
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      expect((yield* look).preview?.nextKeys).toEqual(["DEMO-2000"]);
+      yield* BuiltInIssueBackup.importTickets({
+        format: "v3studio-tickets",
+        version: 1,
+        exportedAt: "2026-01-01T00:00:00.000Z",
+        scopes: [scope("DEMO"), scope("OLD")],
+        issues: [],
+      });
+      expect(
+        yield* sql`SELECT prefix, next_number FROM builtin_issue_scopes ORDER BY prefix`,
+      ).toEqual([
+        { prefix: "DEMO", next_number: 2000 },
+        { prefix: "GEN", next_number: 1000 },
+        { prefix: "OLD", next_number: 3000 },
+      ]);
+    }).pipe(Effect.provide(freshServer(linearStandIn(linear))));
+  });
+
   it.effect("asks again, at the move, about the prefixes of an earlier look too", () => {
     const linear: LinearWorld = {
       projects: [

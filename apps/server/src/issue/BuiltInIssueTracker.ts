@@ -30,6 +30,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { setupGivenOut } from "./givenOutKeys.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 export const KIND = IssueTrackerKind.make("v3studio");
@@ -464,6 +465,7 @@ export const setup = Effect.gen(function* () {
     )
   `.pipe(Effect.orDie);
 
+  yield* setupGivenOut(sql).pipe(Effect.orDie);
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
 });
 
