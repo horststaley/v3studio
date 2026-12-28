@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   WorkflowRun,
   WorkflowRunsSnapshot,
@@ -108,25 +108,6 @@ export const workflowListTitle = (
 const rank = ({ kind, node }: WorkflowListRow) =>
   kind === "dispatcher" ? 0 : workflowNeedsPerson(node) ? 1 : node.run.endedAt === null ? 2 : 3;
 
-/** What the list opens on: Running while any work is under way or waits on a person, else All. */
-export const workflowListOpensOn = ({
-  workflows,
-  runs,
-  questions,
-}: WorkflowRunsSnapshot): WorkflowListTab => {
-  const background = new Set(
-    workflows.flatMap(({ name, listed }) => (listed === "background" ? [name] : [])),
-  );
-  const asking = new Set(questions.map((question) => question.runId));
-  const work = (run: WorkflowRun) =>
-    asking.has(run.runId) ||
-    run.status === "paused" ||
-    (run.endedAt === null &&
-      run.parentRunId === null &&
-      (run.byHand === true || !background.has(run.workflow)));
-  return runs.some(work) ? "running" : "all";
-};
-
 /** Whether a run, or one it invoked, hasn't ended: a cancelled run's own can still go on or ask. */
 const underWay = (node: WorkflowRunNode): boolean =>
   node.run.endedAt === null || node.children.some(underWay);
@@ -211,6 +192,17 @@ export function workflowList(
     background,
   };
 }
+
+/** What the list opens on: Running while it has a piece of work to show, else All. */
+export const workflowListOpensOn = (snapshot: WorkflowRunsSnapshot): WorkflowListTab => {
+  // Which project a run is in only says where its row goes, not whether it has one.
+  const running = workflowList(snapshot, "running", {
+    environmentId: EnvironmentId.make("any"),
+    threadOf: () => undefined,
+    projectTitle: () => null,
+  });
+  return running.projects.length > 0 ? "running" : "all";
+};
 
 function put<K, V>(map: Map<K, V[]>, key: K, value: V) {
   const known = map.get(key);

@@ -315,7 +315,7 @@ function Rail(props: { readonly first: boolean; readonly last: boolean }) {
   );
 }
 
-/** Where a fork leaves the rail under its mark, and where it rejoins below its last step. */
+/** Where a fork leaves the rail above its first step, and where it rejoins below its last. */
 function BranchOut(props: { readonly palette: Palette }) {
   return (
     <Svg
@@ -323,7 +323,7 @@ function BranchOut(props: { readonly palette: Palette }) {
       width={32}
       height={24}
       viewBox="0 0 32 24"
-      style={[styles.absolute, { left: 9, top: ROW / 2 + 10 }]}
+      style={[styles.absolute, { left: 9, top: SUB_ROW / 2 - 24 }]}
     >
       <Path
         d="M1 0V3Q1 10 8 10H23Q30 10 30 17V24"
@@ -635,26 +635,34 @@ export function WorkflowTimeline(props: {
         branch: true,
         body: (
           <>
-            <TimelineRow
-              tone={
-                row.beats.some(asks)
-                  ? "input"
-                  : working
-                    ? "working"
-                    : running > 0
-                      ? "quiet"
-                      : row.beats.some((beat) => beat.status === "failed")
-                        ? "failed"
-                        : "done"
-              }
-              palette={palette}
-              name={workflowTogetherName(row.beats, m)}
-              aside={null}
-              verb={working ? gt`${{ count: running }} running` : null}
-              time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
-            />
-            <BranchOut palette={palette} />
             <View>
+              {/* From the fork's mark down to its branch, however many lines its name takes. */}
+              <View
+                pointerEvents="none"
+                className="absolute w-0.5 bg-border"
+                style={{ left: 9, top: ROW / 2 + 10, bottom: 24 - SUB_ROW / 2 }}
+              />
+              <TimelineRow
+                tone={
+                  row.beats.some(asks)
+                    ? "input"
+                    : working
+                      ? "working"
+                      : running > 0
+                        ? "quiet"
+                        : row.beats.some((beat) => beat.status === "failed")
+                          ? "failed"
+                          : "done"
+                }
+                palette={palette}
+                name={workflowTogetherName(row.beats, m)}
+                aside={null}
+                verb={working ? gt`${{ count: running }} running` : null}
+                time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
+              />
+            </View>
+            <View>
+              <BranchOut palette={palette} />
               {row.beats.map((beat, index) => {
                 const first = index === 0;
                 const last = index === row.beats.length - 1;

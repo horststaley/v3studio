@@ -305,6 +305,8 @@ describe("the list of work", () => {
     expect(opensOn([wake("mine", { byHand: true })])).toBe("running");
     expect(opensOn([wake("stuck", failedAt("until"))])).toBe("running");
     expect(opensOn([wake("asking")], [asks("asking")])).toBe("running");
+    const cancelled = run("stopping", { ...done(3), status: "cancelled" });
+    expect(opensOn([cancelled, run("going", { parentRunId: "stopping" })])).toBe("running");
   });
 
   it("opens the chat a run is about, and the one a dispatcher keeps, from the run's page", () => {
