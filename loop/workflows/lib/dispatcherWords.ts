@@ -12,6 +12,8 @@ const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const RUN = new RegExp(String.raw`^The run ${QUOTED}(.*)$`);
 const SAID = new RegExp(String.raw`It said: ${QUOTED}\.`);
 const ANSWERED = new RegExp(String.raw`^The owner answered your question ${QUOTED}`);
+// A run its workflow gave no title is titled its workflow and its key, which the loop makes.
+const UNTITLED = /^(\S+) loop\/\S+$/;
 const NAME_KEPT = 60;
 
 const unquoted = (quoted: string): string => {
@@ -22,6 +24,12 @@ const unquoted = (quoted: string): string => {
   }
 };
 const cut = (text: string) => (text.length <= NAME_KEPT ? text : `${text.slice(0, NAME_KEPT)}…`);
+/** What a run is called: its ticket, else its title, else its workflow's name as words. */
+const nameOf = (title: string): string => {
+  const words = UNTITLED.exec(title)?.[1]?.replace(/[-_]+/g, " ");
+  if (words !== undefined) return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+  return TICKET.exec(title)?.[1] ?? cut(title);
+};
 
 /** One numbered line of a wake's message, as why it was woken. */
 const whyOf = (line: string): string | undefined => {
@@ -35,8 +43,7 @@ const whyOf = (line: string): string | undefined => {
   const what = (run[2] ?? "").trim();
   const quoted = SAID.exec(line)?.[1];
   const said = quoted === undefined ? undefined : unquoted(quoted);
-  const key = TICKET.exec(title)?.[1];
-  const name = key ?? cut(title);
+  const name = nameOf(title);
   const ended = /^(ended|stopped|was skipped|was cancelled)\b/.exec(what)?.[1];
   if (ended !== undefined) {
     if (/^Wake-up(:| for) /.test(title)) {
@@ -47,7 +54,7 @@ const whyOf = (line: string): string | undefined => {
       return `Experiment started: ${cut(title.slice("Experiment: ".length))}`;
     }
     // A proposal or a site ends by saying what the owner decided.
-    if (key === undefined && ended === "ended" && said !== undefined) return said;
+    if (!TICKET.test(title) && ended === "ended" && said !== undefined) return said;
     return ended === "ended" && said?.startsWith("Merged") ? `${name} merged` : `${name} ${ended}`;
   }
   if (what.startsWith("paused ")) return `${name} paused: a step failed`;

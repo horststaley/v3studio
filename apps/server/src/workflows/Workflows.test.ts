@@ -3034,6 +3034,39 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a dispatcher's many runs push no other run out of the list", () =>
+  Effect.gen(function* () {
+    const exposed = exposedStore();
+    const { boot, database } = yield* harness(exposed.layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const store = yield* exposed.store;
+        const sql = yield* SqlClient.SqlClient;
+        const ran = (runId: string, workflow: string) =>
+          store.runStarted({
+            runId,
+            workflow,
+            version: 1,
+            engineTag: `${workflow}@1`,
+            idempotencyKey: runId,
+            input: {},
+          });
+        yield* ran("ticket", "about");
+        // Before the test clock's start, 1970.
+        yield* sql`UPDATE workflow_runs SET started_at = '1960-01-01T00:00:00.000Z'`;
+        for (let n = 0; n < 501; n++) {
+          yield* ran(`old${n}`, "chatRun");
+          yield* store.runEnded(`old${n}`, "completed", null, null);
+        }
+        const { runs } = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists((yield* Workflows.Workflows).watch)),
+        );
+        assert.isTrue(runs.some((run) => run.runId === "ticket"));
+      }).pipe(Effect.provide(database)),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();

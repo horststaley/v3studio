@@ -1202,9 +1202,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ];
     },
   );
-  const background = summaries.flatMap(({ name, listed }) =>
-    listed === "background" ? [name] : [],
-  );
+  // A dispatcher's runs before its last are background too.
+  const background = summaries.flatMap(({ name, listed }) => (listed === undefined ? [] : [name]));
   const dispatchers = summaries.flatMap(({ name, listed }) =>
     listed === "dispatcher" ? [name] : [],
   );

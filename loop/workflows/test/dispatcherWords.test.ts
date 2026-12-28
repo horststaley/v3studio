@@ -34,6 +34,12 @@ describe("a dispatcher's run, in words", () => {
     );
     expect(why("asks", { detail: "Merge it?" })).toBe("GEN-249 asks you a question");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");
+    // An experiment's run its workflow gave no title is known by its workflow and its key.
+    const untitled = `price-check loop/dispatcher-experiments/project-1/${"0a".repeat(16)}/`;
+    expect(why("asks", { title: untitled, detail: "Go on?" })).toBe(
+      "Price check asks you a question",
+    );
+    expect(why("ended", { title: untitled, status: "completed" })).toBe("Price check ended");
     expect(why("ready", { runId: null, detail: "1 of 2" })).toBe("Tickets wait to be started");
     expect(why("idle", { runId: null, detail: "0 of 2" })).toBe("No ticket is left to start");
     // The second is how a wake-up was titled before; such runs may still be going.
