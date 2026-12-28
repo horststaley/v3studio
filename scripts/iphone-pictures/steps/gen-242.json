@@ -18,11 +18,8 @@
       "control:Source control & issues",
       "control:V3 Studio",
       "control:Bring tickets over from Linear",
-      "control:Linear project",
-      "The old shed (OLD)",
       "control:Goes to",
-      "control:Tool house",
-      "control:Look"
+      "control:Tool house"
     ],
     "shows": "12 tickets will come over",
     "on": ["duo-folded", "duo-open"]
@@ -34,11 +31,8 @@
       "control:Source control & issues",
       "control:V3 Studio",
       "control:Bring tickets over from Linear",
-      "control:Linear project",
-      "The old shed (OLD)",
       "control:Goes to",
       "control:Tool house",
-      "control:Look",
       "control:Bring 12 tickets over"
     ],
     "shows": "12 tickets came over",
@@ -77,7 +71,9 @@
       "control:Settings",
       "control:Source control & issues",
       "control:V3 Studio",
-      "control:Bring tickets over from Linear"
+      "control:Bring tickets over from Linear",
+      "control:Goes to",
+      "control:Boat house"
     ],
     "shows": "This project uses V3 Studio's tickets now.",
     "on": ["duo-folded", "pro-upright"]

@@ -1,5 +1,5 @@
 // A stand-in for Linear with made-up projects, for the page that brings tickets over. The demo
-// server has brought one over, and one more that it moved to its own tracker.
+// server has looked at one, brought one over, and moved one more to its own tracker.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -44,7 +44,7 @@ const STATES = {
 
 type Ticket = readonly [title: string, state: keyof typeof STATES, extra?: "picture" | "lost file"];
 
-/** Not brought over yet. */
+/** Looked at, and not brought over yet. */
 const SHED: ReadonlyArray<Ticket> = [
   ["Paint the shed's door", "Done"],
   ["Hang the ladder on the back wall", "Done"],
@@ -205,14 +205,16 @@ export const startLinear = Effect.fn("startLinear")(function* (baseDir: string) 
         return yield* new ScenarioError({ message: `No tickets came over: ${at?.problem}` });
       }
     });
-    yield* addProject("tool-house", "Tool house");
+    const tools = yield* addProject("tool-house", "Tool house");
     const pond = yield* addProject("fish-pond", "Fish pond");
     const boats = yield* addProject("boat-house", "Boat house");
     yield* client["issueTrackers.bindProject"]({
       projectId: boats,
       binding: { tracker: IssueTrackerKind.make("linear"), scope: "BOAT" },
     });
-    // The page opens on the one looked at last.
+    // The page opens on the one looked at last. Each step picks its own, so it doesn't matter which
+    // ones were walked before it.
+    yield* act(tools, { _tag: "look", sourceId: "shed" });
     yield* act(pond, { _tag: "look", sourceId: "lake" });
     yield* act(pond, { _tag: "bring" });
     yield* act(boats, { _tag: "look", sourceId: "boat" });
