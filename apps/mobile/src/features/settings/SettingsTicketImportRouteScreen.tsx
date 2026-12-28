@@ -11,7 +11,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { TicketImportAction } from "@t3tools/contracts/ticketImport";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -134,58 +134,41 @@ function TicketImportPageContent({
           ? { footer: gt`Connect Linear under Issue trackers first, with its key.` }
           : {})}
       >
-        <Menu
-          title={gt`Linear project`}
-          actions={offered.map((one) => ({
+        <PickRow
+          icon="tray.and.arrow.down"
+          label={gt`Linear project`}
+          value={
+            source !== undefined
+              ? ticketImportSourceLabel(source, offered, messages)
+              : sources.data === null && sources.isPending
+                ? gt`Asking Linear…`
+                : offered.length === 0
+                  ? gt`None`
+                  : gt`Choose one`
+          }
+          disabled={sourceLocked}
+          options={offered.map((one) => ({
             id: one.id,
             title: ticketImportSourceLabel(one, offered, messages),
-            state: one.id === source?.id ? "on" : "off",
-            attributes: { disabled: sourceLocked },
           }))}
-          onPressAction={({ nativeEvent }) => {
-            setPickedSource(nativeEvent.event);
+          picked={source?.id}
+          onPick={(id) => {
+            setPickedSource(id);
             setRefused(null);
           }}
-        >
-          <SettingsRow
-            icon="tray.and.arrow.down"
-            label={gt`Linear project`}
-            valuePosition="below"
-            value={
-              source !== undefined
-                ? ticketImportSourceLabel(source, offered, messages)
-                : sources.data === null && sources.isPending
-                  ? gt`Asking Linear…`
-                  : offered.length === 0
-                    ? gt`None`
-                    : gt`Choose one`
-            }
-            disabled={sourceLocked}
-          />
-        </Menu>
-        <Menu
-          title={gt`Goes to`}
-          actions={projects.map(({ id, title }) => ({
-            id,
-            title,
-            state: id === project?.id ? "on" : "off",
-            attributes: { disabled: busy },
-          }))}
-          onPressAction={({ nativeEvent }) => {
-            const next = projects.find((one) => one.id === nativeEvent.event);
-            if (next === undefined) return;
-            setPickedProject(next.id);
+        />
+        <PickRow
+          icon="folder"
+          label={gt`Goes to`}
+          value={project?.title ?? gt`Choose a project`}
+          disabled={busy}
+          options={projects}
+          picked={project?.id}
+          onPick={(id) => {
+            setPickedProject(id);
             setRefused(null);
           }}
-        >
-          <SettingsRow
-            icon="folder"
-            label={gt`Goes to`}
-            valuePosition="below"
-            value={project?.title ?? gt`Choose a project`}
-            disabled={busy}
-          />
-        </Menu>
+        />
       </SettingsSection>
       {problems.map((text) => (
         <Text key={text} selectable className="px-2 text-sm text-danger-foreground">
@@ -250,5 +233,45 @@ function TicketImportPageContent({
         </>
       )}
     </>
+  );
+}
+
+/** A row that opens a menu. The menu has the role: iOS drops it from a row inside one. */
+function PickRow<Id extends string>(props: {
+  readonly icon: ComponentProps<typeof SettingsRow>["icon"];
+  readonly label: string;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly options: ReadonlyArray<{ readonly id: Id; readonly title: string }>;
+  readonly picked: Id | undefined;
+  readonly onPick: (id: Id) => void;
+}) {
+  const { icon, label, value, disabled } = props;
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${value}`}
+      accessibilityState={{ disabled }}
+      title={label}
+      actions={props.options.map(({ id, title }) => ({
+        id,
+        title,
+        state: id === props.picked ? "on" : "off",
+        attributes: { disabled },
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const option = props.options.find(({ id }) => id === nativeEvent.event);
+        if (option !== undefined) props.onPick(option.id);
+      }}
+    >
+      <SettingsRow
+        icon={icon}
+        label={label}
+        valuePosition="below"
+        value={value}
+        disabled={disabled}
+      />
+    </Menu>
   );
 }
