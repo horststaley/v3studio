@@ -41,7 +41,8 @@ head the warden gated.
    of one project can share a key. A PR from any other branch, fork or base stops the run. A
    build run again takes over the branch its last try left, starting from what that try pushed;
    what it held that the new start lacks stays on `<branch>-kept`.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder, and so does a
+5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
+   each failed job's log ("What a failed job printed", below), and so does a
    conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
    head, each in its own agent step `review/<round>/reviewer-<n>` on a different model. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
@@ -71,6 +72,18 @@ head the warden gated.
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
    title. The step says of each reviewer whether it looked. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
+
+   The merge question has three answers: Merge, Hold, which stops the run, and "Send it back",
+   which needs a reason and counts only from an app the owner signed in to; from anywhere else it
+   stops the run. The reason goes to the builder as written, and every later agent gets it like the
+   instructions of step 5. The round after it is one more than the settings give, and goes through
+   CI, every reviewer, any proof and the gate like any other, up to a merge question of its own,
+   which is asked also when a permit lets the merge through. A head the owner sent back is never
+   reviewed, gated or merged again: the warden refuses it too, since the newest answer about that
+   head isn't Merge. Nor is a head they were asked about before it, also after a Merge. If the
+   builder pushes nothing, or goes back to one of these, the owner is asked whether to try again
+   (`unchanged/<round>`). A dispatcher's advice under the question has a
+   button that sends the PR back with that advice as the reason, exactly as the card shows it.
 
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
@@ -103,6 +116,21 @@ required `loop/gate` check won't stop that, because the status belongs to the co
 branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
+
+## What a failed job printed
+
+The CI step reads the end of the log of each GitHub Actions job that failed on the head, and
+`fix/<round>` hands it to the builder fenced, as output and not as instructions. `lib/logs.ts` cuts
+it: at most 10,000 characters a job and 60,000 in all, from the start of a line, with what looks
+like a secret taken out first.
+
+- The loop's GitHub App needs the repository permission "Actions: read-only" for it. The loop asks
+  for a token with that permission alone, apart from the one it does everything else with, so an
+  App without it loses only the logs.
+- When a log can't be read (no permission, not a GitHub Actions job, expired, or GitHub doesn't
+  answer), the builder is told so with the reason, and the run goes on with the failing checks'
+  names as before.
+- GitHub sends the reader on to its log storage, on another host. The App's token never goes there.
 
 ## Proving with Aristotle
 
@@ -660,7 +688,9 @@ the tracker. They cover a clean merge, a CI failure fixed, review changes, the b
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
-and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a draft taken out of draft
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a merge the owner sends back (twice before
+it merges, with nothing pushed for it, a push meanwhile, a restart before the fix, and a run that asked before
+this answer existed), a failed job's log (and an App that may not read it), a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate
 status for another PR on the same commit, the pickup and permit questions, the move to the
 started state (and when it moves nothing), a run in flight when that step lands or when builders

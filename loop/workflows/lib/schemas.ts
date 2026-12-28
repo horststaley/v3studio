@@ -81,6 +81,13 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
+/** A failed check's log: its end, `cut` when that isn't all of it, or why it can't be read. */
+export const JobLog = Schema.Union([
+  Schema.Struct({ name: Schema.String, end: Schema.String, cut: Schema.Boolean }),
+  Schema.Struct({ name: Schema.String, why: Schema.String }),
+]);
+export type JobLog = typeof JobLog.Type;
+
 /**
  * The PR as read after a round's reviews. `sooner` marks a read by the version that asks when the
  * points stop falling, so a round a run in flight read before it never asks on its replay.
@@ -95,6 +102,8 @@ export const Ci = Schema.Struct({
   head: CommitId,
   state: Schema.Literals(["pending", "passing", "failing", "closed", "conflict"]),
   failing: Schema.Array(Schema.String),
+  /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
+  logs: Schema.optional(Schema.Array(JobLog)),
 });
 export type Ci = typeof Ci.Type;
 

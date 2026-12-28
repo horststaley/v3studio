@@ -2396,6 +2396,8 @@
   "392ddd7038b5cc2b": "Préparation",
   "b40f317a248dc666": "Enregistrement",
   "ab3942bf93ba68fc": "Transcription",
+  "ba23ae31fa47caf0": "Afficher son conseil plus récent",
+  "b281b33772cef2ab": [["choice"], " avec ce conseil"],
   "14818869352bed1b": "La transcription vocale n’a pas pu préparer cette langue.",
   "cc49f30722bb861a": "La transcription vocale ne prend en charge aucune de vos langues.",
   "48660c6ed5220a17": ["La transcription vocale nécessite un appareil compatible avec ", ["platform"], " ou une version ultérieure."],

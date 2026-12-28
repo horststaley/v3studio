@@ -132,12 +132,14 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
     ? { text: "Make the failing CI checks pass", points: why.failing }
     : why.kind === "conflict"
       ? `Merge ${why.base} into the branch and resolve the conflict`
-      : {
-          text: refutations(why)
-            ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
-            : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
-          points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
-        };
+      : why.kind === "owner"
+        ? { text: "Change what you sent it back for", points: [why.reason] }
+        : {
+            text: refutations(why)
+              ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
+              : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
+            points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+          };
 
 const answerWords = (answer: Answer | undefined) =>
   answer === undefined
@@ -155,6 +157,9 @@ export const fixOutcome =
   (builder: string, why: SendBack, before: string, who: (reviewer: string) => string) =>
   (fixed: Fixed) => {
     const pushed = fixed.head === before ? `${builder} pushed nothing` : `${builder} pushed a fix`;
+    if (why.kind === "owner") {
+      return { text: `${pushed} for what you sent back`, points: [`You asked: “${why.reason}”`] };
+    }
     if (why.kind !== "review" || fixed.answers === undefined) return pushed;
     const answers = answersTo(why.findings, fixed.answers);
     const points = why.findings.map(
@@ -181,13 +186,23 @@ export const fixTitle = (who: string, why: SendBack) =>
     ? `${who} is fixing CI`
     : why.kind === "conflict"
       ? `${who} is resolving the conflict with ${why.base}`
-      : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+      : why.kind === "owner"
+        ? `${who} is changing what you sent back`
+        : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
 
 export const ciOutcome = (base: string) => (ci: Ci) =>
   ci.state === "passing"
     ? "CI passed"
     : ci.state === "failing"
-      ? { text: "CI failed", points: ci.failing }
+      ? {
+          text: "CI failed",
+          points: [
+            ...ci.failing,
+            ...(ci.logs ?? []).flatMap((log) =>
+              "why" in log ? [`The builder gets no log of ${log.name}: ${log.why}`] : [],
+            ),
+          ],
+        }
       : ci.state === "closed"
         ? "The pull request was closed"
         : ci.state === "conflict"

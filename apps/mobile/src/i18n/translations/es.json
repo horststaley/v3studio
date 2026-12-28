@@ -2396,6 +2396,8 @@
   "392ddd7038b5cc2b": "Preparando",
   "b40f317a248dc666": "Grabando",
   "ab3942bf93ba68fc": "Transcribiendo",
+  "ba23ae31fa47caf0": "Mostrar su consejo más reciente",
+  "b281b33772cef2ab": [["choice"], " con este consejo"],
   "14818869352bed1b": "La transcripción de voz no pudo preparar este idioma.",
   "cc49f30722bb861a": "La transcripción de voz no admite ninguno de tus idiomas.",
   "48660c6ed5220a17": ["La transcripción de voz requiere un dispositivo compatible con ", ["platform"], " o posterior."],
