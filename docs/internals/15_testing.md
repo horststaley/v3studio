@@ -42,6 +42,7 @@ Keep `apps/server/` tests grouped by kind and named in `PascalCase` so duplicate
   - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
   - A helper that renders and then waits or clicks puts the screen in an `AsyncDisposableStack` and `move()`s it out only on success, so a failed wait still unmounts.
   - `rerender` needs a fresh element on every call.
+  - Files run side by side in one browser and share its clipboard. Check a copy through the `copy` event's `clipboardData` or a stand-in for `navigator.clipboard`, never by pasting.
   - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
   - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
   - A test of the whole app calls `installFakeEnvironment(threads)`, then `await using app = await openApp(path)` from `apps/web/test/openApp.tsx`.

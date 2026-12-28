@@ -884,9 +884,7 @@ jobs:
       # and WebView code behaves differently without it.
       - name: Install the emulator and system image
         run: |
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdkmanager" --licenses > /dev/null || true
-          "$sdkmanager" --install emulator platform-tools "$SYSTEM_IMAGE" > /dev/null
+          .github/scripts/install-android-packages.sh emulator platform-tools "$SYSTEM_IMAGE"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force \
             --name check --package "$SYSTEM_IMAGE" --device pixel_6
           # avdmanager's folder for AVDs moves between versions; the emulator gets told where it is.
