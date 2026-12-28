@@ -12,4 +12,6 @@ A server can tell your iPhone or iPad when a workflow asks you something, straig
 2. Copy the `.p8` to the server and, as the Linux user the server runs as, run `v3studio push set-key --key-file AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --team-id XXXXXXXXXX` (add `--base-dir` if the server uses one). It keeps the key in the server's secrets folder, readable only by that user, and says where; you can delete the `.p8` then. `v3studio push status` shows whether a key is set, and `v3studio push clear-key` removes it.
 3. In the app, open **Settings** → **Notifications** and turn on **Notify me when a workflow needs my answer**, then allow notifications. A server with no key shows it can't send notifications yet.
 
+The same switch also brings a project's daily digest and weekly report, once you turn those on in the workflow settings: one notification each, with "Daily digest" or "Weekly report" and the project's name. Tapping it opens the dispatcher's thread, where the digest is.
+
 Questions already open when you turn it on aren't sent. Signing the phone out of a server, or turning the switch off, stops that server's notifications. Android gets none.

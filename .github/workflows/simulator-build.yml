@@ -3,7 +3,8 @@ name: Simulator build
 # Builds the iPhone app for the simulator on GitHub's Mac, without its JavaScript, signing or any
 # secret, and keeps it as an artifact named by the fingerprint of the app's native parts.
 # scripts/iphone-pictures puts a commit's JavaScript into it. Fork CI calls this on every push to
-# main; the Mac is used only when main has no build with those native parts, or it has expired.
+# main and for ready pull requests; the Mac is used only when neither main nor the pull request's own
+# branch has a build with those native parts, or it has expired.
 on:
   workflow_call:
   workflow_dispatch:
@@ -24,6 +25,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # A pull request's own head, not its merge with main: the check runs that commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -43,14 +46,15 @@ jobs:
           hash="$(scripts/iphone-pictures/fingerprint.sh)"
           echo "name=simulator-$hash" >> "$GITHUB_OUTPUT"
 
-      - name: Look for main's build of them
+      - name: Look for a build of them
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.fingerprint.outputs.name }}
+          BRANCH: ${{ github.head_ref || 'main' }}
         run: |
           builds="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
-            .artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+            .artifacts[] | select((.expired | not) and (.workflow_run.head_branch | IN("main", env.BRANCH))
               and .workflow_run.head_repository_id == .workflow_run.repository_id) | .id')"
           found="$([ -n "$builds" ] && echo true || echo false)"
           echo "$NAME: $found"
@@ -72,6 +76,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # A pull request's own head, not its merge with main: the check runs that commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/

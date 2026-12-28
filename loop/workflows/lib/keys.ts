@@ -78,6 +78,12 @@ export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${p
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
 
+/**
+ * A notice for the owner's phones, which the server sends once and removes (`PushNotifier.ts`):
+ * the title it shows, and the thread it opens.
+ */
+export const phoneNotice = (id: string) => `phone-notices/${id}`;
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
 

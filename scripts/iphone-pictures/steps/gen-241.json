@@ -1,8 +1,57 @@
 [
   {
-    "name": "tickets-garden",
-    "press": ["control:PRs", "Pull requests, switch list", "control:Issues", "control:By project"],
-    "shows": "Say in plain words why a bed was not watered",
-    "on": ["duo-open", "pro-upright"]
+    "name": "tickets",
+    "press": ["control:Issues", "control:By project", "Project:", "control:Garden"],
+    "shows": "Say in plain words why a bed was not watered"
+  },
+  {
+    "name": "tickets-run",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "Project:",
+      "control:Garden",
+      "control:Backlog, 3"
+    ],
+    "shows": "control:Workflow run: DEMO-15"
+  },
+  {
+    "name": "ticket",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "Project:",
+      "control:Garden",
+      "Water the beds by weather"
+    ],
+    "shows": "Assignees"
+  },
+  {
+    "name": "tickets-done",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "Project:",
+      "control:Garden",
+      "control:Done, 6"
+    ],
+    "shows": "Add a bed"
+  },
+  {
+    "name": "tickets-none",
+    "press": ["control:Issues", "control:By project", "Project:", "control:Attic"],
+    "shows": "No tickets yet"
+  },
+  {
+    "name": "tickets-switched",
+    "press": [
+      "control:Issues",
+      "control:By project",
+      "Project:",
+      "control:Attic",
+      "Project: Attic",
+      "control:Garden"
+    ],
+    "shows": "Warn when the rain barrel is almost empty"
   }
 ]

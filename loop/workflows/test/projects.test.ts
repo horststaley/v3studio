@@ -97,6 +97,39 @@ describe("the loop's settings", () => {
     settingsWith({ repo: "Owner/Example" });
     expect(declared).toThrow("example: write repo in lowercase, owner/example");
   });
+  it("has the digest and weekly report off until they are turned on, each with its times", () => {
+    settingsWith({ dispatcher: { runs: 2, wakes: 6 } });
+    const plans = (values: Record<string, unknown>) =>
+      dispatchersOf(savedAs((now) => ({ ...now, ...values })))["example"]?.plans;
+    expect(plans({})).toEqual({});
+    const zone = "Europe/Paris";
+    expect(
+      plans({
+        dispatcher_digest: true,
+        dispatcher_digest_times: "18:00, 8:30",
+        dispatcher_weekly: true,
+        dispatcher_weekly_day: "5",
+        dispatcher_zone: ` ${zone} `,
+      }),
+    ).toEqual({
+      digest: { times: ["08:30", "18:00"], zone, day: null },
+      weekly: { times: ["09:00"], zone, day: 5 },
+    });
+  });
+  it("refuses a time or a time zone that isn't one, and a brief no message could hold", () => {
+    settingsWith({});
+    const wrong = {
+      dispatcher_digest_times: "8.30",
+      dispatcher_weekly_time: "09:00 10:00",
+      brief_weekly: "a".repeat(20_001),
+      dispatcher_zone: "Paris time",
+    };
+    const saved = savedAs((now) => ({ ...now, ...wrong })).now();
+    const found = LOOP.check(saved, ({ model }) => model).flatMap((problem) =>
+      typeof problem === "string" || !("field" in problem) ? [] : [problem.field],
+    );
+    expect(found).toEqual(Object.keys(wrong));
+  });
   it("refuses a dispatcher's site that is more than a site's name", () => {
     settingsWith({});
     const saved = declared().now();

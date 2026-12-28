@@ -32,7 +32,35 @@ const started = Effect.fn("started")(function* (
     name: "loop test",
   });
   if (sent.state !== "started") return yield* Effect.die(`The fake didn't start: ${sent.state}`);
-  return { config: fake.config, project: sent.project, task: sent.task, read: fake.read };
+  return { config: fake.config, project: sent.project, task: sent.task, upload, read: fake.read };
+});
+
+/** Two proofs in one conversation project: the first at its end, and the second sent. */
+const continued = Effect.fn("continued")(function* (
+  first: FakeTask,
+  second: FakeTask,
+  options: Parameters<typeof started>[1] = {},
+) {
+  const run = yield* started([first, second], { conversation: "new", ...options });
+  const { config, project, upload } = run;
+  const ended = yield* aristotle.watch(config, project, run.task, 5000);
+  if (ended.state !== "ended") return yield* Effect.die(`The first didn't end: ${ended.state}`);
+  const before: aristotle.Before = {
+    properties: (yield* aristotle.propertiesOf(config, project))!,
+    questions: yield* aristotle.openIds(config, project, run.task),
+    updated: ended.result.updated,
+  };
+  const sent = yield* aristotle.continueProject(config, project, {
+    folder: upload,
+    prompt: "Prove it again.",
+    count: 1,
+  });
+  if (sent.state !== "started") return yield* Effect.die(`It didn't go on: ${sent.state}`);
+  const watch = (than: aristotle.Before = before) =>
+    aristotle.watch(config, project, sent.task, 5000, than);
+  const answer = (than: aristotle.Before = before) =>
+    aristotle.answerWorking(config, project, sent.task, "q-1", "So.", than);
+  return { ...run, before, watch, answer };
 });
 
 describe("Aristotle's CLI, as the client reads it", () => {
@@ -105,9 +133,9 @@ describe("Aristotle's CLI, as the client reads it", () => {
 
   it.live("says what a proof left open, less the questions an earlier one did", () =>
     Effect.gen(function* () {
-      const questions = [{ id: "q-1", content: "Why?" }];
+      const asked = [{ id: "q-1", content: "Why?" }];
       const result = { ...proved.result!, status: "OUT_OF_BUDGET" };
-      for (const [conversation, earlier, left] of [
+      for (const [conversation, questions, left] of [
         [true, [], ["Why?"]],
         [true, ["q-1"], undefined],
         // Unknown what was open before: nothing is said rather than another proof's question.
@@ -115,14 +143,125 @@ describe("Aristotle's CLI, as the client reads it", () => {
         [false, null, ["Why?"]],
       ] as const) {
         const run = yield* started(
-          [{ result, questions, endsAsking: 0 }],
+          [{ result, questions: asked, endsAsking: 0 }],
           conversation ? { conversation: "new" } : {},
         );
         expect(yield* aristotle.openIds(run.config, run.project, run.task)).toEqual(["q-1"]);
         const { config, project, task } = run;
-        const watched = yield* aristotle.watch(config, project, task, 5000, earlier);
+        const watched = yield* aristotle.watch(config, project, task, 5000, {
+          properties: [],
+          questions,
+        });
         expect(watched.state === "ended" && watched.result.left).toEqual(left);
       }
+    }),
+  );
+
+  // What the first proof left: every property decided, and a question of its own.
+  const FIRST: FakeTask = {
+    result: {
+      status: "COMPLETE",
+      summary: "All done.",
+      properties: [
+        { name: "p", outcome: "proved" },
+        { name: "q", outcome: "refuted", evidence_message: "n = 8" },
+      ],
+    },
+    questions: [{ id: "q-0", content: "Before?" }],
+    endsAsking: 0,
+  };
+  const asking = { questions: [{ id: "q-1", content: "Why?" }], endsAsking: 0 };
+  const ending = (properties: NonNullable<FakeTask["result"]>["properties"], summary = "") => ({
+    result: { status: "COMPLETE", summary, properties },
+  });
+
+  it.live("judges a second proof by the properties it changed itself", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [string, FakeTask, "asked" | "ended"]> = [
+        ["stops to ask before it states any", { ...asking, ...ending([]) }, "asked"],
+        [
+          "stops with a new one open",
+          { ...asking, ...ending([{ name: "r", outcome: "in_progress" }], "I asked.") },
+          "asked",
+        ],
+        [
+          "finishes a new one",
+          { ...asking, ...ending([{ name: "r", outcome: "proved" }]) },
+          "ended",
+        ],
+        [
+          "stops with an old one reopened",
+          { ...asking, ...ending([{ name: "p", outcome: "in_progress" }]) },
+          "asked",
+        ],
+        [
+          "decides an old one otherwise",
+          { ...asking, ...ending([{ name: "q", outcome: "proved" }]) },
+          "ended",
+        ],
+        [
+          "reopens an old one and proves it again, which reads as before",
+          {
+            ...asking,
+            progress: [[{ name: "p", outcome: "in_progress" }]],
+            ...ending([{ name: "p", outcome: "proved" }]),
+          },
+          "ended",
+        ],
+        [
+          "changes nothing, only touching an old one",
+          { ...asking, ...ending([{ name: "p", outcome: "proved" }], "I asked.") },
+          "asked",
+        ],
+        ["changes nothing and asks nothing", ending([]), "ended"],
+      ];
+      for (const [does, second, state] of cases) {
+        const run = yield* continued(FIRST, second);
+        const watched = yield* run.watch();
+        expect([does, watched.state]).toEqual([does, state]);
+        const asks = second.questions === undefined ? undefined : ["Why?"];
+        if (watched.state === "ended") expect([does, watched.result.left]).toEqual([does, asks]);
+        if (watched.state === "asked") {
+          expect(watched.questions.map(({ id }) => id)).toEqual(["q-1"]);
+        }
+        // An answer goes by the same rule.
+        if (asks !== undefined) {
+          expect([does, yield* run.answer()]).toEqual([
+            does,
+            state === "ended" ? "ended" : "answered",
+          ]);
+        }
+      }
+    }),
+  );
+
+  it.live("takes no question an earlier proof left for a second proof's", () =>
+    Effect.gen(function* () {
+      const run = yield* continued(FIRST, { ...asking, ...ending([]) });
+      expect(run.before.questions).toEqual(["q-0"]);
+      // As if the only question it lists had been open before.
+      const watched = yield* run.watch({ ...run.before, questions: ["q-1"] });
+      expect(watched.state === "ended" && [watched.result.left]).toEqual([undefined]);
+      // Aristotle didn't list those: once this proof shows, the ones it waits on are its own.
+      expect(yield* run.watch({ ...run.before, questions: null })).toMatchObject({
+        state: "asked",
+        questions: [{ id: "q-1" }],
+      });
+    }),
+  );
+
+  it.live("looks again and answers nothing while a second proof can't be told", () =>
+    Effect.gen(function* () {
+      const shown = yield* continued(FIRST, { ...asking, ...ending([]) });
+      expect((yield* shown.watch()).state).toBe("asked");
+      const { updated } = shown.read()!.projects[0]!.tasks[1]!;
+      // The task's time hasn't moved past the last run's, or that one's was never given.
+      for (const last of [updated, null]) {
+        const before = { ...shown.before, updated: last };
+        expect(yield* shown.watch(before)).toEqual({ state: "running" });
+        expect(yield* shown.answer(before)).toBe("unsent");
+      }
+      expect(shown.read()!.projects[0]!.tasks[1]!.answers).toEqual({});
     }),
   );
 

@@ -9,6 +9,7 @@ import * as NodeURL from "node:url";
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
 import { BLANKS } from "./briefs.ts";
+import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
 import { type WardenRead, wardenView } from "./outside.ts";
 import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
@@ -224,6 +225,11 @@ const DISPATCHER = "Project dispatcher";
 /** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
+/** A dispatcher's digest and weekly report when the settings name no other times. */
+const DIGEST_TIMES = "08:30";
+const WEEKLY_DAY = "1";
+const WEEKLY_TIME = "09:00";
+const SERVER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
  * A reviewer as the app holds it. Its name only tells it from the others as they change, and is
@@ -308,8 +314,33 @@ interface Fields {
   readonly dispatcher_sites_refused?: string;
   readonly dispatcher_all_sites?: boolean;
   readonly dispatcher_thread?: string;
+  readonly dispatcher_digest?: boolean;
+  readonly dispatcher_digest_times?: string;
+  readonly dispatcher_weekly?: boolean;
+  readonly dispatcher_weekly_day?: string;
+  readonly dispatcher_weekly_time?: string;
+  readonly dispatcher_zone?: string;
   readonly brief_dispatcher?: string;
+  readonly brief_weekly?: string;
 }
+
+/** When a project's digest and weekly report go out, each only while it is on. */
+const plansOf = (fields: Fields): { readonly digest?: Plan; readonly weekly?: Plan } => {
+  const zone = (fields.dispatcher_zone ?? SERVER_ZONE).trim();
+  const digest = timesIn(fields.dispatcher_digest_times ?? DIGEST_TIMES);
+  const weekly = timesIn(fields.dispatcher_weekly_time ?? WEEKLY_TIME);
+  if (!isZone(zone)) return {};
+  return {
+    ...(fields.dispatcher_digest === true && digest !== undefined
+      ? { digest: { times: digest, zone, day: null } }
+      : {}),
+    ...(fields.dispatcher_weekly === true && weekly !== undefined
+      ? {
+          weekly: { times: weekly, zone, day: Number(fields.dispatcher_weekly_day ?? WEEKLY_DAY) },
+        }
+      : {}),
+  };
+};
 
 const brief = (folder: string | undefined, role: string) => {
   if (folder === undefined) return undefined;
@@ -449,6 +480,31 @@ const problems = (
             message: `Write each site as its name alone, such as docs.example.com or *.example.com, not ${wrong.join(", ")}`,
           });
         }
+      }
+      if (timesIn(fields.dispatcher_digest_times ?? DIGEST_TIMES) === undefined) {
+        found.push({
+          field: "dispatcher_digest_times",
+          message:
+            "Write each time as hours and minutes on a 24-hour clock, such as 08:30, with a space between two",
+        });
+      }
+      if (timesIn(fields.dispatcher_weekly_time ?? WEEKLY_TIME)?.length !== 1) {
+        found.push({
+          field: "dispatcher_weekly_time",
+          message: "Write one time as hours and minutes on a 24-hour clock, such as 09:00",
+        });
+      }
+      if ((fields.brief_weekly ?? "").length > BRIEF_MOST) {
+        found.push({
+          field: "brief_weekly",
+          message: `Write at most ${BRIEF_MOST.toLocaleString("en-US")} characters`,
+        });
+      }
+      if (!isZone((fields.dispatcher_zone ?? SERVER_ZONE).trim())) {
+        found.push({
+          field: "dispatcher_zone",
+          message: "Write the time zone as its region and city, such as Europe/Paris, or UTC",
+        });
       }
       if (fields.started === fields.done) {
         found.push({
@@ -738,11 +794,60 @@ export const LOOP = {
       optional: true,
       group: DISPATCHER,
     },
+    dispatcher_digest: {
+      kind: "switch",
+      title: "Daily digest",
+      help: "A short summary in its thread: what waits for you, what merged, what is being built, what is next, and what was spent. You get one notification for it. A day with nothing to tell sends none.",
+      default: false,
+      group: DISPATCHER,
+    },
+    dispatcher_digest_times: {
+      kind: "text",
+      title: "Digest time",
+      help: "On a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
+      default: DIGEST_TIMES,
+      group: DISPATCHER,
+    },
+    dispatcher_weekly: {
+      kind: "switch",
+      title: "Weekly report",
+      help: "A look back on the week in its thread, written the way its brief below says. You get one notification for it.",
+      default: false,
+      group: DISPATCHER,
+    },
+    dispatcher_weekly_day: {
+      kind: "choice",
+      title: "Report day",
+      options: WEEKDAYS.map((label, day) => ({ value: String(day), label })),
+      default: WEEKLY_DAY,
+      group: DISPATCHER,
+    },
+    dispatcher_weekly_time: {
+      kind: "text",
+      title: "Report time",
+      help: "On a 24-hour clock, such as 09:00.",
+      default: WEEKLY_TIME,
+      group: DISPATCHER,
+    },
+    dispatcher_zone: {
+      kind: "text",
+      title: "Time zone",
+      help: "For the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
+      default: SERVER_ZONE,
+      group: DISPATCHER,
+    },
     brief_dispatcher: {
       kind: "long-text",
       title: "Project dispatcher's brief",
       help: "What you want from it, in your own words. Leave empty for the standard brief.",
       optional: true,
+      group: BRIEFS,
+    },
+    brief_weekly: {
+      kind: "long-text",
+      title: "Weekly report's brief",
+      help: "Tells the project dispatcher what to write in the weekly report around the facts V3 Studio gives it",
+      default: WEEKLY_BRIEF,
       group: BRIEFS,
     },
   },
@@ -933,6 +1038,8 @@ export const dispatchersOf = (loop: Loop) => {
             labels: fields.labels,
             runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
             wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
+            plans: plansOf(fields),
+            weeklyBrief: fields.brief_weekly ?? WEEKLY_BRIEF,
           },
         ];
       }),

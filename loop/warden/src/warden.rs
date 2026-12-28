@@ -16,7 +16,7 @@ use crate::audit::{self, AuditLog, Grant, Peer, Record, Reservation, Spent, Verd
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{
     Credentials, Granted, MAX_RESERVATIONS, MAX_SESSION, NotAdded, ProxySession, RESERVATION_LIFE,
-    SessionOf, SpendState, push_random_hex, scrub, utc_day,
+    SessionOf, SpendState, first_kept, push_random_hex, scrub, utc_day,
 };
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
@@ -97,12 +97,23 @@ pub struct Shown {
     /// Each V3 Studio project's daily spending limit, in millionths of a US dollar. Null when
     /// credentials and spending aren't configured.
     pub daily_floors: Option<BTreeMap<String, u64>>,
+    /// What each of those projects spent on each of the last eight UTC days it spent on, today
+    /// included, oldest first; null as `daily_floors` is.
+    pub spent: Option<BTreeMap<String, Vec<DaySpent>>>,
     /// The projects whose builders may change CI files; null as `daily_floors` is.
     pub builders_change_ci: Option<BTreeSet<String>>,
     /// The gate's part; null when the gate isn't configured.
     pub gate: Option<ShownGate>,
     /// The policy files' names.
     pub policies: Vec<String>,
+}
+
+/// What a project spent on a day, as its daily floor counts it: open reservations included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DaySpent {
+    /// Days since 1970-01-01, UTC.
+    pub day: u64,
+    pub usd_micros: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -184,8 +195,11 @@ impl Warden {
     /// Hands out credentials and decides spending, with the ledger restored from the log.
     pub fn with_credentials(mut self, credentials: Credentials, now: u64) -> Result<Self, String> {
         let day = utc_day(now);
-        let (spent, reserved) =
-            audit::spent_on(&self.audit_path, day, now.saturating_sub(RESERVATION_LIFE))?;
+        let (spent, reserved) = audit::spent_from(
+            &self.audit_path,
+            first_kept(day),
+            now.saturating_sub(RESERVATION_LIFE),
+        )?;
         credentials.ledger().restore(day, spent, reserved);
         self.credentials = Some(credentials);
         Ok(self)
@@ -201,9 +215,20 @@ impl Warden {
     }
 
     /// What the config holds that is safe to show (see `Shown`).
-    fn shown(&self) -> Shown {
+    fn shown(&self, now: u64) -> Shown {
         Shown {
             daily_floors: self.credentials.as_ref().map(|c| c.floors().clone()),
+            spent: self.credentials.as_ref().map(|c| {
+                let mut ledger = c.ledger();
+                let days = |(day, usd_micros)| DaySpent { day, usd_micros };
+                c.floors()
+                    .keys()
+                    .map(|p| {
+                        let recent = ledger.recent(p, now).into_iter().map(days).collect();
+                        (p.clone(), recent)
+                    })
+                    .collect()
+            }),
             builders_change_ci: self
                 .credentials
                 .as_ref()
@@ -311,7 +336,7 @@ impl Warden {
             }
             Request::Settings(_) => {
                 record.policy_version = self.policy_version();
-                let shown = self.shown();
+                let shown = self.shown(now);
                 record.decision = Verdict::Allow;
                 record.reasons = vec!["the config's parts that are safe to show".to_owned()];
                 let mut reply = self.record(record);

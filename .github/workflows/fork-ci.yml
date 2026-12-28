@@ -6,6 +6,8 @@ name: Fork CI
 
 on:
   pull_request:
+    # GitHub's own three, and ready_for_review: only a ready pull request gets a simulator build.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -995,11 +997,15 @@ jobs:
       version: 0.0.0
       ref: ${{ github.sha }}
 
-  # Keeps a simulator build of main's iPhone app for scripts/iphone-pictures. It isn't part of
-  # `check`: a commit is fine without its pictures.
+  # Keeps a simulator build of the iPhone app, of main and of each ready pull request from this
+  # repository, for scripts/iphone-pictures. It isn't part of `check`: without it a pull request
+  # gets no "iPhone check".
   simulator_build:
     name: Simulator build
-    if: github.event_name == 'push' || inputs.simulator_build
+    if: >-
+      github.event_name == 'push' || inputs.simulator_build
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       actions: read
       contents: read
