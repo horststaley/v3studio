@@ -67,6 +67,7 @@ import {
   TicketFacts,
   Verdict,
 } from "./lib/schemas.ts";
+import { reviewsIn } from "./lib/tellDispatcher.ts";
 import * as ticketChange from "./lib/ticketChange.ts";
 import * as warden from "./lib/warden.ts";
 import * as words from "./lib/words.ts";
@@ -1178,6 +1179,7 @@ export const ticket = workflow(
         Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
           ...pull,
           sooner: true as const,
+          tells: true as const,
         })),
       );
       const next = afterReviews(head, now, verdicts);
@@ -1185,6 +1187,32 @@ export const ticket = workflow(
       if (next.kind === "moved") {
         pending = "moved";
         continue;
+      }
+      // Not for a round read before this was told, which a run begun then replays.
+      if (now.tells === true) {
+        yield* step(
+          `told/${round}`,
+          {
+            returns: Schema.Void,
+            label: {
+              title: "Telling the project's dispatcher what the reviews found",
+              group: words.round(round),
+              ...kept,
+            },
+          },
+          reviewsIn({
+            loop,
+            name,
+            projectId: issue.projectId,
+            run: { id: run.id, title: `${issue.displayKey} ${issue.title}` },
+            round,
+            head,
+            verdicts: verdicts.map(({ reviewer, verdict }) => ({
+              who: reviewerWord.get(reviewer) ?? reviewer,
+              verdict,
+            })),
+          }),
+        );
       }
       if (next.kind === "changes") {
         // Only rounds that asked for changes count: an approval the run went on past isn't one.

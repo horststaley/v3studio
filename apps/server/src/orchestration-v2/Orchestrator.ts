@@ -3195,8 +3195,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Only the newest completed run is checked, so every run that can end with nothing to show (a
-   * scheduled run or an idle compaction) notes the last result as it starts. Behind an active run
-   * the queued start notes it instead, once that run has ended.
+   * scheduled run, an idle compaction or a dispatcher's run) notes the last result as it starts.
+   * Behind an active run the queued start notes it instead, once that run has ended.
    */
   const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
     {
@@ -3207,8 +3207,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
   ) {
     const previous = runs.findLast((run) => run.status === "completed");
+    const dispatches = thread.workflowRun?.role === "dispatcher";
     if (
-      (message.scheduledTaskId === undefined && message.idleCompaction === undefined) ||
+      (message.scheduledTaskId === undefined &&
+        message.idleCompaction === undefined &&
+        !dispatches) ||
       previous === undefined ||
       previous.completedAt === null ||
       runs.some(isActiveRun)
@@ -3223,9 +3226,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.unsettledAt != null &&
         DateTime.isLessThanOrEqualTo(previous.completedAt, thread.unsettledAt));
     if (putAway) return thread;
-    // Only a check or an idle compaction can end quiet, so any other run needs no read.
+    // Only a check, an idle compaction or a dispatcher's run can end quiet: no other needs a read.
     const prompt = messages.find((candidate) => candidate.id === previous.userMessageId);
     if (
+      !dispatches &&
       prompt !== undefined &&
       prompt.scheduledTaskId === undefined &&
       idleCompactionOf(prompt) === undefined
@@ -3242,7 +3246,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
       );
-    return isSilentRunForShell(previous, records) || isQuietRunForShell(previous, records)
+    return isSilentRunForShell(previous, records) ||
+      isQuietRunForShell(previous, { ...records, thread })
       ? thread
       : { ...thread, lastResultAt: previous.completedAt };
   });

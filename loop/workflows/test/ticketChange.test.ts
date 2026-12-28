@@ -77,7 +77,9 @@ const heard = (world: World, text: string) =>
 const given = (world: World, name: string) =>
   /```text\n([\s\S]*?)\n```/.exec(prompt(world, name))?.[1];
 const merged = (world: World) => world.github.merges.map((merge) => merge.sha);
-const kinds = (world: World) => world.news.map((event) => event.kind);
+/** What the dispatcher is told of the ticket: every round's reviews are news of their own. */
+const kinds = (world: World) =>
+  world.news.map((event) => event.kind).filter((kind) => kind !== "reviewed");
 const REVIEWS = (round: number) => [`review/${round}/reviewer-1`, `review/${round}/reviewer-2`];
 
 describe("a change to the ticket the owner approved during its run", () => {
@@ -105,7 +107,7 @@ describe("a change to the ticket the owner approved during its run", () => {
     // Reviewed against the new text already, so there is no round more.
     expect(merged(ended.world)).toEqual([H1]);
     expect(ended.world.agentStarts).toEqual(["dispatch", "build", ...REVIEWS(1)]);
-    expect(ended.world.news).toEqual([]);
+    expect(kinds(ended.world)).toEqual([]);
   });
 
   it("made while the ticket is planned reaches the first build", async () => {
@@ -165,7 +167,7 @@ describe("a change to the ticket the owner approved during its run", () => {
       "You changed the ticket during the run: this version was reviewed against the new text.",
     );
     expect(merged(ended.world)).toEqual([H1]);
-    expect(ended.world.news).toEqual([]);
+    expect(kinds(ended.world)).toEqual([]);
   });
 
   it("made with the merge card open merges only once the version passed against it", async () => {
@@ -231,7 +233,7 @@ describe("a change to the ticket the owner approved during its run", () => {
       "Changed in round 1, before the owner gave any of the instructions above:",
     );
     expect(merged(ended.world)).toEqual([H2]);
-    expect(ended.world.news).toEqual([]);
+    expect(kinds(ended.world)).toEqual([]);
   });
 
   it("made twice in a round gives the last text alone", async () => {
@@ -355,13 +357,13 @@ describe("a ticket whose text no one approved anew", () => {
     expect(heard(ended.world, "An older text.")).toEqual([]);
     expect(heard(ended.world, "The owner changed the ticket")).toEqual([]);
     expect(ended.world.agentStarts).toHaveLength(4);
-    expect(ended.world.news).toEqual([]);
+    expect(kinds(ended.world)).toEqual([]);
   });
 
   it("costs a run whose ticket stays as it is no agent, no round and no news", async () => {
     const ended = await run({});
     expect(ended.world.agentStarts).toEqual(["dispatch", "build", ...REVIEWS(1)]);
-    expect(ended.world.news).toEqual([]);
+    expect(kinds(ended.world)).toEqual([]);
     const looks = ended.steps.filter(({ name }) => /^ticket\/\d|\/ticket$/.test(name));
     expect(looks.length).toBeGreaterThan(0);
     expect(looks.every((look) => look.bookkeeping === true)).toBe(true);

@@ -4,6 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { issueReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import * as server from "../../../apps/server/src/orchestration-v2/dispatcherReply.ts";
+import "./globals.ts";
+import { dispatcherWatched } from "../lib/keys.ts";
+import { NOTHING_TO_DO, queueOnce, WHEN_TO_WRITE, type Watched } from "../lib/wakes.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
 import { issue } from "./harness.ts";
 
@@ -166,6 +170,136 @@ describe("a project's dispatcher", () => {
       );
     }
     expect(prompts.some((prompt) => prompt.includes("GEN-1215"))).toBe(false);
+  });
+
+  it("is woken once by a round's reviews, together with the question they lead to", async () => {
+    const w = world({ runs: 1, wakes: 6 }, { replies: () => NOTHING_TO_DO });
+    let left: ReadonlyArray<unknown> | undefined;
+    let quiet: string | undefined;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("reviewed", "GEN-1220 Round the totals");
+            yield* w.watch;
+            const run = yield* w.restsAt("events/3");
+            yield* w.watch;
+            const step = (yield* workflows.get(run.runId)).steps.find(
+              ({ name }) => name === "wake/2/0",
+            );
+            quiet = `${step?.title}: ${step?.outcome}`;
+            left = yield* workflows.stored("phone-notices/");
+          }),
+        );
+        yield* w.serve(Effect.andThen(w.watch, w.restsAt("events/3")));
+      }),
+    );
+    const told = wakes(w.turns).map((turn) => turn.prompt);
+    expect(told).toHaveLength(2);
+    expect(told[1]).toContain(
+      'The run "GEN-1220 Round the totals" has all the reviews of round 1. Reviewer 1 (GLM) approved. Reviewer 2 (Kimi) asked for 1 change: "Rounds twice". The run takes it from here.',
+    );
+    expect(told[1]).toContain("'s review isn't settling");
+    // Nothing new for the owner: one quiet line in the log, and no notice to a phone.
+    expect(quiet).toBe(`GEN-1220's reviews are in, and 1 more thing: ${NOTHING_TO_DO}`);
+    expect(left).toEqual([]);
+  });
+
+  it("is woken by reviews alone, which the watcher's own look has no news of", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("ask", "GEN-1221 Sort the orders");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            // Queued by the run as the watcher looks away.
+            const key = dispatcherWatched("example");
+            const state = (yield* workflows.stored(key))[0]?.value as unknown as Watched;
+            const event = {
+              id: "r9/reviewed/1",
+              kind: "reviewed",
+              runId: "r9",
+              title: "GEN-1222 Trim the cart",
+              detail: null,
+              status: null,
+              pauses: 0,
+              reviews: { round: 1, found: [{ said: "Reviewer 1 (GLM) approved", points: [] }] },
+            } as const;
+            yield* workflows.storeSet(key, queueOnce(state, event) as never);
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+            yield* w.watch;
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns).map((turn) => turn.prompt);
+    expect(told).toHaveLength(3);
+    expect(told[2]).toContain("GEN-1222 Trim the cart");
+  });
+
+  it("is told an open question once, also when a new thread takes over", async () => {
+    const refused = new Set<string>();
+    const w = world({ runs: 2, wakes: 60 }, { refused });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("ask", "GEN-1230 Show prices with tax");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            yield* w.ticket("end", "GEN-1231 Tidy the footer");
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+        // Off and on again, with its thread archived meanwhile.
+        w.write(undefined);
+        yield* w.serve(w.watch);
+        refused.add("thread");
+        w.write({ runs: 2, wakes: 60 });
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/1");
+            yield* w.ticket("fail", "GEN-1232 Fix the CSV export");
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+          }),
+        );
+      }),
+    );
+    const about = w.turns.filter((turn) => turn.prompt.includes("GEN-1230"));
+    expect(about.map((turn) => turn.step)).toEqual(["wake/2/0"]);
+    const fresh = w.turns.find((turn) => turn.step === "thread/new");
+    expect(fresh?.prompt).toContain("A card you find open as you start was told in an earlier");
+    // What needs the owner reaches the new thread at once.
+    const last = w.turns.at(-1);
+    expect(last?.thread).toBe("thread-2");
+    expect(last?.prompt).toContain('"GEN-1232 Fix the CSV export" paused for the 1st time');
+  });
+
+  it("is told when to write the owner, in its brief and with every wake", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(Effect.andThen(w.migrate, w.serve(Effect.andThen(w.watch, w.restsAt("events/2")))));
+    expect(w.turns).toHaveLength(2);
+    for (const { prompt } of w.turns) expect(prompt).toContain(WHEN_TO_WRITE);
+    expect(w.turns[0]?.prompt).toContain("Set yourself no wake-up to look whether");
+    // The server holds back a notification by the same words.
+    expect(NOTHING_TO_DO).toBe(server.NOTHING_TO_DO);
   });
 
   it("holds a wake past the hourly cap, so a failing run can't wake it more", async () => {
