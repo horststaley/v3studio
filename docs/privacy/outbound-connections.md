@@ -1037,32 +1037,35 @@ its destination; entries don't repeat that.
 - **Code:** `apps/server/src/usage/UsageLimitSources.ts:275`, `:287` (polls on the provider health
   interval while a client is in the foreground), `apps/server/src/usage/cliproxyApi.ts:121`
   (`cli-chat-proxy.grok.com`), `:230` (`chatgpt.com/backend-api/wham`), `:374`
-  (`api.anthropic.com/api/oauth/usage`); `apps/server/src/usage/UsageService.ts:77`, `:79`, `:313`
-  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:2904`, from
-  `apps/web/src/state/usage.ts:70` and `apps/mobile/src/state/usage.ts:68`) reads Cursor's billed
+  (`api.anthropic.com/api/oauth/usage`); `apps/server/src/usage/UsageService.ts:98`, `:100`, `:624`
+  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:4470`, from
+  `apps/web/src/state/usage.ts:55` and `apps/mobile/src/state/usage.ts:73`) and Wrapped, the yearly
+  recap (`packages/client-runtime/src/state/wrapped.ts:275`, GEN-238), read Cursor's billed
   usage history for instances with usage access allowed
-  (`apps/server/src/usage/UsageService.ts:388`,
+  (`apps/server/src/usage/UsageService.ts:1796`,
   `packages/provider-cursor/src/server/CursorUsageAccounts.ts:269`), exchanging the API key at
   `packages/provider-cursor/src/server/apiKey.ts:15` and paging `DashboardService` at
-  `packages/provider-cursor/src/server/accountUsage.ts:129`, `:191`.
+  `packages/provider-cursor/src/server/accountUsage.ts:136`, `:198`.
 - **Destination:** a CLIProxyAPI hub the user configures and the providers' usage endpoints with
   that hub's accounts; `raw.githubusercontent.com` (`BerriAI/litellm`), falling back to
   `api.github.com`; `api2.cursor.sh` for Cursor's usage history.
 - **Trigger:** usage-limit sources only when the user adds one (`usageLimitSources` setting);
-  the price table when a usage report is read (the Usage screen) and the saved copy is over a day
-  old (`apps/server/src/usage/UsageService.ts:306`, `:985`; no background timer), and sooner when
+  the price table when a usage report is read (the Usage screen) or Wrapped is opened
+  (`apps/server/src/wrapped/WrappedService.ts:178`) and the saved copy is over a day old
+  (`apps/server/src/usage/UsageService.ts:103`, `:685`; no background timer), and sooner when
   the user refreshes the Usage screen
-  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:2905`) or a usage
-  report meets a model the table doesn't list (`apps/server/src/usage/UsageService.ts:340`,
-  `:1094`), at least a minute apart (`:84`); opening the Usage screen, for
-  each Cursor instance with usage access allowed.
+  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:4471`) or a usage
+  report meets a model the table doesn't list (`apps/server/src/usage/UsageService.ts:2266`), at
+  least a minute apart (`:105`); opening the Usage screen or Wrapped, for each Cursor instance with
+  usage access allowed. Wrapped loads nothing until someone opens it.
 - **Data sent:** the hub's account tokens to their providers; a plain GET for the price table;
   the Cursor API key, in exchange for a token that pages the account's billed usage events and
   team membership.
-- **User's control:** the usage-limit sources setting; opening usage reports.
+- **User's control:** the usage-limit sources setting; opening usage reports or Wrapped; each
+  provider's usage access.
 - **Category:** user-requested service.
-- **Risk:** low: only usage-limit sources the user adds, and the Usage screen they open, send
-  account tokens; the price table is a plain GET.
+- **Risk:** low: only usage-limit sources the user adds, and the Usage screen or Wrapped they open,
+  send account tokens; the price table is a plain GET.
 - **Recommendation:** keep.
 
 #### C6. ACP agent registry

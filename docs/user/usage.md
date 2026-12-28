@@ -24,7 +24,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older V3 Studio is read from its threads, so some numbers are missing.
 - **Other tools**: Wrapped can compare V3 Studio with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
 - **Prices** are API-equivalent estimates, not what you paid, and start when V3 Studio began storing token counts.
-- **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. The card has no project names, computer names, or prices.
+- **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. Opening it can load the public price list and, where you allowed usage access, your Cursor account's usage, as the Usage page does. The card has no project names, computer names, or prices.
 
 ## Read usage from the CLI
 
