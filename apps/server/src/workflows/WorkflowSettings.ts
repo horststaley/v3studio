@@ -180,7 +180,7 @@ export const makeStore = Effect.gen(function* () {
   } satisfies SettingsStore;
 });
 
-const COMPLETED_PAGE = 50;
+const COMPLETED_PAGE = 500;
 /** The server's records as a declaration's `outside` reads them, with `shell` giving threads. */
 export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
   shell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"],
@@ -191,19 +191,21 @@ export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
     completed: (workflow, keyPrefix, such) =>
       run(
         Effect.gen(function* () {
-          // The newest first, a page at a time: the one looked for is mostly among them.
-          for (let seen = 0; ; seen += COMPLETED_PAGE) {
+          // By key, a page at a time, so each page starts where the last one ended.
+          for (let after: string | undefined; ;) {
             // A range, not LIKE, which would read `%` and `_` in a key as patterns.
             const rows = yield* sql<{
+              readonly idempotency_key: string;
               readonly input_json: string | null;
               readonly result_json: string | null;
             }>`
-              SELECT input_json, result_json FROM workflow_runs
-              WHERE workflow = ${workflow} AND idempotency_key >= ${keyPrefix}
+              SELECT idempotency_key, input_json, result_json FROM workflow_runs
+              WHERE workflow = ${workflow}
+                AND ${after === undefined ? sql`idempotency_key >= ${keyPrefix}` : sql`idempotency_key > ${after}`}
                 AND idempotency_key < ${prefixUpperBound(keyPrefix) ?? "\u{10ffff}"}
                 AND status = 'completed'
-              ORDER BY started_at DESC, run_id
-              LIMIT ${COMPLETED_PAGE} OFFSET ${seen}
+              ORDER BY idempotency_key
+              LIMIT ${COMPLETED_PAGE}
             `;
             const found = rows.some((row) =>
               such({
@@ -212,6 +214,7 @@ export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
               }),
             );
             if (found || rows.length < COMPLETED_PAGE) return found;
+            after = rows.at(-1)?.idempotency_key;
           }
         }),
       ),

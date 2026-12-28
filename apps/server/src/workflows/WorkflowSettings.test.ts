@@ -1161,11 +1161,18 @@ it.effect("what is set outside the app can say what the server's own records hol
         (run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
           result_json, started_at, updated_at)
       VALUES (${id}, 'ticket', 1, 't', ${key}, 'T', ${status}, '{"project":"app"}',
-        ${`{"pr":"${id}"}`}, ${`2026-05-01T00:00:${id.slice(1).padStart(2, "0")}Z`}, '2026-05-01')
+        ${`{"pr":"${id}"}`}, '2026-05-01', '2026-05-01')
     `;
-    yield* run("r1", "runs/app/1/", "completed");
-    // Older ones than a page of the newest.
-    for (let at = 10; at < 70; at++) yield* run(`r${at}`, `runs/app/${at}/`, "completed");
+    yield* run("r1", "runs/app/9/", "completed");
+    // More than a page of them, with the one asked for last.
+    yield* sql`
+      WITH RECURSIVE n(at) AS (SELECT 1000 UNION ALL SELECT at + 1 FROM n WHERE at < 1600)
+      INSERT INTO workflow_runs
+        (run_id, workflow, version, engine_tag, idempotency_key, title, status, result_json,
+          started_at, updated_at)
+      SELECT 'n' || at, 'ticket', 1, 't', 'runs/app/' || at || '/', 'T', 'completed',
+        '{"pr":"n"}', '2026-05-01', '2026-05-01' FROM n
+    `;
     yield* run("r2", "runs/app_two/1/", "failed");
     yield* sql`
       INSERT INTO workflow_store (key, value_json, updated_at)
