@@ -76,6 +76,13 @@ describe("NAMED_SETTINGS", () => {
     expect(found(label)).toContainEqual({ page, find });
   });
 
+  it.each(NAMED_SETTINGS.filter(({ page }) => page === "SettingsProviderAccounts"))(
+    "finds $label by what Settings calls it inside: $find",
+    ({ page, find }) => {
+      expect(found(find)).toContainEqual({ page, find });
+    },
+  );
+
   it("leads to the page and what to open there", () => {
     expect(found("gitlab")).toEqual([{ page: "SettingsEnvironmentSourceControl", find: "gitlab" }]);
     expect(found("opencode")).toEqual([{ page: "SettingsProviderAccounts", find: "opencode" }]);
@@ -105,6 +112,14 @@ describe("settings that got a new name", () => {
     ["As the repository says", "SettingsWorktrees"],
     ["Only the repository's own", "SettingsWorktrees"],
     ["Look for new agent versions", "SettingsEnvironmentMaintenance"],
+    ["All", "SettingsWorktrees"],
+    ["None", "SettingsWorktrees"],
+    ["Inherit", "SettingsWorktrees"],
+    ["Recursive", "SettingsWorktrees"],
+    ["Top level only", "SettingsWorktrees"],
+    ["Skip", "SettingsWorktrees"],
+    ["Read PRs", "SettingsEnvironments"],
+    ["Managed tunnel", "SettingsAccess"],
   ])("finds the page by %s, an old name or the words on it", (query, id) => {
     const rows = [{ id, label: "Its page" }];
     expect(filterSettingsSections([{ rows }], query)).toEqual([{ rows }]);

@@ -342,6 +342,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Delete inactive worktrees"),
       msg("Delete settled worktrees"),
       msg("Delete unchanged worktrees"),
+      msg("Same as other projects"),
       msg(
         "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
       ),
@@ -1178,7 +1179,10 @@ const SETTINGS_SEARCH_ITEMS = [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("git submodule init recursive top-level none worktree t3.json"),
       msg("As the repository says"),
+      msg({ context: "which git submodules" })`All`,
       msg("Only the repository's own"),
+      msg({ context: "which git submodules" })`None`,
+      "inherit top level only skip",
     ],
   },
   {
@@ -1932,7 +1936,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("See pull requests"),
       msg("See and change them"),
-      `pull request routing trusted environments shared credentials permissions read and act actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
+      `pull request routing trusted environments shared credentials permissions read prs read and act actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {

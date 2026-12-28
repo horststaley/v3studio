@@ -276,4 +276,23 @@ describe("searchSettings", () => {
     env.isElectron = true;
     expect(searchSettings(query)[0]?.id).toBe(id);
   });
+
+  it.each([
+    ["Same as other projects", "storage-worktrees"],
+    ["Inherit", "storage-worktrees"],
+    ["All", "worktree-submodules"],
+    ["None", "worktree-submodules"],
+    ["Inherit", "worktree-submodules"],
+    ["Recursive", "worktree-submodules"],
+    ["Top level only", "worktree-submodules"],
+    ["Skip", "worktree-submodules"],
+    ["Semantic prefix", "worktree-branch-naming"],
+    ["Read PRs", "pull-request-routing"],
+    ["Pull request routing", "pull-request-routing"],
+    ["Managed tunnel", "t3-connect"],
+    ["Delete old rotated logs", "storage-artifacts"],
+  ])("finds a setting by the old and new names of its choices: %s", (query, id) => {
+    env.isElectron = true;
+    expect(searchSettings(query).map((item) => item.id)).toContain(id);
+  });
 });
