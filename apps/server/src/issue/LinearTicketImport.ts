@@ -17,24 +17,26 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   IssueTrackerProjectBinding,
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
-  TicketImportError,
-  WorkflowReferenceKind,
   issueTrackerBindingScopes,
   type IssueTrackerAccountId,
-  type ProjectId,
+} from "@t3tools/contracts/issue";
+import {
+  TicketImportError,
   type TicketImport,
   type TicketImportActInput,
   type TicketImportFileReason,
   type TicketImportLeftReason,
   type TicketImportSource,
   type TicketImportSources,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ticketImport";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import type {
   LinearFileError,
   LinearImport,
@@ -948,9 +950,11 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      const found = read.flatMap((one) => one.sources);
       return {
-        sources: read
-          .flatMap((one) => one.sources)
+        // Two accounts of one workspace reach the same projects: the one connected first reads them.
+        sources: found
+          .filter((source, at) => found.findIndex((other) => other.id === source.id) === at)
           .toSorted((a, b) => a.name.localeCompare(b.name)),
         problems: read.flatMap((one) => one.problems),
       };

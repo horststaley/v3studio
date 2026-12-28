@@ -7,12 +7,9 @@ import {
   withValue,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
-import {
-  DEFAULT_RUNTIME_MODE,
-  EnvironmentId,
-  type ProjectId,
-  type WorkflowSettingsGroup,
-} from "@t3tools/contracts";
+import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowSettingsGroup } from "@t3tools/contracts/workflowSettings";
 import { refSearchMatches } from "@t3tools/shared/git";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";

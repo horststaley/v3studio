@@ -3,10 +3,9 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t3tools/contracts";
-import { CLI_RELEASE_REPOSITORY, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+} from "@t3tools/contracts/ipc";
+import { desktopUpdateChannelOf, CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
-
 import type { MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 

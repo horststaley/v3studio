@@ -25,6 +25,7 @@ export function settingsConnections(build: {
   return [
     ...(build.cloudConfigured ? (["account"] as const) : []),
     "SettingsEnvironments" as const,
+    "SettingsAccess" as const,
     ...(build.cloudConfigured || build.workflowPush ? (["SettingsNotifications"] as const) : []),
   ];
 }

@@ -9,13 +9,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { GraphQLClient, type GraphQLClientError, GraphQLProtocol } from "effect/graphql";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import type * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as Headers from "effect/http/Headers";
 import type { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";

@@ -1,9 +1,9 @@
 import type { TicketFileAsset } from "@t3tools/client-runtime/ticket-files";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PaperclipIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useAssetDownload } from "../files/useFileDownload";
+import { useAssetDownload } from "../files/useAssetDownload";
 import { InlineButton } from "../ui/button";
 
 /** A file V3 Studio keeps for a ticket, as its text links to it: pressing it saves the file. */

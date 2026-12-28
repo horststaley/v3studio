@@ -1,10 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EventId,
-  type OrchestrationProjectShell,
-  type RepositoryIdentity,
-} from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

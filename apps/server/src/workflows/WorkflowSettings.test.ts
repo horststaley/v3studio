@@ -1,5 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { WorkflowSettingsError, type WorkflowSettingsValues } from "@t3tools/contracts";
+import {
+  WorkflowSettingsError,
+  type WorkflowSettingsValues,
+} from "@t3tools/contracts/workflowSettings";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

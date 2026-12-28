@@ -7,6 +7,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   type IssueActor,
@@ -18,9 +19,8 @@ import {
   type IssueLinkedPullRequest,
   type IssueState,
   type IssueViewerPermissions,
-  type ProjectId,
   type StandaloneIssueTrackerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueProjectFilter,

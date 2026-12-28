@@ -28,7 +28,7 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 
 | Command             | Description                                                                                                                                                                                                                                                                        |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `v3studio thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-v3studio-thread).                                                   |
+| `v3studio thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-v3studio-thread).                  |
 | `v3studio project`  | Manage projects on the host (e.g. `v3studio project add <path> --track <folder>`).                                                                                                                                                                                                 |
 | `v3studio workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                                             |
 | `v3studio tickets`  | Back up and restore V3 Studio's own tickets (`export [file]`, `import <file>`). The server also writes one file a day to `~/.v3studio/userdata/backups/tickets/` and keeps 30. Pictures and files of tickets go to a `ticket-files` folder beside the file; keep the two together. |
@@ -40,7 +40,7 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 | `v3studio environment` | Name this environment on every device (`v3studio environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
 | `v3studio auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                                                                          |
 | `v3studio theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                         |
-| `v3studio policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                   |
+| `v3studio policy`      | Validate, inspect, sign, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`, `sign`).                                     |
 
 ## Diagnostics and maintenance
 

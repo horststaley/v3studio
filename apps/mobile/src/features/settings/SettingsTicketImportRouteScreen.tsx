@@ -8,7 +8,8 @@ import {
   ticketImportSourceLabel,
   type TicketImportButton,
 } from "@t3tools/client-runtime/state/ticket-import";
-import type { EnvironmentId, ProjectId, TicketImportAction } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { TicketImportAction } from "@t3tools/contracts/ticketImport";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import { describe, expect, it } from "vite-plus/test";
 import { pullRequestImageSource, pullRequestMediaUri } from "./pullRequestMediaSource";

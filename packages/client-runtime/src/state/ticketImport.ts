@@ -4,7 +4,7 @@ import type {
   TicketImportFileReason,
   TicketImportLeftReason,
   TicketImportSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ticketImport";
 import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 /** One row: a count beside what it counts, or a ticket or file above what became of it. */

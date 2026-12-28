@@ -17,7 +17,9 @@ import {
   newTicketTargets,
   type TicketGroupView,
 } from "@t3tools/client-runtime/state/project-tickets";
-import { EnvironmentId, NO_PROJECT_ID, ProjectId, type ProjectTicket } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { NO_PROJECT_ID } from "@t3tools/contracts/issue";
+import type { ProjectTicket } from "@t3tools/contracts/projectTickets";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";

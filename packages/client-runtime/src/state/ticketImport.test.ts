@@ -1,9 +1,6 @@
-import {
-  IssueTrackerAccountId,
-  ProjectId,
-  type TicketImport,
-  type TicketImportSource,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerAccountId } from "@t3tools/contracts/issue";
+import type { TicketImport, TicketImportSource } from "@t3tools/contracts/ticketImport";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ticketImportPage, ticketImportSourceLabel } from "./ticketImport.ts";

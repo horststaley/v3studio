@@ -1,42 +1,40 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
 import {
   CommandId,
-  isProviderNativeSubagentThread,
   MessageId,
-  type ModelSelection,
   ProjectId,
-  ProviderInstanceId,
-  type RunId,
   ThreadId,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import * as Digest from "effect/crypto/Digest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  agentMessageId,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -45,6 +43,9 @@ import {
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
@@ -73,7 +74,6 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -134,15 +134,6 @@ const make = Effect.gen(function* () {
   const elsewhere = (environment: string | undefined) =>
     environment === here ? undefined : environment;
 
-  // Thread, message and command ids all derive from the step's key, so a start that is asked for
-  // again after a crash finds the turn it already started.
-  const idOf = Effect.fn("WorkflowAgentThreads.idOf")(function* (key: string) {
-    const hash = yield* digest
-      .digest(Digest.sha256, new TextEncoder().encode(key))
-      .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
-  });
-
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
     projectId: ProjectId,
   ) {
@@ -173,7 +164,7 @@ const make = Effect.gen(function* () {
 
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
-      const id = yield* idOf(input.key);
+      const id = agentMessageId(input.key);
       const environment = elsewhere(input.environment);
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
       const commandId = CommandId.make(id);
@@ -292,13 +283,21 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
-              fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
-              settings: defaults,
+              defaultSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.defaultModelSelection,
+              ),
+              fallbackSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.fallbackModelSelection,
+              ),
+              ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
@@ -407,11 +406,22 @@ const make = Effect.gen(function* () {
               turnItemRunId: run.id,
               turnItemTypes: ["error"],
             })
-            .pipe(Effect.option);
-          const error = Option.getOrUndefined(records)?.turnItems.findLast(
-            (item) => item.type === "error",
-          )?.failure.message;
-          return { ending, detail: error ? `${run.status}: ${error}` : run.status, reply: "" };
+            .pipe(Effect.mapError(failed("Could not read the turn's failure")), Effect.result);
+          if (Result.isFailure(records)) {
+            // A stopped turn only needs the detail for display. A failed turn needs it to decide
+            // whether to start another turn.
+            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
+            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+          }
+          const items = records.success.turnItems;
+          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(limited ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
@@ -452,7 +462,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
-          reason: "Its workflow run was cancelled",
+          reason: options?.reason ?? "Its workflow run was cancelled",
           ...(target.turnId === undefined
             ? // Without a turn, only while the thread is still the step's: another step may
               // have taken it since this one named it.

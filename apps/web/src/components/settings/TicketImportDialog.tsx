@@ -7,13 +7,12 @@ import {
   type TicketImportButton,
   type TicketImportSection,
 } from "@t3tools/client-runtime/state/ticket-import";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   TicketImport,
   TicketImportAction,
   TicketImportSources,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ticketImport";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 

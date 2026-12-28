@@ -4,9 +4,10 @@ import {
   type NeedsYouItem,
 } from "@t3tools/client-runtime/state/needs-you";
 import { onThreadRequestsResolved } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 import { createNeedsYouDrafts, draftIsResolved } from "./needs-you-drafts";

@@ -2,27 +2,30 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  IssueOperationError,
-  IssueTrackerKind,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  SourceControlProviderKind,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IssueTrackerKind,
   type IssueDetail,
   type IssueTrackerProjectBinding,
-  type OrchestrationProjectShell,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+  IssueOperationError,
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,8 +33,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { Tool } from "effect/ai";
-
+import type * as Tool from "effect/ai/Tool";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
@@ -46,6 +48,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as IssuesHandlers from "./handlers.ts";
 import { IssuesToolkit } from "./tools.ts";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -710,7 +713,7 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("lists linked issues from the thread shell as they were named when linked", () =>
+  it.effect("lists linked issues as named when linked and unlinks by display key", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -731,8 +734,8 @@ describe("issue toolkit handlers", () => {
         });
         const result = yield* harness.call("list_thread_issues", {});
         expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
-        const unlinked = yield* harness.call("unlink_issue", { url: detail.url });
-        expect(unlinked.wasLinked).toBe(true);
+        const unlinked = yield* harness.call("unlink_issue", { key: "#7" });
+        expect(unlinked).toMatchObject({ key: "7", wasLinked: true });
       }),
     ),
   );

@@ -2,7 +2,7 @@ import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { NeedsYouQuestion } from "@t3tools/client-runtime/state/needs-you";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { MessageCircleQuestionIcon } from "lucide-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";

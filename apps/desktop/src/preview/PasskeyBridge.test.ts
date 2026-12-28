@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import { PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
 import { installPageWorld } from "./PageWorld.ts";
@@ -182,6 +182,10 @@ const errorName = (request: Promise<unknown>) =>
 const publicKey = { challenge: new Uint8Array([1]), rpId: "example.com", timeout: 6000 };
 
 describe("installPageWorld passkeys", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", {});
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -274,6 +278,7 @@ describe("installPageWorld passkeys", () => {
 
   it("leaves other platforms to Chromium", async () => {
     for (const platform of ["linux", "win32"]) {
+      vi.stubGlobal("window", {});
       const { credentials, nativeGet, publicKeyCredential } = stubUnbridgedMac();
       const nativeGetMethod = CredentialsContainer.prototype.get;
       installPageWorld({ platform });

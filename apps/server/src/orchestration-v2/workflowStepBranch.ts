@@ -1,11 +1,7 @@
 // A workflow step tried again asks for the branch its last try made. Only that try's leftover is
 // moved aside or removed, so the new try gets a fresh checkout; anything else stops the step.
-import {
-  CommandId,
-  type OrchestrationV2WorkflowOrigin,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

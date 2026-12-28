@@ -1,13 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  IssueTrackerAccountId,
-  IssueTrackerKind,
-  ProjectId,
-  type OrchestrationProjectShell,
-  type TicketImportAction,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { TicketImportAction } from "@t3tools/contracts/ticketImport";
 import { parseLinearIssueUrl } from "@t3tools/issue-tracker-linear/shared/issueUrl";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import {
@@ -22,10 +19,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   linearIssue,
@@ -789,6 +787,8 @@ describe("LinearTicketImport", () => {
       const updatedAt = "2026-01-01T00:00:00.000Z";
       const stays = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-2" };
       yield* bindings.addAccount({ tracker: LINEAR, accountId: second, createdAt: updatedAt });
+      const offered = yield* (yield* LinearTicketImport.LinearTicketImport).sources;
+      expect(offered.sources.map(({ id }) => id)).toEqual(["p-garden"]);
       yield* bindings.set({
         projectId: GARDEN,
         binding: { tracker: LINEAR, scope: "DEMO", accountId: second },

@@ -5,7 +5,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
-import { NO_PROJECT_ID } from "@t3tools/contracts";
+import { NO_PROJECT_ID } from "@t3tools/contracts/issue";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -15,9 +15,9 @@ import type {
   IssueReaction,
   IssueState,
   IssueSummary,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+} from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -37,7 +37,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
-import { relativeTime } from "../../lib/time";
+import { closedAgo, openedAgo } from "@t3tools/client-runtime/relative-time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -181,21 +181,9 @@ function IssueIdentity(props: {
         </Text>
         <Text className="shrink text-right text-2xs text-foreground-muted" numberOfLines={1}>
           {issue.closedAt ? (
-            <T>
-              Closed{" "}
-              <Var>
-                <RelativeTime timestamp={issue.closedAt} />
-              </Var>{" "}
-              ago
-            </T>
+            <RelativeTime timestamp={issue.closedAt} sentence={closedAgo} />
           ) : (
-            <T>
-              Opened{" "}
-              <Var>
-                <RelativeTime timestamp={issue.createdAt} />
-              </Var>{" "}
-              ago
-            </T>
+            <RelativeTime timestamp={issue.createdAt} sentence={openedAgo} />
           )}
         </Text>
       </View>
@@ -376,7 +364,6 @@ function IssueCommentCard(props: {
   readonly canReact: boolean;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const { comment } = props;
   return (
     <View
@@ -397,7 +384,7 @@ function IssueCommentCard(props: {
           </Text>
         ) : null}
         <Text className="text-2xs text-foreground-tertiary">
-          {relativeTime(comment.createdAt, undefined, messages)}
+          <RelativeTime timestamp={comment.createdAt} />
         </Text>
       </View>
       <PullRequestMarkdown markdown={comment.body} />
@@ -479,7 +466,7 @@ function IssueEventRow({
         )}
       </Text>
       <Text className="text-2xs text-foreground-tertiary">
-        {relativeTime(event.createdAt, undefined, messages)}
+        <RelativeTime timestamp={event.createdAt} />
       </Text>
     </View>
   );

@@ -1,4 +1,4 @@
-import type { AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { parseTicketFileUrl } from "@t3tools/shared/ticketFiles";
 import { videoMimeType } from "@t3tools/shared/video";

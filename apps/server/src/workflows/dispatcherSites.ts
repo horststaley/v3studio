@@ -1,7 +1,8 @@
 // The internet sites a project's dispatcher may reach: the usual ones, those its owner allowed or
 // refused, and the owner's switch for all of them. The loop's settings hold the owner's part; the
 // box's egress proxy, which asks through the warden, is what lets a connection out or not.
-import type { ProjectId, WorkflowDispatcherSites } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDispatcherSites } from "@t3tools/contracts/workflow";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

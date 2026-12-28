@@ -46,6 +46,10 @@ export const UPSTREAM_SHORTHAND = [
   "{T3} wakes",
   "{T3} stops",
   "{T3} adds",
+  "{T3} did not",
+  "{T3} recorded",
+  "{T3} linked",
+  "{T3} links",
   "Restart {T3} to",
   "Restart {T3} and",
   "Start {T3} to",
@@ -82,6 +86,7 @@ export const KEPT_T3 = [
   "-Namespace T3",
   "T3-Head-Moved-At",
   "T3-Mode-Limit",
+  "T3-Captured-At",
   "[!T3-INSIGHT-",
   "} = T3;",
 ];

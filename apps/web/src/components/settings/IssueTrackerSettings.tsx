@@ -2,37 +2,33 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   boundIssueTrackerScopes,
   hasIssueTrackerTeams,
-  issueTrackerAccounts,
   issueTrackerBindInput,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerScopeOptions,
+  issueTrackerSummary,
+  issueTrackerAccounts,
   issueTrackerNoScopeChoice,
   issueTrackerProjectChange,
   issueTrackerProjectValue,
   issueTrackerScopeChoice,
   issueTrackerScopeNounPlural,
-  issueTrackerScopeOptions,
-  issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  IssueTrackerBindProjectInput,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
-  ProjectId,
-} from "@t3tools/contracts";
-
+  IssueTrackerBindProjectInput,
+} from "@t3tools/contracts/issue";
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "~/lib/utils";
-import { ensureLocalApi } from "../../localApi";
-
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
@@ -40,11 +36,12 @@ import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
-import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { TicketImportRow } from "./TicketImportDialog";
 import { useSearchableSetting } from "./settingsSearch";
+import { ensureLocalApi } from "../../localApi";
+import { issueTrackerPresentation } from "../issue/issuePresentation";
 
 // The choice of none of a tracker's scopes, which no scope's key can be.
 const NO_SCOPE = "";

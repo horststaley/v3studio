@@ -1,7 +1,7 @@
 import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { type ToolActivityIcon } from "@t3tools/contracts";
-import { remoteImageHost, toolActivityFaviconUrl } from "@t3tools/shared/favicon";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import { toolActivityFaviconUrl, remoteImageHost } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
 import { T3Wordmark } from "../T3Wordmark";
@@ -25,9 +25,9 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
-import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { useClientSettings } from "~/hooks/useSettings";
 
 export const failedToolIconClassName = "text-tool-error-icon/40";
 
