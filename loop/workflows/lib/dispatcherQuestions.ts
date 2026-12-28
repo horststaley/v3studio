@@ -168,6 +168,7 @@ export const dispatcherQuestions = (
       if ("refused" in ready) return yield* stop(ready.refused);
       const answer = yield* ask(QUESTION, {
         kind: "question",
+        label: { title: "Asking the owner" },
         title: cut(`The dispatcher asks: ${spelled(asked.title)}`, 200),
         choices: [
           ...asked.choices.map(({ label }, index) => ({

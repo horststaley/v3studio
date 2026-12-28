@@ -272,6 +272,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarNeedsYouEntry } from "./sidebar/SidebarNeedsYouEntry";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { useOpenProjectTickets, useProjectWithTickets } from "./issue/projectTicketsLink";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1405,6 +1406,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const projectWithTickets = useProjectWithTickets();
+  const goToProjectTickets = useOpenProjectTickets();
+  const openProjectTickets = useStableCallback((group: SidebarProjectSnapshot) => {
+    const project = projectWithTickets(group);
+    if (project === null) return;
+    if (isMobile) setOpenMobile(false);
+    void goToProjectTickets(project);
+  });
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1418,6 +1427,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              ...(projectWithTickets(group) === null
+                ? []
+                : [{ id: "tickets", label: gt`Tickets` }]),
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1436,6 +1448,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "tickets":
+            openProjectTickets(group);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3782,6 +3797,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onSetProjectScopeKeys={setProjectScopeKeys}
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
+                  onOpenProjectTickets={openProjectTickets}
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
@@ -4321,6 +4337,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onOpenTickets={
+                                projectWithTickets(folder.group) === null
+                                  ? undefined
+                                  : openProjectTickets
+                              }
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

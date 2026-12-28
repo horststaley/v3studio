@@ -966,7 +966,7 @@ const chatRun = workflow(
   "chatRun",
   {
     version: 1,
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({ held: Schema.optional(Schema.Boolean) }),
     listed: "dispatcher",
     steps: ({ name, resultOf }) =>
       name === "news"
@@ -979,7 +979,10 @@ const chatRun = workflow(
             }
           : undefined,
   },
-  Effect.fn(function* () {
+  Effect.fn(function* ({ held }) {
+    // Names its project, as a list tells it by; its row still opens its chat.
+    yield* subject({ threadId: "chat", projectId: "p1" });
+    if (held === true) yield* wait("hold", { returns: Schema.String });
     yield* step("batch", { returns: Schema.String }, Effect.succeed("GEN-1"));
     yield* agent("wake", {
       brief: "Hello.",
@@ -2982,10 +2985,21 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const chat = yield* workflows.start("chatRun", {}, { idempotencyKey: "k" });
+        const titled = { title: "Its chat" };
+        const chat = yield* workflows.start("chatRun", {}, { ...titled, idempotencyKey: "k" });
         yield* agents.started(chat.runId, "wake/0");
         yield* agents.end(chat.runId, "wake/0", { reply: "Two runs are going." });
         yield* workflows.waitFor(chat.runId, (run) => run.detail === "news");
+        // The same dispatcher's next run, with no chat yet, and one a person started.
+        const input = { held: true };
+        const next = yield* workflows.start("chatRun", input, { ...titled, idempotencyKey: "k2" });
+        const mine = yield* workflows.start("chatRun", input, {
+          ...titled,
+          idempotencyKey: "client:k3",
+        });
+        for (const { runId } of [next, mine]) {
+          yield* workflows.waitFor(runId, (run) => run.detail === "hold");
+        }
         const timed = yield* Workflows.startByHand(workflows, {
           workflow: "timer",
           idempotencyKey: "tap",
@@ -3003,6 +3017,9 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
         assert.equal(kept?.progress?.step?.title, "Waiting for news");
         assert.isString(kept?.thread?.threadId);
         assert.isUndefined(kept?.byHand);
+        const threadOf = (runId: string) => runs.find((run) => run.runId === runId)?.thread;
+        assert.deepEqual(threadOf(next.runId), kept?.thread);
+        assert.isUndefined(threadOf(mine.runId));
         const slept = runs.find((run) => run.runId === timed.runId);
         assert.isTrue(slept?.byHand);
         assert.isUndefined(slept?.thread);

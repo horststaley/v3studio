@@ -1258,12 +1258,28 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const missing = rows.filter((row) => !whereByRun.has(row.run_id));
         const fetched = yield* store.progress(missing.map((row) => row.run_id));
         const threads = yield* store.latestThreads(
-          missing.filter((row) => !namesProject(row.subject_json)).map((row) => row.run_id),
+          missing
+            // A dispatcher's row opens its chat, so its thread is wanted whatever its subject says.
+            .filter((row) => dispatchers.includes(row.workflow) || !namesProject(row.subject_json))
+            .map((row) => row.run_id),
         );
+        // Until a dispatcher's new run has its chat, it stands for the one its last run kept.
+        const chatless = missing.filter(
+          (row) =>
+            dispatchers.includes(row.workflow) &&
+            row.ended_at === null &&
+            !row.idempotency_key.startsWith(BY_HAND) &&
+            !threads.has(row.run_id),
+        );
+        const chats = new Map(threads);
+        for (const row of chatless) {
+          const before = yield* store.threadBefore(row.run_id);
+          if (before !== undefined) chats.set(row.run_id, before);
+        }
         const next = new Map<string, Where>();
         const runs = rows.map((row) => {
           const progress = fetched.get(row.run_id);
-          const thread = threads.get(row.run_id);
+          const thread = chats.get(row.run_id);
           const where = whereByRun.get(row.run_id) ?? {
             ...(progress === undefined ? {} : { progress: namedNow(row.workflow, progress) }),
             ...(thread === undefined ? {} : { thread }),

@@ -437,7 +437,7 @@ function WorkflowRuns() {
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Edit workflow code.`}
           />
         ) : null
       ) : (

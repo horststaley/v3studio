@@ -185,6 +185,7 @@ export const dispatcherExperiments = (
       const { threadId, ...card } = ready;
       const answer = yield* ask("experiment", {
         kind: "experiment",
+        label: { title: "Asking the owner to approve it" },
         title: cut(
           `Spend at most ${dollars(card.micros)} on this experiment? ${spelled(asked.title)}`,
           200,

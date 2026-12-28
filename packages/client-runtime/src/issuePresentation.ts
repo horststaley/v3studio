@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueEvent } from "@t3tools/contracts";
+import type { IssueDetail, IssueEvent, IssueState } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -7,6 +7,23 @@ function issueCloseReasonLabel(reason: string): string {
   const words = reason.replace(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+const OPEN_STAGES: ReadonlyMap<string, "backlog" | "todo" | "started" | "review"> = new Map([
+  ["backlog", "backlog"],
+  ["todo", "todo"],
+  ["inprogress", "started"],
+  ["inreview", "review"],
+] as const);
+
+/** How far an open issue is, by the names the workflow trackers give their states, or null. */
+export const openIssueStage = ({ category, name }: IssueState) =>
+  category === "open"
+    ? (OPEN_STAGES.get(name.toLowerCase().replace(/[\s_-]+/g, "")) ?? null)
+    : null;
+
+/** What stands beside an issue's key: its repository, or its project when the key says its scope. */
+export const issuePlace = (key: string, scope: string, projectTitle: string | null) =>
+  key.toLowerCase().startsWith(`${scope.toLowerCase()}-`) ? projectTitle : scope;
 
 export function issueEventSentence(event: IssueEvent, resolve: M = mSource): string {
   switch (event.kind) {

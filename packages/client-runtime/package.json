@@ -492,6 +492,10 @@
       "types": "./src/state/unstartedThreadModel.ts",
       "default": "./src/state/unstartedThreadModel.ts"
     },
+    "./state/project-tickets": {
+      "types": "./src/state/projectTickets.ts",
+      "default": "./src/state/projectTickets.ts"
+    },
     "./state/issue-trackers": {
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"

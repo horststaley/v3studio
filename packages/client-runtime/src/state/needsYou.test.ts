@@ -223,6 +223,8 @@ describe("needsYouItems", () => {
       needsYouAbout({ run: { ...run("run-1"), title }, subject } as NeedsYouQuestion);
     const ticket = { label: "LUM-42", title: "Faster cache", url: "https://example.com/LUM-42" };
     expect(about("LUM-42 Faster cache", ticket)).toEqual(["LUM-42 Faster cache"]);
+    // Titled by the ticket's other number, as one imported from another tracker has.
+    expect(about("OLD-7: Faster cache", ticket)).toEqual(["OLD-7: Faster cache"]);
     expect(about("Nightly check", ticket)).toEqual(["LUM-42 Faster cache", "Nightly check"]);
     expect(about("Nightly check", { label: "thread", title: "", url: null })).toEqual([
       "Nightly check",

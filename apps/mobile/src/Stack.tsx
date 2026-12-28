@@ -46,6 +46,7 @@ import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
+import { ProjectTicketsRouteScreen } from "./features/issues/ProjectTicketsRouteScreen";
 import {
   RenderErrorBoundary,
   RenderFailureView,
@@ -235,6 +236,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
+  ProjectTickets: msg("Tickets"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   WorkflowSettings: msg("Workflow settings"),
   WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
@@ -693,6 +695,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     IssueFilterSearch: createNativeStackScreen({
       screen: IssueFilterSearchScreen,
       options: SEARCH_SHEET_ROUTE,
+    }),
+    ProjectTickets: createNativeStackScreen({
+      screen: ProjectTicketsRouteScreen,
+      options: pageRoute({ duoMinimize: "never" }),
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,

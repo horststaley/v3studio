@@ -306,6 +306,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       const text = { title: proposal.title.trim(), body: proposal.body.trim() };
       const answer = yield* ask("proposal", {
         kind: "proposal",
+        label: { title: "Asking the owner to approve it" },
         title: cut(
           before === null
             ? `File this ticket? ${spelled(text.title)}`
@@ -496,6 +497,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (another) return yield* stop(`The owner has a card for ${site} already`);
       const answer = yield* ask("site", {
         kind: "site",
+        label: { title: "Asking the owner to allow the site" },
         title: `Let ${who.name}'s dispatcher reach ${site}?`,
         choices: [
           { value: "Allow this site", description: `It may use ${site} from now on.` },

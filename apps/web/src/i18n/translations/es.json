@@ -6705,6 +6705,7 @@
   "534ca1f3a56c84db": "Abrir ajustes",
   "61baf378ec5ec79b": "Desfijar proyecto",
   "518bcedca1107e81": "Fijar proyecto",
+  "12923b301d9e1b94": "Tickets del proyecto",
   "48ac658eee08010e": "Ajustes del proyecto",
   "7bb1f03cc97c271a": "No se pudo añadir el proyecto",
   "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
@@ -7854,6 +7855,7 @@
   "b80b9f86f2172c46": "Todos los proyectos",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
+  "9d2f6279b9c6a099": "Tickets",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
   "19180f7cff28da58": "No se pudo resolver el hilo",
@@ -21636,6 +21638,14 @@
     ]
   ],
   "5d951bbad16901a1": "Fijados",
+  "7494d12cdcdf4897": ["Tickets en ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Tickets en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24010,6 +24020,32 @@
   "88a7ffa18e532970": "Separadas por comas",
   "3ac8ed47fe50bd34": "Título",
   "bcaa70bc48e8bf93": "Crear incidencia",
+  "c1c5ea489e7db61f": "Mostrar issues",
+  "55c1f1fbda09abfe": ["Proyecto: ", ["project"]],
+  "4ac5118fae457a92": ["Cambiar el estado de ", ["ticket"], ", ahora ", ["state"]],
+  "1ba0e13df4d86959": ["Ejecución del flujo de trabajo: ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " en ", ["repository"]],
+  "e13121c85b52f04a": "Proyecto desconocido",
+  "71fc8b1a873c6cb3": "Cargando tickets",
+  "957cb6ef12a73c81": "No se pudieron cargar los tickets",
+  "9e05ee92475b547f": "Buscar tickets",
+  "b0073270610de088": "Gestor",
+  "9f74e4475905fad7": "Actualizar tickets",
+  "49dac73ab55a007d": "Todos los proyectos",
+  "d63d3b4492d14433": "Por proyecto",
+  "58a56cb3f0905132": "Mostrar más",
+  "95010e0cd8638770": "Nuevo ticket",
+  "d98c59235314043b": "Este proyecto no tiene gestor de issues",
+  "558b96d002916b69": "Elige V3 Studio u otro gestor en los ajustes del proyecto.",
+  "b374797616b493ea": "Aún no hay tickets",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Se muestran los tickets que se cargaron."
+  ],
+  "76c0f5e1dd4267a7": "No se pudo mover el ticket",
   "d94d200a5ffd6ed9": [
     [
       "count",

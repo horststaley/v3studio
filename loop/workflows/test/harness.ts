@@ -739,11 +739,11 @@ export const plainSteps = (
   steps: ReadonlyArray<Pick<WorkflowStep, "name" | "kind" | "title" | "bookkeeping">>,
 ) => {
   const unnamed = steps.filter(
-    // A question shows its own title; a wait for a time or for a place in a pool has the app's words.
+    // A wait for a time or for a place in a pool has the app's words.
     (step) =>
       step.bookkeeping !== true &&
       step.title === undefined &&
-      !["ask", "sleep", "queue"].includes(step.kind),
+      !["sleep", "queue"].includes(step.kind),
   );
   if (unnamed.length > 0) {
     throw new Error(`Steps with no plain words: ${unnamed.map((step) => step.name).join(", ")}`);

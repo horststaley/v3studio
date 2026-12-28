@@ -6753,6 +6753,7 @@
   "534ca1f3a56c84db": "Ouvrir les paramètres",
   "61baf378ec5ec79b": "Désépingler le projet",
   "518bcedca1107e81": "Épingler le projet",
+  "12923b301d9e1b94": "Tickets du projet",
   "48ac658eee08010e": "Paramètres du projet",
   "7bb1f03cc97c271a": "Échec de l’ajout du projet",
   "49bebc42afdc9546": "Le nom de ce dossier se termine par un caractère d’espacement, que les chemins de projet ne peuvent pas conserver. Renommez le dossier, puis sélectionnez-le de nouveau.",
@@ -7901,6 +7902,7 @@
   "b80b9f86f2172c46": "Tous les projets",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
+  "9d2f6279b9c6a099": "Tickets",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
   "19180f7cff28da58": "Échec de la clôture du fil",
@@ -21754,6 +21756,14 @@
     ]
   ],
   "5d951bbad16901a1": "Épinglés",
+  "7494d12cdcdf4897": ["Tickets dans ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Tickets dans ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24113,6 +24123,32 @@
   "88a7ffa18e532970": "Séparés par des virgules",
   "3ac8ed47fe50bd34": "Titre",
   "bcaa70bc48e8bf93": "Créer le ticket",
+  "c1c5ea489e7db61f": "Afficher les tickets",
+  "55c1f1fbda09abfe": ["Projet : ", ["project"]],
+  "4ac5118fae457a92": ["Changer l’état de ", ["ticket"], ", actuellement ", ["state"]],
+  "1ba0e13df4d86959": ["Exécution de workflow : ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " dans ", ["repository"]],
+  "e13121c85b52f04a": "Projet inconnu",
+  "71fc8b1a873c6cb3": "Chargement des tickets",
+  "957cb6ef12a73c81": "Impossible de charger les tickets",
+  "9e05ee92475b547f": "Rechercher des tickets",
+  "b0073270610de088": "Gestionnaire",
+  "9f74e4475905fad7": "Actualiser les tickets",
+  "49dac73ab55a007d": "Tous les projets",
+  "d63d3b4492d14433": "Par projet",
+  "58a56cb3f0905132": "Afficher plus",
+  "95010e0cd8638770": "Nouveau ticket",
+  "d98c59235314043b": "Ce projet n’a pas de gestionnaire de tickets",
+  "558b96d002916b69": "Choisissez V3 Studio ou un autre gestionnaire dans les réglages du projet.",
+  "b374797616b493ea": "Aucun ticket pour l’instant",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Les tickets chargés sont affichés."
+  ],
+  "76c0f5e1dd4267a7": "Impossible de déplacer le ticket",
   "d94d200a5ffd6ed9": [
     [
       "count",

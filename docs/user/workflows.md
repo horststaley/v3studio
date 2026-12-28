@@ -134,7 +134,7 @@ The Workflows tab is on the phone and, through **Open workflows** in the command
 
 - **By project**: Runs sit under their project's name, and those of no project under **Other runs**. Each row says what the run is, where it stands and since when. A run that needs an answer, failed or paused comes first in its project. The machine's name shows only when there is more than one.
 - **A dispatcher**: Its row says what it is doing, such as "Waiting for news", or "Off", and when it last wrote. It opens the dispatcher's chat; **Its log** opens its run, with one line for each time it woke, newest first. A project that never had a dispatcher has no such row.
-- **Background runs**: "Show 12 background runs" at the end of the list opens the rest. Nothing is left out: every run can be reached from there.
+- **Background runs**: "Show 12 background runs" at the end of the list opens the newest 500 of the rest, and the list itself holds as many runs of work; one that needs you is there however old it is. `v3studio workflow list` finds older ones.
 - **A run that needs you**: A tap opens its question, to answer right there.
 - **On the web and desktop**, pick a run to read its steps and agent threads beside the list, or resume or cancel it. J and K move through the list, a number and then Enter answers a question, and L opens the linked issue or pull request.
 

@@ -226,6 +226,26 @@ describe("the list of work", () => {
     expect(running.background).toEqual([]);
   });
 
+  it("shows a dispatcher's run a person started that came to nothing, with why", () => {
+    const { projects, background } = listOf([
+      keeper("g1", "garden"),
+      keeper("mine", "garden", {
+        status: "stopped",
+        detail: "Only the loop starts it",
+        startedAt: at(6),
+        updatedAt: at(6),
+        endedAt: at(6),
+        byHand: true,
+        thread: undefined,
+      }),
+    ]);
+    expect(projects).toEqual([
+      ["Garden", ["Garden dispatcher | Waiting for news"]],
+      [null, ["The keeper of garden | Stopped | Only the loop starts it"]],
+    ]);
+    expect(background).toEqual([]);
+  });
+
   it("tells dispatchers of the same title apart by project, and one retitled as the same", () => {
     const same = { title: "Project dispatcher" };
     const runs = [

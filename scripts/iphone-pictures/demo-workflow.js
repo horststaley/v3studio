@@ -2,10 +2,14 @@
 /* global T3, Effect, Schema, dispatcherSteps */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
-const Demo = Schema.Struct({ kind: Schema.String, project: Schema.String });
+const Demo = Schema.Struct({
+  kind: Schema.String,
+  project: Schema.String,
+  ticket: Schema.optional(Schema.Unknown),
+});
 
 /** The ticket a run is about, which puts the run in its project. */
-const ticket = (projectId, key, name) =>
+const ticket = (projectId, key, name, known) =>
   Effect.andThen(
     title(`${key}: ${name}`),
     subject({
@@ -17,6 +21,7 @@ const ticket = (projectId, key, name) =>
       displayKey: key,
       title: name,
       url: `https://linear.app/demo/issue/${key}`,
+      ...known,
     }),
   );
 const did = (name, label, value = null) =>
@@ -31,7 +36,7 @@ export const demo = workflow(
     payload: Demo,
     asks: { merge: "Merge this?", design: "Is the design right?", naming: "Naming" },
   },
-  Effect.fn(function* ({ kind, project }) {
+  Effect.fn(function* ({ kind, project, ticket: known }) {
     if (kind === "merge") {
       yield* ticket(project, "DEMO-12", "Show the week's rain on the garden page");
       yield* ask("merge", {
@@ -53,7 +58,7 @@ export const demo = workflow(
         },
       });
     } else if (kind === "design") {
-      yield* ticket(project, "DEMO-15", "Water the beds by weather");
+      yield* ticket(project, "DEMO-15", "Water the beds by weather", known);
       yield* ask("design", {
         kind: "design",
         title: "Is this design right for DEMO-15?",

@@ -8,6 +8,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import * as NodeSqlite from "node:sqlite";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { demoTickets } from "./demo-tickets.ts";
 
 const KIMI = "accounts/fireworks/models/kimi-k3p1-pro";
 const DEEPSEEK = "accounts/fireworks/models/deepseek-v4p1-flash-1214";
@@ -72,17 +73,26 @@ export const serverSettings = Effect.map(Path.Path, (path) => {
 
 /**
  * A project "garden" whose loop settings use every kind of field, declared by the commit's own
- * loop. Its workflows are not there, so nothing can start a run from them.
+ * loop. Its workflows are not there, so nothing can start a run from them. It and two more
+ * projects are on the server's own tracker.
  */
 export const placeLoop = Effect.fn("placeLoop")(function* (
   baseDir: string,
   dbPath: string,
-  addProject: (
-    workspace: string,
+  cli: (
+    ...args: ReadonlyArray<string>
   ) => Effect.Effect<string, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const addProject = (title: string, workspace: string) =>
+    cli("project", "add", "--base-dir", baseDir, "--title", title, workspace).pipe(
+      Effect.map((stdout) => /[0-9a-f]{8}-[0-9a-f-]{27}/.exec(stdout)?.[0]),
+      Effect.filterOrFail(
+        (id) => id !== undefined,
+        () => new ScenarioError({ message: `The project ${title} was not added.` }),
+      ),
+    );
 
   const checkout = path.join(baseDir, "workspace", "garden");
   yield* run("git", ["init", "--quiet", "--initial-branch=main", checkout]);
@@ -99,7 +109,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* git("commit", "--quiet", "--allow-empty", "--message", "The garden");
   yield* git("branch", "spring");
   yield* git("remote", "add", "origin", "https://github.com/demo/garden.git");
-  const project = yield* addProject(checkout);
+  const project = yield* addProject("Garden", checkout);
 
   const loop = path.join(import.meta.dirname, "..", "..", "loop", "workflows");
   const placed = path.join(baseDir, "workflows", "loop");
@@ -159,36 +169,48 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   );
 
   const minutesAgo = yield* clock;
-  // The server's own tracker, whose first prefix is GEN, so that labels and states have choices.
+  // Two projects with tickets of the server's own tracker, and one that has none yet.
+  const projects = [{ id: project, prefix: "GEN" }];
+  for (const [title, prefix] of [
+    ["Workshop", "SHOP"],
+    ["Attic", "ATT"],
+  ] as const) {
+    const workspace = path.join(baseDir, "workspace", title.toLowerCase());
+    yield* fs.makeDirectory(workspace);
+    projects.push({ id: yield* addProject(title, workspace), prefix });
+  }
   yield* Effect.try({
     try: () => {
       const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
       try {
-        db.prepare(
+        const bind = db.prepare(
           `INSERT OR REPLACE INTO issue_tracker_bindings (project_id, tracker, scope, updated_at)
-           VALUES (?, 'v3studio', 'GEN', ?)`,
-        ).run(project, "2026-01-01T00:00:00.000Z");
-        // As BuiltInIssueTracker makes it, which it does only once the tracker is first read.
-        db.exec(
-          `CREATE TABLE IF NOT EXISTS builtin_issue_labels (
-             prefix TEXT NOT NULL, name TEXT NOT NULL, color TEXT, PRIMARY KEY (prefix, name)
-           )`,
+           VALUES (?, 'v3studio', ?, ?)`,
         );
-        const label = db.prepare(
-          "INSERT OR IGNORE INTO builtin_issue_labels (prefix, name) VALUES ('GEN', ?)",
+        for (const { id, prefix } of projects) bind.run(id, prefix, "2026-01-01T00:00:00.000Z");
+        // First among the projects, so the Tickets page opens on it.
+        db.prepare("UPDATE projection_projects SET pinned_at = ? WHERE project_id = ?").run(
+          "2026-01-01T00:00:00.000Z",
+          project,
         );
-        for (const name of ["loop", "beds", "watering"]) label.run(name);
         addChat(db, project, checkout, minutesAgo);
       } finally {
         db.close();
       }
     },
     catch: (cause) =>
-      new ScenarioError({
-        message: `The garden project has no tracker or chat: ${String(cause)}`,
-      }),
+      new ScenarioError({ message: `The demo projects have no tracker or chat: ${String(cause)}` }),
   });
-  return project;
+  const tickets = path.join(baseDir, "tickets.json");
+  yield* fs.writeFileString(
+    tickets,
+    yield* encodeJson(yield* demoTickets({ garden: project, workshop: projects[1]!.id })),
+  );
+  yield* cli("tickets", "import", "--base-dir", baseDir, tickets);
+  // One with no tracker and no dispatcher.
+  const glass = path.join(baseDir, "workspace", "greenhouse");
+  yield* fs.makeDirectory(glass);
+  return { garden: project, greenhouse: yield* addProject("Greenhouse", glass) };
 });
 
 const CHAT = "garden-dispatcher";

@@ -14,6 +14,7 @@ import {
   getThreadListNewBranchMenuTitle,
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
+import { useOpenProjectTickets, useProjectWithTickets } from "../issues/projectTicketsNavigation";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -597,6 +598,8 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
 }) {
   const gt = useGT();
   const { scope, targetProject, onNewThreadInProject } = props;
+  const ticketsProject = useProjectWithTickets()(scope.projects);
+  const openTickets = useOpenProjectTickets();
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
@@ -649,6 +652,17 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           </Text>
         ) : null}
       </Pressable>
+      {ticketsProject ? (
+        <Pressable
+          accessibilityLabel={gt`Tickets in ${{ project: scope.title }}`}
+          accessibilityRole="button"
+          className="h-10 w-8 items-center justify-center"
+          onPress={() => openTickets(ticketsProject)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          <SymbolView name="git.issue" size={15} tintColorClassName={mutedTint} />
+        </Pressable>
+      ) : null}
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}

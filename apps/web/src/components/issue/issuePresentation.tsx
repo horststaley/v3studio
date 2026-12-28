@@ -1,7 +1,16 @@
 import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
+import { openIssueStage } from "@t3tools/client-runtime/issue-presentation";
 import { issueTrackerName } from "@t3tools/client-runtime/issue-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CircleSlashIcon,
+  TicketIcon,
+  createLucideIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
@@ -11,6 +20,20 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 
 export const IssueGlyph = { issue: CircleDotIcon } as const;
+
+const filledCircle = (name: string, filled: string) =>
+  createLucideIcon(name, [
+    ["path", { d: filled, fill: "currentColor", stroke: "none", key: "filled" }],
+    ["circle", { cx: "12", cy: "12", r: "10", key: "ring" }],
+  ]);
+
+/** An open issue's ring fills as the work goes on. */
+const OPEN_STAGE_ICONS = {
+  backlog: CircleDashedIcon,
+  todo: CircleIcon,
+  started: filledCircle("circle-half-filled", "M12 2a10 10 0 0 1 0 20z"),
+  review: filledCircle("circle-mostly-filled", "M12 12V2a10 10 0 1 1-10 10z"),
+} as const;
 
 /** Mark per standalone tracker kind; one missing here wears a ticket. */
 const STANDALONE_TRACKER_ICONS: Partial<Record<string, Icon>> = {
@@ -56,10 +79,11 @@ export function linkedPullRequestTarget(
  */
 export function issueStatePresentation(state: IssueState) {
   if (state.category === "open") {
+    const stage = openIssueStage(state);
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
       label: state.name,
-      Icon: CircleDotIcon,
+      Icon: stage === null ? CircleDotIcon : OPEN_STAGE_ICONS[stage],
     };
   }
   if (state.closeReason !== undefined && state.closeReason !== "completed") {

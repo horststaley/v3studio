@@ -6,7 +6,14 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  ListFilterIcon,
+  SettingsIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -24,6 +31,7 @@ import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
+import { useProjectWithTickets } from "../issue/projectTicketsLink";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
@@ -79,6 +87,7 @@ export interface SidebarProjectScopeMenuProps {
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
+  readonly onOpenProjectTickets: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
 }
 
@@ -100,6 +109,7 @@ export function SidebarProjectScopeMenu({
   onSetProjectScopeKeys,
   onToggleProjectScopeKey,
   onOpenProjectSettings,
+  onOpenProjectTickets,
   onOpenAddProject,
 }: SidebarProjectScopeMenuProps) {
   const gt = useGT();
@@ -186,21 +196,27 @@ export function SidebarProjectScopeMenu({
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
+  const projectWithTickets = useProjectWithTickets();
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
 
-  const handleProjectSettings = (
+  const leaveFor = (
     event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
     projectGroup: SidebarProjectSnapshot,
+    open: (projectGroup: SidebarProjectSnapshot) => void,
   ) => {
     event.preventDefault();
     event.stopPropagation();
     suppressNextScopeChangeRef.current = true;
     combobox.clearHighlight();
     dispatchMenu({ type: "project-settings-opened" });
-    onOpenProjectSettings(projectGroup);
+    open(projectGroup);
   };
+  const handleProjectSettings = (
+    event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
+    projectGroup: SidebarProjectSnapshot,
+  ) => leaveFor(event, projectGroup, onOpenProjectSettings);
 
   const commitKeySelection = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
@@ -452,6 +468,21 @@ export function SidebarProjectScopeMenu({
                           onToggle={() => toggleProjectGroupPin(project)}
                         />
                       ) : null
+                    }
+                    tickets={
+                      projectWithTickets(project) === null ? null : (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          tabIndex={-1}
+                          aria-hidden="true"
+                          title={gt`Tickets in ${{ project: project.displayName }}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => leaveFor(event, project, onOpenProjectTickets)}
+                        >
+                          <TicketIcon className="size-3.5" />
+                        </Button>
+                      )
                     }
                     settings={
                       <Button

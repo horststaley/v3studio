@@ -161,7 +161,8 @@ export function workflowList(
       put(projects, projectKey, { ...row, kind: "dispatcher" });
     } else if (
       !workflowNeedsPerson(node) &&
-      (as === "dispatcher" ||
+      // A dispatcher's runs before are its history; one a person started for no project isn't.
+      ((as === "dispatcher" && (run.byHand !== true || projectKey !== null)) ||
         (run.byHand !== true && (as === "background" || run.status === "skipped")))
     ) {
       background.push(row);

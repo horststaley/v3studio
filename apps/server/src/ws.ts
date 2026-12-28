@@ -314,6 +314,7 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import { readProjectTickets } from "./issue/projectTickets.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -3659,13 +3660,17 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
+        /** The owner's apps read V3 Studio's tickets of every project. */
+        const everyProject = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+          Effect.provideService(read, IssueService.EveryProjectsTickets, true);
+
         /** An issue write from an app is the owner's, named by the device it came from. */
         const asOwner = <A, E, R>(write: Effect.Effect<A, E, R>) =>
           serverAuth.listClientSessions(currentSessionId).pipe(
             Effect.map((sessions) => sessions.find((session) => session.current)?.client),
             Effect.orElseSucceed(() => undefined),
             Effect.flatMap((client) =>
-              Effect.provideService(write, IssueWriterRef, {
+              Effect.provideService(everyProject(write), IssueWriterRef, {
                 kind: "owner",
                 name:
                   client?.deviceType === "bot"
@@ -3677,18 +3682,20 @@ const layerWsRpc = (
           );
 
         const handlers = RemainingWsRpcGroup.of({
-          [WS_METHODS.issuesList]: (input) => issues.list(input),
-          [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
-          [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
-          [WS_METHODS.issuesComments]: (input) => issues.comments(input),
-          [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
-          [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
+          [WS_METHODS.issuesList]: (input) => everyProject(issues.list(input)),
+          [WS_METHODS.issuesSummaries]: (input) => everyProject(issues.summaries(input)),
+          [WS_METHODS.issuesDetail]: (input) => everyProject(issues.detail(input)),
+          [WS_METHODS.issuesComments]: (input) => everyProject(issues.comments(input)),
+          [WS_METHODS.issuesTemplates]: (input) => everyProject(issues.templates(input)),
+          [WS_METHODS.issuesCandidates]: (input) => everyProject(issues.candidates(input)),
           [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
+          [WS_METHODS.issuesProjectTickets]: (input) =>
+            everyProject(readProjectTickets(issues, input)),
           [WS_METHODS.issuesCreate]: (input) => asOwner(issues.create(input)),
           [WS_METHODS.issuesComment]: (input) => asOwner(issues.comment(input)),
           [WS_METHODS.issuesUpdate]: (input) => asOwner(issues.update(input)),
           [WS_METHODS.issuesSetState]: (input) => asOwner(issues.setState(input)),
-          [WS_METHODS.issuesReact]: (input) => issues.react(input),
+          [WS_METHODS.issuesReact]: (input) => everyProject(issues.react(input)),
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),

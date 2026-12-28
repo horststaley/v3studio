@@ -754,6 +754,7 @@ export const experimentWorkflow = (loop: Loop) =>
               // cancels the job.
               const answer = yield* ask(`trainer/${round}/${poll}`, {
                 kind: "trainer",
+                label: { title: "Asking about a job the trainer can't read" },
                 title: `The trainer can't say what happened to job ${job.job}. Try again?`,
                 choices: [
                   { value: "Try again", description: "Read the job's state again." },

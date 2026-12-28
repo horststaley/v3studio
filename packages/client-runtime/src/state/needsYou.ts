@@ -79,7 +79,8 @@ export function needsYouAbout({ run, subject }: NeedsYouQuestion): ReadonlyArray
   const title = run === null ? [] : [run.title];
   return subject === null ||
     (subject.title === "" && subject.url === null) ||
-    run?.title.includes(subject.label) === true
+    run?.title.includes(subject.label) === true ||
+    (subject.title !== "" && run?.title.includes(subject.title) === true)
     ? title
     : [[subject.label, subject.title].filter(Boolean).join(" "), ...title];
 }

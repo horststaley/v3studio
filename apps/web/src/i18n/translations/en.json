@@ -6578,6 +6578,7 @@
   "534ca1f3a56c84db": "Open settings",
   "61baf378ec5ec79b": "Unpin project",
   "518bcedca1107e81": "Pin project",
+  "12923b301d9e1b94": "Project tickets",
   "48ac658eee08010e": "Project settings",
   "7bb1f03cc97c271a": "Failed to add project",
   "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
@@ -7717,6 +7718,7 @@
   "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
+  "9d2f6279b9c6a099": "Tickets",
   "98fc8937fe327596": "Thread title cannot be empty",
   "44d341907571bd4f": "Failed to rename thread",
   "19180f7cff28da58": "Failed to settle thread",
@@ -21371,6 +21373,14 @@
     ]
   ],
   "5d951bbad16901a1": "Pinned",
+  "7494d12cdcdf4897": ["Tickets in ", ["project"]],
+  "673c0e7a53cf5e29": [
+    "Tickets in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23704,6 +23714,32 @@
   "88a7ffa18e532970": "Separated by commas",
   "3ac8ed47fe50bd34": "Title",
   "bcaa70bc48e8bf93": "File issue",
+  "c1c5ea489e7db61f": "Show issues",
+  "55c1f1fbda09abfe": ["Project: ", ["project"]],
+  "4ac5118fae457a92": ["Change the state of ", ["ticket"], ", now ", ["state"]],
+  "1ba0e13df4d86959": ["Workflow run: ", ["run"]],
+  "2459b01013426058": ["Pull request ", ["number"], " in ", ["repository"]],
+  "e13121c85b52f04a": "Unknown project",
+  "71fc8b1a873c6cb3": "Loading tickets",
+  "957cb6ef12a73c81": "Could not load the tickets",
+  "9e05ee92475b547f": "Search tickets",
+  "b0073270610de088": "Tracker",
+  "9f74e4475905fad7": "Refresh tickets",
+  "49dac73ab55a007d": "All projects",
+  "d63d3b4492d14433": "By project",
+  "58a56cb3f0905132": "Show more",
+  "95010e0cd8638770": "New ticket",
+  "d98c59235314043b": "This project has no issue tracker",
+  "558b96d002916b69": "Choose V3 Studio or another tracker in the project’s settings.",
+  "b374797616b493ea": "No tickets yet",
+  "793e8477a4bc9ddd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Showing the tickets that loaded."
+  ],
+  "76c0f5e1dd4267a7": "The ticket could not be moved",
   "d94d200a5ffd6ed9": [
     [
       "count",

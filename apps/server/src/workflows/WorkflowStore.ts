@@ -540,6 +540,12 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<
       ReadonlyMap<string, { readonly threadId: string; readonly environmentId: string | null }>
     >;
+    /** The thread of the newest other run of this one's workflow and title that has one. */
+    readonly threadBefore: (
+      runId: string,
+    ) => Effect.Effect<
+      { readonly threadId: string; readonly environmentId: string | null } | undefined
+    >;
     readonly counts: Effect.Effect<WorkflowCounts>;
     /** Each run's progress, by run, for the runs a list holds. One query for all of them. */
     readonly progress: (
@@ -1900,6 +1906,19 @@ export const make = Effect.gen(function* () {
           { threadId: row.thread_id, environmentId: row.environment_id },
         ]),
       );
+    }),
+    threadBefore: Effect.fn("WorkflowStore.threadBefore")(function* (runId) {
+      const rows = yield* sql<{ thread_id: string; environment_id: string | null }>`
+        SELECT step.thread_id, step.environment_id
+        FROM workflow_runs AS run
+        JOIN workflow_runs AS other
+          ON other.workflow = run.workflow AND other.title = run.title AND other.run_id <> run.run_id
+        JOIN workflow_steps AS step ON step.run_id = other.run_id AND step.thread_id IS NOT NULL
+        WHERE run.run_id = ${runId}
+        ORDER BY other.started_at DESC, step.started_at DESC, step.rowid DESC LIMIT 1
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+      const row = rows[0];
+      return row && { threadId: row.thread_id, environmentId: row.environment_id };
     }),
     progress: Effect.fn("WorkflowStore.progress")(function* (runIds) {
       if (runIds.length === 0) return new Map<string, WorkflowRunProgress>();

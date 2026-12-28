@@ -8,6 +8,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { encodeJson, giveChat, placeLoop, serverSettings } from "./demo-loop.ts";
+import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
   readonly address: string;
@@ -20,7 +21,7 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects and threads, a dispatcher with its background runs, and three
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and three
  * questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
@@ -87,24 +88,21 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const addProject = (title: string, workspace: string) =>
-      run("node", cli("project", "add", "--base-dir", baseDir, "--title", title, workspace)).pipe(
-        Effect.map(({ stdout }) => /[0-9a-f]{8}-[0-9a-f-]{27}/.exec(stdout)?.[0]),
-        Effect.filterOrFail(
-          (id) => id !== undefined,
-          () => new ScenarioError({ message: `The project ${title} was not added.` }),
-        ),
-      );
-    const garden = yield* placeLoop(baseDir, dbPath, (workspace) =>
-      addProject("Garden", workspace),
+    const { garden, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
+      run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
-    // One with no dispatcher of its own.
-    const glass = path.join(baseDir, "workspace", "greenhouse");
-    yield* fs.makeDirectory(glass);
-    const greenhouse = yield* addProject("Greenhouse", glass);
     yield* serve;
     const ask = (kind: string, key: string) =>
-      start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden }, key);
+      start(
+        "demo-ticket",
+        {
+          kind,
+          project: kind === "naming" ? greenhouse : garden,
+          // The one the Tickets page has too.
+          ...(kind === "design" ? { ticket: waterTicket(garden) } : {}),
+        },
+        key,
+      );
     yield* start("demo-dispatcher", { kind: "garden", project: garden }, "dispatcher");
     yield* start("demo-watcher", { kind: "garden", project: garden }, "watcher");
     // The one that is due at once fails.
