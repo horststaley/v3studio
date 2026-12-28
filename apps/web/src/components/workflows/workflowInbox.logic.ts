@@ -79,7 +79,8 @@ export function workflowInboxItems(
   list: WorkflowList,
   options: {
     readonly text: string;
-    readonly showBackground: boolean;
+    /** Whether a person showed or hid them; null for neither, when only a filter shows them. */
+    readonly showBackground: boolean | null;
     /** What a run is called where it is listed. */
     readonly titleOf: (run: WorkflowRun) => string;
   },
@@ -114,7 +115,7 @@ export function workflowInboxItems(
   }
   const background = list.background.filter(matches);
   if (background.length > 0) {
-    const shown = options.showBackground || words.length > 0;
+    const shown = options.showBackground ?? words.length > 0;
     items.push({ kind: "background", key: "", count: background.length, shown });
     if (shown) for (const row of background) add(row, row.project);
   }

@@ -14,7 +14,7 @@ import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTracker
 
 import { checkOptions } from "./options.ts";
 import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
-import type { WorkflowDefinition } from "./workflow.ts";
+import type { ExperimentReading, WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
 import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
@@ -125,6 +125,7 @@ export type WithdrawQuestion = (
   options: { readonly by: string; readonly reason?: string | undefined },
 ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
 export type ListRuns = (filter: RunFilter) => Effect.Effect<ReadonlyArray<RunSummary>>;
+export type ReadExperiment = (workflow: string, input: unknown) => Effect.Effect<ExperimentReading>;
 
 /** Other runs, from the step that is running: starting, finding and cancelling them. */
 export class Runs extends Context.Service<
@@ -138,6 +139,7 @@ export class Runs extends Context.Service<
       reason: string | undefined,
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
     readonly list: ListRuns;
+    readonly experiment: ReadExperiment;
   }
 >()("t3/workflows/stepServices/Runs") {}
 
@@ -164,6 +166,7 @@ export class EngineLink extends Context.Service<
           readonly cancel: CancelRun;
           readonly withdraw: WithdrawQuestion;
           readonly list: ListRuns;
+          readonly experiment: ReadExperiment;
           /** Tell the run that invoked `runId`, if one did, how it ended. */
           readonly ended: (runId: string) => Effect.Effect<void>;
           /** Watch the agent turn behind an open wait of `runId` until it ends. */
@@ -315,6 +318,10 @@ export const forStep = (
         list: Effect.fn("Runs.list")(function* (filter) {
           const engine = yield* engineOf(link);
           return yield* engine.list(filter);
+        }),
+        experiment: Effect.fn("Runs.experiment")(function* (workflow, input) {
+          const engine = yield* engineOf(link);
+          return yield* engine.experiment(workflow, input);
         }),
       }),
     ),
@@ -494,11 +501,12 @@ export const signal = (
 
 /**
  * Start a run of another workflow and go on without it. The same `key` is the same run; a
- * `subject` is what a new run is about, as its body's `subject` would say. Inside `step` or
- * `onEnd` only; to wait for the run's result, use `invoke` in the body instead.
+ * `subject` is what a new run is about, as its body's `subject` would say. A workflow of another
+ * file is named by its name and version. Inside `step` or `onEnd` only; to wait for the run's
+ * result, use `invoke` in the body instead.
  */
 export const start = <P>(
-  workflow: WorkflowDefinition<P>,
+  workflow: Pick<WorkflowDefinition<P>, "~types" | "name" | "version">,
   payload: P,
   options: { readonly key: string; readonly subject?: SubjectInput },
 ) =>
@@ -609,6 +617,15 @@ export const runs = (filter?: {
       limit,
     });
   });
+
+/**
+ * What a run of `workflow`, of any file, on `input` would be for, the most it may spend and when
+ * it stops, as that workflow's `experiment` says, with the version and the input a run would get;
+ * or the `problem`, in a sentence. Starts nothing. Inside `step` or `onEnd` only: a newer version
+ * may read the input otherwise.
+ */
+export const experiment = (workflow: string, input: Schema.Json) =>
+  Effect.flatMap(Runs, (runs) => runs.experiment(workflow, input));
 
 /**
  * This run's pictures, which its agents took in loop boxes: each one's step, the role that took

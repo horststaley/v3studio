@@ -847,6 +847,9 @@ export function workflowPauseAction(
     : resolve(msg("It tries the failed step again by itself, or Resume tries it now."));
 }
 
+/** Another run's id in what a run came to, as "Started <id>": for an agent to use, not to read. */
+const RUN_ID = /:?(?: run)? \b[0-9a-f]{32}\b/g;
+
 /**
  * What a run is at right now, as the line under its title, in its workflow's words. A step or
  * wait its workflow gave no words is told by its kind, never by its name.
@@ -918,7 +921,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: Workflo
       const said =
         workflowRunOutcome(run) ??
         workflowResultWords(typeof run.result === "string" ? firstLine(run.result) : run.result);
-      if (said !== null) return said;
+      if (said !== null) return said.replace(RUN_ID, "");
       return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
     }
     case "stopped":

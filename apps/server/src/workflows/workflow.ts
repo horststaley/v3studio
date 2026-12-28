@@ -68,6 +68,21 @@ export class WorkflowStop extends Schema.TaggedError<WorkflowStop>()("WorkflowSt
   }
 }
 
+/**
+ * What a run on an input is for and held to, by the workflow's own code: it is asked for only so a
+ * person can be shown it, and the workflow itself must stop at each limit.
+ */
+export interface ExperimentTerms {
+  /** The project it is for, by its name in the loop's settings. */
+  readonly project: string;
+  /** The most it may spend, in whole millionths of a US dollar. */
+  readonly micros: number;
+  /** When it stops by itself, each in plain words: "after 3 rounds". At least one. */
+  readonly stops: ReadonlyArray<string>;
+  /** What else to know of its cost, in a plain sentence. */
+  readonly note?: string | undefined;
+}
+
 /** What the primitives need from the run they are called in. */
 export class RunContext extends Context.Service<
   RunContext,
@@ -1178,6 +1193,8 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly steps: ((step: StepToName) => StepWords | undefined) | undefined;
   /** How many of its runs may go on at once; undefined for no limit. */
   readonly concurrency: number | undefined;
+  /** What a run on this input is held to; undefined for a workflow that takes no such limit. */
+  readonly experiment: ((payload: unknown) => ExperimentTerms) | undefined;
   /** Fails with the reason as text: by here nothing reads the error but a person. */
   readonly onEnd:
     | ((payload: never, end: RunEnd) => Effect.Effect<void, string, InStep>)
@@ -1326,6 +1343,12 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     /** How many runs of this workflow go on at once, across its versions. Later ones queue. */
     readonly concurrency?: number;
     /**
+     * Lets a project's dispatcher propose runs of this workflow, where the owner lists it: what a
+     * run on this input is for, the most it may spend and when it stops, which the owner is shown
+     * before saying yes. The body must hold to each itself.
+     */
+    readonly experiment?: (payload: P) => ExperimentTerms;
+    /**
      * Runs once when the run ends, however it ends, to give back what the run took: a machine, a
      * lock. It gets the payload and the run's id, not the body's values, so name what the run
      * takes after its id. It must be safe to run for a run that took nothing.
@@ -1350,6 +1373,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "listed",
     "steps",
     "concurrency",
+    "experiment",
     "onEnd",
   ]);
   // Checked here, as a codec that is missing fails the whole engine, not just this file.
@@ -1375,6 +1399,11 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   }
   if (options.returns !== undefined && !Schema.isSchema(options.returns)) {
     throw new Error(`workflow("${name}")'s \`returns\` must be a schema.`);
+  }
+  if (options.experiment !== undefined && typeof options.experiment !== "function") {
+    throw new Error(
+      `workflow("${name}")'s \`experiment\` must be a function of the run's payload.`,
+    );
   }
   if (options.concurrency !== undefined) {
     checkLimit(`workflow("${name}")'s concurrency`, options.concurrency);
@@ -1409,6 +1438,7 @@ const definitionOf = <P, PI, A, AI, EndError>(
   listed: options.listed,
   steps: options.steps,
   concurrency: options.concurrency,
+  experiment: options.experiment as ((payload: unknown) => ExperimentTerms) | undefined,
   onEnd:
     options.onEnd === undefined
       ? undefined
@@ -1448,6 +1478,68 @@ export const stepWordsOf = (
     return {};
   }
 };
+
+const Terms = Schema.Struct({
+  project: Schema.String.check(Schema.isMinLength(1)),
+  micros: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  stops: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMinLength(1)),
+  note: Schema.optional(Schema.String),
+});
+const decodeTerms = Schema.decodeUnknownEffect(Terms);
+
+/** A run a workflow would make of an input, or, in a sentence, why it can't be proposed. */
+export type ExperimentReading =
+  | (ExperimentTerms & {
+      readonly version: number;
+      /** What the workflow is called in plain words. */
+      readonly title: string;
+      /** The input as a run of it is given it. */
+      readonly input: Schema.Json;
+    })
+  | { readonly problem: string };
+
+/** What a schema found wrong, on one line: each problem with where it is. */
+const problems = (error: unknown) => text(error).trim().replace(/\n\s+/g, " ").replace(/\n/g, "; ");
+
+/** Reads `input` as `definition` would, checked as a start checks it but refusing unknown fields. */
+export const readExperiment = Effect.fn("workflow.readExperiment")(function* (
+  definition: WorkflowDefinition,
+  input: unknown,
+): Effect.fn.Return<ExperimentReading> {
+  const { name, experiment } = definition;
+  if (experiment === undefined) {
+    return { problem: `${name} takes no spending limit, so it can't be proposed` };
+  }
+  const codec = Schema.toCodecJson(definition.payload);
+  const strict = { onExcessProperty: "error", errors: "all" } as const;
+  const read = yield* Effect.result(
+    Effect.gen(function* () {
+      const encoded = yield* Schema.encodeUnknownEffect(codec)(input, strict);
+      return { encoded, payload: yield* Schema.decodeEffect(codec)(encoded) };
+    }),
+  );
+  if (Result.isFailure(read)) {
+    const shape = payloadShape(definition.payload);
+    return {
+      problem: `The input doesn't fit ${name}${shape === undefined ? "" : `, which takes ${shape}`}: ${problems(read.failure)}`,
+    };
+  }
+  const terms = yield* Effect.result(
+    // Its own code, in a file nothing type-checks: whatever it returns is looked at.
+    Effect.try({ try: (): unknown => experiment(read.success.payload), catch: text }).pipe(
+      Effect.flatMap((said) => Effect.mapError(decodeTerms(said, { errors: "all" }), problems)),
+    ),
+  );
+  if (Result.isFailure(terms)) {
+    return { problem: `${name} can't say what this input may cost: ${terms.failure}` };
+  }
+  return {
+    ...terms.success,
+    version: definition.version,
+    title: definition.title ?? name,
+    input: read.success.encoded as Schema.Json,
+  };
+});
 
 export const engineTag = (definition: Pick<WorkflowDefinition, "name" | "version">) =>
   `${definition.name}@${definition.version}`;

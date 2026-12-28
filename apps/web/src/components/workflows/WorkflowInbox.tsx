@@ -250,7 +250,7 @@ export function WorkflowInbox({
     reportFailure: false,
   });
   const [filter, setFilter] = useState("");
-  const [showBackground, setShowBackground] = useState(false);
+  const [showBackground, setShowBackground] = useState<boolean | null>(null);
   // The row itself, not its key: one that leaves the list stays shown.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
   // On narrow screens the list and the detail take turns; a link to a run opens on the run.
@@ -1147,7 +1147,12 @@ export function WorkflowInbox({
                           size="xs"
                           variant="ghost"
                           aria-expanded={item.shown}
-                          onClick={() => setShowBackground(!item.shown)}
+                          onClick={() =>
+                            // Hidden with no filter, a later filter may still find them.
+                            setShowBackground(
+                              item.shown ? (filter.trim() === "" ? null : false) : true,
+                            )
+                          }
                         >
                           {item.shown
                             ? gt`Hide background runs`

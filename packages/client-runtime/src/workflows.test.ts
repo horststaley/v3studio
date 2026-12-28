@@ -170,6 +170,13 @@ describe("the list of runs", () => {
     expect(told({ status: "completed", endedAt: at(1), result: "Sent the digest" })).toBe(
       "Done: Sent the digest",
     );
+    const other = "0a".repeat(16);
+    expect(told({ status: "completed", endedAt: at(1), detail: `Started ${other}` })).toBe(
+      "Done: Started",
+    );
+    expect(
+      told({ status: "completed", endedAt: at(1), detail: `Started. It tells you: run ${other}` }),
+    ).toBe("Done: Started. It tells you");
     expect(told({ status: "cancelled", endedAt: at(1), detail: "superseded" })).toBe(
       "Cancelled: superseded",
     );

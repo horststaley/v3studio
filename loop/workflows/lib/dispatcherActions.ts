@@ -4,6 +4,7 @@
 // thread, naming its V3 Studio project, which is how each finds the project entry it acts for.
 import { inline, spelled, written } from "./briefs.ts";
 import { branchesOf } from "./decide.ts";
+import { dispatcherExperiments } from "./dispatcherExperiments.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
@@ -242,6 +243,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
     );
 
   dispatcherQuestions(loop, acting, ownTicket);
+  dispatcherExperiments(loop, acting, actingNow, OFF);
 
   workflow(
     PROPOSALS,

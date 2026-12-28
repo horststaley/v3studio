@@ -112,6 +112,11 @@ const FileEntry = Schema.Struct({
   timeouts: Moved,
   ci: Moved,
   prove: Moved,
+  /**
+   * The workflows whose runs the project's dispatcher may propose to the owner as experiments, by
+   * name. Stays here, out of the app; without it, none.
+   */
+  experiments: Schema.optional(Schema.Array(Schema.String)),
   /** Read once into the app's settings: `{ runs, wakes }` turns the project's dispatcher on. */
   dispatcher: Moved,
 });
@@ -1001,6 +1006,8 @@ export const Dispatching = Schema.Struct({
   model: Model,
   thread: Schema.optional(Schema.String),
   brief: Schema.optional(Schema.String),
+  /** The workflows it may propose as experiments; absent for none. */
+  experiments: Schema.optional(Schema.Array(Schema.String)),
 });
 export type Dispatching = typeof Dispatching.Type;
 
@@ -1040,6 +1047,7 @@ export const dispatchersOf = (loop: Loop) => {
             wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
             plans: plansOf(fields),
             weeklyBrief: fields.brief_weekly ?? WEEKLY_BRIEF,
+            experiments: machine?.projects[name]?.experiments ?? [],
           },
         ];
       }),
@@ -1072,6 +1080,7 @@ export const readDispatching = (loop: Loop, name: string) =>
         throw new Error(`${name}'s agents run in a linked environment, which a dispatcher can't`);
       }
       const thread = fields.dispatcher_thread?.trim();
+      const experiments = loadMachine()?.projects[name]?.experiments ?? [];
       return {
         name,
         project: fields.project,
@@ -1087,6 +1096,7 @@ export const readDispatching = (loop: Loop, name: string) =>
         ...(fields.brief_dispatcher === undefined || fields.brief_dispatcher.trim() === ""
           ? {}
           : { brief: fields.brief_dispatcher }),
+        ...(experiments.length === 0 ? {} : { experiments }),
       };
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),

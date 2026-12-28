@@ -412,10 +412,17 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
         }).title;
   const workflow =
     node === undefined ? null : workflowNameLabel(node.run.workflow, snapshot?.workflows);
+  const dispatcher =
+    snapshot?.workflows.find((one) => one.name === node?.run.workflow)?.listed === "dispatcher";
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={workflow ?? gt({ context: "noun, page title for one workflow run" })`Run`}
+        // A dispatcher goes by one name, its project's, which the page's heading says.
+        title={
+          workflow === null || dispatcher
+            ? gt({ context: "noun, page title for one workflow run" })`Run`
+            : workflow
+        }
         onBack={() => {
           if (navigation.canGoBack()) navigation.goBack();
         }}
@@ -443,10 +450,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           node={node}
           workflow={workflow ?? node.run.workflow}
           title={workflowListTitle(node.run, project, snapshot.workflows, m, locale)}
-          dispatcher={
-            snapshot.workflows.find((one) => one.name === node.run.workflow)?.listed ===
-            "dispatcher"
-          }
+          dispatcher={dispatcher}
         />
       )}
     </View>

@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DispatcherSites from "../../../workflows/dispatcherSites.ts";
@@ -15,6 +16,8 @@ import { aboutDispatcher, ask, oneLine, openQuestions, takeBack } from "./questi
 import {
   ADVICE_LIMIT,
   DispatchToolkit,
+  experimentsKey,
+  INPUT_LIMIT,
   proposalsKey,
   REASON_LIMIT,
   sitesKey,
@@ -90,6 +93,45 @@ const propose = Effect.fn("dispatch.propose")(function* (
       },
       {
         idempotencyKey: yield* newKey(proposalsKey(projectId)),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  return yield* askedNow(workflows, runId);
+});
+
+const lengthOf = (input: Schema.Json) => JSON.stringify(input).length;
+
+/** Asks the owner, on a card, to approve one run of an experiment as the dispatcher wrote it. */
+const proposeExperiment = Effect.fn("dispatch.proposeExperiment")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput & {
+    readonly workflow?: string | undefined;
+    readonly input?: Schema.Json | undefined;
+  },
+) {
+  const { workflow, title, body, input: given } = input;
+  if (
+    workflow === undefined ||
+    title === undefined ||
+    body === undefined ||
+    body.trim() === "" ||
+    given === undefined
+  ) {
+    return yield* invalid(
+      "experiment needs `workflow`, `title`, `body` (what it tries and why) and `input`.",
+    );
+  }
+  if (lengthOf(given) > INPUT_LIMIT) {
+    return yield* invalid(`An experiment's input is at most ${INPUT_LIMIT} characters of JSON.`);
+  }
+  const { runId } = yield* workflows
+    .start(
+      "loop-dispatcher-experiment",
+      { projectId, workflow, title, body, input: given },
+      {
+        idempotencyKey: yield* newKey(experimentsKey(projectId)),
         ...(yield* aboutDispatcher(projectId)),
       },
     )
@@ -343,6 +385,9 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       const projectId = yield* dispatcherProject;
       const workflows = yield* Workflows.Workflows;
       if (input.action === "propose") return { done: yield* propose(workflows, projectId, input) };
+      if (input.action === "experiment") {
+        return { done: yield* proposeExperiment(workflows, projectId, input) };
+      }
       if (input.action === "start") return { done: yield* start(workflows, projectId, input) };
       if (input.action === "message") return { done: yield* message(workflows, projectId, input) };
       if (input.action === "wake") return { done: yield* wake(workflows, projectId, input) };

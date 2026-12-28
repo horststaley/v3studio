@@ -29,6 +29,7 @@ import {
   type InRun,
   invoke,
   payloadShape,
+  readExperiment,
   skip,
   sleep,
   step,
@@ -2725,6 +2726,51 @@ it.effect("a watcher is sent the runs again when a picture is kept or refused", 
       ),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an experiment's terms are read from its input as a start reads it", () =>
+  Effect.gen(function* () {
+    const options = {
+      version: 3,
+      payload: Schema.Struct({ limit: Schema.Number.check(Schema.isGreaterThan(0)) }),
+    };
+    const body = () => Effect.void;
+    const terms = { project: "shop", micros: 5, stops: ["after an hour"] };
+    const bounded = workflow(
+      "bounded",
+      { ...options, experiment: ({ limit }) => ({ ...terms, micros: limit }) },
+      body,
+    );
+    assert.deepEqual(yield* readExperiment(bounded, { limit: 7 }), {
+      ...terms,
+      micros: 7,
+      version: 3,
+      title: "bounded",
+      input: { limit: 7 },
+    });
+    const problem = Effect.fn(function* (definition: WorkflowDefinition, input: unknown) {
+      const read = yield* readExperiment(definition, input);
+      return "problem" in read ? read.problem : assert.fail("it was read");
+    });
+    assert.include(yield* problem(bounded, { limit: 0 }), "The input doesn't fit bounded");
+    assert.include(yield* problem(bounded, { limit: 7, budget: 9 }), "budget");
+    assert.include(yield* problem(bounded, {}), "bounded, which takes { limit: number }: ");
+    assert.include(
+      yield* problem(workflow("unbounded", options, body), { limit: 7 }),
+      "takes no spending limit",
+    );
+    // A file isn't type-checked: what bounds nothing is no limit.
+    for (const said of [
+      undefined,
+      { ...terms, micros: Infinity },
+      { ...terms, micros: -1 },
+      { ...terms, micros: 0.5 },
+      { ...terms, stops: [] },
+    ]) {
+      const wrong = workflow("wrong", { ...options, experiment: () => said as never }, body);
+      assert.include(yield* problem(wrong, { limit: 7 }), "can't say what this input may cost");
+    }
+  }),
 );
 
 const DryRun = Schema.Struct({

@@ -1151,6 +1151,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           status: ["running", "completed"],
         }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
+        listLastOfTitle: store.runsWhere({ workflow: "intake", lastOfTitle: true }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
         unfinished: store.unfinished,
@@ -1390,6 +1391,30 @@ it.effect("pages of runs, each after the last run of the one before, list every 
       }
       // Runs started in the same instant are still told apart, so none is skipped or repeated.
       assert.deepStrictEqual(paged, all);
+    }),
+  ),
+);
+
+it.effect("the last run of each title is found however many of another title ran since", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (const [index, title] of ["Garden", "Garden", "Museum", "Museum", "Museum"].entries()) {
+        yield* store.runStarted({
+          runId: `r${index}`,
+          workflow: "keeper",
+          version: 1,
+          engineTag: "keeper@1",
+          idempotencyKey: `k${index}`,
+          input: {},
+        });
+        yield* store.runTitle(`r${index}`, title);
+      }
+      const last = yield* store.runsWhere({ workflow: "keeper", lastOfTitle: true });
+      assert.deepStrictEqual(
+        last.map((run) => run.run_id),
+        ["r4", "r1"],
+      );
     }),
   ),
 );

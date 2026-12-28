@@ -42,6 +42,10 @@ const whyOf = (line: string): string | undefined => {
     if (/^Wake-up(:| for) /.test(title)) {
       return said === undefined ? "Its own reminder" : `Its own reminder: ${said}`;
     }
+    // Its Yes is told with what the run may spend and its id, which are for the dispatcher.
+    if (/^Experiment: /.test(title) && said?.startsWith("Started")) {
+      return `Experiment started: ${cut(title.slice("Experiment: ".length))}`;
+    }
     // A proposal or a site ends by saying what the owner decided.
     if (key === undefined && ended === "ended" && said !== undefined) return said;
     return ended === "ended" && said?.startsWith("Merged") ? `${name} merged` : `${name} ${ended}`;

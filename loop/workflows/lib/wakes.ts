@@ -1,6 +1,7 @@
 // What wakes a project's dispatcher, decided from what the server keeps of its ticket runs: each
 // event once, queued in the store with the ids already told, and the message a batch of them
 // makes. Pure, so the watcher and the dispatcher's run only journal what these return.
+import { isExperiment } from "./keys.ts";
 
 /** A run as `T3.runs` lists it, with what the events read. */
 export interface Listed {
@@ -217,14 +218,15 @@ export const watch = (
   now: number,
   /**
    * The dispatcher's own proposals and questions, which hold no place: only how one ended, or that
-   * it paused, is news, never what it asks the owner.
+   * it paused, is news, never what it asks the owner. The experiments it proposed come with them,
+   * whose questions are news too.
    */
   proposals: ReadonlyArray<Listed> = [],
   /** The owner's answers to those of them that are questions, by run. */
   answers: ReadonlyMap<string, Answered> = new Map(),
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
-  const ended = proposals.filter((run) => run.status !== "waiting");
+  const ended = proposals.filter((run) => run.status !== "waiting" || isExperiment(run.key));
   const events = [...runs, ...ended].flatMap((run): ReadonlyArray<WakeEvent> => {
     const event = eventOf(run);
     if (event === undefined) return [];

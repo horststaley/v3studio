@@ -612,6 +612,8 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
+      /** Only the last started run of each title, by workflow. */
+      readonly lastOfTitle?: boolean | undefined;
       /** Only runs listed after this run, by id: older, or as old and started before it. */
       readonly before?: string | undefined;
       /** At most this many. Defaults to 500. */
@@ -2207,6 +2209,15 @@ export const make = Effect.gen(function* () {
             ]),
         ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
+        ...(filter.lastOfTitle === true
+          ? [
+              sql`NOT EXISTS (
+                SELECT 1 FROM workflow_runs n
+                WHERE n.workflow = r.workflow AND n.title IS r.title
+                  AND (n.started_at, n.rowid) > (r.started_at, r.rowid)
+              )`,
+            ]
+          : []),
         ...(filter.before === undefined
           ? []
           : [

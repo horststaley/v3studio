@@ -50,6 +50,13 @@ describe("a dispatcher's run, in words", () => {
       }),
     ).toBe("Filed GEN-7, approved");
     expect(
+      why("ended", {
+        title: "Experiment: Try the cheap arm",
+        status: "completed",
+        detail: `Started, to spend at most $0.05. You get a message when it ends: run ${"0a".repeat(16)}`,
+      }),
+    ).toBe("Experiment started: Try the cheap arm");
+    expect(
       why("answered", {
         answer: { title: 'Which "one"?', question: "Q", about: null, choice: null, words: "B" },
       }),

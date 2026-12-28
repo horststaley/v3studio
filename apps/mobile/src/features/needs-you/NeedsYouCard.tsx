@@ -21,10 +21,14 @@ import {
   seedUserInputDraftAnswers,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
+import {
+  workflowPicturedSteps,
+  workflowStepTitle,
+  workflowSubjectOpens,
+} from "@t3tools/client-runtime/workflows";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -43,7 +47,7 @@ import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
 import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
 import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
-import { useWorkflowSubjectOpener, workflowSubjectLine } from "../workflows/WorkflowSubject";
+import { useWorkflowSubjectOpener } from "../workflows/WorkflowSubject";
 
 export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
   const index = useAtomValue(
@@ -76,6 +80,7 @@ function QuestionCard({
   readonly onAnswered?: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const { environmentId, question } = item;
   const detail = useEnvironmentQuery(
@@ -92,6 +97,7 @@ function QuestionCard({
   // Only a ticket or pull request: a proposal's dispatcher thread is no subject of its own.
   const subject = item.subject === null ? undefined : item.run?.subject;
   const openSubject = subject === undefined ? null : subjectOpener(subject);
+  const subjectOpens = subject === undefined ? null : workflowSubjectOpens(subject, m);
   const openThread = question.thread === null ? null : threadOpener(question.thread);
   return (
     <>
@@ -127,8 +133,8 @@ function QuestionCard({
             )
           }
         />
-        {openSubject === null || subject === undefined ? null : (
-          <Button size="compact" label={workflowSubjectLine(subject)} onPress={openSubject} />
+        {openSubject === null || subjectOpens === null ? null : (
+          <Button size="compact" label={subjectOpens} onPress={openSubject} />
         )}
       </View>
     </>

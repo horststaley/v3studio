@@ -57,7 +57,7 @@ const snapshot: WorkflowRunsSnapshot = {
   ],
   questions: [],
 };
-const itemsOf = (text = "", showBackground = false, from = snapshot) =>
+const itemsOf = (text = "", showBackground: boolean | null = null, from = snapshot) =>
   workflowInboxItems(
     workflowList(from, "all", {
       environmentId: EnvironmentId.make("laptop"),
@@ -92,12 +92,14 @@ describe("the workflow list's rows", () => {
   it("are narrowed by the filter's words, which find a project's and the background runs too", () => {
     expect(told(itemsOf("museum"))).toEqual(["# museum", "Mend the roof"]);
     expect(told(itemsOf("noon"))).toEqual(["Hide 1", "Wake at noon in garden"]);
+    // Hidden by hand while a filter is typed.
+    expect(told(itemsOf("noon", false))).toEqual(["Show 1"]);
   });
 
   it("open a dispatcher's chat, and any other's or a paused dispatcher's run", () => {
     expect(rowsOf(itemsOf()).map(workflowInboxChat)).toEqual([chat, null, null]);
     const paused = { ...snapshot, runs: [{ ...snapshot.runs[0]!, status: "paused" as const }] };
-    expect(rowsOf(itemsOf("", false, paused)).map(workflowInboxChat)).toEqual([null]);
+    expect(rowsOf(itemsOf("", null, paused)).map(workflowInboxChat)).toEqual([null]);
   });
 
   it("are stepped through past the headings, staying put at either end", () => {

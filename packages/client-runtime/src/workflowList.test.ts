@@ -226,6 +226,21 @@ describe("the list of work", () => {
     expect(running.background).toEqual([]);
   });
 
+  it("tells dispatchers of the same title apart by project, and one retitled as the same", () => {
+    const same = { title: "Project dispatcher" };
+    const runs = [
+      keeper("g1", "garden", { ...done(3), title: "Its old name" }),
+      keeper("g2", "garden", { ...same, startedAt: at(4), updatedAt: at(4) }),
+      keeper("m1", "museum", { ...same, startedAt: at(5), updatedAt: at(5) }),
+    ];
+    const { projects, background } = listOf(runs);
+    expect(projects).toEqual([
+      ["Garden", ["Garden dispatcher | Waiting for news"]],
+      ["Museum", ["Museum dispatcher | Waiting for news"]],
+    ]);
+    expect(background).toEqual(["g1"]);
+  });
+
   it("says a dispatcher works while its chat does, and why it is stopped when it paused", () => {
     const base = thread("garden");
     const busy = thread("garden", {

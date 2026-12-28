@@ -124,6 +124,8 @@ export const world = (
     readonly warden?: number;
     /** The workflow whose runs the watcher takes for the tickets'. */
     readonly watches?: "stand-in-picked";
+    /** The workflows its dispatcher may propose as experiments; none by default. */
+    readonly experiments?: ReadonlyArray<string>;
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
     /** What the dispatcher replies to a message; "Noted." by default. */
@@ -168,6 +170,7 @@ export const world = (
                     question: options.questionsWait,
                   },
                 }),
+            experiments: options.experiments,
             ...(on === undefined ? {} : { dispatcher: on }),
           },
         },

@@ -58,6 +58,7 @@ import {
   engineWorkflow,
   layerDefinition,
   payloadShape,
+  readExperiment,
   stepWordsOf,
   text,
   wakeOf,
@@ -110,8 +111,6 @@ interface Sent {
   readonly runs: Map<string, string>;
   readonly questions: Map<string, { runId: string; name: string; text: string }>;
 }
-/** The newest runs of a dispatcher's workflow a list always holds: enough for every project's last. */
-const DISPATCHERS_LISTED = 50;
 /** Whether a run's subject says which project it is in, so no thread is looked up to tell. */
 const namesProject = (subjectJson: string | null) => {
   if (subjectJson === null) return false;
@@ -1242,9 +1241,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         for (const runId of dirtyRuns) whereByRun.delete(runId);
         dirtyRuns.clear();
         const listing = yield* store.runs(undefined, "preview", background);
-        // A project's dispatcher stays listed once its run ended, however many ran since.
+        // A dispatcher stays listed once its run ended, however many ran since. Each run of one
+        // has its title, so the last of each title is the last of each dispatcher.
         const lastOnes = (yield* Effect.forEach(dispatchers, (workflow) =>
-          store.runsWhere({ workflow, limit: DISPATCHERS_LISTED, omitResult: true }),
+          store.runsWhere({ workflow, lastOfTitle: true, omitResult: true }),
         )).flat();
         const inListing = new Set(listing.map((row) => row.run_id));
         const newest = [...listing, ...lastOnes.filter((row) => !inListing.has(row.run_id))];
@@ -1740,6 +1740,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     placesFreed,
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
+    experiment: Effect.fn("WorkflowEngine.experiment")(function* (name, input) {
+      const found = latest(name);
+      return found === undefined
+        ? { problem: `This server has no workflow named ${name}` }
+        : yield* readExperiment(found[0], input);
+    }),
     list: Effect.fn("WorkflowEngine.list")(function* (filter) {
       if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));

@@ -135,15 +135,23 @@ export function workflowList(
   // A dispatcher's row is the run that keeps its chat now, else its latest; the rest are history.
   const current = ({ run }: WorkflowRunNode) =>
     (run.endedAt === null ? 2 : 0) + (run.thread === undefined ? 0 : 1);
-  const lastOf = new Map<string, WorkflowRunNode>();
+  const dispatchers = new Map<WorkflowRunNode, string | null>();
   for (const node of [...roots].sort(
     (left, right) =>
       current(right) - current(left) || right.run.startedAt.localeCompare(left.run.startedAt),
   )) {
-    const key = JSON.stringify([node.run.workflow, node.run.title]);
-    if (listedAs.get(node.run.workflow) === "dispatcher" && !lastOf.has(key)) lastOf.set(key, node);
+    if (listedAs.get(node.run.workflow) !== "dispatcher") continue;
+    const { projectKey } = rowOf(node);
+    // The same dispatcher is the one of the same project; by its title while a run's isn't known.
+    const same = [...dispatchers].some(
+      ([{ run }, project]) =>
+        run.workflow === node.run.workflow &&
+        (project === null || projectKey === null
+          ? run.title === node.run.title
+          : project === projectKey),
+    );
+    if (!same) dispatchers.set(node, projectKey);
   }
-  const dispatchers = new Set(lastOf.values());
   for (const node of roots) {
     const { run } = node;
     if (tab === "running" && run.endedAt !== null) continue;
