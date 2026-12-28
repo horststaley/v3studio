@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { htmlRemoteContentUrl } from "@t3tools/shared/htmlRender";
 import { useEffect, useEffectEvent, useState } from "react";
 

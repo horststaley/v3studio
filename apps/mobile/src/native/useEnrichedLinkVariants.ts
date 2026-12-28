@@ -1,5 +1,4 @@
 import { modelChipIcon } from "../lib/contextChipIconSource";
-import { useRemoteImageMayLoad } from "./remoteImageGate";
 import { useMemo } from "react";
 import {
   assistantCitationLabel,
@@ -7,7 +6,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { Image } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { MessageResolver } from "../i18n/messages";
 import { contextChipAccent, contextChipPresentation } from "../lib/composerChipPresentation";
 import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
@@ -29,6 +28,7 @@ import {
   enrichedThreadLinkPresentation,
 } from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { useRemoteImageMayLoad } from "./remoteImageGate";
 
 function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,
@@ -69,7 +69,10 @@ export function withChipIcon(
 
 function presentation(
   url: string,
-  props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
+  props: Pick<
+    SelectableMarkdownTextProps,
+    "linkCustomization" | "skills" | "models" | "textStyle" | "localFileLinks"
+  >,
   mayLoad: (href: string) => boolean,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
@@ -103,7 +106,7 @@ function presentation(
     };
   }
   const link = resolveMarkdownLinkPresentation(url);
-  if (link.kind === "file")
+  if (link.kind === "file" && props.localFileLinks !== false)
     return {
       label: link.label,
       icon: markdownFileIconSource(link.icon),
@@ -124,7 +127,14 @@ export function useEnrichedLinkVariants(
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
 ) {
-  const { linkCustomization, skills, models, textStyle, fileEmbedLabel, linkFilePaths } = props;
+  const {
+    linkCustomization,
+    skills,
+    models,
+    textStyle,
+    fileEmbedLabel,
+    localFileLinks = true,
+  } = props;
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
   const mayLoad = useRemoteImageMayLoad();
@@ -132,15 +142,22 @@ export function useEnrichedLinkVariants(
     const byUrl = new Map<string, MarkdownLinkCustomization>();
     for (const url of urls) {
       if (byUrl.has(url)) continue;
-      if (linkFilePaths === false && resolveMarkdownLinkPresentation(url).kind === "file") continue;
+      if (!localFileLinks && resolveMarkdownLinkPresentation(url).kind === "file") continue;
       const label = fileHrefs.has(url) ? fileEmbedLabel?.(url, false) : null;
+      const link = label ? resolveMarkdownLinkPresentation(url) : null;
       const value = label
         ? {
             label,
             color: textStyle.fileTextColor,
-            icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
+            icon: markdownFileIconSource(
+              link?.kind === "file" ? link.icon : resolveMarkdownFileIcon(label),
+            ),
           }
-        : presentation(url, { linkCustomization, skills, models, textStyle }, mayLoad);
+        : presentation(
+            url,
+            { linkCustomization, skills, models, textStyle, localFileLinks },
+            mayLoad,
+          );
       if (value) byUrl.set(url, value);
     }
     return byUrl;
@@ -150,9 +167,9 @@ export function useEnrichedLinkVariants(
     skills,
     models,
     textStyle,
-    linkFilePaths,
     fileHrefs,
     fileEmbedLabel,
+    localFileLinks,
     mayLoad,
   ]);
   const chipForegrounds = useMemo(

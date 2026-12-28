@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { htmlRemoteContentUrl } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";

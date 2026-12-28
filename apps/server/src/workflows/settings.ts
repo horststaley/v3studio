@@ -14,7 +14,7 @@ import {
   type WorkflowSettingsProblem,
   type WorkflowSettingsSource,
   type WorkflowSettingsValues,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import { isModelAmong } from "@t3tools/shared/model";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

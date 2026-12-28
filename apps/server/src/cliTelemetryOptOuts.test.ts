@@ -16,6 +16,7 @@ it("turns each CLI's own telemetry off unless the user set it", () => {
     ORIGIN_NO_TELEMETRY: "1",
     GRAPHITE_DISABLE_TELEMETRY: "1",
     KIRO_DISABLE_TELEMETRY: "1",
+    COPILOT_TELEMETRY_DISABLED: "true",
     PATH: "/usr/bin",
   });
 });

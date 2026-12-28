@@ -6,12 +6,8 @@ import {
   dispatcherThreadQuestions,
   type NeedsYouQuestion,
 } from "@t3tools/client-runtime/state/needs-you";
-import type {
-  EnvironmentId,
-  OrchestrationV2WorkflowOrigin,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
 import { useNavigate } from "@tanstack/react-router";
 import { dispatcherStopped } from "@t3tools/client-runtime/workflow-settings";
 import { part as gtPart, plural, T, useGT, Var } from "gt-react";

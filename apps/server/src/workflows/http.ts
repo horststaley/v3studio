@@ -1,16 +1,14 @@
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  EnvironmentHttpApi,
-  type OrchestrationV2WorkflowOrigin,
-  ProjectId,
-  type RepositoryIdentity,
-  ThreadId,
-  type WorkflowDispatcherSites,
-  type WorkflowRunStepNames,
-  type WorkflowRunStepRead,
-  type WorkflowStepRepository,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type {
+  WorkflowDispatcherSites,
+  WorkflowRunStepNames,
+  WorkflowRunStepRead,
+  WorkflowStepRepository,
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

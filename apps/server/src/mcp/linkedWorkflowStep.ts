@@ -1,9 +1,9 @@
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadSendInput,
-  type OrchestrationV2WorkflowOrigin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 

@@ -1,4 +1,4 @@
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 
 /** The environments with workflows to start, in the order given; one with workflows off has none. */
 export function workflowStartSections<

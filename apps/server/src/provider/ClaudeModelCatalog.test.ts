@@ -1,11 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
-
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -13,7 +8,6 @@ import {
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
-  markSupersededClaudeModels,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
@@ -25,7 +19,9 @@ import {
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
   withClaudeCodeModelRoutes,
+  markSupersededClaudeModels,
 } from "./ClaudeModelCatalog.ts";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 
 const manifest = (): ModelManifestData => ({
   version: 1,

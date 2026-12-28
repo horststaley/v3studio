@@ -1,6 +1,5 @@
-import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
+import type { IssueState, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { openIssueStage } from "@t3tools/client-runtime/issue-presentation";
-import { issueTrackerName } from "@t3tools/client-runtime/issue-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   CircleCheckIcon,
@@ -15,9 +14,9 @@ import {
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
-
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
+import { issueTrackerName } from "@t3tools/client-runtime/issue-list";
 
 export const IssueGlyph = { issue: CircleDotIcon } as const;
 

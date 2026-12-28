@@ -1,10 +1,11 @@
-import { OrchestratorMcpFailure, type HomeWidgetError } from "@t3tools/contracts";
-import { PRODUCT_NAME } from "@t3tools/shared/brand";
+import type { HomeWidgetError } from "@t3tools/contracts/homeWidget";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as HomeWidgets from "../../../homeWidgets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { HomeWidgetToolkit } from "./tools.ts";
+import { PRODUCT_NAME } from "@t3tools/shared/brand";
 
 // Upstream's widget-placing mobile app isn't part of this fork, so no app shows a saved widget.
 const PLACEMENT = `Saved to this environment. No ${PRODUCT_NAME} app can show or place Home Screen widgets yet, so tell the user it won't appear on their phone.`;

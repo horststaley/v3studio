@@ -9,22 +9,22 @@ import {
   workflowStepDetails,
   workflowStepText,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, readableWorkflowStepName } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { useNowMinuteMs } from "../../lib/clock";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
-import { BeatCard, Card, Details, workflowRunFeedOf } from "./WorkflowStepCard";
-import { workflowSubjectProject } from "./WorkflowMarkdown";
+import { BeatCard, Card, workflowRunFeedOf, Details } from "./WorkflowStepCard";
+import { readableWorkflowStepName } from "@t3tools/contracts/workflow";
+import { useNowMinuteMs } from "../../lib/clock";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
+import { workflowSubjectProject } from "./WorkflowMarkdown";
 
 export type WorkflowStepParams = {
   readonly environmentId: string;

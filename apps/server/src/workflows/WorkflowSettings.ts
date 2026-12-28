@@ -1,9 +1,9 @@
 // Where workflow settings are kept and changed: every version in a table of the server's own, the
 // declarations the loaded files made, and the service a client saves through. A save is checked
 // whole before it is kept, so a failed one leaves the last good version in force.
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VcsRemote } from "@t3tools/contracts/vcs";
 import {
-  ProjectId,
-  type VcsRemote,
   type WorkflowSettingsChoices,
   type WorkflowSettingsChoicesInput,
   WorkflowSettingsError,
@@ -17,7 +17,7 @@ import {
   type WorkflowSettingsValues,
   WorkflowSettingsValues as WorkflowSettingsValuesSchema,
   type WorkflowSettingsVersion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflowSettings";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { definition as gitHub } from "@t3tools/source-control-github/shared/definition";
