@@ -472,6 +472,22 @@ describe("EnvironmentProviderSettings agents behind More", () => {
     await expect.element(agent(name)).toHaveAttribute("aria-current", "true");
   });
 
+  it("opens More again when the same search is repeated after it was folded", async () => {
+    await setup();
+    await setProviders([missingCodex, claude]);
+    state.searchTargetId = "agent-codex";
+    await using screen = await render(panel());
+    await expect.element(agent("More agents")).toHaveAttribute("aria-expanded", "true");
+    state.searchTargetId = null;
+    await screen.rerender(panel());
+    await userEvent.click(agent("More agents"));
+    await expect.element(agent("Codex")).not.toBeInTheDocument();
+
+    state.searchTargetId = "agent-codex";
+    await screen.rerender(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+  });
+
   it("stays on an agent that is turned off, though it moves behind More", async () => {
     await setup();
     const signedOut = { ...provider(), auth: { status: "unknown" as const } };

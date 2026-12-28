@@ -576,14 +576,17 @@ export function EnvironmentProviderSettings({
     openInstanceId === undefined
       ? agents.shown[0]
       : rows.find((row) => row.instanceId === openInstanceId);
+  const [showsMore, setShowsMore] = useState(false);
   if (seenSearchTargetId !== searchTargetId) {
     setSeenSearchTargetId(searchTargetId);
     if (searchedDriver !== undefined) {
-      const found = [...agents.shown, ...agents.more].find((row) => row.driver === searchedDriver);
+      const isSearched = (row: ProviderInstanceRowModel) => row.driver === searchedDriver;
+      const inUse = agents.shown.find(isSearched);
+      const found = inUse ?? agents.more.find(isSearched);
       keepOpen(found?.instanceId ?? defaultInstanceIdForDriver(searchedDriver));
+      if (inUse === undefined) setShowsMore(true);
     }
   }
-  const [showsMore, setShowsMore] = useState(false);
   const hiddenOpenId = agents.more.find((row) => row === openRow)?.instanceId;
   const [seenHiddenOpenId, setSeenHiddenOpenId] = useState<ProviderInstanceId>();
   if (seenHiddenOpenId !== hiddenOpenId) {
