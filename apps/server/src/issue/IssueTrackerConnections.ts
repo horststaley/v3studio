@@ -255,11 +255,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
     const clearBindings = (keepAccount = false) =>
-      bindings
-        .removeAccount({ tracker: api.kind, accountId, keepAccount })
-        .pipe(
-          Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
-        );
+      DateTime.now.pipe(
+        Effect.flatMap((now) =>
+          bindings.removeAccount({
+            tracker: api.kind,
+            accountId,
+            keepAccount,
+            removedAt: DateTime.formatIso(now),
+          }),
+        ),
+        Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
+      );
     if (previous === null) {
       // An unreadable credential cannot be restored, so clear bindings before removing it.
       // Keep an added account row until secret removal succeeds so a failed remove stays retryable.

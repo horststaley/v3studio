@@ -290,7 +290,14 @@ describe("IssueTrackerConnections", () => {
       // Once it's gone nobody can read with it, and such work still doesn't change trackers.
       removable = true;
       yield* connections.connect({ tracker: LINEAR, token: null });
-      expect(yield* whenItBegan).toEqual({ moved: { ...binding, accountId: "disconnected" } });
+      const refused = { ...binding, accountId: "disconnected" };
+      expect(yield* whenItBegan).toEqual({ stayed: refused, moved: refused });
+      expect((yield* bindings.list()).has(stayed)).toBe(false);
+
+      // Linked to the tracker again, the project's work goes on with the account it has now.
+      const again = { projectId: stayed, binding, updatedAt: "1971-01-01T00:00:00.000Z" };
+      yield* bindings.set(again);
+      expect(yield* whenItBegan).toEqual({ stayed: binding, moved: refused });
       expect(yield* bindings.pastAccounts(moved, LINEAR)).toEqual([]);
     }).pipe(Effect.provide(layer));
   });

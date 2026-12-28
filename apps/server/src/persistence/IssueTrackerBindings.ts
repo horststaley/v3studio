@@ -82,6 +82,8 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       readonly tracker: IssueTrackerKind;
       readonly accountId: IssueTrackerAccountId | null;
       readonly keepAccount?: boolean;
+      /** When it was removed, as an ISO instant. */
+      readonly removedAt: string;
     }) => Effect.Effect<void, IssueTrackerBindingsRepositoryError>;
     /** The accounts added beside each tracker's first, oldest first. */
     readonly listAccounts: Effect.Effect<
@@ -111,7 +113,8 @@ function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
 
 /**
  * What a past binding's account becomes once it is disconnected. Nobody can sign in to it, so work
- * that began with it stays on that tracker and is refused there, also when another is connected.
+ * that began with it stays on that tracker and is refused there, until the project is linked to
+ * that tracker again.
  */
 const DISCONNECTED = IssueTrackerAccountId.make("disconnected");
 
@@ -175,8 +178,14 @@ const make = Effect.gen(function* () {
         const rows = yield* listRows(projectId);
         const asOf = yield* yield* BindingsAsOf;
         if (asOf === null) return rows;
+        const tracker = new Map(rows.map((row) => [row.projectId, row.tracker]));
         const past = (yield* listPastRows(asOf)).filter(
-          (row) => projectId === undefined || row.projectId === projectId,
+          (row) =>
+            (projectId === undefined || row.projectId === projectId) &&
+            // One linked to that tracker again goes on with the account it has there now.
+            (row.tracker === null ||
+              row.accountId !== DISCONNECTED ||
+              row.tracker !== tracker.get(row.projectId)),
         );
         const changed = new Set(past.map((row) => row.projectId));
         return [
@@ -250,9 +259,15 @@ const make = Effect.gen(function* () {
       Effect.mapError(toSqlOrDecodeError("setIssueTrackerBinding", "IssueTrackerBinding")),
     ),
     removeAccount: Effect.fn("IssueTrackerBindingsRepository.removeAccount")(
-      function* ({ tracker, accountId, keepAccount }) {
+      function* ({ tracker, accountId, keepAccount, removedAt }) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* sql`
+              INSERT INTO issue_tracker_past_bindings
+                (project_id, tracker, account_id, scope, additional_scopes, until)
+              SELECT project_id, tracker, account_id, scope, additional_scopes, ${removedAt}
+              FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}
+            `;
             yield* sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
             if (keepAccount === true) return;
             yield* sql`

@@ -899,7 +899,11 @@ describe("LinearTicketImport", () => {
       expect((yield* bindings.list(GARDEN)).get(GARDEN)).toMatchObject({ accountId: second });
 
       // One whose account is gone falls back on the first.
-      yield* bindings.removeAccount({ tracker: LINEAR, accountId: second });
+      yield* bindings.removeAccount({
+        tracker: LINEAR,
+        accountId: second,
+        removedAt: updatedAt,
+      });
       yield* issues.detail({ ...stays, refresh: true });
       expect(asked.at(-1)).toBeNull();
     }).pipe(Effect.provide(freshServer(linear, () => KEY, tracker)));
