@@ -56,9 +56,11 @@ export const runKeysOf = (
     JOIN pairs p ON p.here = a.ticket
     JOIN builtin_issue_workspaces w ON w.workspace = p.workspace
     UNION
-    -- When the ticket's own project couldn't learn its workspace, its runs' keys are the ticket's.
-    SELECT a.ticket, p.there, a.project_id FROM asked a
-    JOIN pairs p ON p.here = a.ticket
+    -- When the ticket's own project couldn't learn its workspace, its own runs are the ticket's.
+    SELECT a.ticket, p.other, a.project_id FROM asked a
+    JOIN (
+      SELECT here AS one, there AS other FROM pairs UNION ALL SELECT there, here FROM pairs
+    ) p ON p.one = a.ticket
     WHERE a.project_id IS NOT NULL
       AND a.project_id NOT IN (SELECT project_id FROM builtin_issue_workspaces)
     UNION
