@@ -14,8 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenNotice } from "../../components/ui/ScreenNotice";
-import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needs-you";
@@ -125,13 +125,13 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
           />
         </ScreenNotice>
       ) : (
-        <ScreenScrollView
+        <KeyboardScrollView
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
         >
           <NeedsYouCard item={item} onAnswered={leaveAnswered} />
-        </ScreenScrollView>
+        </KeyboardScrollView>
       )}
     </View>
   );

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "run-reason",
+    "press": ["control:Workflows", "DEMO-15: Water the beds by weather", "control:Change it"],
+    "shows": "key:space"
+  },
+  {
+    "name": "long-card-reason",
+    "press": ["control:Needs you", "Is this design right for DEMO-15?", "control:Change it"],
+    "shows": "key:space"
+  }
+]

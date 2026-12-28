@@ -121,14 +121,10 @@ export const PAGES: ReadonlyArray<Page> = [
 ];
 
 /**
- * Steps where the keyboard covers the field that is typed in: known, so they still pass, and the report
- * names them. GEN-247 fixes them and takes them off this list.
+ * Steps, as `stepsOf` names them, where the keyboard covers the field that is typed in: known, so they
+ * still pass, and the report names them. The pull request that fixes one takes it off this list.
  */
-const KNOWN_FAULTS: ReadonlyArray<string> = [
-  "duo-folded answering",
-  "duo-open answering",
-  "pro-upright answering",
-];
+const KNOWN_FAULTS: ReadonlyArray<string> = [];
 
 const holds = (phone: Phone, pose: Pose) => `${phone.saved}-${pose.name}`;
 const stepName = (phone: Phone, pose: Pose, page: Page) => `${holds(phone, pose)} ${page.name}`;

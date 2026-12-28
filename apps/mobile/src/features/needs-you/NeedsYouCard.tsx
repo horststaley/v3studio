@@ -29,6 +29,7 @@ import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
 import { draftAfterAnswer, type NeedsYouDraft } from "../../state/needs-you-drafts";
@@ -232,15 +233,17 @@ function UserInputForm(props: {
               );
             })}
             {question.allowCustomAnswer === false ? null : (
-              <TextInput
-                value={draft?.customAnswer ?? ""}
-                editable={!sending && canRespond}
-                accessibilityLabel={gt`Answer to ${{ header: question.header }}`}
-                placeholder={gt`Or write your own answer`}
-                onChangeText={(text) =>
-                  update(question.id, setPendingUserInputCustomAnswer(question, draft, text))
-                }
-              />
+              <KeyboardScrollTarget>
+                <TextInput
+                  value={draft?.customAnswer ?? ""}
+                  editable={!sending && canRespond}
+                  accessibilityLabel={gt`Answer to ${{ header: question.header }}`}
+                  placeholder={gt`Or write your own answer`}
+                  onChangeText={(text) =>
+                    update(question.id, setPendingUserInputCustomAnswer(question, draft, text))
+                  }
+                />
+              </KeyboardScrollTarget>
             )}
           </View>
         );
