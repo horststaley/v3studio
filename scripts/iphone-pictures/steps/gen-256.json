@@ -69,16 +69,46 @@
   {
     "name": "branch-names",
     "press": ["control:Settings", "control:Worktrees"],
-    "shows": "control:A prefix that fits the work"
+    "shows": "A prefix that fits the work"
   },
   {
     "name": "submodules",
     "press": ["control:Settings", "control:Worktrees"],
-    "shows": "control:Only the repository's own"
+    "shows": "Only the repository's own"
   },
   {
     "name": "tools",
     "press": ["control:Settings", "control:Tools"],
     "shows": "MCP servers give your agents more tools."
+  },
+  {
+    "name": "type-github-host",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:Manage GitHub",
+      "control:Host"
+    ],
+    "shows": "key:q"
+  },
+  {
+    "name": "type-github-token",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:Manage GitHub",
+      "control:GitHub token"
+    ],
+    "shows": "key:space"
+  },
+  {
+    "name": "type-jira-token",
+    "press": [
+      "control:Settings",
+      "control:Source control & issues",
+      "control:Manage Jira",
+      "control:API token"
+    ],
+    "shows": "key:space"
   }
 ]

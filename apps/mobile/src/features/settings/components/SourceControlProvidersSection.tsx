@@ -24,6 +24,7 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import { KeyboardScrollTarget } from "../../../components/ui/KeyboardScrollView";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -227,30 +228,34 @@ export function SourceControlTokenForm(props: {
       <Text className="text-xs leading-relaxed text-foreground-muted">
         {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
       </Text>
-      <ConnectionFormField
-        label={gt({ context: "source control host name field" })`Host`}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        placeholder={defaultHost}
-        editable={!locked}
-        value={host}
-        onChangeText={setHost}
-      />
-      <SecretTextInput
-        accessibilityLabel={gt`${{ provider: definition.label }} token`}
-        placeholder={
-          saved
-            ? gt`Saved. Enter a new token to replace it`
-            : gt({ context: "access token field" })`Token`
-        }
-        value={draft}
-        onChangeText={setDraft}
-        onSubmitEditing={(value) => {
-          if (value.trim()) void save(value.trim());
-        }}
-        editable={!locked}
-      />
+      <KeyboardScrollTarget>
+        <ConnectionFormField
+          label={gt({ context: "source control host name field" })`Host`}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          placeholder={defaultHost}
+          editable={!locked}
+          value={host}
+          onChangeText={setHost}
+        />
+      </KeyboardScrollTarget>
+      <KeyboardScrollTarget>
+        <SecretTextInput
+          accessibilityLabel={gt`${{ provider: definition.label }} token`}
+          placeholder={
+            saved
+              ? gt`Saved. Enter a new token to replace it`
+              : gt({ context: "access token field" })`Token`
+          }
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={(value) => {
+            if (value.trim()) void save(value.trim());
+          }}
+          editable={!locked}
+        />
+      </KeyboardScrollTarget>
       <Text className="text-xs text-foreground-muted">
         {savedHosts.length === 0
           ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
@@ -347,7 +352,7 @@ export function SourceControlHostFieldsForm(props: {
   return (
     <View className="gap-4 p-4">
       {fields.map((field) => (
-        <View key={field.key} className="gap-1.5">
+        <KeyboardScrollTarget key={field.key} className="gap-1.5">
           {field.secret ? (
             <>
               <Text className="text-2xs font-t3-bold tracking-[0.8px] text-foreground-muted">
@@ -383,7 +388,7 @@ export function SourceControlHostFieldsForm(props: {
           {field.description ? (
             <Text className="text-xs text-foreground-muted">{field.description}</Text>
           ) : null}
-        </View>
+        </KeyboardScrollTarget>
       ))}
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">

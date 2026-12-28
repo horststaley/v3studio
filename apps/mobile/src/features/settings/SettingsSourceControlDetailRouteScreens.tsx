@@ -21,7 +21,7 @@ import type { ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { useEnvironments } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useEnvironmentQuery } from "../../state/query";
@@ -61,7 +61,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={props.title}>
-      <ScrollView
+      <KeyboardScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -70,7 +70,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {props.children}
-      </ScrollView>
+      </KeyboardScrollView>
     </SettingsScreen>
   );
 }
