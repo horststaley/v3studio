@@ -249,12 +249,12 @@ function dispatcherLine(
   resolve: M,
   clock: WorkflowClock,
 ): string {
+  if (run.endedAt !== null) {
+    return resolve(msg({ context: "a project's dispatcher that is turned off" })`Off`);
+  }
   // Its chat can be at work on what the owner typed, whatever its run waits for.
   if (threadRuntimeIsActive(thread?.runtime)) {
     return resolve(msg({ context: "what a project's dispatcher is doing now" })`Working`);
-  }
-  if (run.endedAt !== null) {
-    return resolve(msg({ context: "a project's dispatcher that is turned off" })`Off`);
   }
   const detail = run.detail ?? "";
   if (run.status === "running" || detail.startsWith("agent ")) {

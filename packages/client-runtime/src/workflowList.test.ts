@@ -270,6 +270,10 @@ describe("the list of work", () => {
     expect(listOf([keeper("g", "garden")], { threads: [busy] }).projects).toEqual([
       ["Garden", ["Garden dispatcher | Working"]],
     ]);
+    // Off stays Off while someone writes in its chat.
+    expect(listOf([keeper("g", "garden", done(1))], { threads: [busy] }).projects).toEqual([
+      ["Garden", ["Garden dispatcher | Off"]],
+    ]);
     expect(listOf([keeper("g", "garden", failedAt("wake/3/0"))]).projects).toEqual([
       ["Garden", ["Garden dispatcher | Paused | no answer"]],
     ]);
