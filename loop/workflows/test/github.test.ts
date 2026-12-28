@@ -45,7 +45,8 @@ const landed = (
   github: { readonly config: Parameters<typeof land>[0] },
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
   gate: Parameters<typeof land>[2] = Effect.succeed(allowed),
-) => land(github.config, { ...at, method: "squash" }, gate, holds);
+  outdated?: Effect.Effect<boolean, Error>,
+) => land(github.config, { ...at, method: "squash" }, gate, holds, outdated);
 
 describe("the logs of failed checks", () => {
   const failing = (id: number, name = "Test") => ({
@@ -275,6 +276,17 @@ describe("land", () => {
         why: `${REPO}#7 has 1 of the owner's holds on it`,
       });
       expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("doesn't merge once the ticket changed, but says when it was merged before that", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const now = () => landed(github, noHolds, undefined, Effect.succeed(true));
+      expect(yield* now()).toEqual({ outcome: "ticket" });
+      expect(github.state.merges).toEqual([]);
+      expect((yield* landed(github)).outcome).toBe("merged");
+      expect((yield* now()).outcome).toBe("merged");
     }),
   );
 

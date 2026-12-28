@@ -130,7 +130,9 @@ The run reads the ticket at its start, and from then on takes a new text only fr
 a dispatcher's proposal, the record a start reads too (`loop/dispatcher/<project>/approved/`). It
 looks (`lib/ticketChange.ts`) before the build and each fix (`<builder step>/ticket`), once a round
 before the reviews (`ticket/<round>`), so a round's reviewers judge by one text, before a proof, and
-at the merge: before each gate and just before the card. What a maintainer could get wrong:
+at the merge: before each gate and just before the card. The merge step reads the Yes once more
+itself, since it can start again long after the last look, as after a pause. What a maintainer could
+get wrong:
 
 - A Yes is newer when it was kept at another time than the one on record as the run read the ticket,
   or than the last it took, and its text reads otherwise (`lib/sameText.ts`). So a run started on a
@@ -146,7 +148,7 @@ at the merge: before each gate and just before the card. What a maintainer could
   it, that answer stands once every reviewer approves the head again, since a merge question is asked
   once for a head. The step says why nothing merged yet, and the dispatcher is told.
 - An agent at work, or resumed after a pause, keeps the text its step began with. A Yes in the moment
-  between the last look and GitHub's merge comes too late.
+  between the merge step's read and GitHub's merge comes too late.
 - A run that read its ticket before runs looked never does, and replays as it was. A run that does
   marks itself in the store, which is how a proposal's card knows what a Yes does for the run going.
 

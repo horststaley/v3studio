@@ -909,9 +909,18 @@ export const ticket = workflow(
                 },
                 said === undefined ? askGate : Effect.succeed(said),
                 (name) => warden.holdsOn(p.warden, name),
+                // The step can start again long after the look above, as after a pause.
+                approval === undefined
+                  ? undefined
+                  : Effect.map(
+                      ticketChange.approvedSince(name, issue, ticketText, approval),
+                      (newer) => newer !== undefined,
+                    ),
               );
             }),
           );
+          // The next look finds it, and says what changed.
+          if (landed.outcome === "ticket") continue;
           if (landed.outcome === "merged") return "merged" as const;
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;

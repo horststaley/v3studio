@@ -186,6 +186,18 @@ describe("a change to the ticket the owner approved during its run", () => {
     expect(kinds(ended.world)).toEqual(["again"]);
   });
 
+  it("made between the last look and the merge stops that merge for one more review", async () => {
+    const ended = await run({ [`gate/${H1}`]: [{ body: NEW }] });
+    expect(ended.run.status).toBe("completed");
+    expect(step(ended, "land/1/1")?.outcome).toBe("Not merged: the ticket changed");
+    expect(step(ended, "ticket/1/gate/2")?.outcome).toBe(
+      "The ticket changed, so this version is reviewed once more",
+    );
+    expect(heard(ended.world, "in blue")).toEqual(REVIEWS(2));
+    expect(merged(ended.world)).toEqual([H1]);
+    expect(step(ended, "land/2/1")?.outcome).toBe("Merged pull request #7");
+  });
+
   it("asks about the fixed version when the open card's one doesn't pass against it", async () => {
     const ended = await run(
       { [`merge/${H1}`]: [{ body: NEW }] },

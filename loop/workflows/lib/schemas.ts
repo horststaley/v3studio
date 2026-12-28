@@ -113,6 +113,8 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("moved"), head: CommitId }),
   Schema.Struct({ outcome: Schema.Literal("closed") }),
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
+  /** The owner approved a newer text of the ticket since the reviews. */
+  Schema.Struct({ outcome: Schema.Literal("ticket") }),
   /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
   Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
   /** `gate` when it was the gate, asked again, that refused. */

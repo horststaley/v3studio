@@ -73,6 +73,23 @@ const dispatcherOn = (loop: Loop, name: string, projectId: string) =>
     }
   });
 
+/**
+ * The text the owner approved since `known`, the last Yes the run knows of; undefined without one,
+ * or when it reads as `has`.
+ */
+export const approvedSince = (name: string, issue: Issue, has: Text, known: string | null) =>
+  Effect.map(approvalOf(name, issue).get, (yes) =>
+    Option.getOrUndefined(
+      Option.filter(
+        yes,
+        (value) =>
+          value.at !== known &&
+          addressOf(value.url, issue.key) === addressOf(has.url, issue.key) &&
+          !reads(value, has),
+      ),
+    ),
+  );
+
 /** Looks for a text newer than `has`, the one the run works to. */
 export const look = Effect.fn("ticketChange.look")(function* (asked: {
   readonly loop: Loop;
@@ -89,17 +106,7 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
   readonly merging?: number | undefined;
 }) {
   const { loop, name, issue, run, has } = asked;
-  const newer = Effect.map(approvalOf(name, issue).get, (yes) =>
-    Option.getOrUndefined(
-      Option.filter(
-        yes,
-        (value) =>
-          value.at !== asked.known &&
-          addressOf(value.url, issue.key) === addressOf(has.url, issue.key) &&
-          !reads(value, has),
-      ),
-    ),
-  );
+  const newer = approvedSince(name, issue, has, asked.known);
   let approved = yield* newer;
   let edited = false;
   const on = yield* dispatcherOn(loop, name, issue.projectId);

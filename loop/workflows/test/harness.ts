@@ -207,7 +207,8 @@ export interface Scenario {
   ) => { readonly text: string; readonly beforeMerge?: true } | undefined;
   /**
    * How the ticket changes once the run is at `at`, as for `tells`: each text in turn, put in the
-   * tracker, and approved by the owner unless it is an `edit`. Its news is in `World.news`.
+   * tracker, and approved by the owner unless it is an `edit`. `gate/<head>` is once the gate allowed
+   * that head. Its news is in `World.news`.
    */
   readonly rewrites?: (at: string) => ReadonlyArray<Rewrite> | undefined;
   readonly warden?: Partial<WardenScript>;
@@ -416,6 +417,8 @@ export interface World {
   readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
   /** The fake Aristotle as it stands; undefined without one. */
   readonly aristotle: () => FakeAristotle | undefined;
+  /** Changes the ticket, as a scenario's `rewrites` has it, once the gate allowed this head. */
+  gated?: (head: string) => Promise<void>;
   /** The run as it paused at `upgrade.at`, before the restart. */
   paused?: Ended;
 }
@@ -750,7 +753,9 @@ const wardenServer = (world: World) =>
             creator: { login: GATE_APP },
           });
           world.warden.afterGate?.(gate, world);
-          return reply("allow", decided.reasons);
+          return void (world.gated?.(gate.head) ?? Promise.resolve()).then(() =>
+            reply("allow", decided.reasons),
+          );
         }
         default:
           return reply("deny", ["unknown op"]);
@@ -1066,6 +1071,9 @@ export const runTicket = async (scenario: Scenario) => {
       );
     }
   });
+  if (scenario.rewrites !== undefined) {
+    world.gated = (head) => Effect.runPromise(rewrite(`gate/${head}`));
+  }
   /** Sends what `scenario.tells` has for `at`, once. */
   const tell = Effect.fn("test.tell")(function* (runId: string, at: string) {
     yield* rewrite(at);
