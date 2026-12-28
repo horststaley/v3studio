@@ -1743,6 +1743,7 @@
   "bb788c36a3814065": "Välj vad sidofältet visar; Inställningar finns alltid där. Gäller bara den här enheten.",
   "2633e0c0b6b7e278": "Sidofältet visar alla dessa, med Inställningar alltid sist. Gäller bara den här enheten.",
   "069ec520646f0666": ["De första ", ["count"], " är dina flikar; resten finns högst upp i Inställningar, som alltid är sista fliken. Gäller bara den här enheten."],
+  "38c9bebe3dc47521": "Dolda flikar visas bara här.",
   "7ab6ee084822c3f4": ["Konfigurera ", ["product"]],
   "7e11663d5385e332": "Delade trådar",
   "4167f1bf8f061fad": "Inställningarna kunde inte sparas.",

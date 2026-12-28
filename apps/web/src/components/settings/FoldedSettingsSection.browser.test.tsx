@@ -156,6 +156,25 @@ describe("SourceControlHosts", () => {
     await expect.element(screen.getByRole("button", { name: /^More code hosts/ })).toBeVisible();
   });
 
+  it("keeps it there too when no other host is in use any more", async () => {
+    setSearchTarget(null);
+    await using screen = await render(hosts(both));
+    await userEvent.click(screen.getByRole("button", { name: /^More code hosts/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Toggle GitLab details" }));
+    await screen.rerender(
+      hosts([host("github", "GitHub"), host("gitlab", "GitLab")], {
+        ...DEFAULT_SERVER_SETTINGS,
+        offeredSourceControlProviders: {
+          [SourceControlProviderKind.make("github")]: false,
+          [SourceControlProviderKind.make("gitlab")]: true,
+        },
+      }),
+    );
+    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+    await expect.element(screen.getByText("GitHub", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^More code hosts/ })).toBeVisible();
+  });
+
   it("lists every host when none is in use", async () => {
     setSearchTarget(null);
     await using screen = await render(

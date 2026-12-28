@@ -311,10 +311,11 @@ export function SourceControlHosts({
   const [placed, setPlaced] = useState<ReadonlyMap<SourceControlProviderKind, boolean>>(
     () => new Map(),
   );
-  const { shown, more } = splitByUse(
-    hosts,
+  const { shown } = splitByUse(
+    hosts.filter((item) => placed.get(item.kind) !== false),
     (item) => placed.get(item.kind) ?? isSourceControlHostInUse(item, settings, projectHosts),
   );
+  const more = hosts.filter((item) => !shown.includes(item));
   const row = (item: SourceControlProviderDiscoveryItem) => {
     const setup = sourceControlHostSetup(item, messages);
     const details = panel(item);

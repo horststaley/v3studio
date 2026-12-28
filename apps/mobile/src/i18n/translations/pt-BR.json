@@ -1743,6 +1743,7 @@
   "bb788c36a3814065": "Escolha o que a barra lateral mostra; Configurações está sempre lá. Isso muda só este dispositivo.",
   "2633e0c0b6b7e278": "A barra lateral mostra todos estes, com Configurações sempre por último. Isso muda só este dispositivo.",
   "069ec520646f0666": ["Os ", ["count"], " primeiros são suas abas; o resto fica no topo de Configurações, que é sempre a última aba. Isso muda só este dispositivo."],
+  "38c9bebe3dc47521": "As abas ocultas aparecem só aqui.",
   "7ab6ee084822c3f4": ["Configurar ", ["product"]],
   "7e11663d5385e332": "Threads compartilhadas",
   "4167f1bf8f061fad": "Não foi possível salvar as configurações.",
