@@ -349,7 +349,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - asks for an internet site, as a `loop-dispatcher-site` run, one card at a time for a site. The
   owner allows the site, allows all sites from now on, or says no; only an answer from an app the
   owner signed in to counts, and it is saved in the project's workflow settings ("Sites it may
-  reach", "Sites it may not reach", "All other sites"), where the owner can change it. A site the
+  open", "Sites it may never open", "Open all other sites"), where the owner can change it. A site the
   owner said no to can't be asked for again, and stays closed with all sites allowed; so does one
   allowed on a card while a wider No, such as `*.example.com`, covers it, and the card's run says
   so. The box has its sites only while the loop has the dispatcher on, by the same rule as your own
@@ -359,7 +359,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
   its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
   and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
-  loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
+  loop pick up the repo's tickets; and that fewer of the project's runs are going than "Tickets at a
   time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
   by when each started, so a run resumed or paused while they are read is still counted). A
   ticket whose run ended without a merge can start again, as below. A run started so skips the
@@ -429,7 +429,7 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
+review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Tickets at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again

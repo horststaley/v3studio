@@ -1143,10 +1143,13 @@ it.effect("what is set outside the app can say what the server's own records hol
     yield* WorkflowsMigration;
     const run = (id: string, key: string, status: string) => sql`
       INSERT INTO workflow_runs
-        (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
-      VALUES (${id}, 'ticket', 1, 't', ${key}, 'T', ${status}, '2026-05-01', '2026-05-01')
+        (run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
+          result_json, started_at, updated_at)
+      VALUES (${id}, 'ticket', 1, 't', ${key}, 'T', ${status}, '{"project":"app"}',
+        ${`{"pr":"${id}"}`}, ${`2026-05-01T00:00:0${id.slice(1)}Z`}, '2026-05-01')
     `;
     yield* run("r1", "runs/app/1/", "completed");
+    yield* run("r3", "runs/app/2/", "completed");
     yield* run("r2", "runs/app_two/1/", "failed");
     yield* sql`
       INSERT INTO workflow_store (key, value_json, updated_at)
@@ -1188,9 +1191,12 @@ it.effect("what is set outside the app can say what the server's own records hol
     );
     assert.strictEqual((yield* service.list).groups[0]?.outside?.problem, null);
     assert.deepStrictEqual(seen, [
-      true,
-      false,
-      false,
+      [
+        { input: { project: "app" }, result: { pr: "r3" } },
+        { input: { project: "app" }, result: { pr: "r1" } },
+      ],
+      [],
+      [],
       { last: "t1" },
       undefined,
       { title: "Chat t1", usedAt: "2026-05-02T08:00:00.000Z" },

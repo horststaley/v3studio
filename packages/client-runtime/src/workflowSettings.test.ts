@@ -369,6 +369,8 @@ describe("editing a draft", () => {
     expect(pickedEntry(["api", "app"], "")).toBe("api");
     expect(pickedEntry(["api", "app"], "gone")).toBe("api");
     expect(pickedEntry(["api", "app"], null)).toBe("api");
+    // Sorted by title, "app" comes first; the form stays on the entry it showed.
+    expect(pickedEntry(["app", "api"], null)).toBe("api");
     expect(pickedEntry([], null)).toBeNull();
   });
 });

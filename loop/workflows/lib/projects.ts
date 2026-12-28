@@ -11,7 +11,7 @@ import type { WorkflowSettingsValues } from "@t3tools/contracts";
 import { BLANKS } from "./briefs.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
 import { dispatcherThread, ticketRuns } from "./keys.ts";
-import { type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
+import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
 import { DispatcherThreads } from "./schemas.ts";
 import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
@@ -234,7 +234,7 @@ const PROOFS = { group: "Proofs", more: true };
 const DISPATCHER_MORE = { group: "Dispatcher", more: true, when: ["dispatcher"] };
 const BRIEFS = { group: "Briefs", more: true };
 const ALL_PROJECTS = { group: "For all projects", more: true };
-/** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
+/** A dispatcher's "Tickets at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
 /** A dispatcher's digest and weekly report when the settings name no other times. */
@@ -574,7 +574,7 @@ const recordOf = async (
       .map(async (id) => ({ id, thread: await reads.thread(id) })),
   );
   return {
-    merged: await reads.completed("loop-ticket", ticketRuns(name)),
+    merged: mergedHere(await reads.completed("loop-ticket", ticketRuns(name)), fields),
     chats: chats
       .flatMap(({ id, thread }) =>
         thread === undefined ? [] : [{ value: id, label: thread.title, usedAt: thread.usedAt }],

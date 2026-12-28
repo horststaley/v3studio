@@ -47,11 +47,13 @@ export const withEntry = (
 };
 
 /**
- * The entry a form shows when `asked` is wanted: that one, or else the first, so an address naming
- * one that isn't there still shows something. Null when there is none: the shared fields alone.
+ * The entry a form shows when `asked` is wanted: that one, or else one of the others, so an address
+ * naming one that isn't there still shows something. Which one goes by the stored names, not by the
+ * order they come in: a page sorts them by title, and a title that loads or changes would switch
+ * the form to another entry under the person's hands. Null when there is none.
  */
 export const pickedEntry = (names: ReadonlyArray<string>, asked: string | null): string | null =>
-  asked !== null && names.includes(asked) ? asked : (names[0] ?? null);
+  asked !== null && names.includes(asked) ? asked : ([...names].sort()[0] ?? null);
 
 /** What a page calls the settings' entries, and the values that are ids. */
 export interface SettingsNames {

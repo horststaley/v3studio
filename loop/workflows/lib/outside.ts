@@ -8,6 +8,8 @@ import type {
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
 
+import * as Schema from "effect/Schema";
+
 import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";
 
@@ -27,11 +29,34 @@ export type WardenRead =
 
 /** What the server's records say of one project. */
 export interface ProjectRecord {
-  /** It merged a ticket, so what it needs to run is there. */
+  /** It merged a ticket as it is set now, so what it needs to run is there: see `mergedHere`. */
   readonly merged: boolean;
   /** The dispatcher's earlier chats, newest first. */
   readonly chats: ReadonlyArray<WorkflowSettingsFound>;
 }
+
+const MergedRun = Schema.Struct({
+  input: Schema.Struct({ issue: Schema.Struct({ projectId: Schema.String }) }),
+  // Runs that ended before `base` was kept have none.
+  result: Schema.Struct({ pr: Schema.String, base: Schema.optionalKey(Schema.String) }),
+});
+const isMergedRun = Schema.is(MergedRun);
+
+/**
+ * Whether one of an entry's completed ticket runs merged into the project, repository and branch
+ * it has now. One from before any of them changed says nothing of what the new one needs.
+ */
+export const mergedHere = (
+  runs: ReadonlyArray<unknown>,
+  fields: WorkflowSettingsValues["shared"],
+): boolean =>
+  runs.some(
+    (run) =>
+      isMergedRun(run) &&
+      run.input.issue.projectId === fields["project"] &&
+      run.result.pr.toLowerCase().startsWith(`${String(fields["repo"]).toLowerCase()}#`) &&
+      (run.result.base === undefined || run.result.base === fields["base"]),
+  );
 
 const dollars = (millionths: number) => `$${(millionths / 1_000_000).toFixed(2)}`;
 const listed = (items: ReadonlyArray<string>) => (items.length === 0 ? "None" : items.join(", "));

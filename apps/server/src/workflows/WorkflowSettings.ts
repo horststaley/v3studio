@@ -191,14 +191,19 @@ export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
       run(
         Effect.map(
           // A range, not LIKE, which would read `%` and `_` in a key as patterns.
-          sql`
-            SELECT 1 FROM workflow_runs
+          sql<{ readonly input_json: string | null; readonly result_json: string | null }>`
+            SELECT input_json, result_json FROM workflow_runs
             WHERE workflow = ${workflow} AND idempotency_key >= ${keyPrefix}
               AND idempotency_key < ${prefixUpperBound(keyPrefix) ?? "\u{10ffff}"}
               AND status = 'completed'
-            LIMIT 1
+            ORDER BY started_at DESC
+            LIMIT 50
           `,
-          (rows) => rows.length > 0,
+          (rows) =>
+            rows.map((row) => ({
+              input: row.input_json === null ? undefined : decodeStored(row.input_json),
+              result: row.result_json === null ? undefined : decodeStored(row.result_json),
+            })),
         ),
       ),
     stored: (key) =>
