@@ -21,7 +21,12 @@ const TAB_GONE = /--label .* --gone/;
  */
 const walk = Effect.fnUntraced(function* (
   fails: (call: string) => boolean,
-  { screen = "", pages = PAGES, steps = stepsOf(PHONE, pages), signal = "SIGSEGV" } = {},
+  {
+    screen = "" as string | ((call: string) => string),
+    pages = PAGES,
+    steps = stepsOf(PHONE, pages),
+    signal = "SIGSEGV",
+  } = {},
   /** Whether the app ends by itself at a command; nothing shows until it is started again. */
   crashes: (call: string) => boolean = () => false,
 ) {
@@ -52,9 +57,10 @@ const walk = Effect.fnUntraced(function* (
       running = true;
       gone = false;
     }
+    const shown = typeof screen === "string" ? screen : screen(call);
     const printed = call.includes(" app-state ")
       ? state()
-      : call + (idle ? " was not running (nothing to terminate)" : screen);
+      : call + (idle ? " was not running (nothing to terminate)" : shown);
     calls.push(call.replace("--phone run-duo ", "").replace(`${out}/`, ""));
     const code = ChildProcessSpawner.ExitCode(
       (gone && call.includes(" expect ")) ||
@@ -88,6 +94,7 @@ const walk = Effect.fnUntraced(function* (
     lostPresses: 0,
     knownFaults: [] as ReadonlyArray<string>,
     crashes: [] as ReadonlyArray<string>,
+    blackScreens: 0,
   });
   const missed = yield* photograph(PHONE, demo, {
     app: "/app",
@@ -186,7 +193,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       let sheet = false;
       const picker = yield* walk(
         (call) => {
-          if (call.includes("snapshot")) sheet = true;
+          if (call.includes("screenshot")) sheet = true;
           if (call.includes(" app ")) sheet = false;
           return sheet && /expect control:(Workflows|Show sidebar)/.test(call);
         },
@@ -232,6 +239,44 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       assert.deepEqual(missed, []);
       assert.equal(lostPresses, 2);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["control:PRs", "control:Issues", "Issues, switch list", "control:Pull requests"],
+    ["control:Issues", "control:PRs", "Pull requests, switch list", "control:Issues"],
+  ] as const)(
+    "switches the tab that PRs and Issues share to %s, only if it must",
+    ([tab, other, menu, list]) =>
+      Effect.gen(function* () {
+        const pages = [{ name: "list", press: [tab] as const, shows: "a row" }];
+        const pressed = (calls: ReadonlyArray<string>) =>
+          calls
+            .slice(calls.indexOf(`flow run run-duo.json`))
+            .filter((call) => call.startsWith("ax-action activate"))
+            .map((call) => call.replace("ax-action activate ", ""));
+        // What the tab says, and what is in the menu once that is open.
+        let shows: string = other;
+        let open = false;
+        const switched = yield* walk(
+          (call) => {
+            if (call.includes(`activate ${menu}`)) open = true;
+            if (open && call.includes(`activate ${list}`)) shows = tab;
+            return (
+              (call.includes(`expect ${tab} `) && shows !== tab && !(open && list === tab)) ||
+              (call.includes(`expect ${other} `) && shows !== other)
+            );
+          },
+          { pages },
+        );
+        assert.deepEqual(switched.missed, []);
+        assert.include(pressed(switched.calls).join(" > "), [other, menu, list, tab].join(" > "));
+        const already = yield* walk((call) => call.includes(`expect ${other} `), { pages });
+        assert.deepEqual(already.missed, []);
+        assert.notInclude(pressed(already.calls), menu);
+        // A list that never comes is missed.
+        const never = yield* walk((call) => call.includes(`expect ${tab} `), { pages });
+        assert.lengthOf(never.missed, 1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("doesn't press again when the page took the tabs away", () =>
@@ -342,6 +387,55 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  const BLACK = "\ndevice run-duo · 951x669 pt · inner screen · front com.apple.springboard\n";
+  it.effect.each([
+    ["never", 0, 0, true],
+    ["at its first start", 1, 1, true],
+    ["at two starts", 2, 2, true],
+    ["at every start", 9, 3, false],
+  ] as const)(
+    "starts a phone afresh when its opened screen is black %s",
+    ([, blackStarts, blackScreens, passes]) =>
+      Effect.gen(function* () {
+        let starts = 0;
+        const ran = yield* walk(() => false, {
+          screen: (call: string) => {
+            if (call.startsWith("start ")) starts++;
+            return call.endsWith(" snapshot") && starts <= blackStarts ? BLACK : "";
+          },
+        });
+        assert.equal(ran.blackScreens, blackScreens);
+        assert.equal(starts, Math.min(blackStarts, 2) + 1);
+        const installs = ran.calls.filter((call) => call === "install /app");
+        assert.lengthOf(installs, starts);
+        assert.deepEqual(
+          ran.missed,
+          passes
+            ? []
+            : stepsOf(PHONE, PAGES).map((step) => ({
+                step,
+                why: "The opened screen stayed black",
+              })),
+        );
+        const pictures = ran.calls.filter((call) => call.startsWith("screenshot duo-open/"));
+        assert.lengthOf(pictures, passes ? PAGES.length * 2 : 0);
+        assert.equal(ran.calls.at(-1), "device delete run-duo --stop");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a phone whose app is only slow, or whose screen comes up late", () =>
+    Effect.gen(function* () {
+      // As in a real run: the app was still coming up, and the status bar was there.
+      const slow = `${BLACK}@e13 element id=STUIStatusBarCombined.wifi [covered] (77,48)\n`;
+      assert.equal((yield* walk(() => false, { screen: slow })).blackScreens, 0);
+      let looks = 0;
+      const late = yield* walk(() => false, {
+        screen: (call: string) => (call.endsWith(" snapshot") && ++looks <= 5 ? BLACK : ""),
+      });
+      assert.deepEqual([late.blackScreens, late.missed], [0, []]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("names a crash, also when the step passes after it, and no end of its own making", () =>
     Effect.gen(function* () {
       let presses = 0;
@@ -395,16 +489,22 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
 
   it("says in GitHub's 140 characters what was missed and what a second try changed", () => {
     const miss = (page: string) => ({ step: `duo-open-turned ${page}`, why: "a phone's words" });
-    const none = { missed: [], lostPresses: 0, knownFaults: [], crashes: [] };
+    const none = { missed: [], lostPresses: 0, knownFaults: [], crashes: [], blackScreens: 0 };
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
-      "All 44 steps passed, 2 only when tried again alone. Lost tab presses, pressed again: 3",
+      "All 44 steps passed, 2 only when tried again alone. Lost tab presses: 3",
     );
-    const most = { missed: [], lostPresses: 100, knownFaults: ["a", "b", "c"], crashes: ["d"] };
+    const most = {
+      missed: [],
+      lostPresses: 1000,
+      knownFaults: ["a", "b", "c"],
+      crashes: Array.from({ length: 100 }, () => "d"),
+      blackScreens: 10,
+    };
     const passed = statusLine(444, most, 400);
     assert.isAtMost(passed.length, 140);
-    assert.match(passed, /: 100\. Known faults: 3\. Crashes: 1$/);
+    assert.match(passed, /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10$/);
     const long = statusLine(
       444,
       { ...most, missed: Array.from({ length: 100 }, () => miss("a".repeat(20))) },

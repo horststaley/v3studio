@@ -59,6 +59,19 @@ interface Page {
 const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
 const NEEDS_YOU = "control:Needs you";
+/** PRs and Issues share a tab, and the app keeps the list that it shows: how to get to each from the other. */
+const SWITCH: Readonly<Record<string, { other: string; menu: string; list: string }>> = {
+  "control:PRs": {
+    other: "control:Issues",
+    menu: "Issues, switch list",
+    list: "control:Pull requests",
+  },
+  "control:Issues": {
+    other: "control:PRs",
+    menu: "Pull requests, switch list",
+    list: "control:Issues",
+  },
+};
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
@@ -135,6 +148,8 @@ const Noted = Schema.Struct({
   knownFaults: Schema.Array(Schema.String),
   /** Where the app ended by itself and how, also in a step that passed later. */
   crashes: Schema.Array(Schema.String),
+  /** How often a phone's opened screen stayed black, which is the simulator's fault and not the app's. */
+  blackScreens: Schema.Number,
 });
 const Walked = Schema.Struct({
   ...Noted.fields,
@@ -167,6 +182,8 @@ const says = (error: { readonly message: string }) => error.message.replaceAll(/
 const TAB_PRESSES = 5;
 const FRONT_TRIES = 30;
 const TURN_TRIES = 20;
+const BLACK_LOOKS = 15;
+const FRESH_STARTS = 2;
 
 /** Why a phone's steps were missed when x86Sim wouldn't start it: the machine is past x86Sim's own limits. */
 export const TOO_BUSY = /^The \w+ stopped: x86sim start .*host limit reached/;
@@ -176,6 +193,13 @@ const IN_FRONT = /running, pid \d+ foreground,/;
 const LAST_EXIT = /last exit: .*/;
 /** x86Sim's answers when it is told to end an app that isn't running. */
 const NOTHING_TO_END = /was not running|nothing to terminate/;
+
+/**
+ * Whether x86Sim's snapshot is of a dead screen: the home screen in front with nothing on it, not even its
+ * icons. An app that is still coming up leaves the status bar's elements there.
+ */
+const isBlack = (snapshot: string) =>
+  snapshot.includes("front com.apple.springboard") && !/^@/m.test(snapshot);
 
 /** A line of x86Sim's snapshot: the field that is typed in, under the keyboard or another window. */
 const COVERED_FIELD = /\[focused\].*\[covered\]/;
@@ -228,13 +252,18 @@ export const photograph = Effect.fn("photograph")(function* (
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const activate = (target: string) => sim("ax-action", "activate", target);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
-  // Now and then a press is lost, most often the first after the app starts.
-  const pressTab = Effect.fnUntraced(function* (tab: string) {
-    yield* expected(tab, 1).pipe(
+  /** Waits until this tab is there, or the other one, and returns the one that is. */
+  const tabThere = (tab: string, other = tab) =>
+    expected(tab, 1).pipe(
+      Effect.as(tab),
+      Effect.catch(() => expected(other, 1).pipe(Effect.as(other))),
       // On an open Duo that is turned, the tabs are in the sidebar. An app that is still starting has neither.
       Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
       Effect.retry({ times: 20 }),
     );
+  // Now and then a press is lost, most often the first after the app starts.
+  const pressTab = Effect.fnUntraced(function* (tab: string) {
+    yield* tabThere(tab);
     for (let presses = 1; ; presses++) {
       yield* activate(tab);
       if (yield* succeeds(sim("expect", tab, "--selected", "--timeout", "3"))) return;
@@ -250,11 +279,22 @@ export const photograph = Effect.fn("photograph")(function* (
       yield* Ref.update(noted, (all) => ({ ...all, lostPresses: all.lostPresses + 1 }));
     }
   });
+  const openTab = Effect.fnUntraced(function* (tab: string) {
+    const shared = SWITCH[tab];
+    // Other pages have a "Needs you" or "issues" of their own, which x86Sim finds before the tab. Chats has none.
+    if (tab === NEEDS_YOU || shared !== undefined) yield* pressTab("control:Chats");
+    if (shared !== undefined && (yield* tabThere(tab, shared.other)) !== tab) {
+      yield* pressTab(shared.other);
+      yield* press(shared.menu);
+      yield* press(shared.list);
+    }
+    yield* pressTab(tab);
+  });
   const appState = sim("app-state", APP).pipe(
     Effect.map(({ stdout }) => hidden(stdout)),
     Effect.orElseSucceed(() => ""),
   );
-  let step = `${phone.saved} connecting`;
+  let step = "";
   let lastExit = "";
   // The walk's own way to end the app shows as a SIGKILL, now and then only after the next start.
   let endedByWalk = false;
@@ -313,7 +353,7 @@ export const photograph = Effect.fn("photograph")(function* (
 
   const discard = run("x86sim", ["device", "delete", device, "--stop"]).pipe(Effect.ignore);
   yield* Effect.addFinalizer(() => discard);
-  yield* Effect.gen(function* () {
+  const boot = Effect.gen(function* () {
     yield* discard;
     yield* run("x86sim", ["saved", "restore", phone.saved, device]);
     // x86Sim itself waits here until the machine's load and memory are within its limits.
@@ -378,7 +418,8 @@ export const photograph = Effect.fn("photograph")(function* (
     });
   });
 
-  yield* Effect.gen(function* () {
+  const connect = Effect.gen(function* () {
+    step = `${phone.saved} connecting`;
     yield* relaunch;
     yield* expected("control:Add environment", 60);
     yield* press("control:Add environment");
@@ -404,15 +445,51 @@ export const photograph = Effect.fn("photograph")(function* (
     // A code can still lose letters.
     Effect.retry({ times: 2 }),
   );
+  yield* boot;
+  yield* connect;
+
+  /** Whether the opened screen stays black. It is fine once two looks in a row are. */
+  const staysBlack = Effect.gen(function* () {
+    yield* sim("wait", "still", "10").pipe(Effect.ignore);
+    let fine = 0;
+    for (let looks = 0; looks < BLACK_LOOKS && fine < 2; looks++) {
+      if (looks > 0) yield* Effect.sleep("1 second");
+      const { stdout } = yield* sim("snapshot");
+      fine = isBlack(stdout) ? 0 : fine + 1;
+    }
+    return fine === 0;
+  }).pipe(
+    // Why there is no snapshot is for the steps to find out.
+    Effect.orElseSucceed(() => false),
+  );
+  let freshStarts = 0;
+  /** Folds or opens the phone. Now and then its opened screen is dead until the next start: false if it stays so. */
+  const hold = Effect.fnUntraced(function* (pose: "closed" | "open") {
+    yield* fold(pose);
+    while (pose === "open" && (yield* staysBlack)) {
+      yield* Console.error(`== ${phone.saved}: the opened screen is black`);
+      yield* Ref.update(noted, (all) => ({ ...all, blackScreens: all.blackScreens + 1 }));
+      if (freshStarts === FRESH_STARTS) return false;
+      freshStarts++;
+      yield* boot;
+      yield* connect;
+      yield* fold(pose);
+    }
+    return true;
+  });
 
   for (const pose of phone.poses) {
     const walked = [...pages.entries()].filter(([, page]) =>
       steps.has(stepName(phone, pose, page)),
     );
     if (walked.length === 0) continue;
+    if (pose.fold !== undefined && !(yield* hold(pose.fold))) {
+      const why = "The opened screen stayed black";
+      missed.push(...walked.map(([, page]) => ({ step: stepName(phone, pose, page), why })));
+      continue;
+    }
     const folder = path.join(out, holds(phone, pose));
     yield* fs.makeDirectory(folder, { recursive: true });
-    if (pose.fold !== undefined) yield* fold(pose.fold);
     yield* sim("orientation", pose.turned === true ? "landscapeLeft" : "portrait");
 
     for (const [index, page] of walked) {
@@ -423,9 +500,7 @@ export const photograph = Effect.fn("photograph")(function* (
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
       });
       const [tab = "", ...rest] = page.press;
-      // The Workflows page has a "Needs you" of its own, which x86Sim finds before the tab. Chats has none.
-      const open = (tab === NEEDS_YOU ? pressTab("control:Chats") : Effect.void).pipe(
-        Effect.andThen(pressTab(tab)),
+      const open = openTab(tab).pipe(
         Effect.andThen(Effect.forEach(rest, press, { discard: true })),
         Effect.andThen(ready),
       );
@@ -476,7 +551,7 @@ export const photograph = Effect.fn("photograph")(function* (
 /** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
 export const statusLine = (
   total: number,
-  { missed, lostPresses, knownFaults, crashes }: Walked,
+  { missed, lostPresses, knownFaults, crashes, blackScreens }: Walked,
   /** How many steps were walked a second time; undefined on the first walk. */
   again?: number,
 ) => {
@@ -487,10 +562,11 @@ export const statusLine = (
     return `Missed ${missed.length} of ${total} steps${twice}: ${named.join(", ")}${more}`;
   }
   const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
-  const lost = lostPresses === 0 ? "" : `. Lost tab presses, pressed again: ${lostPresses}`;
+  const lost = lostPresses === 0 ? "" : `. Lost tab presses: ${lostPresses}`;
   const known = knownFaults.length === 0 ? "" : `. Known faults: ${knownFaults.length}`;
   const crashed = crashes.length === 0 ? "" : `. Crashes: ${crashes.length}`;
-  return `All ${total} steps passed${alone}${lost}${known}${crashed}`;
+  const black = blackScreens === 0 ? "" : `. Black screens: ${blackScreens}`;
+  return `All ${total} steps passed${alone}${lost}${known}${crashed}${black}`;
 };
 
 const check = Effect.fn("check")(function* (options: {
@@ -526,6 +602,7 @@ const check = Effect.fn("check")(function* (options: {
     lostPresses: before?.lostPresses ?? 0,
     knownFaults: before?.knownFaults ?? [],
     crashes: before?.crashes ?? [],
+    blackScreens: before?.blackScreens ?? 0,
   });
   const missed = yield* Effect.forEach(
     PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
@@ -570,6 +647,7 @@ const check = Effect.fn("check")(function* (options: {
     ...reasons(walked.missed),
     ...walked.crashes.map((crash) => `The app crashed in ${crash}`),
     `Lost tab presses, pressed again: ${walked.lostPresses}`,
+    `Opened screens that stayed black, the simulator's fault: ${walked.blackScreens}`,
     ...(walked.knownFaults.length === 0
       ? []
       : [
