@@ -92,7 +92,7 @@ const EVERYTHING: IssueViewerPermissions = {
 
 const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$/;
 /** A web address in text, without the punctuation a sentence may end it with. */
-const WEB_URL = /https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/g;
+export const WEB_URL = /https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/g;
 
 const issueUrl = (key: string) => `${URL_PREFIX}${key}`;
 

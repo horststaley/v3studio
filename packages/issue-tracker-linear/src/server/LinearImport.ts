@@ -325,6 +325,7 @@ export const make = Effect.fn("LinearImport.make")(function* (options: {
       ),
       Effect.map((credential) => credential.token),
     );
+  let began: string | undefined;
 
   const rest = Effect.fn("LinearImport.rest")(function* (until: number) {
     yield* options.onRest(until);
@@ -339,6 +340,14 @@ export const make = Effect.fn("LinearImport.make")(function* (options: {
     ) => Effect.Effect<A, GraphQLClientError.GraphQLClientError, LinearApi.LinearToken>,
   ): Effect.fn.Return<A, IssueTrackerError> {
     const key = yield* token(operation);
+    // Another workspace's key finds nothing, which would read as the end of what this one has.
+    if (key !== (began ??= key)) {
+      return yield* LinearApi.fail(
+        operation,
+        "unauthenticated",
+        "The Linear key was replaced meanwhile. Go on to read with the new one.",
+      );
+    }
     return yield* run(client).pipe(
       Effect.provideService(LinearApi.LinearToken, key),
       // `fetch` would follow a redirect with the key still on it.

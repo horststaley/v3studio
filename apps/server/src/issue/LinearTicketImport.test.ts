@@ -941,6 +941,48 @@ describe("LinearTicketImport", () => {
     }).pipe(Effect.provide(freshServer(linear, () => key)));
   });
 
+  it.effect("stops a look when the key is replaced, and goes on with one for its workspace", () => {
+    let key = KEY;
+    let pages = 0;
+    const ours = linearStandIn(world(many(25)), ({ operation }) => {
+      if (operation === "query T3ImportIssues" && ++pages === 2) key = "lin_api_other";
+      return undefined;
+    });
+    const theirs = linearStandIn({ ...world([]), workspace: "other" });
+    const linear = {
+      answer: (request: Request) =>
+        (request.headers.get("authorization") === "lin_api_other" ? theirs : ours).answer(request),
+    };
+    return Effect.gen(function* () {
+      const stopped = yield* look;
+      expect(stopped).toMatchObject({ step: "looking", read: 20 });
+      expect(stopped.problem).toContain("The Linear key was replaced meanwhile.");
+      yield* act({ _tag: "go-on" });
+      expect((yield* settled).problem).toContain("The Linear workspace demo isn't connected");
+      key = "lin_api_new";
+      yield* act({ _tag: "go-on" });
+      expect(yield* settled).toMatchObject({ step: "looked", problem: null, read: 25 });
+    }).pipe(Effect.provide(freshServer(linear, () => key)));
+  });
+
+  it.effect("links a pull request the text names in a way the tracker doesn't find", () => {
+    const pull = "https://github.com/demo/garden/pull";
+    const attached = (number: number) => list([{ url: `${pull}/${number}`, title: "Beds" }]);
+    const linear = linearStandIn(
+      world([
+        linearIssue("DEMO-1", { description: `See ${pull}/45_`, attachments: attached(45) }),
+        linearIssue("DEMO-2", { description: `[see ${pull}/46]`, attachments: attached(46) }),
+      ]),
+    );
+    return Effect.gen(function* () {
+      yield* lookAndBring;
+      const linked = (key: string) =>
+        Effect.map(ticket(key), (one) => one.linkedPullRequests.map(({ number }) => number));
+      expect(yield* linked("DEMO-1")).toEqual([45]);
+      expect(yield* linked("DEMO-2")).toEqual([46]);
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
   it.effect("names a ticket Linear holds more of, also when nothing else is new", () => {
     let more = false;
     const garden = world([linearIssue("DEMO-1")]);

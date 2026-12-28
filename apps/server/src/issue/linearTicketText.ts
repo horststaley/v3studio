@@ -5,6 +5,8 @@ import { literalTextLookup } from "@t3tools/shared/markdownLiteralText";
 import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
+import { WEB_URL } from "./BuiltInIssueTracker.ts";
+
 /** Some of an address: brackets are part of it in pairs, also up to three pairs in one another. */
 const inPairs = (character: string, pairs: ReadonlyArray<readonly [string, string]>) => {
   let some = character;
@@ -77,10 +79,10 @@ const SAID: Record<LinearRelationKind, string> = {
  * pull request is found, and the tickets it hangs together with.
  */
 export function besideOf(ticket: LinearTicket): LinearTicket["comments"] {
-  // Whole addresses: `/pull/45` in the text doesn't name `/pull/4`.
+  // Whole addresses, as the tracker finds a pull request by: `/pull/45` doesn't name `/pull/4`.
   const said = new Set(
-    [ticket.body, ...ticket.comments.map((comment) => comment.body)].flatMap((text) =>
-      addressesIn(text).map(({ address }) => address),
+    [ticket.body, ...ticket.comments.map((comment) => comment.body)].flatMap(
+      (text) => text.match(WEB_URL) ?? [],
     ),
   );
   const lines = [
