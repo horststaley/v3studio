@@ -81,3 +81,20 @@ describe("NAMED_SETTINGS", () => {
     expect(found("opencode")).toEqual([{ page: "SettingsProviderAccounts", find: "opencode" }]);
   });
 });
+
+describe("settings that got a new name", () => {
+  it.each([
+    ["Pull request routing", "SettingsEnvironments"],
+    ["Preview tunnel", "SettingsAccess"],
+    ["Open local servers elsewhere", "SettingsAccess"],
+    ["Connect from any network", "SettingsAccess"],
+    ["Hold webhooks", "SettingsAccess"],
+    ["Static prefix", "SettingsWorktrees"],
+    ["Semantic prefix", "SettingsWorktrees"],
+    ["Check provider updates", "SettingsEnvironmentMaintenance"],
+    ["Provider update checks", "SettingsEnvironmentMaintenance"],
+  ])("finds %s by its old name", (query, id) => {
+    const rows = [{ id, label: "Its page" }];
+    expect(filterSettingsSections([{ rows }], query)).toEqual([{ rows }]);
+  });
+});

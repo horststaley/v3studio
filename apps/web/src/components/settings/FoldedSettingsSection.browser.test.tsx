@@ -102,11 +102,14 @@ describe("SourceControlHosts", () => {
       detail: Option.none(),
     },
   });
-  const hosts = (items: ReadonlyArray<SourceControlProviderDiscoveryItem>) => (
+  const hosts = (
+    items: ReadonlyArray<SourceControlProviderDiscoveryItem>,
+    settings = DEFAULT_SERVER_SETTINGS,
+  ) => (
     <SourceControlHosts
       title="Hosts"
       hosts={items}
-      settings={DEFAULT_SERVER_SETTINGS}
+      settings={settings}
       projectHosts={new Set()}
       panel={() => undefined}
       onOffer={undefined}
@@ -136,6 +139,21 @@ describe("SourceControlHosts", () => {
     setSearchTarget("source-control-host-gitlab");
     await using screen = await render(hosts(both));
     await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+  });
+
+  it("keeps a host open where it is while someone turns it on", async () => {
+    setSearchTarget(null);
+    await using screen = await render(hosts(both));
+    await userEvent.click(screen.getByRole("button", { name: /^More code hosts/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Toggle GitLab details" }));
+    await screen.rerender(
+      hosts(both, {
+        ...DEFAULT_SERVER_SETTINGS,
+        offeredSourceControlProviders: { [SourceControlProviderKind.make("gitlab")]: true },
+      }),
+    );
+    await expect.element(screen.getByText(/brew install gitlab/)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^More code hosts/ })).toBeVisible();
   });
 
   it("lists every host when none is in use", async () => {

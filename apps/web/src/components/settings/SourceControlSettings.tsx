@@ -187,10 +187,12 @@ function itemSummary({
 
 function DiscoveryItemRow({
   item,
+  onFocus,
   offered,
   children,
 }: {
   readonly item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem;
+  readonly onFocus?: () => void;
   /** A provider's switch chooses whether the project pickers offer it; a VCS switch only reports. */
   readonly offered?: {
     readonly checked: boolean;
@@ -219,6 +221,7 @@ function DiscoveryItemRow({
       id={searchId}
       ref={targetRef}
       tabIndex={-1}
+      onFocus={onFocus}
       className={cn(
         "outline-none first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
       )}
@@ -306,8 +309,13 @@ export function SourceControlHosts({
 }) {
   const messages = useMessages();
   const gt = useGT();
-  const { shown, more } = splitByUse(hosts, (item) =>
-    isSourceControlHostInUse(item, settings, projectHosts),
+  // A host someone is changing keeps its place, or it would close and lose what they typed.
+  const [placed, setPlaced] = useState<ReadonlyMap<SourceControlProviderKind, boolean>>(
+    () => new Map(),
+  );
+  const { shown, more } = splitByUse(
+    hosts,
+    (item) => placed.get(item.kind) ?? isSourceControlHostInUse(item, settings, projectHosts),
   );
   const row = (item: SourceControlProviderDiscoveryItem) => {
     const setup = sourceControlHostSetup(item, messages);
@@ -316,6 +324,11 @@ export function SourceControlHosts({
       <DiscoveryItemRow
         key={`provider:${item.kind}`}
         item={item}
+        onFocus={() => {
+          if (!placed.has(item.kind)) {
+            setPlaced((current) => new Map(current).set(item.kind, shown.includes(item)));
+          }
+        }}
         offered={{
           checked: isSourceControlProviderOffered(
             settings?.offeredSourceControlProviders,
@@ -610,6 +623,7 @@ export function SourceControlSettingsPanel() {
 
           {result.sourceControlProviders.length > 0 ? (
             <SourceControlHosts
+              key={environmentId}
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
                 hasVersionControlSystems ? (

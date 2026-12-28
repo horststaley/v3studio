@@ -41,8 +41,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Connect from anywhere"),
     msg("Open its local sites from other devices"),
     msg("Keep webhooks while it's off"),
-    "tunnel",
-    "webhook",
+    // What these were called before, so a remembered name still leads here.
+    "preview tunnel",
+    "managed tunnel",
+    "open local servers elsewhere",
+    "connect from any network",
+    "hold webhooks",
   ],
   SettingsNotifications: [
     msg("Workflows"),
@@ -280,6 +284,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`branch prefix`,
     msg({ context: "settings search keyword" })`submodules`,
     msg({ context: "settings search keyword" })`start from remote`,
+    "static prefix",
+    "semantic prefix",
+    "recursive",
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
@@ -296,6 +303,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
     msg("Look for new agent versions"),
+    "check provider updates",
+    "provider update checks",
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
