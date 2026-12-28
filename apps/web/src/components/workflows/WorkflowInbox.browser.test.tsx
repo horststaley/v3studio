@@ -284,6 +284,16 @@ describe("WorkflowInbox", () => {
     expect(onOpenDefinitions).toHaveBeenCalledOnce();
     await screen.getByRole("option", { name: /The garden's dispatcher/ }).click();
     expect(onOpenThread).toHaveBeenCalledWith("k", { threadId: "chat", environmentId: null });
+    // Again it stays open; with another agent's thread in its place, the row brings it back.
+    for (const [thread, calls] of [
+      ["chat", 1],
+      ["agent", 2],
+    ] as const) {
+      await screen.rerender(inbox({ onOpenThread, shownTab: { thread } }));
+      await screen.getByRole("option", { name: /The garden's dispatcher/ }).click();
+      expect(onOpenThread).toHaveBeenCalledTimes(calls);
+    }
+    await screen.rerender(inbox({ onOpenThread }));
 
     expect(document.body.textContent).not.toContain("Wake at noon");
     await screen.getByRole("button", { name: "Show 1 background run" }).click();

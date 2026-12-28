@@ -299,9 +299,13 @@ export function workflowWakeDays(
 ): ReadonlyArray<WorkflowWakeDay> {
   const dayOf = (at: number) => workflowDay(at, clock);
   const timeOf = new Intl.DateTimeFormat(clock.locale, { hour: "numeric", minute: "2-digit" });
+  const today = dayOf(clock.nowMs);
+  // Back by the hour: a day the clocks change on isn't 24 hours long.
+  let before = clock.nowMs;
+  while (dayOf(before) === today) before -= 3_600_000;
   const named = new Map([
-    [dayOf(clock.nowMs - 86_400_000), resolve(msg({ context: "the day before today" })`Yesterday`)],
-    [dayOf(clock.nowMs), resolve(msg({ context: "this day" })`Today`)],
+    [dayOf(before), resolve(msg({ context: "the day before today" })`Yesterday`)],
+    [today, resolve(msg({ context: "this day" })`Today`)],
   ]);
   const days = new Map<string, WorkflowWakeLine[]>();
   const shown = steps.filter((step) =>

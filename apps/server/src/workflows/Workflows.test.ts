@@ -2988,6 +2988,11 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
         const titled = { title: "Its chat" };
         const chat = yield* workflows.start("chatRun", {}, { ...titled, idempotencyKey: "k" });
         yield* agents.started(chat.runId, "wake/0");
+        // A list reads no other step's result, so a title made of one gives way to the label.
+        const waking = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        ).runs.find((run) => run.runId === chat.runId);
+        assert.equal(waking?.progress?.step?.title, "Waking it");
         yield* agents.end(chat.runId, "wake/0", { reply: "Two runs are going." });
         yield* workflows.waitFor(chat.runId, (run) => run.detail === "news");
         // The same dispatcher's next run, which has woken no chat yet.

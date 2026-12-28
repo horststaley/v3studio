@@ -1207,22 +1207,34 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const dispatchers = summaries.flatMap(({ name, listed }) =>
     listed === "dispatcher" ? [name] : [],
   );
-  /** Each step's title as its workflow's `steps` has it now, which no result is read for. */
+  /** Each step's title as its workflow's `steps` has it now. */
   const namedNow = (workflow: string, progress: WorkflowRunProgress): WorkflowRunProgress => {
     const definition = latest(workflow)?.[0];
     if (definition?.steps === undefined) return progress;
-    const titleOf = (name: string, kind: string, status: string) =>
-      stepWordsOf(definition, {
+    const titleOf = (name: string, status: string, kind?: string) => {
+      // A list reads no step's detail or result. Words that ask for one would be told of nothing,
+      // so the step keeps its label.
+      let unread = false;
+      const nothing = () => {
+        unread = true;
+        return null;
+      };
+      const { title } = stepWordsOf(definition, {
         name,
-        kind: kind as WorkflowStep["kind"],
+        get kind() {
+          return (kind ?? nothing() ?? "step") as WorkflowStep["kind"];
+        },
         status: status as WorkflowStep["status"],
-        detail: null,
-        resultOf: () => null,
-      }).title;
+        get detail() {
+          return nothing();
+        },
+        resultOf: nothing,
+      });
+      return unread ? undefined : title;
+    };
     const { step, failedStep } = progress;
-    const title = step === null ? undefined : titleOf(step.name, step.kind, step.status);
-    const failedTitle =
-      failedStep === undefined ? undefined : titleOf(failedStep.name, "step", "failed");
+    const title = step === null ? undefined : titleOf(step.name, step.status, step.kind);
+    const failedTitle = failedStep === undefined ? undefined : titleOf(failedStep.name, "failed");
     return {
       ...progress,
       step: step === null || title === undefined ? step : { ...step, title },

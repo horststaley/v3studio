@@ -551,7 +551,12 @@ export function WorkflowInbox({
   const follow = (row: WorkflowInboxRow | null) => {
     const chat = row === null ? null : workflowInboxChat(row);
     if (row !== null && chat !== null) {
-      if (row.key === current?.key && shownTab !== null && "thread" in shownTab) return;
+      const open =
+        shownTab !== null &&
+        "thread" in shownTab &&
+        shownTab.thread === chat.threadId &&
+        (shownTab.env ?? null) === chat.environmentId;
+      if (row.key === current?.key && open) return;
       openedFrom.current = null;
       return onOpenThread(row.runId, chat);
     }

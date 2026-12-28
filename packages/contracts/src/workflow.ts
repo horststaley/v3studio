@@ -92,8 +92,8 @@ export const WorkflowRun = Schema.Struct({
   progress: Schema.optional(WorkflowRunProgress),
   /**
    * In lists only: the thread of its latest agent step, for a run whose subject names no project,
-   * so a list can tell its project by that thread's. A dispatcher's run always has one: its last
-   * run's until its own chat goes on.
+   * so a list can tell its project by that thread's. A dispatcher's run has the
+   * one its subject names until then.
    */
   thread: Schema.optional(
     Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),

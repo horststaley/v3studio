@@ -9,7 +9,7 @@ import {
   type WorkflowSummary,
 } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { type EnvironmentThreadShell, presentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
@@ -396,6 +396,21 @@ describe("a dispatcher's log", () => {
       ["Yesterday", ["Started", "Two beds are dug."]],
       ["Nov 2, 2025", ["It began", null]],
     ]);
+  });
+
+  it("tells yesterday across a change of the clocks", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    try {
+      // March 8, 2026 has 23 hours there; it is half past midnight on the 9th.
+      const days = workflowWakeDays(
+        [step("wake/1/0", { startedAt: "2026-03-08T16:00:00.000Z" })],
+        mSource,
+        { locale: "en-CA", nowMs: Date.parse("2026-03-09T04:30:00.000Z") },
+      );
+      expect(days.map(({ day }) => day)).toEqual(["Yesterday"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("names a dispatcher's run read on its own by its project, from its steps' chat", () => {

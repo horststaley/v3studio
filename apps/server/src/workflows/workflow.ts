@@ -1149,7 +1149,10 @@ const checkAskKinds = (workflow: string, asks: unknown): AskKinds => {
   return { ...(asks as AskKinds) };
 };
 
-/** A step as `workflow(…)`'s `steps` is given it. */
+/**
+ * A step as `workflow(…)`'s `steps` is given it. A list reads no `detail` and no results: there, a
+ * step whose words ask for one keeps its `label`.
+ */
 export interface StepToName {
   readonly name: string;
   readonly kind: WorkflowStep["kind"];

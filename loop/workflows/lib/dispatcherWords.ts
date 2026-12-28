@@ -92,7 +92,7 @@ export const whyWoken = (batch: unknown): string => {
 const answerOf = (reply: unknown): string | undefined => {
   if (typeof reply !== "string") return undefined;
   const line = reply.split("\n").find((one) => one.trim() !== "");
-  return line?.replace(/^[\s#>*-]+/, "").replace(/\*\*|`/g, "") || undefined;
+  return line?.replace(/^[\s>]*(?:(?:#{1,6}|[-*+])\s+)?/, "").replace(/\*\*|`/g, "") || undefined;
 };
 
 /** Steps by the end of their name, all of them bookkeeping. */

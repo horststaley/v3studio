@@ -711,14 +711,16 @@ export function WorkflowRunFeed({
         {log && steps !== undefined ? (
           <>
             <WorkflowWakeLog steps={steps} />
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              className="mt-4 self-start"
-              onClick={() => setAll(true)}
-            >
-              {gt`Show all steps`}
-            </Button>
+            {steps.length === 0 ? null : (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                className="mt-4 self-start"
+                onClick={() => setAll(true)}
+              >
+                {gt`Show all steps`}
+              </Button>
+            )}
           </>
         ) : null}
         {withoutSteps ? null : (

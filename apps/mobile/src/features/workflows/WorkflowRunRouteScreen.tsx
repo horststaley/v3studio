@@ -300,7 +300,9 @@ function RunBody(props: {
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
           <WorkflowWakeLog steps={detail.data?.steps ?? []} onOpenStep={openStep} />
-          <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
+          {(detail.data?.steps.length ?? 0) > 0 ? (
+            <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
+          ) : null}
         </View>
       ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
         // Paused before any step shown: the pause is all there is to say, and all steps reach

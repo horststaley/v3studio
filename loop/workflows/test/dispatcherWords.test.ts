@@ -102,6 +102,15 @@ describe("a dispatcher's run, in words", () => {
       outcome: "Two things",
       bookkeeping: false,
     });
+    // Only a heading's or list's mark goes, not a ticket's or a number's.
+    for (const [said, kept] of [
+      ["#42 is merged", "#42 is merged"],
+      ["-1 ticket is left", "-1 ticket is left"],
+      ["- **Two** left", "Two left"],
+    ]) {
+      results["wake/3/1"] = said;
+      expect(words("wake/3/1")?.outcome).toBe(kept);
+    }
     const busy = { status: "failed", detail: "The thread has a turn queued or running." };
     expect(words("wake/3/0", busy)?.bookkeeping).toBe(true);
     expect(words("wake/3/0", { status: "failed", detail: "No credit left" })?.bookkeeping).toBe(
