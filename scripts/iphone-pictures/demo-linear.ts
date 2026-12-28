@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -127,6 +128,8 @@ const connect = Effect.fn("demoLinear.connect")(function* (baseDir: string, port
     ),
   ).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
+    // The server's port opens a little before it takes requests: 503 until then.
+    Effect.retry({ times: 60, schedule: Schedule.spaced("1 second") }),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
     Effect.provide(FetchHttpClient.layer),
   );

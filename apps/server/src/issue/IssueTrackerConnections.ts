@@ -283,16 +283,14 @@ const make = Effect.gen(function* () {
           return Effect.gen(function* () {
             const updatedAt = DateTime.formatIso(yield* DateTime.now);
             for (const [projectId, binding] of savedBindings) {
-              yield* bindings.set({ projectId, binding, updatedAt });
+              yield* bindings.set({ projectId, binding, updatedAt, restore: true });
             }
           }).pipe(
             Effect.mapError((error) => restoreFailed(new AggregateError([removeCause, error]))),
           );
         }),
       );
-      if (accountId !== null) {
-        yield* clearBindings();
-      }
+      yield* clearBindings();
     } else {
       yield* removeSecret;
       yield* clearBindings().pipe(

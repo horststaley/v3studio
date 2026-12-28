@@ -70,11 +70,13 @@ export class IssueTrackerBindingsRepository extends Context.Service<
       readonly binding: IssueTrackerProjectBinding | null;
       /** When the binding was saved, as an ISO instant. */
       readonly updatedAt: string;
+      /** Puts back a binding whose removal failed, as if it had never been gone. */
+      readonly restore?: boolean;
     }) => Effect.Effect<void, IssueTrackerBindingsRepositoryError>;
     /**
      * Unbinds every project that pointed at one account, when its credential is removed, and
-     * forgets an added account unless `keepAccount` is set. A null account is the tracker's
-     * first, which has no row.
+     * forgets an added account and what was bound to it before, unless `keepAccount` is set. A
+     * null account is the tracker's first, which has no row.
      */
     readonly removeAccount: (input: {
       readonly tracker: IssueTrackerKind;
@@ -233,7 +235,9 @@ const make = Effect.gen(function* () {
                 scope = excluded.scope, additional_scopes = excluded.additional_scopes,
                 updated_at = excluded.updated_at
             `;
-        yield* sql.withTransaction(Effect.andThen(keepPast, upsert));
+        yield* input.restore === true
+          ? upsert
+          : sql.withTransaction(Effect.andThen(keepPast, upsert));
       },
       Effect.mapError(toSqlOrDecodeError("setIssueTrackerBinding", "IssueTrackerBinding")),
     ),
@@ -242,9 +246,10 @@ const make = Effect.gen(function* () {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
+            if (keepAccount === true) return;
             // Nobody can sign in to it any more, so runs that began with it use what is left.
             yield* sql`DELETE FROM issue_tracker_past_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
-            if (accountId !== null && keepAccount !== true) {
+            if (accountId !== null) {
               yield* sql`DELETE FROM issue_tracker_accounts WHERE tracker = ${tracker} AND account_id = ${accountId}`;
             }
           }),
