@@ -41,7 +41,8 @@ export function SettingsProviderAccountsRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { scopeConfigPending, selectProject } = useSettingsEnvironmentFilter();
+  const { scopeConfigPending, selectedIds, selectAll, selectProject } =
+    useSettingsEnvironmentFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
     newProviderEnvironments(online, projectSelected),
@@ -55,6 +56,8 @@ export function SettingsProviderAccountsRouteScreen({
   const unlisted = rows.some((row) => row.driver === find)
     ? undefined
     : NEW_PROVIDER_DEFINITIONS.find(({ driverKind }) => driverKind === find);
+  // It may be set up on an environment the filter leaves out.
+  const filtered = projectSelected || selectedIds !== null;
   const canAddUnlisted = [...featured, ...more, ...agents].some(
     ({ driverKind }) => driverKind === unlisted?.driverKind,
   );
@@ -146,17 +149,21 @@ export function SettingsProviderAccountsRouteScreen({
                       leading={<ProviderIcon provider={unlisted.driverKind} size={22} />}
                       title={unlisted.label}
                       note={{
-                        text: projectSelected
-                          ? gt`Not set up where this project is`
-                          : gt`Not set up`,
+                        text: filtered ? gt`Not set up with this filter` : gt`Not set up`,
                       }}
-                      {...(canAddUnlisted
+                      {...(filtered
                         ? {
-                            action: gt({ context: "verb, adds a provider" })`Add`,
-                            onPress: () => setAdding(true),
+                            action: gt`Clear filter`,
+                            onPress: () => {
+                              selectAll();
+                              selectProject(null);
+                            },
                           }
-                        : projectSelected
-                          ? { action: gt`All projects`, onPress: () => selectProject(null) }
+                        : canAddUnlisted
+                          ? {
+                              action: gt({ context: "verb, adds a provider" })`Add`,
+                              onPress: () => setAdding(true),
+                            }
                           : {})}
                     />
                   ) : null}
