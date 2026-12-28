@@ -1054,6 +1054,9 @@ describe("LinearTicketImport", () => {
       world([
         linearIssue("DEMO-1", { description: `See ${pull}/45_`, attachments: attached(45) }),
         linearIssue("DEMO-2", { description: `[see ${pull}/46]`, attachments: attached(46) }),
+        linearIssue("DEMO-3", {
+          attachments: list([{ url: `${pull.replace("https", "HTTPS")}/47`, title: "Beds" }]),
+        }),
       ]),
     );
     return Effect.gen(function* () {
@@ -1062,6 +1065,7 @@ describe("LinearTicketImport", () => {
         Effect.map(ticket(key), (one) => one.linkedPullRequests.map(({ number }) => number));
       expect(yield* linked("DEMO-1")).toEqual([45]);
       expect(yield* linked("DEMO-2")).toEqual([46]);
+      expect(yield* linked("DEMO-3")).toEqual([47]);
     }).pipe(Effect.provide(freshServer(linear)));
   });
 
@@ -1522,6 +1526,20 @@ describe("LinearTicketImport", () => {
       const old = { ...kept, tracker: V3, host: BuiltInIssueTracker.HOST, key: "OLD-3" };
       expect(yield* issues.followed(old)).toMatchObject({ scope: "DEMO", key: "DEMO-1" });
       expect(yield* issues.detail(old)).toMatchObject({ key: "DEMO-1" });
+      // Also when another project's ticket has that key now; the owner's apps mean that one.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO builtin_issues (prefix, number, title, body, state, actor_kind, actor_name,
+          created_at, updated_at, project_id)
+        SELECT 'OLD', 3, 'Another', body, state, actor_kind, actor_name, created_at, updated_at,
+          ${MEADOW}
+        FROM builtin_issues WHERE prefix = 'DEMO' AND number = 1
+      `;
+      expect(yield* issues.followed(old)).toMatchObject({ key: "DEMO-1" });
+      const exact = { ...old, scope: "OLD" };
+      expect(yield* issues.followed(exact)).toMatchObject({ key: "DEMO-1" });
+      expect(yield* asOwner(issues.followed(exact))).toEqual(exact);
+      yield* sql`DELETE FROM builtin_issues WHERE prefix = 'OLD'`;
       expect(yield* Effect.flip(issues.detail({ ...old, key: "OLD-4" }))).toMatchObject({
         reason: "not-found",
       });

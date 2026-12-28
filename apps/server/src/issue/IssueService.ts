@@ -643,7 +643,7 @@ const make = Effect.gen(function* () {
   /**
    * What a ticket kept from before its project moved here is now: a thread's link, or a row a
    * workflow read. One another project still reads on its old tracker stays that project's. A key
-   * of ours that names no ticket here may be one that a ticket had there before.
+   * of ours that names no ticket of the project may be one that a ticket had there before.
    */
   const followed = Effect.fn("IssueService.followed")(function* <
     R extends IssueScopeRef & { readonly key: string },
@@ -651,9 +651,12 @@ const make = Effect.gen(function* () {
     if (ref.tracker === BuiltInIssueTracker.KIND) {
       const own = yield* ownTracker;
       const scope = ref.scope.trim().toUpperCase();
+      if (own === null) return ref;
+      const placed = yield* Effect.option(own.issues.projectOf({ scope, key: ref.key }));
+      // Another project's ticket with this key isn't one the caller can mean.
       if (
-        own === null ||
-        (yield* Effect.isSuccess(own.issues.projectOf({ scope, key: ref.key })))
+        Option.isSome(placed) &&
+        (placed.value === ref.projectId || (yield* EveryProjectsTickets))
       ) {
         return ref;
       }
