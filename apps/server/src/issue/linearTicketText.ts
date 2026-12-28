@@ -1,0 +1,81 @@
+// oxlint-disable effecttsgo/node-builtin-import -- plain functions over one ticket's text, with a hash
+import * as NodeCrypto from "node:crypto";
+import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
+
+/** A web address in ticket text, with the words a link shows for it when it is one. */
+export const ADDRESS = /(?:\[([^\]\n]*)\]\()?(https?:\/\/[^\s<>()"'`[\]\\]+)/g;
+const SAID: Record<LinearRelationKind, string> = {
+  blockedBy: "Blocked by",
+  blocks: "Blocks",
+  partOf: "Part of",
+  has: "Contains",
+  duplicateOf: "Duplicate of",
+  duplicatedBy: "Duplicated by",
+  related: "Related to",
+};
+
+/**
+ * What Linear keeps beside a ticket's text and the text doesn't name: its links, which is how a
+ * pull request is found, and the tickets it hangs together with.
+ */
+export function besideOf(ticket: LinearTicket): LinearTicket["comments"] {
+  const said = [ticket.body, ...ticket.comments.map((comment) => comment.body)].join("\n");
+  const lines = [
+    ...ticket.links
+      .filter((link) => !said.includes(link.url))
+      .map((link) => {
+        const title = link.title
+          .replace(/\s+/g, " ")
+          .replace(/[[\]\\]/g, "\\$&")
+          .trim();
+        return title === "" ? link.url : `[${title}](${link.url})`;
+      }),
+    ...ticket.relations.map((relation) => `${SAID[relation.kind]} ${relation.key}`),
+  ];
+  if (lines.length === 0) return [];
+  return [
+    {
+      body: `Linked in Linear:\n\n${lines.map((line) => `- ${line}`).join("\n")}`,
+      by: { kind: "linear-app", name: "Linear", ref: null },
+      createdAt: ticket.updatedAt,
+    },
+  ];
+}
+
+/** Everything of a ticket that comes over, so a second look sees what changed in Linear since. */
+export const contentOf = (ticket: LinearTicket) =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        ticket.key,
+        ticket.formerKeys,
+        ticket.title,
+        ticket.body,
+        ticket.state,
+        ticket.labels,
+        ticket.by,
+        ticket.createdAt,
+        ticket.closedAt,
+        ticket.comments,
+        ticket.history,
+        ticket.links,
+        ticket.relations,
+      ]),
+    )
+    .digest("hex");
+
+/** The files a ticket's text shows, with what the text calls each. */
+export function filesOf(texts: ReadonlyArray<string>, isFile: (address: string) => boolean) {
+  const files = new Map<string, string>();
+  for (const text of texts) {
+    for (const [, label, address] of text.matchAll(ADDRESS)) {
+      if (!isFile(address!) || files.has(address!)) continue;
+      const last = new URL(address!).pathname.split("/").at(-1) ?? "";
+      files.set(
+        address!,
+        (label?.trim() || last || "file").replace(/[/\\\p{Cc}]/gu, " ").slice(0, 200),
+      );
+    }
+  }
+  return files;
+}

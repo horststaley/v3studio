@@ -113,7 +113,11 @@ export type IssueInvolvementFilter =
 
 /** Issues of one project, or every issue outside the named ones, those of no project included. */
 export type IssueProjectFilter =
-  | { readonly in: ProjectId }
+  | {
+      readonly in: ProjectId;
+      /** Leaves out tickets that came over from a tracker the project still uses. */
+      readonly withoutBroughtOver?: boolean | undefined;
+    }
   | { readonly notIn: ReadonlyArray<ProjectId> };
 
 export interface IssueTrackerApi {
@@ -248,6 +252,23 @@ export interface ProjectIssuesApi {
   readonly scopesOf: (
     projects: IssueProjectFilter,
   ) => Effect.Effect<ReadonlyArray<string>, IssueTrackerError>;
+  /**
+   * Issues that came over from another tracker, each under every key it had there. A key and a
+   * workspace narrow it to the issues a link names.
+   */
+  readonly broughtOver: (named?: {
+    readonly key: string;
+    readonly workspace?: string | undefined;
+  }) => Effect.Effect<
+    ReadonlyArray<{
+      readonly workspace: string;
+      readonly oldKey: string;
+      readonly scope: string;
+      readonly key: string;
+      readonly projectId: ProjectId | null;
+    }>,
+    IssueTrackerError
+  >;
   readonly move: (
     input: Pick<IssueTarget, "scope" | "key"> & {
       readonly projectId: ProjectId;

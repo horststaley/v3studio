@@ -26,6 +26,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { runTrackersSince } from "./runTrackers.ts";
 import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -379,6 +380,8 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
+    /** Since when the run's trackers hold, or null for the ones projects have now. */
+    readonly trackersSince: (runId: string) => Effect.Effect<string | null>;
     /**
      * Marks the step running and returns how many times it has now been started. A thread the
      * step named before a turn there began is dropped: the thread may be another run's now, and
@@ -1302,6 +1305,9 @@ export const make = Effect.gen(function* () {
         sql`UPDATE workflow_runs SET tags_json = ${jsonText([...tags])} WHERE run_id = ${runId}`,
       );
     }),
+    trackersSince: Effect.fn("WorkflowStore.trackersSince")((runId: string) =>
+      runTrackersSince(sql, runId),
+    ),
     runSubject: Effect.fn("WorkflowStore.runSubject")(function* (runId, subject) {
       // What a step already learned of it stands in for what the workflow did not say.
       const known = (yield* sql<{ readonly title: string; readonly url: string | null }>`

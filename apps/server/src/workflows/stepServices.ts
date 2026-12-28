@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { BindingsAsOf } from "../persistence/IssueTrackerBindings.ts";
 import { checkOptions } from "./options.ts";
 import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
 import type { ExperimentReading, WorkflowDefinition } from "./workflow.ts";
@@ -257,6 +258,7 @@ export const forStep = (
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
     Context.add(IssueWriterRef, { kind: "loop", name: `Workflow run ${runId}`, ref: runId }),
+    Context.add(BindingsAsOf, store.trackersSince(runId)),
     Context.add(
       RunPictures,
       RunPictures.of({

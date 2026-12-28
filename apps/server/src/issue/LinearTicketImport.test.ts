@@ -1,0 +1,669 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  IssueTrackerKind,
+  ProjectId,
+  type OrchestrationProjectShell,
+  type TicketImportAction,
+} from "@t3tools/contracts";
+import { parseLinearIssueUrl } from "@t3tools/issue-tracker-linear/shared/issueUrl";
+import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerHost,
+  IssueWriterRef,
+} from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { ticketFilesIn } from "@t3tools/shared/ticketFiles";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import { TestClock } from "effect/testing";
+
+import {
+  linearIssue,
+  linearStandIn,
+  list,
+  said,
+  type LinearIssue,
+  type LinearWorld,
+} from "../../testkit/LinearStandIn.ts";
+import { projectServiceLayer } from "../../testkit/ProjectServiceFixture.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as BuiltInIssueBackup from "./BuiltInIssueBackup.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
+import * as IssueService from "./IssueService.ts";
+import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
+import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import * as LinearTicketImport from "./LinearTicketImport.ts";
+import { copyTicketFiles } from "./ticketFiles.ts";
+
+const LINEAR = IssueTrackerKind.make("linear");
+const V3 = BuiltInIssueTracker.KIND;
+const GARDEN = ProjectId.make("garden");
+const MEADOW = ProjectId.make("meadow");
+const KEY = "lin_api_made_up";
+const PLAN = "https://uploads.linear.app/w/f/plan";
+const HOUR = 3_600_000;
+
+const shell = (id: ProjectId): OrchestrationProjectShell => ({
+  id,
+  title: `The ${id}`,
+  workspaceRoot: `/w/${id}`,
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+});
+
+/** Linear's own tracker, whose tickets read the same whatever their key. */
+const linearTracker: StandaloneIssueTrackerApi = {
+  kind: LINEAR,
+  capabilities: {
+    create: true,
+    edit: true,
+    comment: true,
+    labels: true,
+    assignees: true,
+    reactions: false,
+    templates: false,
+    linkedPullRequests: true,
+    events: true,
+    search: true,
+  },
+  standalone: {
+    tracker: LINEAR,
+    displayName: "Linear",
+    host: "linear.app",
+    scopeNoun: "team",
+    credential: { label: "Personal API key", helpUrl: null },
+  },
+  parseIssueUrl: parseLinearIssueUrl,
+  probeCredential: () => Effect.succeed({ account: "Ada Example", workspace: "demo", scopes: [] }),
+  getViewer: () => Effect.succeed("ada"),
+  listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+  getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+  getIssue: ({ key }) =>
+    Effect.succeed({
+      key,
+      displayKey: key,
+      title: `${key} in Linear`,
+      url: `https://linear.app/demo/issue/${key}`,
+      author: null,
+      state: { category: "open", name: "Todo" },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+      body: "",
+      viewer: "ada",
+      viewerPermissions: {
+        setState: true,
+        comment: true,
+        edit: true,
+        labels: true,
+        assignees: true,
+      },
+      states: [],
+      comments: [],
+      commentsCursor: null,
+      events: [],
+      linkedPullRequests: [],
+    }),
+};
+
+const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+
+/** A server on its own database, reading the stand-in. */
+const serverLayer = (linear: ReturnType<typeof linearStandIn>) => {
+  const http = HttpClient.make((request, url) =>
+    Effect.promise(() =>
+      linear.answer(
+        new Request(url, {
+          method: request.method,
+          headers: request.headers,
+          ...(request.body._tag === "Uint8Array"
+            ? { body: new TextDecoder().decode(request.body.body) }
+            : {}),
+        }),
+      ),
+    ).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+  );
+  const parts = Layer.mergeAll(
+    IssueTrackerBindings.layer,
+    projectServiceLayer([shell(GARDEN), shell(MEADOW)]),
+    Layer.succeed(HttpClient.HttpClient, http),
+    Layer.succeed(
+      IssueTrackerHost,
+      IssueTrackerHost.of({
+        credentials: {
+          get: () => Effect.succeedSome({ token: KEY, fields: {} }),
+        },
+      }),
+    ),
+    Layer.effect(
+      IssueTrackerRegistry.IssueTrackerRegistry,
+      Effect.map(BuiltInIssueTracker.make, (builtIn) =>
+        IssueTrackerRegistry.fromTrackers([linearTracker, builtIn]),
+      ),
+    ),
+    Layer.succeed(
+      RepositoryIdentityResolver.RepositoryIdentityResolver,
+      RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+        resolve: () => Effect.succeed(null),
+      }),
+    ),
+    Layer.succeed(
+      SecureRandom.SecureRandom,
+      SecureRandom.make((size) => new Uint8Array(size)),
+    ),
+  );
+  return LinearTicketImport.layer.pipe(
+    Layer.provideMerge(Layer.merge(IssueService.layer, IssueTrackerConnections.layer)),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(parts),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ticket-import-" })),
+    Layer.provideMerge(node),
+  );
+};
+
+/** The same on an empty database of its own. */
+const freshServer = (linear: ReturnType<typeof linearStandIn>) =>
+  serverLayer(linear).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+
+const act = (action: TicketImportAction, projectId = GARDEN) =>
+  Effect.flatMap(LinearTicketImport.LinearTicketImport, (service) =>
+    service.act({ projectId, action }),
+  );
+const status = Effect.flatMap(LinearTicketImport.LinearTicketImport, (service) =>
+  service.status(GARDEN),
+);
+
+/** Where it stands once the work in the background has ended, or rests. */
+const settled = Effect.gen(function* () {
+  yield* (yield* LinearTicketImport.LinearTicketImport).drain;
+  return (yield* status)!;
+});
+
+const look = act({ _tag: "look", sourceId: "p-garden" }).pipe(Effect.andThen(settled));
+const bring = act({ _tag: "bring" }).pipe(Effect.andThen(settled));
+const lookAndBring = Effect.andThen(look, bring);
+
+const ticket = (key: string, projectId = GARDEN) =>
+  Effect.flatMap(IssueService.IssueService, (issues) =>
+    issues.detail({
+      projectId,
+      tracker: V3,
+      host: BuiltInIssueTracker.HOST,
+      scope: key.split("-")[0]!,
+      key,
+      refresh: true,
+    }),
+  );
+const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(IssueWriterRef, { kind: "owner", name: "Phone", ref: null }),
+    Effect.provideService(IssueService.EveryProjectsTickets, true),
+  );
+const comment = (key: string, body: string) =>
+  Effect.flatMap(IssueService.IssueService, (issues) =>
+    asOwner(
+      issues.comment({
+        projectId: GARDEN,
+        tracker: V3,
+        scope: key.split("-")[0]!,
+        key,
+        body,
+      }),
+    ),
+  );
+const bind = (projectId: ProjectId, scope = "DEMO") =>
+  Effect.flatMap(IssueTrackerConnections.IssueTrackerConnections, (connections) =>
+    connections.bindProject({ projectId, binding: { tracker: LINEAR, scope } }),
+  );
+
+const world = (
+  issues: ReadonlyArray<LinearIssue>,
+  files: LinearWorld["files"] = {},
+): LinearWorld => ({ projects: [{ id: "p-garden", name: "Garden", issues }], files });
+const many = (count: number) =>
+  Array.from({ length: count }, (_, index) => linearIssue(`DEMO-${index + 1}`));
+const png = () =>
+  new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } });
+
+describe("LinearTicketImport", () => {
+  it.effect("brings 500 tickets over many pages, through a stop and a restart in each half", () => {
+    // Each server reads the database the one before it left, as after a restart.
+    let stopAt: number | null = 12;
+    const reached = Deferred.makeUnsafe<void>();
+    const issues = many(500);
+    issues[24] = linearIssue("DEMO-25", { description: `![The plan](${PLAN})` });
+    const files: LinearWorld["files"] = {
+      // A file that never ends, until the owner stops waiting for it.
+      "/w/f/plan": () => {
+        Deferred.doneUnsafe(reached, Effect.void);
+        return new Promise(() => undefined);
+      },
+    };
+    let pages = 0;
+    const linear = linearStandIn(world(issues, files), ({ operation }) => {
+      if (operation !== "query T3ImportIssues") return undefined;
+      pages += 1;
+      return pages === stopAt
+        ? Response.json({ errors: [{ message: "Out for a moment." }] })
+        : undefined;
+    });
+    const first = Effect.gen(function* () {
+      yield* bind(GARDEN);
+      const stopped = yield* look;
+      expect(stopped).toMatchObject({ step: "looking", running: false, read: 110 });
+      expect(stopped.problem).toContain("Out for a moment.");
+    });
+    const second = Effect.gen(function* () {
+      expect(yield* status).toMatchObject({ step: "looking", running: false, read: 110 });
+      stopAt = null;
+      yield* act({ _tag: "go-on" });
+      const looked = yield* settled;
+      expect(looked).toMatchObject({
+        step: "looked",
+        problem: null,
+        read: 500,
+        preview: {
+          fresh: 500,
+          changed: 0,
+          states: [{ name: "Todo", count: 500 }],
+          nextKeys: ["DEMO-1000"],
+        },
+      });
+      // Nothing is here before the owner says so.
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* sql`SELECT * FROM builtin_issues`).toHaveLength(0);
+      yield* act({ _tag: "bring" });
+      yield* Deferred.await(reached);
+      files["/w/f/plan"] = png;
+      const halfway = yield* act({ _tag: "stop" });
+      expect(halfway).toMatchObject({
+        step: "bringing",
+        running: false,
+        problem: null,
+        handled: 24,
+      });
+    });
+    const third = Effect.gen(function* () {
+      yield* act({ _tag: "go-on" });
+      const brought = yield* settled;
+      expect(brought).toMatchObject({
+        step: "brought",
+        result: { fresh: 500, changed: 0, left: [], files: [], cutShort: [] },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ number: number; title: string }>`
+        SELECT number, title FROM builtin_issues WHERE prefix = 'DEMO' ORDER BY number
+      `;
+      expect(rows.map((row) => row.number)).toEqual(many(500).map((_, index) => index + 1));
+      expect(rows[499]).toMatchObject({ title: "Ticket DEMO-500" });
+      // 50 pages, one of them asked for twice; none is read again after a stop.
+      expect(pages).toBe(51);
+      expect(linear.seen.every((one) => one.operation?.startsWith("query ") ?? true)).toBe(true);
+    });
+    const server = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+      use.pipe(Effect.provide(serverLayer(linear)), Effect.scoped);
+    return server(first).pipe(
+      Effect.andThen(server(second)),
+      Effect.andThen(server(third)),
+      Effect.provide(SqlitePersistence.layerMemory),
+    );
+  });
+
+  it.effect(
+    "rests at half of Linear's hourly limit, says until when, and goes on by itself",
+    () => {
+      let left = 1_252;
+      const linear = linearStandIn(world(many(60)));
+      const limited = {
+        ...linear,
+        answer: async (request: Request) => {
+          const response = await linear.answer(request);
+          left -= 1;
+          response.headers.set("x-ratelimit-requests-limit", "2500");
+          response.headers.set("x-ratelimit-requests-remaining", String(left));
+          response.headers.set("x-ratelimit-requests-reset", String(HOUR));
+          return response;
+        },
+      };
+      return Effect.gen(function* () {
+        yield* act({ _tag: "look", sourceId: "p-garden" });
+        const resting = yield* settled;
+        expect(resting).toMatchObject({ running: true, restsUntil: "1970-01-01T01:00:00.000Z" });
+        expect(resting.read).toBeLessThan(60);
+        const asked = linear.seen.length;
+        yield* TestClock.adjust("59 minutes");
+        expect(linear.seen).toHaveLength(asked);
+        left = 2_500;
+        yield* TestClock.adjust("1 minute");
+        expect(yield* settled).toMatchObject({ step: "looked", read: 60, restsUntil: null });
+      }).pipe(Effect.provide(freshServer(limited)));
+    },
+  );
+
+  it.effect("keeps each ticket's key, text, state, labels, dates, writers and links", () => {
+    const linear = linearStandIn(
+      world([
+        linearIssue("DEMO-7", {
+          previousIdentifiers: ["OLD-3"],
+          title: "Water the beds",
+          description: "See [DEMO-8](https://linear.app/demo/issue/DEMO-8/more).",
+          state: { name: "Shipped", type: "completed" },
+          completedAt: "2026-02-01T00:00:00.000Z",
+          labels: list([{ name: "beds", color: "#00aa00" }]),
+          assignee: { id: "user-ada" },
+          reactions: [{ id: "r1" }, { id: "r2" }],
+          comments: list([
+            said("c1", "Bo Example", "Looks right.", "2026-01-05T00:00:00.000Z"),
+            said("c2", "Ada Example", "Thanks.", "2026-01-06T00:00:00.000Z"),
+          ]),
+          attachments: list([
+            { url: "https://github.com/demo/garden/pull/4", title: "Add [beds]" },
+          ]),
+          inverseRelations: list([{ type: "blocks", issue: { identifier: "DEMO-12" } }]),
+        }),
+        linearIssue("DEMO-8", { state: { name: "Todo", type: "completed" }, trashed: null }),
+        linearIssue("DEMO-9", { trashed: true }),
+      ]),
+    );
+    return Effect.gen(function* () {
+      const { preview } = yield* look;
+      expect(preview).toMatchObject({
+        fresh: 2,
+        comments: 2,
+        lost: { trash: 1, assignees: 1, priorities: 0, reactions: 2 },
+      });
+      expect(yield* bring).toMatchObject({ result: { fresh: 2, trash: 1, left: [] } });
+      const seven = yield* ticket("DEMO-7");
+      expect(seven).toMatchObject({
+        title: "Water the beds",
+        state: { name: "Shipped", category: "closed", closeReason: "completed" },
+        author: { login: "Ada Example" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        closedAt: "2026-02-01T00:00:00.000Z",
+        labels: [{ name: "beds" }],
+        broughtOver: true,
+        comments: [
+          { author: { login: "Bo Example" }, createdAt: "2026-01-05T00:00:00.000Z" },
+          { author: { login: "Ada Example" }, body: "Thanks." },
+          {
+            author: { login: "Linear" },
+            body: "Linked in Linear:\n\n- [Add \\[beds\\]](https://github.com/demo/garden/pull/4)\n- Blocked by DEMO-12",
+          },
+        ],
+        linkedPullRequests: [{ repository: "demo/garden", number: 4 }],
+      });
+      expect(seven.author).not.toHaveProperty("isBot");
+      // Todo is open here, and closed there under the same name.
+      expect((yield* ticket("DEMO-8")).state).toMatchObject({
+        name: "Todo (Linear)",
+        category: "closed",
+      });
+      const issues = yield* IssueService.IssueService;
+      const found = yield* asOwner(
+        issues.list({ projectId: GARDEN, state: "all", query: "old-3" }),
+      );
+      expect(found.entries.map((entry) => entry.key)).toEqual(["DEMO-7"]);
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect("a second time takes what is new or changed, and leaves what was changed here", () => {
+    const garden = world([1, 2, 3, 4].map((number) => linearIssue(`DEMO-${number}`)));
+    const linear = linearStandIn(garden);
+    return Effect.gen(function* () {
+      yield* lookAndBring;
+      yield* comment("DEMO-3", "Changed here.");
+      yield* comment("DEMO-4", "Changed here too.");
+      garden.projects[0]!.issues = [
+        linearIssue("DEMO-1"),
+        linearIssue("DEMO-2", { title: "Renamed in Linear" }),
+        linearIssue("DEMO-3", { title: "Never seen here" }),
+        linearIssue("DEMO-4"),
+        linearIssue("DEMO-5"),
+      ];
+      expect((yield* look).preview).toMatchObject({
+        fresh: 1,
+        changed: 1,
+        unchanged: 1,
+        changedHere: 2,
+      });
+      // One more is touched between the preview and the word to go.
+      yield* comment("DEMO-2", "Just now.");
+      expect((yield* bring).result).toMatchObject({
+        fresh: 1,
+        changed: 0,
+        unchanged: 1,
+        left: [
+          { key: "DEMO-2", reason: "changed-in-both" },
+          { key: "DEMO-3", reason: "changed-in-both" },
+          { key: "DEMO-4", reason: "changed-here" },
+        ],
+      });
+      expect((yield* ticket("DEMO-3")).title).toBe("Ticket DEMO-3");
+      expect((yield* ticket("DEMO-2")).title).toBe("Ticket DEMO-2");
+
+      garden.projects[0]!.issues = [
+        linearIssue("DEMO-1", {
+          title: "Renamed since",
+          comments: list([said("c9", "Bo Example", "New.", "2026-03-01T00:00:00.000Z")]),
+        }),
+      ];
+      yield* look;
+      expect((yield* bring).result).toMatchObject({ fresh: 0, changed: 1, left: [] });
+      expect(yield* ticket("DEMO-1")).toMatchObject({
+        title: "Renamed since",
+        comments: [{ body: "New." }],
+      });
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect("never gives out a key of Linear's, and says which tickets had no free number", () => {
+    const garden = world([
+      linearIssue("GEN-12"),
+      linearIssue("GEN-1000"),
+      linearIssue("DEMO-1640"),
+    ]);
+    const linear = linearStandIn(garden);
+    return Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
+      const create = (projectId: ProjectId, scope: string) =>
+        asOwner(
+          issues.create({
+            projectId,
+            tracker: V3,
+            scope,
+            title: "New",
+            body: "",
+            labels: [],
+            assignees: [],
+          }),
+        );
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* connections.bindProject({ projectId: MEADOW, binding: { tracker: V3, scope: "GEN" } });
+      expect((yield* create(MEADOW, "GEN")).key).toBe("GEN-1000");
+      yield* bind(GARDEN, "DEMO");
+      expect((yield* look).preview?.nextKeys).toEqual(["DEMO-3000", "GEN-2000"]);
+      expect((yield* bring).result?.left).toEqual([
+        { key: "GEN-1000", title: "Ticket GEN-1000", reason: "number-taken" },
+      ]);
+      expect((yield* create(MEADOW, "GEN")).key).toBe("GEN-2000");
+      // Linear goes on giving out numbers until the project moves, which asks it once more.
+      garden.projects[0]!.issues = [...garden.projects[0]!.issues, linearIssue("DEMO-2990")];
+      yield* act({ _tag: "move" });
+      expect((yield* create(GARDEN, "DEMO")).key).toBe("DEMO-4000");
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect("copies files once, names the ones it can't read, and tries those again", () => {
+    const files: LinearWorld["files"] = {
+      "/w/f/plan": png,
+      "/w/f/secret": () => new Response(null, { status: 403 }),
+    };
+    const linear = linearStandIn(
+      world(
+        [
+          linearIssue("DEMO-1", {
+            description: `![The plan](${PLAN}) and ![again](${PLAN})`,
+            comments: list([
+              said(
+                "c1",
+                "Bo Example",
+                `[costs.pdf](https://uploads.linear.app/w/f/costs) [x](https://uploads.linear.app/w/f/secret) https://elsewhere.example/a.png`,
+                "2026-01-05T00:00:00.000Z",
+              ),
+            ]),
+          }),
+        ],
+        files,
+      ),
+    );
+    return Effect.gen(function* () {
+      expect((yield* look).preview).toMatchObject({ files: 3 });
+      expect((yield* bring).result?.files).toEqual([
+        { key: "DEMO-1", name: "costs.pdf", reason: "not-found" },
+        { key: "DEMO-1", name: "x", reason: "refused" },
+      ]);
+      const first = yield* ticket("DEMO-1");
+      const [plan, again] = ticketFilesIn(first.body);
+      expect(plan).toMatchObject({ fileName: "The plan.png" });
+      expect(again?.attachmentId).toBe(plan!.attachmentId);
+      expect(first.body).not.toContain("uploads.linear.app");
+      expect(first.comments[0]!.body).toContain("https://uploads.linear.app/w/f/costs");
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      expect(yield* fs.readDirectory(attachmentsDir)).toEqual([`${plan!.attachmentId}.png`]);
+
+      files["/w/f/costs"] = () => new Response("%PDF", { headers: { "content-type": "" } });
+      expect((yield* look).preview).toMatchObject({ changed: 1, unchanged: 0 });
+      expect((yield* bring).result?.files).toMatchObject([{ name: "x" }]);
+      expect(ticketFilesIn((yield* ticket("DEMO-1")).comments[0]!.body)).toMatchObject([
+        { fileName: "costs.pdf" },
+      ]);
+      expect(linear.seen.filter((one) => one.url === PLAN)).toHaveLength(1);
+      // The key goes to Linear's own hosts, and no other address in a ticket is read at all.
+      for (const { url, authorization } of linear.seen) {
+        expect(["api.linear.app", "uploads.linear.app"]).toContain(new URL(url).hostname);
+        expect(authorization).toBe(KEY);
+      }
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect("moves the project on its own word, takes old links along, and can go back", () => {
+    const linear = linearStandIn(
+      world([linearIssue("DEMO-1", { previousIdentifiers: ["OLD-3"] }), linearIssue("DEMO-2")]),
+    );
+    const oldLink = "https://linear.app/demo/issue/DEMO-1/some-title";
+    return Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* bind(GARDEN);
+      expect(yield* lookAndBring).toMatchObject({ moved: false, goBackTo: null });
+      // Until it moves, its agents and workflows find these tickets in Linear alone.
+      expect((yield* issues.list({ projectId: GARDEN, state: "all" })).entries).toEqual([]);
+      expect(
+        (yield* asOwner(issues.list({ projectId: GARDEN, state: "all" }))).entries,
+      ).toHaveLength(2);
+      expect(yield* issues.resolveUrl(oldLink, GARDEN)).toMatchObject({ tracker: LINEAR });
+      expect(yield* connections.list).not.toHaveProperty("broughtOver");
+
+      yield* TestClock.setTime(Date.parse("2026-05-01T00:00:00.000Z"));
+      expect(yield* act({ _tag: "move" })).toMatchObject({ moved: true, goBackTo: "Linear" });
+      expect((yield* connections.list).bindings).toEqual({
+        [GARDEN]: { tracker: V3, scope: "DEMO" },
+      });
+      expect((yield* issues.list({ projectId: GARDEN, state: "all" })).entries).toHaveLength(2);
+      expect((yield* connections.list).broughtOver).toEqual([
+        {
+          workspace: "demo",
+          projectId: GARDEN,
+          keys: { "DEMO-1": "DEMO-1", "OLD-3": "DEMO-1", "DEMO-2": "DEMO-2" },
+        },
+      ]);
+      for (const url of [oldLink, "https://linear.app/demo/issue/OLD-3"]) {
+        expect(yield* issues.resolveUrl(url, GARDEN)).toMatchObject({ tracker: V3, key: "DEMO-1" });
+      }
+
+      // A thread's link names the old ticket, not its address.
+      const kept = { projectId: GARDEN, tracker: LINEAR, scope: "DEMO", key: "DEMO-1" };
+      expect(yield* issues.detail(kept)).toMatchObject({ tracker: V3, title: "Ticket DEMO-1" });
+
+      // What began before the move finishes with Linear.
+      const before = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.provideService(
+          effect,
+          IssueTrackerBindings.BindingsAsOf,
+          Effect.succeed("2026-04-30T00:00:00.000Z"),
+        );
+      expect(yield* before(issues.projectScope(GARDEN))).toMatchObject({ tracker: LINEAR });
+      expect(yield* before(issues.resolveUrl(oldLink, GARDEN))).toMatchObject({ tracker: LINEAR });
+      expect(yield* before(issues.detail(kept))).toMatchObject({ tracker: LINEAR });
+      expect(yield* issues.projectScope(GARDEN)).toMatchObject({ tracker: V3 });
+
+      yield* TestClock.adjust("1 hour");
+      expect(yield* act({ _tag: "go-back" })).toMatchObject({ moved: false, goBackTo: null });
+      expect((yield* connections.list).bindings).toEqual({
+        [GARDEN]: { tracker: LINEAR, scope: "DEMO" },
+      });
+      expect(yield* issues.resolveUrl(oldLink, GARDEN)).toMatchObject({ tracker: LINEAR });
+      expect(yield* Effect.flip(act({ _tag: "go-back" }))).toMatchObject({
+        detail: "There is no other tracker to go back to.",
+      });
+    }).pipe(Effect.provide(freshServer(linear)));
+  });
+
+  it.effect(
+    "a backup holds what came over, files too, and a restored ticket is still known",
+    () => {
+      const issue = linearIssue("DEMO-1", { description: `![The plan](${PLAN})` });
+      const linear = linearStandIn(world([issue, linearIssue("DEMO-2")], { "/w/f/plan": png }));
+      const server = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+        use.pipe(Effect.provide(freshServer(linear)), Effect.scoped);
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ticket-import-backup-" });
+        const text = yield* server(
+          Effect.gen(function* () {
+            yield* lookAndBring;
+            yield* comment("DEMO-2", "Changed here.");
+            const file = yield* BuiltInIssueBackup.writeDailyBackup;
+            const beside = path.join(path.dirname(file!), "ticket-files");
+            for (const name of yield* fs.readDirectory(beside)) {
+              yield* fs.copyFile(path.join(beside, name), path.join(folder, name));
+            }
+            return yield* fs.readFileString(file!);
+          }),
+        );
+        yield* server(
+          Effect.gen(function* () {
+            const backup = yield* BuiltInIssueBackup.parseTicketBackup(text);
+            yield* BuiltInIssueBackup.importTickets(backup);
+            const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+            const texts = BuiltInIssueBackup.ticketTexts(backup.issues);
+            expect(yield* copyTicketFiles(texts, folder, attachmentsDir)).toEqual({
+              copied: 1,
+              missing: [],
+            });
+            expect((yield* look).preview).toMatchObject({ fresh: 0, unchanged: 1, changedHere: 1 });
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+    },
+  );
+});

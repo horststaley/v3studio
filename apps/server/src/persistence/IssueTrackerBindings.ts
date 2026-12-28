@@ -31,12 +31,22 @@ const AccountRow = Schema.Struct({
 });
 
 /**
+ * When the caller's work began, as an ISO instant, for work that finishes with the trackers it
+ * started with: a workflow run about a ticket. Null reads the trackers projects have now.
+ */
+export const BindingsAsOf = Context.Reference<Effect.Effect<string | null>>(
+  "t3/persistence/IssueTrackerBindings/BindingsAsOf",
+  { defaultValue: () => Effect.succeed(null) },
+);
+
+/**
  * Which standalone issue tracker scopes each project reads beside its git host's own issues. A
  * project is bound to one tracker at most, and only while it has a row.
  */
 export class IssueTrackerBindingsRepository extends Context.Service<
   IssueTrackerBindingsRepository,
   {
+    /** As they were at `BindingsAsOf`, when a caller set one. */
     readonly list: (
       projectId?: ProjectId,
     ) => Effect.Effect<
@@ -87,6 +97,20 @@ function toSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes.
+  // What a project was bound to before it moved to another tracker, and until when.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS issue_tracker_past_bindings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      tracker TEXT NOT NULL,
+      account_id TEXT,
+      scope TEXT NOT NULL,
+      additional_scopes TEXT NOT NULL,
+      until TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+
   const select = sql`
     SELECT project_id AS "projectId", tracker AS "tracker", account_id AS "accountId",
       scope AS "scope", additional_scopes AS "additionalScopes"
@@ -97,6 +121,20 @@ const make = Effect.gen(function* () {
     Result: BindingRow,
     execute: (projectId) =>
       projectId === undefined ? select : sql`${select} WHERE project_id = ${projectId}`,
+  });
+
+  /** For each project that has moved since `asOf`, what it was bound to then. */
+  const listPastRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: BindingRow,
+    execute: (asOf) => sql`
+      SELECT project_id AS "projectId", tracker AS "tracker", account_id AS "accountId",
+        scope AS "scope", additional_scopes AS "additionalScopes"
+      FROM issue_tracker_past_bindings
+      WHERE id IN (
+        SELECT MIN(id) FROM issue_tracker_past_bindings WHERE until > ${asOf} GROUP BY project_id
+      )
+    `,
   });
 
   const listAccountRows = SqlSchema.findAll({
@@ -112,7 +150,14 @@ const make = Effect.gen(function* () {
 
   return IssueTrackerBindingsRepository.of({
     list: Effect.fn("IssueTrackerBindingsRepository.list")((projectId?: ProjectId) =>
-      listRows(projectId).pipe(
+      Effect.gen(function* () {
+        const rows = yield* listRows(projectId);
+        const asOf = yield* yield* BindingsAsOf;
+        if (asOf === null) return rows;
+        // One bound to nothing now was unlinked by hand, and what its runs need is not known.
+        const past = new Map((yield* listPastRows(asOf)).map((row) => [row.projectId, row]));
+        return rows.map((row) => past.get(row.projectId) ?? row);
+      }).pipe(
         Effect.map(
           (rows) =>
             new Map(
@@ -141,7 +186,7 @@ const make = Effect.gen(function* () {
         const additionalScopes = yield* encodeAdditionalScopes(
           input.binding.additionalScopes ?? [],
         );
-        yield* sql`
+        const upsert = sql`
               INSERT INTO issue_tracker_bindings (project_id, tracker, account_id, scope, additional_scopes, updated_at)
               VALUES (
                 ${input.projectId}, ${input.binding.tracker}, ${input.binding.accountId ?? null},
@@ -152,18 +197,32 @@ const make = Effect.gen(function* () {
                 scope = excluded.scope, additional_scopes = excluded.additional_scopes,
                 updated_at = excluded.updated_at
             `;
+        yield* sql.withTransaction(
+          Effect.andThen(
+            sql`
+              INSERT INTO issue_tracker_past_bindings
+                (project_id, tracker, account_id, scope, additional_scopes, until)
+              SELECT project_id, tracker, account_id, scope, additional_scopes, ${input.updatedAt}
+              FROM issue_tracker_bindings
+              WHERE project_id = ${input.projectId} AND tracker <> ${input.binding.tracker}
+            `,
+            upsert,
+          ),
+        );
       },
       Effect.mapError(toSqlOrDecodeError("setIssueTrackerBinding", "IssueTrackerBinding")),
     ),
     removeAccount: Effect.fn("IssueTrackerBindingsRepository.removeAccount")(
       function* ({ tracker, accountId }) {
         yield* sql.withTransaction(
-          accountId === null
-            ? sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS NULL`
-            : Effect.andThen(
-                sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id = ${accountId}`,
-                sql`DELETE FROM issue_tracker_accounts WHERE tracker = ${tracker} AND account_id = ${accountId}`,
-              ),
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM issue_tracker_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
+            // Nobody can sign in to it any more, so runs that began with it use what is left.
+            yield* sql`DELETE FROM issue_tracker_past_bindings WHERE tracker = ${tracker} AND account_id IS ${accountId}`;
+            if (accountId !== null) {
+              yield* sql`DELETE FROM issue_tracker_accounts WHERE tracker = ${tracker} AND account_id = ${accountId}`;
+            }
+          }),
         );
       },
       Effect.mapError(

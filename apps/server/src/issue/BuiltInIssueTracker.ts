@@ -35,6 +35,9 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 export const KIND = IssueTrackerKind.make("v3studio");
 export const HOST = "v3studio";
 
+/** Who wrote what came over from Linear: a person there, or one of its apps. */
+export const LINEAR_WRITERS = ["linear", "linear-app"] as const;
+
 /** A list for `json_each`, which takes any number of values as one parameter. */
 export const jsonList = (values: ReadonlyArray<unknown>): string => JSON.stringify(values);
 const URL_PREFIX = "v3studio://tickets/";
@@ -126,6 +129,15 @@ interface WriterColumns {
 
 /** The panel shows the login, and the name beside it: which device, thread or run it was. */
 function toActor(row: WriterColumns): IssueActor {
+  // A person from Linear is named, as they were there; everyone else is one owner's own things.
+  if (row.actor_kind === LINEAR_WRITERS[0] || row.actor_kind === LINEAR_WRITERS[1]) {
+    return {
+      ...(row.actor_kind === LINEAR_WRITERS[0] ? {} : { isBot: true }),
+      login: row.actor_name,
+      name: null,
+      avatarUrl: null,
+    };
+  }
   return {
     ...(row.actor_kind === "owner" ? {} : { isBot: true }),
     login: row.actor_kind,
@@ -148,6 +160,7 @@ interface IssueRow extends WriterColumns {
   readonly comment_count: number;
   readonly labels_json: string;
   readonly project_id: ProjectId | null;
+  readonly brought_over: number;
 }
 
 const toState = (
@@ -180,6 +193,7 @@ function toSummary(row: IssueRow): TrackerIssueSummary {
     labels: labels.toSorted((a, b) => a.name.localeCompare(b.name)),
     commentCount: row.comment_count,
     projectId: row.project_id,
+    ...(row.brought_over === 1 ? { broughtOver: true } : {}),
   };
 }
 
@@ -307,6 +321,32 @@ export const placeByPrefix = Effect.fn("BuiltInIssueTracker.placeByPrefix")(func
   `;
 });
 
+/** A prefix with its counter at `firstNumber` and the starting states, unless it exists. */
+export const addScope = Effect.fn("BuiltInIssueTracker.addScope")(function* (
+  prefix: string,
+  firstNumber: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const at = yield* now;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const inserted = yield* sql<{ readonly prefix: string }>`
+        INSERT INTO builtin_issue_scopes (prefix, next_number, created_at)
+        VALUES (${prefix}, ${firstNumber}, ${at})
+        ON CONFLICT (prefix) DO NOTHING
+        RETURNING prefix
+      `;
+      if (inserted.length === 0) return;
+      for (const [position, state] of DEFAULT_STATES.entries()) {
+        yield* sql`
+          INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+          VALUES (${prefix}, ${state.name}, ${state.category}, ${state.closeReason ?? null}, ${position})
+        `;
+      }
+    }),
+  );
+});
+
 /** The tracker's tables, and the first prefix, made if missing. */
 export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -410,30 +450,20 @@ export const setup = Effect.gen(function* () {
     ON builtin_issue_history (prefix, number, id)
   `.pipe(Effect.orDie);
 
-  /** A prefix with its counter at `firstNumber` and the starting states, unless it exists. */
-  const addScope = Effect.fn("BuiltInIssueTracker.addScope")(function* (
-    prefix: string,
-    firstNumber: number,
-  ) {
-    const at = yield* now;
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        const inserted = yield* sql<{ readonly prefix: string }>`
-            INSERT INTO builtin_issue_scopes (prefix, next_number, created_at)
-            VALUES (${prefix}, ${firstNumber}, ${at})
-            ON CONFLICT (prefix) DO NOTHING
-            RETURNING prefix
-          `;
-        if (inserted.length === 0) return;
-        for (const [position, state] of DEFAULT_STATES.entries()) {
-          yield* sql`
-              INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
-              VALUES (${prefix}, ${state.name}, ${state.category}, ${state.closeReason ?? null}, ${position})
-            `;
-        }
-      }),
-    );
-  });
+  // Where a ticket that came over from another tracker was: its id and every key it had there, and
+  // what it held, so that bringing it over again finds it and sees what changed.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_sources (
+      prefix TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      source_id TEXT NOT NULL UNIQUE,
+      workspace TEXT NOT NULL,
+      keys_json TEXT NOT NULL,
+      content TEXT NOT NULL,
+      PRIMARY KEY (prefix, number)
+    )
+  `.pipe(Effect.orDie);
+
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
 });
 
@@ -465,7 +495,9 @@ export const make = Effect.gen(function* () {
     (SELECT json_group_array(json_object('name', l.label, 'color', b.color))
       FROM builtin_issue_label_links l
       LEFT JOIN builtin_issue_labels b ON b.prefix = l.prefix AND b.name = l.label
-      WHERE l.prefix = i.prefix AND l.number = i.number) AS labels_json
+      WHERE l.prefix = i.prefix AND l.number = i.number) AS labels_json,
+    EXISTS (SELECT 1 FROM builtin_issue_sources o
+      WHERE o.prefix = i.prefix AND o.number = i.number) AS brought_over
   `;
   const issueFrom = sql`
     builtin_issues i
@@ -474,7 +506,12 @@ export const make = Effect.gen(function* () {
 
   const inProjects = (projects: IssueProjectFilter) =>
     "in" in projects
-      ? sql`i.project_id = ${projects.in}`
+      ? sql`i.project_id = ${projects.in}${
+          projects.withoutBroughtOver === true
+            ? sql` AND NOT EXISTS (SELECT 1 FROM builtin_issue_sources o
+                WHERE o.prefix = i.prefix AND o.number = i.number)`
+            : sql``
+        }`
       : sql`(i.project_id IS NULL OR i.project_id NOT IN (
           SELECT value FROM json_each(${jsonList(projects.notIn)})
         ))`;
@@ -502,7 +539,10 @@ export const make = Effect.gen(function* () {
                 ? sql``
                 : sql` OR (i.number = ${Number(reference[2])}${
                     named === undefined ? sql`` : sql` AND i.prefix = ${named}`
-                  })`
+                  } OR EXISTS (
+                    SELECT 1 FROM builtin_issue_sources o, json_each(o.keys_json) old
+                    WHERE o.prefix = i.prefix AND o.number = i.number AND old.value = ${query.toUpperCase()}
+                  ))`
             })`,
           ]),
     ];
@@ -606,6 +646,37 @@ export const make = Effect.gen(function* () {
         return rows.map((row) => row.prefix);
       },
       Effect.mapError(sqlFailed("scopesOf")),
+    ),
+
+    broughtOver: Effect.fn("BuiltInIssueTracker.broughtOver")(
+      function* (named) {
+        const rows = yield* sql<{
+          readonly workspace: string;
+          readonly old_key: string;
+          readonly prefix: string;
+          readonly number: number;
+          readonly project_id: ProjectId | null;
+        }>`
+          SELECT o.workspace, old.value AS old_key, i.prefix, i.number, i.project_id
+          FROM builtin_issue_sources o, json_each(o.keys_json) old
+          JOIN builtin_issues i ON i.prefix = o.prefix AND i.number = o.number
+          WHERE ${sql.and([
+            ...(named === undefined ? [] : [sql`old.value = ${named.key.toUpperCase()}`]),
+            ...(named?.workspace === undefined
+              ? [sql`1 = 1`]
+              : [sql`LOWER(o.workspace) = ${named.workspace.toLowerCase()}`]),
+          ])}
+          ORDER BY i.prefix, i.number, old.key
+        `;
+        return rows.map((row) => ({
+          workspace: row.workspace,
+          oldKey: row.old_key,
+          scope: row.prefix,
+          key: `${row.prefix}-${row.number}`,
+          projectId: row.project_id,
+        }));
+      },
+      Effect.mapError(sqlFailed("broughtOver")),
     ),
 
     move: Effect.fn("BuiltInIssueTracker.move")(function* (input) {

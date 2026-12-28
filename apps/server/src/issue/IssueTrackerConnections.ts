@@ -19,6 +19,8 @@ import {
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
+  type IssueTrackerProjectBinding,
+  type ProjectId,
 } from "@t3tools/contracts";
 import {
   isStandaloneIssueTracker,
@@ -167,6 +169,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** What came over from another tracker into projects that use V3 Studio's own now. */
+  const broughtOver = Effect.fn("IssueTrackerConnections.broughtOver")(function* (
+    bound: ReadonlyMap<ProjectId, IssueTrackerProjectBinding>,
+  ) {
+    const own = (yield* registry.standalone).find((api) => api.projectIssues !== undefined);
+    if (own?.projectIssues === undefined) return [];
+    const tickets = yield* own.projectIssues
+      .broughtOver()
+      .pipe(Effect.mapError(secretFailure(own.kind, "The tickets could not be read.")));
+    const groups = new Map<
+      string,
+      { workspace: string; projectId: ProjectId; keys: Record<string, string> }
+    >();
+    for (const { workspace, projectId, oldKey, key } of tickets) {
+      if (projectId === null || bound.get(projectId)?.tracker !== own.kind) continue;
+      const id = `${projectId} ${workspace}`;
+      const group = groups.get(id) ?? { workspace, projectId, keys: {} };
+      groups.set(id, group);
+      group.keys[oldKey] = key;
+    }
+    return [...groups.values()];
+  });
+
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: registry.standalone.pipe(
       Effect.flatMap((trackers) =>
@@ -195,9 +220,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
     ),
   }).pipe(
-    Effect.map(({ trackers, accounts, bindings: bound }) => {
+    Effect.bind("broughtOver", ({ bindings: bound }) => broughtOver(bound)),
+    Effect.map(({ trackers, accounts, bindings: bound, broughtOver }) => {
       const all = [...bound];
       return {
+        ...(broughtOver.length === 0 ? {} : { broughtOver }),
         trackers,
         accounts,
         bindings: Object.fromEntries(all.filter(([, binding]) => binding.accountId === undefined)),

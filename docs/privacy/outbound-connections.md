@@ -1088,6 +1088,9 @@ its destination; entries don't repeat that.
   `packages/source-control-cursor-origin/src/server/OriginCli.ts:31`,
   `packages/source-control-forgejo/src/server/ForgejoCli.ts`, GitLab and Azure DevOps through their
   CLIs, `packages/issue-tracker-linear/src/server/LinearApi.ts:57`,
+  `packages/issue-tracker-linear/src/server/LinearImport.ts` (reads a project's tickets when its
+  owner brings them over, and their files from `uploads.linear.app`, following that host's
+  redirects without the key),
   `packages/issue-tracker-jira/src/server/JiraApi.ts`. Automatic fetch:
   `apps/server/src/vcs/VcsStatusBroadcaster.ts:887`, `:913`,
   `apps/server/src/vcs/GitVcsDriverCore.ts:3151`, `:1919` (`git fetch`), interval from

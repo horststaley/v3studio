@@ -1,0 +1,875 @@
+/**
+ * Brings a Linear project's tickets over to V3 Studio's own tracker, for the page in Settings.
+ * Looking reads everything into tables of its own, a page at a time; bringing over writes exactly
+ * that, a ticket at a time. Either goes on where it stopped. Linear is only read.
+ */
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import { HttpClient } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
+import {
+  IssueTrackerKind,
+  IssueTrackerProjectBinding,
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+  TicketImportError,
+  WorkflowReferenceKind,
+  issueTrackerBindingScopes,
+  type IssueTrackerAccountId,
+  type ProjectId,
+  type TicketImport,
+  type TicketImportActInput,
+  type TicketImportFileReason,
+  type TicketImportLeftReason,
+  type TicketImportSource,
+  type TicketImportSources,
+} from "@t3tools/contracts";
+import type {
+  LinearFileError,
+  LinearImport,
+  LinearTicket,
+} from "@t3tools/issue-tracker-linear/server/import";
+import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
+import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
+
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import { type BackupTicket, writeTicket } from "./BuiltInIssueBackup.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
+import { trackerDetail } from "./IssueService.ts";
+import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
+import { ADDRESS, besideOf, contentOf, filesOf } from "./linearTicketText.ts";
+import { MAX_TICKET_FILE_BYTES, storeTicketFile } from "./ticketFiles.ts";
+
+const LINEAR = IssueTrackerKind.make("linear");
+const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]{0,14})$/;
+const FILE_TIMEOUT = Duration.minutes(5);
+/** How long a person waits on Linear before the move is given up. */
+const MOVE_TIMEOUT = Duration.seconds(30);
+type Step = TicketImport["step"];
+type Standing = "fresh" | "changed" | "unchanged" | "trash" | TicketImportLeftReason;
+
+interface JobRow {
+  readonly project_id: ProjectId;
+  readonly source_id: string;
+  readonly source_name: string;
+  readonly account_id: IssueTrackerAccountId | null;
+  readonly workspace: string;
+  readonly step: Step;
+  readonly cursor: string | null;
+  readonly read_all: number;
+  readonly first_numbers: string;
+  readonly problem: string | null;
+  readonly moved_from: string | null;
+}
+
+/** A ticket as it was read, without its text, and how its key and its Linear id stand here. */
+interface ReadRow {
+  readonly source_id: string;
+  readonly key: string;
+  readonly prefix: string | null;
+  readonly number: number | null;
+  readonly title: string;
+  readonly state: string;
+  readonly content: string;
+  readonly trashed: number;
+  readonly cut_short: number;
+  readonly comments: number;
+  readonly files: number;
+  readonly lost_json: string;
+  readonly outcome: Standing | null;
+  readonly unread_json: string;
+  readonly own_prefix: string | null;
+  readonly own_number: number | null;
+  readonly own_content: string | null;
+  readonly touched: number;
+  readonly taken: number;
+}
+
+interface UnreadFile {
+  readonly name: string;
+  readonly reason: TicketImportFileReason;
+}
+
+const encodeBinding = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.NullOr(IssueTrackerProjectBinding)),
+);
+const decodeBinding = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.NullOr(IssueTrackerProjectBinding)),
+);
+
+// What this service wrote itself, so it is read back as it was.
+const toJson = (value: unknown) => JSON.stringify(value);
+const fromJson = <A>(text: string) => JSON.parse(text) as A;
+
+const isImportError = Schema.is(TicketImportError);
+const isTrackerError = Schema.is(IssueTrackerError);
+const refused = (detail: string, cause?: unknown) =>
+  new TicketImportError({ detail, ...(cause === undefined ? {} : { cause }) });
+const unsaved = (cause: unknown) =>
+  refused("The server could not read or save its own copy. Try again.", cause);
+
+const toImportError = (cause: unknown) => {
+  if (isImportError(cause)) return cause;
+  if (isTrackerError(cause)) return refused(trackerDetail(cause), cause);
+  if (cause instanceof Error && "detail" in cause && typeof cause.detail === "string") {
+    return refused(cause.detail.trim() || "The request failed.", cause);
+  }
+  return unsaved(cause);
+};
+
+/** How a ticket read from Linear stands here: whether bringing it over would write it. */
+function standingOf(row: ReadRow): Standing {
+  if (row.trashed === 1) return "trash";
+  if (row.own_prefix !== null) {
+    if (row.touched === 1)
+      return row.own_content === row.content ? "changed-here" : "changed-in-both";
+    return row.own_content === row.content ? "unchanged" : "changed";
+  }
+  if (row.prefix === null) return "unusable-key";
+  return row.taken === 1 ? "number-taken" : "fresh";
+}
+
+export class LinearTicketImport extends Context.Service<
+  LinearTicketImport,
+  {
+    /** The Linear projects every connected account reads. */
+    readonly sources: Effect.Effect<TicketImportSources, TicketImportError>;
+    /** Where a project's import stands, or null before anyone looked. */
+    readonly status: (
+      projectId: ProjectId,
+    ) => Effect.Effect<TicketImport | null, TicketImportError>;
+    readonly act: (
+      input: TicketImportActInput,
+    ) => Effect.Effect<TicketImport | null, TicketImportError>;
+    /** Waits until nothing goes on in the background, or it rests for Linear's limit. */
+    readonly drain: Effect.Effect<void>;
+  }
+>()("t3/issue/LinearTicketImport") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const http = yield* HttpClient.HttpClient;
+  const host = yield* IssueTrackerHost.IssueTrackerHost;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+  const projects = yield* ProjectService.ProjectService;
+  const scope = yield* Effect.scope;
+
+  yield* BuiltInIssueTracker.setup;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS ticket_imports (
+      project_id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      source_name TEXT NOT NULL,
+      account_id TEXT,
+      workspace TEXT NOT NULL,
+      step TEXT NOT NULL,
+      cursor TEXT,
+      read_all INTEGER NOT NULL,
+      -- The number each prefix's next new ticket gets at least, past all Linear gave out.
+      first_numbers TEXT NOT NULL,
+      problem TEXT,
+      -- The binding the project had before it moved to V3 Studio, "null" for none; NULL unmoved.
+      moved_from TEXT
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS ticket_import_tickets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      prefix TEXT,
+      number INTEGER,
+      title TEXT NOT NULL,
+      state TEXT NOT NULL,
+      content TEXT NOT NULL,
+      trashed INTEGER NOT NULL,
+      cut_short INTEGER NOT NULL,
+      comments INTEGER NOT NULL,
+      files INTEGER NOT NULL,
+      lost_json TEXT NOT NULL,
+      ticket_json TEXT NOT NULL,
+      -- What became of it, once it has been dealt with, and its files that could not be read.
+      outcome TEXT,
+      unread_json TEXT NOT NULL DEFAULT '[]',
+      UNIQUE (project_id, source_id)
+    )
+  `.pipe(Effect.orDie);
+  // A file is copied once, however many tickets show it and however often they come over.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS ticket_import_files (
+      address TEXT PRIMARY KEY,
+      attachment_id TEXT NOT NULL,
+      file_name TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+
+  // One at a time: they would share Linear's hourly limit, and the owner's other tools need some.
+  let active: {
+    readonly projectId: ProjectId;
+    fiber?: Fiber.Fiber<void>;
+    restsUntil: number | null;
+  } | null = null;
+  const lock = yield* Semaphore.make(1);
+  const still = yield* Latch.make(true);
+
+  /** Linear, read as one account. The package is only loaded once somebody wants it. */
+  const reader = (
+    accountId: IssueTrackerAccountId | null,
+    onRest: (until: number | null) => Effect.Effect<void> = () => Effect.void,
+  ) =>
+    Effect.promise(() => import("@t3tools/issue-tracker-linear/server/import")).pipe(
+      Effect.flatMap((module) => module.make({ onRest })),
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provideService(IssueTrackerHost.IssueTrackerHost, host),
+      Effect.provideService(IssueTrackerHost.IssueTrackerAccount, accountId),
+    );
+  const as =
+    (accountId: IssueTrackerAccountId | null) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.provideService(effect, IssueTrackerHost.IssueTrackerAccount, accountId);
+  const isConnected = (accountId: IssueTrackerAccountId | null) =>
+    host.credentials.get(LINEAR).pipe(as(accountId), Effect.map(Option.isSome));
+
+  const readJob = (projectId: ProjectId) =>
+    sql<JobRow>`SELECT * FROM ticket_imports WHERE project_id = ${projectId}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
+  const readRows = (projectId: ProjectId, which = sql``) =>
+    sql<ReadRow>`
+      SELECT t.source_id, t.key, t.prefix, t.number, t.title, t.state, t.content, t.trashed,
+        t.cut_short, t.comments, t.files, t.lost_json, t.outcome, t.unread_json,
+        o.prefix AS own_prefix, o.number AS own_number, o.content AS own_content,
+        EXISTS (
+          SELECT 1 FROM builtin_issue_history h
+          WHERE h.prefix = o.prefix AND h.number = o.number
+            AND h.actor_kind NOT IN (${BuiltInIssueTracker.LINEAR_WRITERS[0]}, ${BuiltInIssueTracker.LINEAR_WRITERS[1]})
+        ) AS touched,
+        EXISTS (
+          SELECT 1 FROM builtin_issues i WHERE i.prefix = t.prefix AND i.number = t.number
+        ) AS taken
+      FROM ticket_import_tickets t
+      LEFT JOIN builtin_issue_sources o ON o.source_id = t.source_id
+      WHERE t.project_id = ${projectId} ${which}
+      ORDER BY t.id
+    `;
+
+  const keepPage = Effect.fn("LinearTicketImport.keepPage")(function* (
+    projectId: ProjectId,
+    linear: LinearImport,
+    page: Effect.Success<ReturnType<LinearImport["page"]>>,
+  ) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        for (const read of page.tickets) {
+          const ticket = { ...read, comments: [...read.comments, ...besideOf(read)] };
+          const key = KEY.exec(ticket.key);
+          const files = filesOf(
+            [ticket.body, ...ticket.comments.map((comment) => comment.body)],
+            linear.isLinearFile,
+          );
+          yield* sql`
+            INSERT INTO ticket_import_tickets (project_id, source_id, key, prefix, number, title,
+              state, content, trashed, cut_short, comments, files, lost_json, ticket_json)
+            VALUES (${projectId}, ${ticket.id}, ${ticket.key}, ${key?.[1] ?? null},
+              ${key === null ? null : Number(key[2])}, ${ticket.title}, ${ticket.state.name},
+              ${contentOf(read)}, ${ticket.trashed ? 1 : 0}, ${ticket.cutShort ? 1 : 0},
+              ${read.comments.length}, ${files.size}, ${toJson(ticket.lost)},
+              ${ticket.trashed ? "" : toJson(ticket)})
+            ON CONFLICT (project_id, source_id) DO NOTHING
+          `;
+        }
+        yield* sql`
+          UPDATE ticket_imports SET cursor = ${page.next}, read_all = ${page.next === null ? 1 : 0}
+          WHERE project_id = ${projectId}
+        `;
+      }),
+    );
+  });
+
+  const look = Effect.fn("LinearTicketImport.look")(function* (job: JobRow, linear: LinearImport) {
+    let cursor = job.cursor;
+    for (let more = job.read_all === 0; more; more = cursor !== null) {
+      const page = yield* linear.page(job.source_id, cursor);
+      yield* keepPage(job.project_id, linear, page);
+      cursor = page.next;
+    }
+    const prefixes = yield* sql<{ readonly prefix: string }>`
+      SELECT DISTINCT prefix FROM ticket_import_tickets
+      WHERE project_id = ${job.project_id} AND prefix IS NOT NULL ORDER BY prefix
+    `;
+    const firstNumbers: Record<string, number> = {};
+    for (const { prefix } of prefixes) firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix);
+    yield* sql`
+      UPDATE ticket_imports SET step = 'looked', first_numbers = ${toJson(firstNumbers)}
+      WHERE project_id = ${job.project_id}
+    `;
+  });
+
+  /** Copies one file here unless it was before, or says why it could not be. */
+  const keepFile = Effect.fn("LinearTicketImport.keepFile")(function* (
+    linear: LinearImport,
+    address: string,
+    name: string,
+  ) {
+    const [kept] = yield* sql<{ readonly attachment_id: string; readonly file_name: string }>`
+      SELECT attachment_id, file_name FROM ticket_import_files WHERE address = ${address}
+    `;
+    if (
+      kept !== undefined &&
+      resolveAttachmentPathById({ attachmentsDir, attachmentId: kept.attachment_id }) !== null
+    ) {
+      return { file: { attachmentId: kept.attachment_id, fileName: kept.file_name } };
+    }
+    const failed = (reason: TicketImportFileReason) => Effect.succeed({ reason });
+    const fetched = yield* Effect.gen(function* () {
+      const response = yield* linear.file(address);
+      if (Number(response.headers["content-length"] ?? 0) > MAX_TICKET_FILE_BYTES) {
+        return { reason: "too-large" as const };
+      }
+      const file: TicketFile = yield* storeTicketFile({
+        attachmentsDir,
+        address,
+        name,
+        mimeType: (response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase(),
+        bytes: response.stream,
+      });
+      return { file };
+    }).pipe(
+      Effect.timeout(FILE_TIMEOUT),
+      Effect.retry({
+        while: (error) =>
+          error._tag === "HttpClientError" ||
+          (error._tag === "LinearFileError" && error.reason === "unreachable"),
+        times: 2,
+        schedule: Schedule.exponential("1 second"),
+      }),
+      Effect.catchTags({
+        LinearFileError: (error: LinearFileError) => failed(error.reason),
+        HttpClientError: () => failed("unreachable"),
+        TimeoutError: () => failed("unreachable"),
+        TicketFileTooLarge: () => failed("too-large"),
+        PlatformError: (cause) =>
+          Effect.logWarning("A ticket's file could not be saved", { cause }).pipe(
+            Effect.andThen(failed("not-saved")),
+          ),
+      }),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    if ("file" in fetched) {
+      yield* sql`
+        INSERT INTO ticket_import_files (address, attachment_id, file_name)
+        VALUES (${address}, ${fetched.file.attachmentId}, ${fetched.file.fileName})
+        ON CONFLICT (address) DO UPDATE
+        SET attachment_id = excluded.attachment_id, file_name = excluded.file_name
+      `;
+    }
+    return fetched;
+  });
+
+  /** The state's name under `prefix`, added when it has none like it. */
+  const stateIn = Effect.fn("LinearTicketImport.stateIn")(function* (
+    prefix: string,
+    { name, category, closeReason }: LinearTicket["state"],
+  ) {
+    const known = yield* sql<{ readonly name: string; readonly category: string }>`
+      SELECT name, category FROM builtin_issue_states WHERE prefix = ${prefix}
+    `;
+    // Open there and closed here would close the ticket, so such a state gets a name of its own.
+    for (const wanted of [name, `${name} (Linear)`]) {
+      const found = known.find((state) => state.name.toLowerCase() === wanted.toLowerCase());
+      if (found?.category === category) return found.name;
+      if (found !== undefined) continue;
+      yield* sql`
+        INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+        VALUES (${prefix}, ${wanted}, ${category}, ${closeReason},
+          (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${prefix}))
+      `;
+      return wanted;
+    }
+    return yield* Effect.die(new Error(`Prefix ${prefix} has no room for the state ${name}.`));
+  });
+
+  const settle = (job: JobRow, sourceId: string, outcome: Standing, unread: UnreadFile[] = []) =>
+    sql`
+      UPDATE ticket_import_tickets
+      SET outcome = ${outcome}, unread_json = ${toJson(unread)}, ticket_json = ''
+      WHERE project_id = ${job.project_id} AND source_id = ${sourceId}
+    `;
+
+  const bringOne = Effect.fn("LinearTicketImport.bringOne")(function* (
+    job: JobRow,
+    linear: LinearImport,
+    row: ReadRow,
+  ) {
+    const standing = standingOf(row);
+    if (standing !== "fresh" && standing !== "changed") {
+      return yield* settle(job, row.source_id, standing);
+    }
+    const [stored] = yield* sql<{ readonly ticket_json: string }>`
+      SELECT ticket_json FROM ticket_import_tickets
+      WHERE project_id = ${job.project_id} AND source_id = ${row.source_id}
+    `;
+    const ticket = fromJson<LinearTicket>(stored!.ticket_json);
+    const wanted = filesOf(
+      [ticket.body, ...ticket.comments.map((comment) => comment.body)],
+      linear.isLinearFile,
+    );
+    const kept = new Map<string, string>();
+    const unread: UnreadFile[] = [];
+    for (const [address, name] of wanted) {
+      const answer = yield* keepFile(linear, address, name);
+      if ("file" in answer) kept.set(address, ticketFileUrl(answer.file));
+      else unread.push({ name, reason: answer.reason });
+    }
+    const text = (body: string) =>
+      body.replace(ADDRESS, (whole, _label, address: string) => {
+        const url = kept.get(address);
+        return url === undefined ? whole : `${whole.slice(0, -address.length)}${url}`;
+      });
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        // Someone may have worked on it, or taken its key, while its files were read.
+        const [now] = yield* readRows(job.project_id, sql`AND t.source_id = ${row.source_id}`);
+        const at = standingOf(now!);
+        if (at !== "fresh" && at !== "changed") return yield* settle(job, row.source_id, at);
+        // One that changed teams in Linear since keeps the key it came over with.
+        const prefix = now!.own_prefix ?? now!.prefix!;
+        const number = now!.own_number ?? now!.number!;
+        for (const label of ticket.labels) {
+          yield* sql`
+            INSERT INTO builtin_issue_labels (prefix, name, color)
+            VALUES (${prefix}, ${label.name}, ${label.color})
+            ON CONFLICT (prefix, name) DO NOTHING
+          `;
+        }
+        yield* writeTicket(
+          {
+            prefix,
+            number,
+            title: ticket.title.trim() || ticket.key,
+            body: text(ticket.body),
+            state: yield* stateIn(prefix, ticket.state),
+            createdBy: ticket.by,
+            createdAt: ticket.createdAt,
+            updatedAt: ticket.updatedAt,
+            closedAt: ticket.closedAt,
+            projectId: job.project_id,
+            labels: ticket.labels.map((label) => label.name),
+            comments: ticket.comments.map((comment) => ({ ...comment, body: text(comment.body) })),
+            history: ticket.history,
+            source: {
+              id: ticket.id,
+              workspace: job.workspace,
+              keys: [...new Set([`${prefix}-${number}`, ticket.key, ...ticket.formerKeys])],
+              // Without all its files it isn't whole, so the next time counts it as changed.
+              content: unread.length === 0 ? row.content : "",
+            },
+          } satisfies BackupTicket,
+          at === "changed",
+        );
+        yield* settle(job, row.source_id, at, unread);
+      }),
+    );
+  });
+
+  /** Keeps every prefix's next number past Linear's, and never lowers one. */
+  const raiseCounters = Effect.fn("LinearTicketImport.raiseCounters")(function* (
+    firstNumbers: Readonly<Record<string, number>>,
+  ) {
+    for (const [prefix, first] of Object.entries(firstNumbers)) {
+      yield* BuiltInIssueTracker.addScope(prefix, first).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      yield* sql`
+        UPDATE builtin_issue_scopes SET next_number = MAX(next_number, ${first})
+        WHERE prefix = ${prefix}
+      `;
+    }
+  });
+
+  const bring = Effect.fn("LinearTicketImport.bring")(function* (
+    job: JobRow,
+    linear: LinearImport,
+  ) {
+    yield* raiseCounters(fromJson<Record<string, number>>(job.first_numbers));
+    for (;;) {
+      const [next] = yield* readRows(
+        job.project_id,
+        sql`AND t.id = (
+          SELECT MIN(id) FROM ticket_import_tickets
+          WHERE project_id = ${job.project_id} AND outcome IS NULL
+        )`,
+      );
+      if (next === undefined) break;
+      yield* bringOne(job, linear, next).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    }
+    yield* sql`UPDATE ticket_imports SET step = 'brought' WHERE project_id = ${job.project_id}`;
+  });
+
+  const goingRuns = Effect.fn("LinearTicketImport.goingRuns")(function* (projectId: ProjectId) {
+    const [row] = yield* sql<{ readonly going: number }>`
+      SELECT COUNT(DISTINCT r.run_id) AS going FROM workflow_runs r
+      LEFT JOIN workflow_run_references ref
+        ON ref.run_id = r.run_id AND ref.origin = 'trigger' AND ref.kind = ${WorkflowReferenceKind.issue}
+      WHERE r.ended_at IS NULL AND r.parent_run_id IS NULL AND (
+        (r.subject_kind = ${WorkflowReferenceKind.issue}
+          AND json_extract(r.subject_json, '$.address.projectId') = ${projectId}
+          AND json_extract(r.subject_json, '$.address.tracker') = ${LINEAR})
+        OR (json_extract(ref.address_json, '$.projectId') = ${projectId}
+          AND json_extract(ref.address_json, '$.tracker') = ${LINEAR})
+      )
+    `;
+    return row?.going ?? 0;
+  });
+
+  const bindingOf = (projectId: ProjectId) =>
+    bindings.list(projectId).pipe(Effect.map((bound) => bound.get(projectId)));
+
+  const trackerName = (binding: IssueTrackerProjectBinding | null) =>
+    binding === null ? "" : binding.tracker === LINEAR ? "Linear" : binding.tracker;
+
+  const status = Effect.fn("LinearTicketImport.status")(function* (projectId: ProjectId) {
+    const job = yield* readJob(projectId);
+    if (job === undefined) return null;
+    const rows = yield* readRows(projectId);
+    const moved = (yield* bindingOf(projectId))?.tracker === BuiltInIssueTracker.KIND;
+    const running = active?.projectId === projectId ? active : null;
+    const standings = rows.map((row) => row.outcome ?? standingOf(row));
+    const count = (...wanted: ReadonlyArray<Standing>) =>
+      standings.filter((standing) => wanted.includes(standing)).length;
+    const named = (row: ReadRow) => ({ key: row.key, title: row.title });
+    const coming = rows.filter((_, at) => standings[at] === "fresh" || standings[at] === "changed");
+    const total = (of: (row: ReadRow) => number) => coming.reduce((sum, row) => sum + of(row), 0);
+    const lost = coming.map((row) => fromJson<LinearTicket["lost"]>(row.lost_json));
+    const without = (kind: Exclude<keyof LinearTicket["lost"], "reactions">) =>
+      lost.filter((one) => one[kind]).length;
+    const states = Map.groupBy(coming, (row) => row.state);
+    const firstNumbers = fromJson<Record<string, number>>(job.first_numbers);
+    const counters = new Map(
+      (yield* sql<{ readonly prefix: string; readonly next_number: number }>`
+        SELECT prefix, next_number FROM builtin_issue_scopes
+      `).map((scope) => [scope.prefix, scope.next_number]),
+    );
+    return {
+      projectId,
+      source: job.source_name,
+      step: job.step,
+      running: running !== null,
+      problem: running === null ? job.problem : null,
+      restsUntil:
+        running?.restsUntil == null
+          ? null
+          : DateTime.formatIso(DateTime.makeUnsafe(running.restsUntil)),
+      read: rows.length,
+      handled: rows.filter((row) => row.outcome !== null).length,
+      preview:
+        job.step === "looking" || job.step === "brought"
+          ? null
+          : {
+              fresh: count("fresh"),
+              changed: count("changed"),
+              unchanged: count("unchanged"),
+              changedHere: count("changed-here", "changed-in-both"),
+              blocked: count("number-taken", "unusable-key"),
+              states: [...states]
+                .map(([name, members]) => ({ name, count: members.length }))
+                .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+              comments: total((row) => row.comments),
+              files: total((row) => row.files),
+              lost: {
+                trash: count("trash"),
+                assignees: without("assignee"),
+                dueDates: without("dueDate"),
+                priorities: without("priority"),
+                estimates: without("estimate"),
+                cycles: without("cycle"),
+                reactions: lost.reduce((sum, one) => sum + one.reactions, 0),
+              },
+              nextKeys: Object.entries(firstNumbers).map(
+                ([prefix, first]) => `${prefix}-${Math.max(first, counters.get(prefix) ?? 0)}`,
+              ),
+            },
+      result:
+        job.step !== "brought"
+          ? null
+          : {
+              fresh: count("fresh"),
+              changed: count("changed"),
+              unchanged: count("unchanged"),
+              trash: count("trash"),
+              left: rows.flatMap((row, at) => {
+                const reason = standings[at]!;
+                return reason === "changed-here" ||
+                  reason === "changed-in-both" ||
+                  reason === "number-taken" ||
+                  reason === "unusable-key"
+                  ? [{ ...named(row), reason }]
+                  : [];
+              }),
+              files: rows.flatMap((row) =>
+                fromJson<ReadonlyArray<UnreadFile>>(row.unread_json).map((file) => ({
+                  key: row.key,
+                  ...file,
+                })),
+              ),
+              cutShort: coming.filter((row) => row.cut_short === 1).map(named),
+            },
+      runsGoing: yield* goingRuns(projectId),
+      moved,
+      goBackTo:
+        moved && job.moved_from !== null ? trackerName(yield* decodeBinding(job.moved_from)) : null,
+    } satisfies TicketImport;
+  }, Effect.mapError(toImportError));
+
+  /** Works on in the background, so closing the page doesn't stop it. */
+  const start = Effect.fn("LinearTicketImport.start")(function* (job: JobRow) {
+    const run: NonNullable<typeof active> = { projectId: job.project_id, restsUntil: null };
+    yield* sql`UPDATE ticket_imports SET problem = NULL WHERE project_id = ${job.project_id}`;
+    const work = Effect.gen(function* () {
+      const linear = yield* reader(job.account_id, (until) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            run.restsUntil = until;
+          }),
+          until === null ? still.close : still.open,
+        ),
+      );
+      if (job.step === "looking") yield* look(job, linear);
+      else yield* bring(job, linear);
+    }).pipe(
+      as(job.account_id),
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        const error = Cause.squash(cause);
+        const problem = isTrackerError(error)
+          ? trackerDetail(error)
+          : "Something went wrong on the server.";
+        return Effect.logWarning("Bringing tickets over from Linear stopped", { cause }).pipe(
+          Effect.andThen(
+            sql`UPDATE ticket_imports SET problem = ${problem} WHERE project_id = ${job.project_id}`,
+          ),
+          Effect.ignore({ log: true }),
+        );
+      }),
+      Effect.ensuring(
+        Effect.andThen(
+          Effect.sync(() => {
+            active = null;
+          }),
+          still.open,
+        ),
+      ),
+    );
+    active = run;
+    yield* still.close;
+    run.fiber = yield* Effect.forkIn(work, scope);
+  });
+
+  const requireIdle = Effect.suspend(() =>
+    active === null
+      ? Effect.void
+      : Effect.fail(refused("Tickets are being brought over already. Wait for that, or stop it.")),
+  );
+  const requireJob = Effect.fn("LinearTicketImport.requireJob")(function* (
+    projectId: ProjectId,
+    ...steps: ReadonlyArray<Step>
+  ) {
+    yield* requireIdle;
+    const job = yield* readJob(projectId);
+    if (job === undefined || !steps.includes(job.step)) {
+      return yield* refused("This has moved on since. Look at the page again.");
+    }
+    return job;
+  });
+
+  const sourcesOf = (accountId: IssueTrackerAccountId | null) =>
+    reader(accountId).pipe(
+      Effect.flatMap((linear) => linear.projects),
+      as(accountId),
+      Effect.map(({ workspace, projects: found }) =>
+        found.map((project): TicketImportSource => ({
+          ...project,
+          workspace,
+          ...(accountId === null ? {} : { accountId }),
+        })),
+      ),
+    );
+
+  const begin = Effect.fn("LinearTicketImport.begin")(function* (
+    projectId: ProjectId,
+    sourceId: string,
+    accountId: IssueTrackerAccountId | null,
+  ) {
+    yield* requireIdle;
+    if (Option.isNone(yield* projects.getShell(projectId))) {
+      return yield* refused("This project was not found.");
+    }
+    const source = (yield* sourcesOf(accountId)).find((one) => one.id === sourceId);
+    if (source === undefined) return yield* refused("Linear no longer has this project.");
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM ticket_import_tickets WHERE project_id = ${projectId}`;
+        yield* sql`
+          INSERT INTO ticket_imports (project_id, source_id, source_name, account_id, workspace,
+            step, cursor, read_all, first_numbers, problem, moved_from)
+          VALUES (${projectId}, ${source.id}, ${source.name}, ${accountId}, ${source.workspace},
+            'looking', NULL, 0, '{}', NULL, NULL)
+          ON CONFLICT (project_id) DO UPDATE SET source_id = excluded.source_id,
+            source_name = excluded.source_name, account_id = excluded.account_id,
+            workspace = excluded.workspace, step = excluded.step, cursor = NULL, read_all = 0,
+            first_numbers = '{}', problem = NULL
+        `;
+      }),
+    );
+    yield* start(yield* requireJob(projectId, "looking"));
+  });
+
+  const move = Effect.fn("LinearTicketImport.move")(function* (projectId: ProjectId) {
+    const job = yield* requireJob(projectId, "brought");
+    const before = (yield* bindingOf(projectId)) ?? null;
+    if (before?.tracker === BuiltInIssueTracker.KIND) return;
+    const firstNumbers = fromJson<Record<string, number>>(job.first_numbers);
+    // Linear may have given out many numbers since the look. Without its key there is no asking,
+    // and the look's own margin stands.
+    if (yield* isConnected(job.account_id)) {
+      const linear = yield* reader(job.account_id);
+      for (const prefix of Object.keys(firstNumbers)) {
+        firstNumbers[prefix] = yield* linear.firstFreeNumber(prefix).pipe(
+          as(job.account_id),
+          Effect.timeoutOrElse({
+            duration: MOVE_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                refused("Linear took too long to say which numbers it gave out. Try again later."),
+              ),
+          }),
+        );
+      }
+      yield* raiseCounters(firstNumbers);
+    }
+    const used = (yield* sql<{ readonly prefix: string }>`
+      SELECT i.prefix FROM builtin_issues i
+      JOIN builtin_issue_sources o ON o.prefix = i.prefix AND o.number = i.number
+      WHERE i.project_id = ${projectId} GROUP BY i.prefix ORDER BY COUNT(*) DESC, i.prefix
+    `).map((row) => row.prefix);
+    // New tickets keep starting with what they started with, when its tickets came over.
+    const led = before === null ? [] : issueTrackerBindingScopes(before);
+    const [first, ...rest] = [
+      ...led.filter((prefix) => used.includes(prefix)),
+      ...used.filter((prefix) => !led.includes(prefix)),
+    ];
+    if (first === undefined) return yield* refused("None of this project's tickets came over.");
+    const movedFrom = yield* encodeBinding(before);
+    yield* sql`UPDATE ticket_imports SET moved_from = ${movedFrom} WHERE project_id = ${projectId}`;
+    yield* connections.bindProject({
+      projectId,
+      binding: {
+        tracker: BuiltInIssueTracker.KIND,
+        scope: first,
+        ...(rest.length === 0
+          ? {}
+          : { additionalScopes: rest.slice(0, MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES) }),
+      },
+    });
+  });
+
+  const goBack = Effect.fn("LinearTicketImport.goBack")(function* (projectId: ProjectId) {
+    const job = yield* readJob(projectId);
+    const binding = yield* bindingOf(projectId);
+    if (
+      job === undefined ||
+      job.moved_from === null ||
+      binding?.tracker !== BuiltInIssueTracker.KIND
+    ) {
+      return yield* refused("There is no other tracker to go back to.");
+    }
+    yield* connections.bindProject({ projectId, binding: yield* decodeBinding(job.moved_from) });
+    yield* sql`UPDATE ticket_imports SET moved_from = NULL WHERE project_id = ${projectId}`;
+  });
+
+  const act = Effect.fn("LinearTicketImport.act")(
+    function* ({ projectId, action }: TicketImportActInput) {
+      switch (action._tag) {
+        case "look":
+          yield* begin(projectId, action.sourceId, action.accountId ?? null);
+          break;
+        case "stop":
+          if (active?.projectId === projectId && active.fiber !== undefined) {
+            yield* Fiber.interrupt(active.fiber);
+          }
+          break;
+        case "go-on":
+          yield* start(yield* requireJob(projectId, "looking", "bringing"));
+          break;
+        case "bring": {
+          const job = yield* requireJob(projectId, "looked");
+          yield* sql`UPDATE ticket_imports SET step = 'bringing' WHERE project_id = ${projectId}`;
+          yield* start({ ...job, step: "bringing" });
+          break;
+        }
+        case "move":
+          yield* move(projectId);
+          break;
+        case "go-back":
+          yield* goBack(projectId);
+          break;
+      }
+      return yield* status(projectId);
+    },
+    Effect.mapError(toImportError),
+    lock.withPermits(1),
+  );
+
+  return LinearTicketImport.of({
+    sources: Effect.gen(function* () {
+      const accounts = [
+        null,
+        ...(yield* bindings.listAccounts)
+          .filter((account) => account.tracker === LINEAR)
+          .map((account) => account.accountId),
+      ];
+      const read = yield* Effect.forEach(accounts, (accountId) =>
+        isConnected(accountId).pipe(
+          Effect.flatMap((connected) => (connected ? sourcesOf(accountId) : Effect.succeed([]))),
+          Effect.map((sources) => ({ sources, problems: [] as string[] })),
+          Effect.catch((error) =>
+            Effect.succeed({ sources: [], problems: [trackerDetail(error)] }),
+          ),
+        ),
+      );
+      return {
+        sources: read
+          .flatMap((one) => one.sources)
+          .toSorted((a, b) => a.name.localeCompare(b.name)),
+        problems: read.flatMap((one) => one.problems),
+      };
+    }).pipe(Effect.mapError(toImportError), Effect.withSpan("LinearTicketImport.sources")),
+    status,
+    act,
+    drain: still.await,
+  });
+});
+
+export const layer = Layer.effect(LinearTicketImport, make);

@@ -3431,7 +3431,9 @@ it.effect("an issue in a temporarily unreadable tracker scope still starts a run
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
         forge.unreadableIssueScopes.add(older.scope);
-        forge.open.push(older, issueAt("2000", "1970-01-01T00:01:45.000Z"));
+        // One that came over from another tracker was opened there, however late it was made.
+        const came = { ...issueAt("3000", "1970-01-01T00:01:50.000Z"), broughtOver: true };
+        forge.open.push(older, issueAt("2000", "1970-01-01T00:01:45.000Z"), came);
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
         const runs = yield* workflows.list();

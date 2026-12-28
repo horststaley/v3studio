@@ -409,7 +409,7 @@ const make = Effect.gen(function* () {
         .map((project) => project.scope.toLowerCase()),
     );
     const used = yield* own.issues
-      .scopesOf(everyProject ? { notIn: [] } : { in: projectId })
+      .scopesOf(everyProject ? { notIn: [] } : yield* ticketsIn(projectId))
       .pipe(Effect.mapError(toIssueError("listProjects")));
     return [
       ...supported,
@@ -417,6 +417,47 @@ const make = Effect.gen(function* () {
         .filter((scope) => !bound.has(scope.toLowerCase()))
         .map((scope) => ownTicketsAt(own.api, shell, scope)),
     ];
+  });
+
+  /** Every read of a binding, so one that fails is never taken for a project without one. */
+  const readBindings = (projectId?: ProjectId) =>
+    bindings.list(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project's issue tracker binding could not be read.",
+            cause,
+          }),
+      ),
+    );
+
+  /**
+   * One project's own tickets. While it still uses the tracker some came over from, an agent or a
+   * workflow finds those there, and not here a second time; the owner's apps show both.
+   */
+  const ticketsIn = Effect.fn("IssueService.ticketsIn")(function* (projectId: ProjectId) {
+    if (yield* EveryProjectsTickets) return { in: projectId };
+    const binding = (yield* readBindings(projectId)).get(projectId);
+    return { in: projectId, withoutBroughtOver: binding?.tracker !== BuiltInIssueTracker.KIND };
+  });
+
+  /** The ticket of ours a key of another tracker now names, once its project uses V3 Studio. */
+  const broughtOverAs = Effect.fn("IssueService.broughtOverAs")(function* (named: {
+    readonly key: string;
+    readonly workspace?: string;
+  }) {
+    const own = yield* ownTracker;
+    if (own === null) return undefined;
+    const found = yield* own.issues
+      .broughtOver(named)
+      .pipe(Effect.mapError(toIssueError("resolveUrl")));
+    for (const ticket of found) {
+      if (ticket.projectId === null) continue;
+      const binding = (yield* readBindings(ticket.projectId)).get(ticket.projectId);
+      if (binding?.tracker === BuiltInIssueTracker.KIND) return ticket;
+    }
+    return undefined;
   });
 
   const ownTicketsAt = (
@@ -454,17 +495,7 @@ const make = Effect.gen(function* () {
           );
           if (shells.length === 0) return [];
           // One read per listing, not per project, and never cached so Settings changes apply.
-          const bound = yield* bindings.list(filter.projectId).pipe(
-            // A failed read is not an unbound project: that would list the git host's issues alone.
-            Effect.mapError(
-              (cause) =>
-                new IssueOperationError({
-                  operation: "listProjects",
-                  detail: "The project's issue tracker binding could not be read.",
-                  cause,
-                }),
-            ),
-          );
+          const bound = yield* readBindings(filter.projectId);
           return yield* Effect.forEach(
             shells,
             (project) =>
@@ -559,6 +590,34 @@ const make = Effect.gen(function* () {
       : requireScope(ref);
 
   /**
+   * What a ticket kept from before its project moved here is now: a thread's link, or a row a
+   * workflow read. One another project still reads on its old tracker stays that project's.
+   */
+  const followed = Effect.fn("IssueService.followed")(function* <
+    R extends IssueScopeRef & { readonly key: string },
+  >(ref: R) {
+    const api = yield* registry.get(ref.tracker);
+    if (
+      ref.tracker === BuiltInIssueTracker.KIND ||
+      api === null ||
+      !isStandaloneIssueTracker(api) ||
+      (yield* readBindings(ref.projectId)).get(ref.projectId)?.tracker === ref.tracker
+    ) {
+      return ref;
+    }
+    const now = yield* broughtOverAs({ key: ref.key });
+    return now === undefined
+      ? ref
+      : {
+          ...ref,
+          tracker: BuiltInIssueTracker.KIND,
+          host: BuiltInIssueTracker.HOST,
+          scope: now.scope,
+          key: now.key,
+        };
+  });
+
+  /**
    * A ticket of V3 Studio's own, served by the project it belongs to. A caller that names another
    * project is told there is no such ticket, unless it is one of the owner's apps, whose links
    * outlive a move.
@@ -634,12 +693,12 @@ const make = Effect.gen(function* () {
     Effect.mapError(projectsUnreadable),
   );
   /** A deleted project's tickets count as those of no project, so none is lost from every view. */
-  const ticketsOf = (projectId: ProjectId) =>
+  const ticketsOf = (projectId: ProjectId): Effect.Effect<IssueProjectFilter, IssueError> =>
     projectId === NO_PROJECT_ID
       ? projectTitles.pipe(
           Effect.map((titles): IssueProjectFilter => ({ notIn: [...titles.keys()] })),
         )
-      : Effect.succeed<IssueProjectFilter>({ in: projectId });
+      : ticketsIn(projectId);
   const placeOf = (titles: ReadonlyMap<ProjectId, string>, projectId: ProjectId | null) => {
     const projectTitle = projectId === null ? undefined : titles.get(projectId);
     return projectId === null || projectTitle === undefined
@@ -1279,30 +1338,36 @@ const make = Effect.gen(function* () {
         });
       }
       const { tracker, link } = parsed;
-      if (tracker === BuiltInIssueTracker.KIND) {
+      const own =
+        tracker === BuiltInIssueTracker.KIND
+          ? link
+          : standalone === null
+            ? undefined
+            : yield* broughtOverAs(standalone.link);
+      if (own !== undefined) {
         // The link names no project, so the ticket's own serves it, whichever project asked.
-        const served = yield* requireOwnTicket(link.scope, link.key, undefined).pipe(
+        const served = yield* requireOwnTicket(own.scope, own.key, undefined).pipe(
           Effect.provideService(EveryProjectsTickets, true),
         );
         if (served.project === NO_PROJECT && !(yield* EveryProjectsTickets)) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             reason: "not-found",
-            detail: `${link.key} belongs to no project.`,
+            detail: `${own.key} belongs to no project.`,
           });
         }
         const issue = yield* detail({
           projectId: served.project.id,
-          tracker,
+          tracker: BuiltInIssueTracker.KIND,
           scope: served.scope,
-          key: link.key,
+          key: own.key,
         }).pipe(Effect.provideService(EveryProjectsTickets, true));
         return {
           projectId: issue.projectId,
-          tracker,
+          tracker: BuiltInIssueTracker.KIND,
           host: issue.host,
           scope: issue.scope,
-          key: link.key,
+          key: own.key,
           writable: issue.writable,
           issue,
         };
@@ -1432,19 +1497,26 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const follow =
+    <R extends IssueScopeRef & { readonly key: string }, A>(
+      call: (input: R) => Effect.Effect<A, IssueError>,
+    ) =>
+    (input: R) =>
+      Effect.flatMap(followed(input), call);
+
   return IssueService.of({
     list,
     summaries,
-    detail: traced("detail", detail),
-    linkMetadata: traced("linkMetadata", linkMetadata),
-    comments: traced("comments", comments),
+    detail: traced("detail", follow(detail)),
+    linkMetadata: traced("linkMetadata", follow(linkMetadata)),
+    comments: traced("comments", follow(comments)),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),
-    comment: interactive(traced("comment", comment)),
-    update: interactive(traced("update", update)),
-    setState: interactive(traced("setState", setState)),
-    react: interactive(traced("react", react)),
+    comment: interactive(traced("comment", follow(comment))),
+    update: interactive(traced("update", follow(update))),
+    setState: interactive(traced("setState", follow(setState))),
+    react: interactive(traced("react", follow(react))),
     projectTrackers,
     ownTicketCounts,
     ownTicketsInState,

@@ -10,8 +10,11 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { BindingsAsOf } from "../../../persistence/IssueTrackerBindings.ts";
+import { runTrackersSince } from "../../../workflows/runTrackers.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -61,6 +64,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const sql = yield* SqlClient.SqlClient;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -222,13 +226,31 @@ const make = Effect.gen(function* () {
       ? Effect.failCause(cause as Cause.Cause<never>)
       : Effect.fail(new IssueLinkFailedError({ cause }));
 
+  /** An agent of a workflow run finishes with the trackers the run began with, as its steps do. */
+  const asItsRun =
+    <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+    (params: P) =>
+      Effect.flatMap(callerThread(), (thread) =>
+        thread?.workflowRun === undefined
+          ? handle(params)
+          : Effect.provideService(
+              handle(params),
+              BindingsAsOf,
+              runTrackersSince(sql, thread.workflowRun.runId),
+            ),
+      );
+  const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+    McpToolAccess.reads(asItsRun(handle));
+  const writes = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+    McpToolAccess.writesWithCapability(asItsRun(handle));
+
   /** A tool that changes `threadId`, or the caller's own thread when it is omitted. */
   const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
     handle: (params: P) => Effect.Effect<A, E, R>,
-  ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+  ) => McpToolAccess.writesThreads((params: P) => [params.threadId], asItsRun(handle));
 
   return {
-    list_issues: McpToolAccess.reads((input) =>
+    list_issues: reads((input) =>
       Effect.gen(function* () {
         const { projectId } = yield* requireProjectScope(input.projectId);
         const result = yield* issues.list({
@@ -263,7 +285,7 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    read_issue: McpToolAccess.reads((input) =>
+    read_issue: reads((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
@@ -300,7 +322,7 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    create_issue: McpToolAccess.writesWithCapability((input) =>
+    create_issue: writes((input) =>
       Effect.gen(function* () {
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
         const created = yield* asAgent(
@@ -320,7 +342,7 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    comment_on_issue: McpToolAccess.writesWithCapability((input) =>
+    comment_on_issue: writes((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         yield* asAgent(
@@ -329,7 +351,7 @@ const make = Effect.gen(function* () {
         return identityOf(target);
       }),
     ),
-    update_issue: McpToolAccess.writesWithCapability((input) =>
+    update_issue: writes((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         yield* asAgent(
@@ -343,7 +365,7 @@ const make = Effect.gen(function* () {
         return identityOf(target);
       }),
     ),
-    set_issue_state: McpToolAccess.writesWithCapability((input) =>
+    set_issue_state: writes((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         yield* asAgent(issues.setState({ ...refOf(target), state: input.state }));
@@ -394,7 +416,7 @@ const make = Effect.gen(function* () {
         return { ...identityOf(target), url: existing.url, wasLinked };
       }),
     ),
-    list_thread_issues: McpToolAccess.reads((input) =>
+    list_thread_issues: reads((input) =>
       requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
     ),
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
