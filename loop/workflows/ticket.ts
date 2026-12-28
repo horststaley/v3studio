@@ -34,6 +34,7 @@ import { takeBackUnowned } from "./lib/dispatcherQuestions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import * as messages from "./lib/messages.ts";
 import * as proving from "./lib/proving.ts";
 import {
   LOOP,
@@ -168,6 +169,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   end: { readonly id: string },
 ) {
   yield* commentedOf(end.id).delete;
+  yield* messages.atEnd(end.id);
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   yield* store.entry(keys.proofLooks(end.id), Schema.Record(Schema.String, Schema.Number)).delete;
   const kept = worktreesOf(end.id);
@@ -273,7 +275,10 @@ export const ticket = workflow(
     const facts = yield* step(
       "ticket",
       { returns: TicketFacts, label: { title: "Reading the ticket", ...kept } },
-      ticketFacts(issue),
+      Effect.map(
+        Effect.tap(ticketFacts(issue), () => messages.open(run.id)),
+        (read) => ({ ...read, messages: true as const }),
+      ),
     );
     const builder = words.agentWord(p.builder, "The builder");
     const dispatcher = words.agentWord(p.dispatch, "The dispatcher");
@@ -491,11 +496,28 @@ export const ticket = workflow(
         }),
       );
     }
+    /** What the project's dispatcher told the builder since its last step, for step `name`. */
+    const told = (name: string, group?: string) =>
+      facts.messages !== true
+        ? Effect.succeed([])
+        : step(
+            `${name}/messages`,
+            {
+              returns: Schema.Array(messages.Message),
+              label: {
+                title: "Messages from the dispatcher",
+                ...(group === undefined ? {} : { group }),
+                outcome: words.messagesOutcome,
+                bookkeeping: (given) => given.length === 0,
+              },
+            },
+            messages.give(run.id, name),
+          );
     const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
-      brief: builderBrief(p.templates, ticketText, build),
+      brief: builderBrief(p.templates, ticketText, build, [], yield* told("build")),
       returns: Built,
       label: {
         title: `${builder} is building it`,
@@ -564,7 +586,14 @@ export const ticket = workflow(
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions),
+        brief: fixBrief(
+          p.templates,
+          ticketText,
+          { ...build, pr: number },
+          why,
+          instructions,
+          yield* told(name, group),
+        ),
         returns: Fixed,
         label: {
           title: words.fixTitle(builder, why),
@@ -848,6 +877,39 @@ export const ticket = workflow(
       }
     });
 
+    /**
+     * Whether the dispatcher's messages hold the merge of round `round`, which goes back to the
+     * builder with them if so. As the round's merge begins, `begin`, none can come after the look.
+     */
+    const heldByMessages = Effect.fn(function* (
+      name: string,
+      round: number,
+      head: string,
+      begin: boolean,
+    ) {
+      if (facts.messages !== true) return false;
+      const held = yield* step(
+        name,
+        {
+          returns: Schema.Boolean,
+          label: {
+            title: "Looking for a message to fix first",
+            group: words.round(round),
+            outcome: (holds) =>
+              holds ? "The dispatcher asked for a fix before the merge" : undefined,
+            bookkeeping: (holds) => !holds,
+          },
+        },
+        begin ? messages.beginMerge(run.id) : messages.holdsMerge(run.id),
+      );
+      if (!held) return false;
+      // The owner reads this on a card: never the message, which is an agent's.
+      last = "The project's dispatcher asked for a fix before the merge";
+      const fixed = yield* sendBack(`fix/${round}`, { kind: "messages" }, words.round(round), head);
+      pending = fixed.head === head ? undefined : "fix";
+      return true;
+    });
+
     let budget = p.rounds;
     let last = "";
     // Each round's findings the builder was sent and its answers, which later reviewers read.
@@ -1099,6 +1161,8 @@ export const ticket = workflow(
         );
       }
       if (proofs !== undefined) {
+        // Before a proof is asked for, which uses credits on a head that is about to change.
+        if (yield* heldByMessages(`messages/${round}`, round, head, false)) continue;
         const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
         if (proven.kind === "moved") {
           pending = "moved";
@@ -1124,7 +1188,15 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
+      if (yield* heldByMessages(`messages/${round}/merge`, round, head, true)) continue;
       const landed = yield* gateAndLand(round, head, held, small.length);
+      if (landed !== "merged" && facts.messages === true) {
+        yield* step(
+          `messages/${round}/reopen`,
+          { returns: Schema.Void, label: kept },
+          messages.leaveMerge(run.id),
+        );
+      }
       if (landed === "moved") {
         pending = "moved";
         continue;

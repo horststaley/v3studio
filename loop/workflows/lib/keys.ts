@@ -26,6 +26,12 @@ export const ticketTry = (key: string) => {
  */
 export const worktrees = (runId: string) => `loop/server-worktrees/${runId}/`;
 
+/**
+ * What a dispatcher told a run's builder while none was at work, which the server writes under
+ * the same key (`runMessagesKey` in `WorkflowEngine.ts`).
+ */
+export const runMessages = (runId: string) => `run-messages/${runId}/`;
+
 /** The ticket comments a run has posted, or is posting, by step. */
 export const commented = (runId: string) => `loop/commented/${runId}/`;
 
@@ -74,6 +80,9 @@ export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${ru
 
 /** The cards a dispatcher asked for internet sites on: the watcher tells it how each ends. */
 export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${projectId}/`;
+
+/** The cards a dispatcher asked to close a ticket on: the watcher tells it how each ends. */
+export const dispatcherCloses = (projectId: string) => `loop/dispatcher-closes/${projectId}/`;
 
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;

@@ -807,6 +807,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     advise: Effect.fn("Workflows.advise")(function* (...input) {
       return yield* (yield* current).advise(...input);
     }),
+    keepMessage: Effect.fn("Workflows.keepMessage")(function* (...input) {
+      return yield* (yield* current).keepMessage(...input);
+    }),
     get: Effect.fn("Workflows.get")(function* (...input) {
       return yield* (yield* current).get(...input);
     }),
@@ -1130,6 +1133,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     }),
     advise: Effect.fn("Workflows.advise")(function* (...input) {
       return yield* (yield* current).advise(...input);
+    }),
+    keepMessage: Effect.fn("Workflows.keepMessage")(function* (...input) {
+      return yield* (yield* current).keepMessage(...input);
     }),
     get: Effect.fn("Workflows.get")(function* (...input) {
       return yield* (yield* current).get(...input);

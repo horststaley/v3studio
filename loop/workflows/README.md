@@ -85,6 +85,10 @@ head the warden gated.
    (`unchanged/<round>`). A dispatcher's advice under the question has a
    button that sends the PR back with that advice as the reason, exactly as the card shows it.
 
+   A clean round doesn't get this far while a message of the project's dispatcher waits that must
+   be fixed before the merge (`messages/<round>`, `messages/<round>/merge`): the builder gets it in
+   a fix step, and the next round counts to the settings' number like any other.
+
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
@@ -354,7 +358,10 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
   filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
-  and its exact title and body, and only if the tracker keeps exactly the text the owner saw.
+  and its title and body, and only if the tracker keeps the text the owner saw. A body that
+  differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
+  that text (`lib/sameText.ts`), here and when a run starts on the Yes: Linear writes its own.
+  Inside a code block those count too, and any other difference is refused.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
   and every one still going, however many or old, and one that was going is looked up by its
@@ -395,9 +402,23 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   approved text, the ticket still reads so when the run reaches the question, read afresh then,
   and the project's dispatcher is on; an edit after the Yes asks again, and with the dispatcher
   off the loop asks as it did before it had one.
-- sends a message to the agent building in one of its runs, into the turn it is working on. The
-  message says it comes from the dispatcher, not the owner. Only a builder takes one: a reviewer
-  judges without the dispatcher's word.
+- asks the owner to close one of the project's tickets, as Done or Cancelled, as a
+  `loop-dispatcher-close` run whose card says why. Only a Yes from an app the owner signed in to
+  moves it, to the project's done state or the tracker's cancelled one. It is refused for a ticket
+  closed already, one whose run is going (end the run first), and a tracker with no such state,
+  and all of that is read again after the Yes. The watcher tells the dispatcher how each ended.
+- sends a message to a run's builder. One at work gets it in the turn it is working on. Otherwise
+  the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
+  message kept, in order, in a step named `<builder step>/messages` ("Messages from the
+  dispatcher"). The answer says which it was, so the dispatcher needs no wake-up to try again. The
+  brief quotes each and says it comes from the dispatcher, an agent, not the owner. Only a builder
+  gets one: a reviewer judges without the dispatcher's word, and no card shows it.
+  - `beforeMerge` marks a message whose point must be fixed before the merge: the run then does a
+    fix round instead of asking to merge (step 6). Once the run is at its merge it keeps no such
+    message, and the answer says to put advice on the merge card instead.
+  - A run keeps at most 20 messages at once, 40,000 characters in all. If it ends with some never
+    given, the watcher says so, with their text, when it tells the dispatcher of the end.
+  - A run started before runs kept messages keeps none, and says so.
 - proposes an experiment, as a `loop-dispatcher-experiment` run under
   `loop/dispatcher-experiment-proposals/<project id>/`: one run of a workflow that the project's
   entry in `projects.json` lists in `experiments` (none without it) and that says what its input is
@@ -653,7 +674,9 @@ status for another PR on the same commit, the pickup and permit questions, the m
 started state (and when it moves nothing), a run in flight when that step lands or when builders
 began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
-and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
+and past a ticket the engine won't start again), a dispatcher's messages kept for the builder
+(over a restart, before a merge and with its card open, and by a run from before runs kept any),
+and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
 
 The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the

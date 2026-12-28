@@ -36,6 +36,8 @@ export interface Ticket {
   title: string;
   body: string;
   closed: boolean;
+  /** The state it is in, by the tracker's name for it: Done or Todo by default. */
+  state?: string;
   labels: ReadonlyArray<string>;
   /** Another V3 Studio project's ticket, as its link resolves. */
   readonly projectId?: string;
@@ -63,6 +65,14 @@ export const permittingWarden = (more: Record<string, unknown> = {}) =>
 
 export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 
+/** The tracker's states, as Linear's: one it calls closed isn't always done or cancelled. */
+const STATES = [
+  { category: "open", name: "Todo" },
+  { category: "closed", name: "Duplicate" },
+  { category: "closed", name: "Canceled" },
+  { category: "closed", name: "Done" },
+];
+
 const detailOf = (ticket: Ticket) =>
   ({
     ...sample,
@@ -73,11 +83,11 @@ const detailOf = (ticket: Ticket) =>
     url: urlOf(ticket.key),
     body: ticket.body,
     state: ticket.closed
-      ? { category: "closed", name: "Done" }
-      : { category: "open", name: "Todo" },
+      ? { category: "closed", name: ticket.state ?? "Done" }
+      : { category: "open", name: ticket.state ?? "Todo" },
     labels: ticket.labels.map((name) => ({ name, color: null })),
     writable: true,
-    states: [],
+    states: STATES,
     comments: [],
   }) as unknown as IssueDetail;
 
@@ -297,6 +307,15 @@ export const world = (
           if (change.labels !== undefined) ticket.labels = change.labels;
           return Effect.void;
         }),
+      setState: (address, name) =>
+        Effect.flatMap(found(address), (ticket) => {
+          if (unwritable) return Effect.fail(new WorkflowForgeError({ reason: "Read only." }));
+          ticket.state = name;
+          ticket.closed = STATES.some(
+            (state) => state.name === name && state.category === "closed",
+          );
+          return Effect.void;
+        }),
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
@@ -389,7 +408,7 @@ export const world = (
     });
   let tickets = 0;
   /** Starts a stand-in ticket run and waits until it is where `how` leaves it. */
-  const ticket = (how: "end" | "fail" | "ask" | "unsettled", title: string) =>
+  const ticket = (how: "end" | "fail" | "ask" | "keep" | "unsettled", title: string) =>
     Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       const { runId } = yield* workflows.start(

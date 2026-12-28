@@ -124,7 +124,10 @@ export const Landed = Schema.Union([
 ]);
 export type Landed = typeof Landed.Type;
 
-/** The ticket as the run reads it once. */
+/**
+ * The ticket as the run reads it once. `messages` marks a run that gives its builder what its
+ * dispatcher told it between steps, so one from before that replays as it was.
+ */
 export const TicketFacts = Schema.Struct({
   key: Schema.String,
   displayKey: Schema.String,
@@ -132,6 +135,7 @@ export const TicketFacts = Schema.Struct({
   url: Schema.String,
   body: Schema.String,
   closed: Schema.Boolean,
+  messages: Schema.optional(Schema.Literal(true)),
 });
 export type TicketFacts = typeof TicketFacts.Type;
 

@@ -82,6 +82,8 @@ export const WakeEvent = Schema.Struct({
   answer: Schema.optional(Answered),
   /** For `report`: which, and what it covers. */
   report: Schema.optional(Report),
+  /** For `ended`: the dispatcher's messages the run never gave its builder. */
+  neverGiven: Schema.optional(Schema.Array(Schema.String)),
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
@@ -224,18 +226,19 @@ export const watch = (
   proposals: ReadonlyArray<Listed> = [],
   /** The owner's answers to those of them that are questions, by run. */
   answers: ReadonlyMap<string, Answered> = new Map(),
+  /** The dispatcher's messages that ended runs never gave their builders, by run. */
+  neverGiven: ReadonlyMap<string, ReadonlyArray<string>> = new Map(),
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
   const ended = proposals.filter((run) => run.status !== "waiting" || isExperiment(run.key));
   const events = [...runs, ...ended].flatMap((run): ReadonlyArray<WakeEvent> => {
     const event = eventOf(run);
     if (event === undefined) return [];
+    if (event.kind !== "ended") return [event];
     const answer = answers.get(run.id);
-    return [
-      event.kind === "ended" && answer !== undefined
-        ? { ...event, kind: "answered", answer }
-        : event,
-    ];
+    if (answer !== undefined) return [{ ...event, kind: "answered", answer }];
+    const messages = neverGiven.get(run.id) ?? [];
+    return [messages.length === 0 ? event : { ...event, neverGiven: messages }];
   });
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
@@ -361,8 +364,8 @@ export const markReport = (
 };
 
 /**
- * The most events one message tells. A line is at most about 1,400 characters (two quotes of 300,
- * each escaped at worst to double), so a batch stays well under the server's 120,000 a message:
+ * The most events one message tells. A line is at most about 2,100 characters (three quotes of
+ * 300, each escaped at worst to double), so a batch stays under the server's 120,000 a message:
  * one over it would be refused every time, and its events never told.
  */
 export const BATCH_MOST = 50;
@@ -484,13 +487,18 @@ export const ENDINGS: Record<string, string> = {
   cancelled: "was cancelled",
 };
 
+const untold = (messages: ReadonlyArray<string>) =>
+  messages.length === 0
+    ? ""
+    : ` Its builder never got ${messages.length === 1 ? "a message" : `${messages.length} messages`} you had sent: ${quote(messages.join(" / "))}.`;
+
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
   const said = (lead: string) => (event.detail === null ? "" : ` ${lead} ${quote(event.detail)}.`);
   const run = `The run ${quote(event.title)}`;
   switch (event.kind) {
     case "ended":
-      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${link}`;
+      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${untold(event.neverGiven ?? [])}${link}`;
     case "failed":
       return `${run} paused for the ${ordinal(event.pauses)} time, because a step failed.${said("It said:")}${link}`;
     case "asks":

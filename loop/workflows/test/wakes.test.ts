@@ -107,6 +107,9 @@ describe("waking a project's dispatcher", () => {
       ids.map((id) => run(id, "completed", { title: long, detail: long })),
       busy,
       1,
+      [],
+      new Map(),
+      new Map(ids.map((id) => [id, [long, long]])),
     ).state;
     const first = take(told, "run-1", 1);
     expect([first.events.length, first.more]).toEqual([BATCH_MOST, true]);

@@ -71,6 +71,41 @@ describe("a project's dispatcher", () => {
     expect(one).not.toContain("GEN-1204");
   });
 
+  it("is told once what a run that ended never gave its builder", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const { runId } = yield* w.ticket("keep", "GEN-1212 Round the totals");
+            for (const text of ["Round once.", 'Say "done".']) {
+              expect(yield* workflows.keepMessage(runId, { text, beforeMerge: false })).toBe(
+                "kept",
+              );
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            yield* workflows.cancel(runId);
+            yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+            // Told, so nothing of it stays.
+            expect(yield* workflows.stored(`run-messages/${runId}/`)).toEqual([]);
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns).filter((turn) => turn.prompt.includes("Round once."));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.prompt).toContain(
+      'The run "GEN-1212 Round the totals" was cancelled. Its builder never got 2 messages you had sent: "Round once. / Say \\"done\\".".',
+    );
+  });
+
   it("holds a wake past the hourly cap, so a failing run can't wake it more", async () => {
     // Two an hour: the first brief and the first wake, so the cap holds the third.
     const w = world({ runs: 1, wakes: 2 });

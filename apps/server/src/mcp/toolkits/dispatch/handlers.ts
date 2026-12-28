@@ -15,6 +15,7 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import { aboutDispatcher, ask, oneLine, openQuestions, takeBack } from "./questions.ts";
 import {
   ADVICE_LIMIT,
+  closesKey,
   DispatchToolkit,
   experimentsKey,
   INPUT_LIMIT,
@@ -188,6 +189,39 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   return yield* askedNow(workflows, runId);
 });
 
+/** Asks the owner, on a card, to close a ticket of the project. */
+const close = Effect.fn("dispatch.close")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput & {
+    readonly as?: "Done" | "Cancelled" | undefined;
+    readonly text?: string | undefined;
+  },
+) {
+  if (input.ticket === undefined || input.as === undefined || input.text === undefined) {
+    return yield* invalid(
+      "close needs `ticket`, its web address, `as`, Done or Cancelled, and, in `text`, why.",
+    );
+  }
+  const why = input.text.trim();
+  if (why.length > REASON_LIMIT || !oneLine(why)) {
+    return yield* invalid(
+      `Say why in one line of at most ${REASON_LIMIT} characters, none of them invisible.`,
+    );
+  }
+  const { runId } = yield* workflows
+    .start(
+      "loop-dispatcher-close",
+      { projectId, ticket: input.ticket, as: input.as, why },
+      {
+        idempotencyKey: yield* newKey(closesKey(projectId)),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  return yield* askedNow(workflows, runId);
+});
+
 /** Starts a ticket's run, if the owner allows it, within the owner's number. */
 const start = Effect.fn("dispatch.start")(function* (
   workflows: Workflows.Workflows["Service"],
@@ -229,19 +263,33 @@ const start = Effect.fn("dispatch.start")(function* (
   return { runId, status: run.value.status, text: run.value.detail ?? "" };
 });
 
+const FROM = "This message comes from the project's dispatcher, an agent, not from the owner.";
+/** How to be heard once the run is at its merge, by the merge card it has open, if it does. */
+const atMerge = (runId: string, questions: ReadonlyArray<{ readonly name: string }>) => {
+  const card = questions.find((question) => question.name.startsWith("merge/"));
+  return card === undefined
+    ? `Not kept: run ${runId} is at its merge, so nothing can be fixed before it now. If it asks the owner, put what you found under its question with advise; if it merges, propose a ticket for the fix.`
+    : `Not kept: run ${runId} already asks the owner whether to merge, and that card stays theirs. Put what you found under its question "${card.name}" with advise, one line: the owner can then send the run back with it.`;
+};
+
 /**
- * Sends a line to the agent building in a run of the project, while its step runs. Only a builder:
- * a reviewer reads without the dispatcher's word, and an agent with no role may do more than it.
+ * Sends a message to the agent building in a run of the project: into its turn while its step
+ * runs, else kept for the run's next builder step. Only a builder: a reviewer reads without the
+ * dispatcher's word, and an agent with no role may do more than it.
  */
 const message = Effect.fn("dispatch.message")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
-  input: ActInput & { readonly text?: string | undefined },
+  input: ActInput & {
+    readonly text?: string | undefined;
+    readonly beforeMerge?: boolean | undefined;
+  },
 ) {
   if (input.runId === undefined || input.text === undefined || input.text.trim() === "") {
     return yield* invalid("message needs `runId` and `text`.");
   }
-  const runId = input.runId;
+  const { runId, text } = input;
+  const beforeMerge = input.beforeMerge === true;
   const found = yield* workflows.get(runId).pipe(Effect.mapError(refused));
   if (!aboutTicketOf(found.run, projectId)) {
     return yield* invalid(`Run ${runId} is not about a ticket of your project.`);
@@ -267,7 +315,7 @@ const message = Effect.fn("dispatch.message")(function* (
           .sendToThread(scope, {
             threadId,
             mode: "steer",
-            message: `This message comes from the project's dispatcher, an agent, not from the owner.\n\n${input.text}`,
+            message: `${FROM}${beforeMerge ? " It asks for a fix before the pull request merges." : ""}\n\n${text}`,
           })
           .pipe(
             // No turn is under way: the step is only starting, waits, or is about to end.
@@ -279,9 +327,7 @@ const message = Effect.fn("dispatch.message")(function* (
         if (reply === null) return false;
         if (reply.delivery === "steered") return true;
         yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId });
-        return yield* invalid(
-          `The builder of run ${runId} had no turn under way to take your message, so the message's own turn was stopped. The builder may have read it.`,
-        );
+        return false;
       }),
     );
     if (!sent) continue;
@@ -291,9 +337,31 @@ const message = Effect.fn("dispatch.message")(function* (
       text: `Sent to the agent of step "${step.name}", which reads it between its tool calls.`,
     };
   }
-  return yield* invalid(
-    `Run ${runId} has no builder at work that can take a message now. Only a builder takes your messages, and only while its step runs.`,
-  );
+  const kept = yield* workflows
+    .keepMessage(runId, { text, beforeMerge })
+    .pipe(Effect.mapError(refused));
+  switch (kept) {
+    case "kept":
+      return {
+        runId,
+        status: found.run.status,
+        text: `Kept: no builder is at work now, so the run's builder gets it at its next step${beforeMerge ? ", and the run asks for no merge before that" : ""}. Set no wake-up for it: if the run ends first, the message that tells you so says it was never given.`,
+      };
+    case "merging":
+      return yield* invalid(atMerge(runId, found.questions));
+    case "full":
+      return yield* invalid(
+        `Not kept: too much already waits for run ${runId}'s builder. It gets all of it at its next step; send this after that, or shorter.`,
+      );
+    case "ended":
+      return yield* invalid(`Not kept: run ${runId} has ended.`);
+    case "not_taken":
+      return yield* invalid(
+        found.questions.some((question) => question.name.startsWith("merge/"))
+          ? atMerge(runId, found.questions)
+          : `Not kept: run ${runId} keeps no messages, as it began before runs did or hasn't read its ticket yet. Its builder takes one only while its step runs, and none is at work now.`,
+      );
+  }
 });
 
 /** Sets a wake-up: a run that sleeps, then ends, which the loop's watcher tells the dispatcher. */
@@ -392,6 +460,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       if (input.action === "message") return { done: yield* message(workflows, projectId, input) };
       if (input.action === "wake") return { done: yield* wake(workflows, projectId, input) };
       if (input.action === "site") return { done: yield* askForSite(workflows, projectId, input) };
+      if (input.action === "close") return { done: yield* close(workflows, projectId, input) };
       if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
       if (input.action === "ask") {
         return { done: yield* ask(workflows, projectId, input) };

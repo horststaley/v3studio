@@ -10,6 +10,8 @@ const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused"];
 let runs = 0;
 /** The workflow of a dispatcher's proposals. */
 const PROPOSALS = "loop-dispatcher-propose";
+/** The workflow of its requests to close a ticket. */
+const CLOSES = "loop-dispatcher-close";
 /** The V3 Studio project the harness's entry is on, as the dispatcher's thread names it. */
 const mine = { projectId: "project-1" };
 
@@ -18,13 +20,14 @@ const act = (workflows: Service, workflow: string, payload: Record<string, unkno
   Effect.gen(function* () {
     // Under the project's proposals, as the server starts them, so the watcher sees them end.
     const { runId } = yield* workflows.start(workflow, payload, {
-      idempotencyKey: `${workflow === PROPOSALS ? keys.dispatcherProposals(mine.projectId) : "action/"}${++runs}/`,
+      idempotencyKey: `${workflow === PROPOSALS ? keys.dispatcherProposals(mine.projectId) : workflow === CLOSES ? keys.dispatcherCloses(mine.projectId) : "action/"}${++runs}/`,
     });
     return yield* workflows
       .waitFor(
         runId,
         (run) =>
-          ENDED.includes(run.status) || (run.status === "waiting" && run.detail === "proposal"),
+          ENDED.includes(run.status) ||
+          (run.status === "waiting" && ["proposal", "close"].includes(run.detail ?? "")),
       )
       .pipe(Effect.timeout("30 seconds"));
   });
@@ -119,7 +122,7 @@ describe("a project's dispatcher proposing and starting", () => {
   });
 
   it("approves nothing the tracker keeps otherwise than the owner saw it", async () => {
-    const w = world({ runs: 2, wakes: 6 }, { keeps: (body) => body.replaceAll("\n\n", "\n") });
+    const w = world({ runs: 2, wakes: 6 }, { keeps: (body) => body.replaceAll(". ", ".\n") });
     let told: string | null = null;
     await w.run(
       Effect.gen(function* () {
@@ -131,7 +134,7 @@ describe("a project's dispatcher proposing and starting", () => {
             const asked = yield* act(workflows, PROPOSALS, {
               ...mine,
               title: "Fix the cart",
-              body: "It drops the last item.\n\nKeep the rest.",
+              body: "It drops the last item. Keep the rest.",
             });
             told = (yield* answer(workflows, asked.runId, "Yes")).detail;
             const stored = yield* workflows.stored("loop/dispatcher/example/approved/");
@@ -143,6 +146,143 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(told).toMatch(
       /^Filed GEN-\d+, but the tracker keeps its text otherwise than the owner saw it/,
     );
+  });
+
+  it("takes one Yes for a text the tracker only marks and spaces in its own way", async () => {
+    // As Linear keeps a body: its own list marks, a blank line before a list, none at the end.
+    const w = world(
+      { runs: 2, wakes: 6 },
+      { keeps: (body) => body.replace(/^- /gm, "* ").replace(":\n*", ":\n\n*").trimEnd() },
+    );
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "Keep:\n- the last item\n- the total  \n",
+            });
+            told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
+            const [url, ticket] = [...w.tickets][0]!;
+            expect(ticket.body).toBe("Keep:\n\n* the last item\n* the total");
+            // A word changed since is no longer what the owner saw.
+            const kept = ticket.body;
+            ticket.body = kept.replace("last", "first");
+            const start = () => act(workflows, "loop-dispatcher-start", { ...mine, ticket: url });
+            told.push((yield* start()).detail);
+            ticket.body = kept;
+            told.push((yield* start()).detail);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Filed GEN-1901, approved",
+      expect.stringMatching(/^Not started: /),
+      "Started GEN-1901",
+    ]);
+  });
+
+  it("closes a ticket only on the owner's Yes, as they read it", async () => {
+    const w = world({ runs: 2, wakes: 9 });
+    const told: Array<string | null> = [];
+    const states: Array<string | undefined> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const ask = (ticket: string, as: "Done" | "Cancelled" = "Done") =>
+              act(workflows, CLOSES, { ...mine, ticket, as, why: "The *new* cart does this" });
+            const close = Effect.fn(function* (
+              key: string,
+              choice: string,
+              as: "Done" | "Cancelled",
+              unsigned = false,
+            ) {
+              const url = w.file({ key, title: "Fix the cart", body: "" });
+              const { runId } = yield* ask(url, as);
+              const card = (yield* workflows.get(runId)).questions[0]?.request;
+              // Nothing moves while the card waits.
+              expect(w.tickets.get(url)?.state).toBeUndefined();
+              told.push((yield* answer(workflows, runId, choice, unsigned, "close")).detail);
+              states.push(w.tickets.get(url)?.state);
+              return card;
+            });
+            const card = yield* close("GEN-1", "Yes", "Done");
+            expect(card).toMatchObject({
+              kind: "close",
+              title: "Close GEN-1 as Done?",
+              data: { body: expect.stringContaining("The dispatcher says why: ") },
+              links: [{ label: "GEN-1", url: urlOf("GEN-1") }],
+            });
+            yield* close("GEN-2", "Yes", "Cancelled");
+            yield* close("GEN-3", "No", "Done");
+            yield* close("GEN-4", "Yes", "Done", true);
+            w.readOnly(true);
+            yield* close("GEN-5", "Yes", "Done");
+            w.readOnly(false);
+            // Closed already, and another project's.
+            const theirs = w.file({ key: "GEN-6", title: "Theirs", body: "", projectId: "p2" });
+            for (const ticket of [urlOf("GEN-1"), theirs]) told.push((yield* ask(ticket)).detail);
+            // The watcher tells the dispatcher how each ended.
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "The owner said yes: GEN-1 is Done now",
+      "The owner said yes: GEN-2 is Canceled now",
+      "The owner said no, so GEN-3 stays open",
+      "GEN-4 stays open: the Yes came from no app the owner signed in to",
+      expect.stringMatching(/^GEN-5 isn't closed: the tracker refused it: .*Read only\./),
+      "GEN-1 is closed",
+      "GEN-6 isn't one of your project's tickets",
+    ]);
+    expect(states).toEqual(["Done", "Canceled", undefined, undefined, undefined]);
+    expect(wakes(w.turns).at(-1)?.prompt).toContain("The owner said no, so GEN-3 stays open");
+  });
+
+  it("closes no ticket whose run is going, even one that began while the card waited", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const proposed = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+            });
+            yield* answer(workflows, proposed.runId, "Yes");
+            const ticket = [...w.tickets.keys()][0]!;
+            const ask = act(workflows, CLOSES, { ...mine, ticket, as: "Done", why: "Shipped" });
+            const asked = yield* ask;
+            yield* act(workflows, "loop-dispatcher-start", { ...mine, ticket });
+            told.push((yield* answer(workflows, asked.runId, "Yes", false, "close")).detail);
+            told.push((yield* ask).detail);
+            expect(w.tickets.get(ticket)?.closed).toBe(false);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "GEN-1901 isn't closed: GEN-1901's run is still going: end the run first",
+      "GEN-1901's run is still going: end the run first",
+    ]);
   });
 
   it("files nothing on a No, or on a Yes from no app the owner signed in to", async () => {

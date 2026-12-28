@@ -190,6 +190,13 @@ export interface Scenario {
     | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
     | null
     | undefined;
+  /**
+   * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
+   * question before it is answered, or a wait by its name.
+   */
+  readonly tells?: (
+    at: string,
+  ) => { readonly text: string; readonly beforeMerge?: true } | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -387,6 +394,8 @@ export interface World {
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** What came of each message of `Scenario.tells`, by where the run was. */
+  readonly told: Array<readonly [at: string, came: string]>;
   /** How each sweep a scenario runs ended, and what it named itself. */
   readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
   /** The fake Aristotle as it stands; undefined without one. */
@@ -899,6 +908,7 @@ export const runTicket = async (scenario: Scenario) => {
     },
     wardenRequests: [],
     turns: [],
+    told: [],
     sweeps: [],
     agentStarts: [],
     ticketComments: [],
@@ -969,6 +979,7 @@ export const runTicket = async (scenario: Scenario) => {
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
       world.agentStarts.push(input.origin.step);
+      yield* tell(input.origin.runId, input.origin.step);
       if (!outputs.has(input.key)) {
         const turn: Turn = {
           key: input.key,
@@ -1005,6 +1016,18 @@ export const runTicket = async (scenario: Scenario) => {
     interrupt: Effect.fn("test.agents.interrupt")(function* () {
       return yield* Effect.succeed("ended" as const);
     }),
+  });
+  let server: Workflows.Workflows["Service"] | undefined;
+  const toldAt = new Set<string>();
+  /** Sends what `scenario.tells` has for `at`, once. */
+  const tell = Effect.fn("test.tell")(function* (runId: string, at: string) {
+    const message = toldAt.has(at) ? undefined : scenario.tells?.(at);
+    if (message === undefined || server === undefined) return;
+    toldAt.add(at);
+    const came = yield* Effect.orDie(
+      server.keepMessage(runId, { text: message.text, beforeMerge: message.beforeMerge === true }),
+    );
+    world.told.push([at, came]);
   });
   const lostReplies = new Set<string>();
   const forge = WorkflowForge.of({
@@ -1067,6 +1090,19 @@ export const runTicket = async (scenario: Scenario) => {
       runId: string,
       until?: string,
     ) {
+      server = workflows;
+      // A short sleep leaves the run running, so its step is looked for.
+      if (scenario.tells !== undefined) {
+        yield* Effect.gen(function* () {
+          for (;;) {
+            const { steps } = yield* workflows.get(runId);
+            for (const step of steps) {
+              if (step.kind === "sleep" && step.status === "running") yield* tell(runId, step.name);
+            }
+            yield* Effect.sleep("50 millis");
+          }
+        }).pipe(Effect.ignore, Effect.forkScoped);
+      }
       for (;;) {
         const run = yield* workflows
           .waitFor(
@@ -1075,7 +1111,9 @@ export const runTicket = async (scenario: Scenario) => {
               ENDED.includes(now.status) ||
               (now.status === "waiting" &&
                 now.detail !== null &&
-                (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
+                (now.detail === until ||
+                  (!toldAt.has(now.detail) && scenario.tells?.(now.detail) !== undefined) ||
+                  (QUESTION.test(now.detail) && !asked.has(now.detail)))),
           )
           .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
@@ -1083,7 +1121,9 @@ export const runTicket = async (scenario: Scenario) => {
           return { run, steps: read.steps, references: read.references } as Ended;
         }
         const name = run.detail!;
+        yield* tell(runId, name);
         if (name === until) return undefined;
+        if (!QUESTION.test(name)) continue;
         asked.add(name);
         const question = read.questions.find((open) => open.name === name);
         const given = scenario.answer(name, world);

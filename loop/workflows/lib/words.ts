@@ -1,6 +1,7 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
 import { answersTo, inline, point, written, type SendBack } from "./briefs.ts";
+import type { Message } from "./messages.ts";
 import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
@@ -134,12 +135,14 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
       ? `Merge ${why.base} into the branch and resolve the conflict`
       : why.kind === "owner"
         ? { text: "Change what you sent it back for", points: [why.reason] }
-        : {
-            text: refutations(why)
-              ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
-              : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
-            points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
-          };
+        : why.kind === "messages"
+          ? "Fix what the project's dispatcher asked for before the merge"
+          : {
+              text: refutations(why)
+                ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
+                : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
+              points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+            };
 
 const answerWords = (answer: Answer | undefined) =>
   answer === undefined
@@ -188,7 +191,20 @@ export const fixTitle = (who: string, why: SendBack) =>
       ? `${who} is resolving the conflict with ${why.base}`
       : why.kind === "owner"
         ? `${who} is changing what you sent back`
-        : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+        : why.kind === "messages"
+          ? `${who} is fixing what the dispatcher asked for`
+          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+
+/** What a builder step was given of its dispatcher's messages, each to open whole; none, nothing. */
+export const messagesOutcome = (messages: ReadonlyArray<Message>) =>
+  messages.length === 0
+    ? undefined
+    : {
+        text: `Gave the builder ${count(messages.length, "message", "messages")} from the project's dispatcher, an agent`,
+        points: messages.map((message) =>
+          message.beforeMerge ? `To fix before the merge: ${message.text}` : message.text,
+        ),
+      };
 
 export const ciOutcome = (base: string) => (ci: Ci) =>
   ci.state === "passing"
