@@ -253,6 +253,13 @@ import {
 } from "./issue.ts";
 import { ProjectTicketsInput, ProjectTicketsResult } from "./projectTickets.ts";
 import {
+  TicketImport,
+  TicketImportActInput,
+  TicketImportError,
+  TicketImportInput,
+  TicketImportSources,
+} from "./ticketImport.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -824,6 +831,9 @@ export const WS_METHODS = {
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
+  issueTrackersImportSources: "issueTrackers.importSources",
+  issueTrackersImport: "issueTrackers.import",
+  issueTrackersImportAct: "issueTrackers.importAct",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1770,6 +1780,28 @@ const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProje
   payload: IssueTrackerBindProjectInput,
   success: Schema.Void,
   error: IssueTrackerRpcError,
+});
+
+const TicketImportRpcError = Schema.Union([TicketImportError, EnvironmentAuthorizationError]);
+
+/** The Linear projects whose tickets can be brought over. */
+const WsIssueTrackersImportSourcesRpc = Rpc.make(WS_METHODS.issueTrackersImportSources, {
+  payload: Schema.Struct({}),
+  success: TicketImportSources,
+  error: TicketImportRpcError,
+});
+
+/** Where bringing a project's tickets over stands; null before anyone looked. */
+const WsIssueTrackersImportRpc = Rpc.make(WS_METHODS.issueTrackersImport, {
+  payload: TicketImportInput,
+  success: Schema.NullOr(TicketImport),
+  error: TicketImportRpcError,
+});
+
+const WsIssueTrackersImportActRpc = Rpc.make(WS_METHODS.issueTrackersImportAct, {
+  payload: TicketImportActInput,
+  success: Schema.NullOr(TicketImport),
+  error: TicketImportRpcError,
 });
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
@@ -2893,6 +2925,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsIssueTrackersImportSourcesRpc,
+  WsIssueTrackersImportRpc,
+  WsIssueTrackersImportActRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

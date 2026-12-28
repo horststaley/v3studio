@@ -128,6 +128,7 @@ import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
+import { SettingsTicketImportRouteScreen } from "./features/settings/SettingsTicketImportRouteScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
@@ -191,7 +192,6 @@ import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
-import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
 import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
 import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
 import {
@@ -220,6 +220,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
     context: "settings page of one source control provider",
   })`Provider`,
   SettingsIssueTracker: msg("Issue tracker"),
+  SettingsTicketImport: msg("Bring tickets over"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
@@ -350,6 +351,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsIssueTracker: createNativeStackScreen({
     screen: SettingsIssueTrackerRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsTicketImport: createNativeStackScreen({
+    screen: SettingsTicketImportRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentAgentBehavior: createNativeStackScreen({
@@ -936,10 +941,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
-    }),
-    WorkflowStart: createNativeStackScreen({
-      screen: WorkflowStartSheet,
-      options: sheetRoute({ detent: 0.6, androidFit: true }),
     }),
     WorkflowSettings: createNativeStackScreen({
       screen: WorkflowSettingsRouteScreen,

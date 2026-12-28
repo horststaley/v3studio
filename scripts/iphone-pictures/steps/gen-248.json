@@ -16,7 +16,7 @@
   },
   {
     "name": "sent-back-run",
-    "press": ["control:Workflows", "DEMO-21: Show the frost dates"],
+    "press": ["control:Workflows", "DEMO-21: Show the frost dates", "control:See the work"],
     "shows": "for what you sent back"
   }
 ]

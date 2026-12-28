@@ -5,6 +5,7 @@ import { approvalOf, covers, matches, PROPOSALS, SITES, WAKES } from "./dispatch
 import { CLOSES } from "./dispatcherClose.ts";
 import { EXPERIMENTS } from "./dispatcherExperiments.ts";
 import { QUESTIONS, takeBackUnowned } from "./dispatcherQuestions.ts";
+import { BUSY, dispatcherSteps } from "./dispatcherWords.ts";
 import * as keys from "./keys.ts";
 import * as messages from "./messages.ts";
 import {
@@ -38,7 +39,21 @@ import {
 } from "./wakes.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
-const { workflow, step, agent, sleep, wait, title, stop, skip, start, store, issues, every } = T3;
+const {
+  workflow,
+  step,
+  agent,
+  sleep,
+  wait,
+  title,
+  subject,
+  stop,
+  skip,
+  start,
+  store,
+  issues,
+  every,
+} = T3;
 /** A page of the tracker's listing, as `issues.listPage` gives it. */
 type IssuePage =
   ReturnType<typeof issues.listPage> extends Effect.Effect<infer A, infer _E, infer _R> ? A : never;
@@ -55,8 +70,6 @@ const READY_PAGE = 100;
 const READY_PAGES = 10;
 /** How long a wake waits for a busy thread, a minute at a time, before it pauses for the owner. */
 const BUSY_TRIES = 24 * 60;
-/** The refusals of a thread busy with a turn, a question or background work: wait and try again. */
-const BUSY = /queued or running|question or approval|background agents or commands/;
 
 const DEFAULT_BRIEF = `You keep this project's tickets moving through its workflow runs. Read its runs and tickets, start the ones the owner approved, look into a run that is stuck or failed and run its step again when that may help, and tell the owner plainly what you found and what you would do. Keep your project file short and current: your goals, rules and decisions, so a fresh thread can take over from you.`;
 
@@ -265,6 +278,8 @@ export const dispatcherWorkflow = (
               ? "Ended, as its thread took no message; the next run tries again"
               : "Handed its thread to the next run",
       payload: Schema.Struct({ project: Schema.String }),
+      listed: "dispatcher",
+      steps: dispatcherSteps,
     },
     Effect.fn(function* ({ project: name }, run) {
       yield* title(`${name}'s dispatcher`);
@@ -309,6 +324,9 @@ export const dispatcherWorkflow = (
           `${earlier.unknown} isn't a thread ${name}'s dispatcher made in its project: name one it made, or none`,
         );
       }
+      // Its row opens the chat it goes on with before anything wakes it. No project: a dispatcher
+      // reads and cancels the runs about its project, and this one isn't its to cancel.
+      if (earlier.thread !== null) yield* subject({ threadId: earlier.thread });
       const brief = yield* step(
         "thread/brief",
         { returns: Schema.String, label: kept },
@@ -645,6 +663,7 @@ export const dispatcherWorkflow = (
       description: "Tells each project's dispatcher what its ticket runs did, once.",
       outcome: (queued: number) => `Told the dispatchers ${queued} thing${queued === 1 ? "" : "s"}`,
       payload: T3.Tick,
+      listed: "background",
       // None while no project has one on, so nothing changes on a server that uses none: a
       // dispatcher left running then ends itself.
       triggers: anyOn ? [every("1 minute")] : [],

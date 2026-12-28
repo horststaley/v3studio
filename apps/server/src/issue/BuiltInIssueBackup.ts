@@ -1,7 +1,8 @@
 /**
  * Backups of V3 Studio's own tickets, as one JSON file: every prefix with its counter, states and
  * labels, and every ticket with its labels, comments and history. An import keeps keys, writers
- * and dates, skips a key already in use, and raises each counter past every key it holds.
+ * and dates, skips a key already in use, and raises each counter past every key it holds. The
+ * files tickets show are in the `ticket-files` folder beside it.
  */
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -12,11 +13,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TicketImportFileReason } from "@t3tools/contracts/ticketImport";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as ServerConfig from "../config.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
+import { noteGivenOut, raiseCounters } from "./givenOutKeys.ts";
+import { copyTicketFiles, TICKET_FILES } from "./ticketFiles.ts";
 
 const FORMAT = "v3studio-tickets";
 const KEEP_DAILY = 30;
@@ -73,10 +77,26 @@ export const TicketBackup = Schema.Struct({
       history: Schema.Array(
         Schema.Struct({ kind: Text, detail: Schema.NullOr(Text), by: Writer, createdAt: Text }),
       ),
+      /** Where it was before it came over from another tracker, absent for a ticket made here. */
+      source: Schema.optionalKey(
+        Schema.Struct({
+          id: Text,
+          workspace: Text,
+          /** Every key it had there. */
+          keys: Schema.Array(Text),
+          /** What it held there, as a hash. */
+          content: Text,
+          /** Its files that couldn't be copied: the text still shows where they were. */
+          unread: Schema.Array(Schema.Struct({ name: Text, reason: TicketImportFileReason })),
+        }),
+      ),
     }),
   ),
 });
 export type TicketBackup = typeof TicketBackup.Type;
+export type BackupTicket = TicketBackup["issues"][number];
+/** A file of a ticket's text that couldn't be copied. */
+export type UnreadFile = NonNullable<BackupTicket["source"]>["unread"][number];
 
 export class TicketBackupError extends Schema.TaggedError<TicketBackupError>()(
   "TicketBackupError",
@@ -195,6 +215,17 @@ export const exportTickets = Effect.gen(function* () {
           }
         >`SELECT * FROM builtin_issue_history ORDER BY id`,
       );
+      const sources = byTicket(
+        yield* sql<{
+          readonly prefix: string;
+          readonly number: number;
+          readonly source_id: string;
+          readonly workspace: string;
+          readonly keys_json: string;
+          readonly content: string;
+          readonly unread_json: string;
+        }>`SELECT * FROM builtin_issue_sources`,
+      );
       const statesOf = Map.groupBy(states, (state) => state.prefix);
       const labelsOf = Map.groupBy(labels, (label) => label.prefix);
       return {
@@ -238,6 +269,18 @@ export const exportTickets = Effect.gen(function* () {
             by: writer(change),
             createdAt: change.created_at,
           })),
+          ...Object.fromEntries(
+            sources(issue.prefix, issue.number).map((source) => [
+              "source",
+              {
+                id: source.source_id,
+                workspace: source.workspace,
+                keys: JSON.parse(source.keys_json) as ReadonlyArray<string>,
+                content: source.content,
+                unread: JSON.parse(source.unread_json) as ReadonlyArray<UnreadFile>,
+              },
+            ]),
+          ),
         })),
       } satisfies TicketBackup;
     }),
@@ -267,6 +310,113 @@ export interface TicketImport {
   readonly skipped: ReadonlyArray<string>;
 }
 
+/** The state's name under `prefix`, added when it has none like it. */
+export const stateIn = Effect.fn("BuiltInIssueBackup.stateIn")(function* (
+  prefix: string,
+  { name, category, closeReason }: TicketBackup["scopes"][number]["states"][number],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const known = yield* sql<{
+    readonly name: string;
+    readonly category: string;
+    readonly close_reason: string | null;
+  }>`
+    SELECT name, category, close_reason FROM builtin_issue_states WHERE prefix = ${prefix}
+  `;
+  // Open there and closed here would close the ticket, and canceled there and completed here would
+  // call it done, so such a state gets a name of its own. Only Linear's can differ so.
+  for (let nth = 0; ; nth++) {
+    const wanted = nth === 0 ? name : `${name} (Linear${nth === 1 ? "" : ` ${nth}`})`;
+    const found = known.find((state) => state.name.toLowerCase() === wanted.toLowerCase());
+    if (found?.category === category && found.close_reason === closeReason) return found.name;
+    if (found !== undefined) continue;
+    yield* sql`
+      INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+      VALUES (${prefix}, ${wanted}, ${category}, ${closeReason},
+        (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${prefix}))
+    `;
+    return wanted;
+  }
+});
+
+/**
+ * Writes one ticket whole: its row, labels, comments and history. Answers false and writes nothing
+ * when its key is in use, unless it is to `replace` that ticket, or when it is here under another
+ * key it had in Linear. For use within a transaction.
+ */
+export const writeTicket = Effect.fn("BuiltInIssueBackup.writeTicket")(function* (
+  issue: BackupTicket,
+  replace = false,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const ticket = sql`prefix = ${issue.prefix} AND number = ${issue.number}`;
+  if (replace) {
+    yield* sql`DELETE FROM builtin_issues WHERE ${ticket}`;
+    yield* sql`DELETE FROM builtin_issue_label_links WHERE ${ticket}`;
+    yield* sql`DELETE FROM builtin_issue_comments WHERE ${ticket}`;
+    yield* sql`DELETE FROM builtin_issue_history WHERE ${ticket}`;
+    yield* sql`DELETE FROM builtin_issue_sources WHERE ${ticket}`;
+  }
+  if (issue.source !== undefined) {
+    const here = yield* sql`
+      SELECT 1 FROM builtin_issue_sources WHERE source_id = ${issue.source.id}
+    `;
+    if (here.length > 0) return false;
+  }
+  const inserted = yield* sql<{ readonly number: number }>`
+    INSERT INTO builtin_issues
+      (prefix, number, title, body, state, actor_kind, actor_name, actor_ref,
+       created_at, updated_at, closed_at, project_id)
+    VALUES (${issue.prefix}, ${issue.number}, ${issue.title}, ${issue.body}, ${issue.state},
+      ${issue.createdBy.kind}, ${issue.createdBy.name}, ${issue.createdBy.ref},
+      ${issue.createdAt}, ${issue.updatedAt}, ${issue.closedAt}, ${issue.projectId ?? null})
+    ON CONFLICT (prefix, number) DO NOTHING
+    RETURNING number
+  `;
+  if (inserted.length === 0) return false;
+  for (const label of new Set(issue.labels)) {
+    yield* sql`
+      INSERT INTO builtin_issue_labels (prefix, name, color)
+      VALUES (${issue.prefix}, ${label}, NULL)
+      ON CONFLICT (prefix, name) DO NOTHING
+    `;
+    yield* sql`
+      INSERT INTO builtin_issue_label_links (prefix, number, label)
+      VALUES (${issue.prefix}, ${issue.number}, ${label})
+    `;
+  }
+  for (const comment of issue.comments) {
+    yield* sql`
+      INSERT INTO builtin_issue_comments
+        (prefix, number, body, actor_kind, actor_name, actor_ref, created_at)
+      VALUES (${issue.prefix}, ${issue.number}, ${comment.body}, ${comment.by.kind},
+        ${comment.by.name}, ${comment.by.ref}, ${comment.createdAt})
+    `;
+  }
+  for (const change of issue.history) {
+    yield* sql`
+      INSERT INTO builtin_issue_history
+        (prefix, number, kind, detail, actor_kind, actor_name, actor_ref, created_at)
+      VALUES (${issue.prefix}, ${issue.number}, ${change.kind}, ${change.detail},
+        ${change.by.kind}, ${change.by.name}, ${change.by.ref}, ${change.createdAt})
+    `;
+  }
+  if (issue.source !== undefined) {
+    yield* sql`
+      INSERT INTO builtin_issue_sources
+        (prefix, number, source_id, workspace, keys_json, content, unread_json)
+      VALUES (${issue.prefix}, ${issue.number}, ${issue.source.id}, ${issue.source.workspace},
+        ${BuiltInIssueTracker.jsonList(issue.source.keys)}, ${issue.source.content},
+        ${BuiltInIssueTracker.jsonList(issue.source.unread)})
+    `;
+  }
+  return true;
+});
+
+/** Every text of a backup's tickets that may show a file. */
+export const ticketTexts = (tickets: ReadonlyArray<Pick<BackupTicket, "body" | "comments">>) =>
+  tickets.flatMap((ticket) => [ticket.body, ...ticket.comments.map((comment) => comment.body)]);
+
 /** Restores a backup in one transaction: all of it lands, or none of it. */
 export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(function* (
   backup: TicketBackup,
@@ -278,6 +428,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
   return yield* sql
     .withTransaction(
       Effect.gen(function* () {
+        const states = new Map<string, string>();
         for (const scope of backup.scopes) {
           yield* sql`
             INSERT INTO builtin_issue_scopes (prefix, next_number, created_at)
@@ -286,12 +437,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
           `;
           // A state or label this server lacks is added after its own, which stay as they are.
           for (const state of scope.states) {
-            yield* sql`
-              INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
-              VALUES (${scope.prefix}, ${state.name}, ${state.category}, ${state.closeReason},
-                (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${scope.prefix}))
-              ON CONFLICT (prefix, name) DO NOTHING
-            `;
+            states.set(`${scope.prefix} ${state.name}`, yield* stateIn(scope.prefix, state));
           }
           for (const label of scope.labels) {
             yield* sql`
@@ -306,49 +452,13 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
         const unnamed: string[] = [];
         for (const issue of backup.issues) {
           const key = `${issue.prefix}-${issue.number}`;
-          const inserted = yield* sql<{ readonly number: number }>`
-            INSERT INTO builtin_issues
-              (prefix, number, title, body, state, actor_kind, actor_name, actor_ref,
-               created_at, updated_at, closed_at, project_id)
-            VALUES (${issue.prefix}, ${issue.number}, ${issue.title}, ${issue.body}, ${issue.state},
-              ${issue.createdBy.kind}, ${issue.createdBy.name}, ${issue.createdBy.ref},
-              ${issue.createdAt}, ${issue.updatedAt}, ${issue.closedAt}, ${issue.projectId ?? null})
-            ON CONFLICT (prefix, number) DO NOTHING
-            RETURNING number
-          `;
-          if (inserted.length === 0) {
+          const state = states.get(`${issue.prefix} ${issue.state}`) ?? issue.state;
+          if (!(yield* writeTicket({ ...issue, state }))) {
             skipped.push(key);
             continue;
           }
           imported.push(key);
           if (issue.projectId === undefined) unnamed.push(key);
-          for (const label of new Set(issue.labels)) {
-            yield* sql`
-              INSERT INTO builtin_issue_labels (prefix, name, color)
-              VALUES (${issue.prefix}, ${label}, NULL)
-              ON CONFLICT (prefix, name) DO NOTHING
-            `;
-            yield* sql`
-              INSERT INTO builtin_issue_label_links (prefix, number, label)
-              VALUES (${issue.prefix}, ${issue.number}, ${label})
-            `;
-          }
-          for (const comment of issue.comments) {
-            yield* sql`
-              INSERT INTO builtin_issue_comments
-                (prefix, number, body, actor_kind, actor_name, actor_ref, created_at)
-              VALUES (${issue.prefix}, ${issue.number}, ${comment.body}, ${comment.by.kind},
-                ${comment.by.name}, ${comment.by.ref}, ${comment.createdAt})
-            `;
-          }
-          for (const change of issue.history) {
-            yield* sql`
-              INSERT INTO builtin_issue_history
-                (prefix, number, kind, detail, actor_kind, actor_name, actor_ref, created_at)
-              VALUES (${issue.prefix}, ${issue.number}, ${change.kind}, ${change.detail},
-                ${change.by.kind}, ${change.by.name}, ${change.by.ref}, ${change.createdAt})
-            `;
-          }
         }
         if (unnamed.length > 0) yield* BuiltInIssueTracker.placeByPrefix(unnamed);
         // Past every key the file holds and every key here, and never lower than it was.
@@ -362,6 +472,16 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
             WHERE prefix = ${scope.prefix}
           `;
         }
+        // Past Linear's too: by what this server read of it, and by the tickets skipped here.
+        const sources = backup.issues.flatMap(({ source }) => source ?? []);
+        for (const [workspace, read] of Map.groupBy(sources, (source) => source.workspace)) {
+          yield* noteGivenOut(
+            sql,
+            workspace,
+            read.flatMap(({ keys }) => keys),
+          );
+        }
+        yield* raiseCounters(sql);
         return { imported, skipped } satisfies TicketImport;
       }),
     )
@@ -391,8 +511,21 @@ export const writeDailyBackup = Effect.gen(function* () {
       cause,
     });
   if (yield* fs.exists(target).pipe(Effect.mapError(fileFailed))) return null;
-  const text = yield* formatTicketBackup(yield* exportTickets);
+  const backup = yield* exportTickets;
+  const text = yield* formatTicketBackup(backup);
   yield* Effect.gen(function* () {
+    // Before the day's file, so that one is never there without the files it names.
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const { missing } = yield* copyTicketFiles(
+      ticketTexts(backup.issues),
+      attachmentsDir,
+      path.join(directory, TICKET_FILES),
+    );
+    if (missing.length > 0) {
+      yield* Effect.logWarning("Files of V3 Studio tickets are gone and were not backed up", {
+        missing,
+      });
+    }
     yield* writeFileStringAtomically({ filePath: target, contents: text });
     // The file just written stays, even when the clock was set back past the others.
     const daily = (yield* fs.readDirectory(directory)).filter(

@@ -1,6 +1,7 @@
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 
+import { usePaneRole } from "./Pane";
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type {
@@ -90,16 +91,22 @@ export function AppBar(props: AppBarProps) {
       : null;
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
-  // A thread opened from another thread sits on it, not beside the list, so it keeps Back.
-  const threadBelow = useSyncExternalStore(
+  // A thread opened from another page sits on it, not beside the list, so it keeps Back.
+  const pageBelow = useSyncExternalStore(
     (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
     () => {
       const routes = navigation?.getState()?.routes;
       const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
-      return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
+      const below = index > 0 ? routes?.[index - 1]?.name : undefined;
+      return (
+        route?.name === "Thread" && below !== undefined && below !== "Home" && below !== "Settings"
+      );
     },
   );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  // A tab that is one page, such as Workflows, has no list beside what opens over it.
+  const inColumn = usePaneRole() !== null;
+  const listBeside =
+    layout.usesSplitView && inColumn && props.onBackToList !== undefined && !pageBelow;
   const rootBack =
     ownsInspectorBar && props.onBack
       ? props.onBack

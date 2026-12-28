@@ -15,7 +15,10 @@ import {
   IssueOperationError,
 } from "@t3tools/contracts/issue";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
@@ -29,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as Tool from "effect/ai/Tool";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
@@ -173,6 +177,7 @@ interface HarnessOptions {
   readonly trackers?: ReadonlyArray<StandaloneIssueTrackerApi>;
   readonly binding?: IssueTrackerProjectBinding;
   readonly issueOverrides?: Partial<IssueService.IssueService["Service"]> | null;
+  readonly workflowRun?: OrchestrationV2ThreadShell["workflowRun"];
 }
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
@@ -216,6 +221,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       const shell = {
         ...liveThreadShell(THREAD_ID),
         projectId: PROJECT_ID,
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
       };
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         {
@@ -358,7 +364,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       ),
       Effect.provideContext(built),
     );
-  return { links, call, threadIssues };
+  return { links, call, threadIssues, services: built };
 });
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -465,6 +471,54 @@ describe("issue toolkit handlers", () => {
         expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
         expect(unbound.message).toContain("Use one of: ENG, OPS.");
         expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+      }),
+    ),
+  );
+
+  it.effect("files an issue where a run about a ticket began, once its project has moved", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const filedIn = (kind: IssueTrackerKind) =>
+          makeLinearTracker({
+            kind,
+            create: ({ scope }) =>
+              Effect.succeed({ key: `${scope}-1`, url: "https://linear.app/x", displayKey: "x" }),
+          });
+        const BUILT_IN = IssueTrackerKind.make("v3studio");
+        for (const [subject, tracker] of [
+          ["issue", LINEAR],
+          [null, BUILT_IN],
+        ] as const) {
+          const harness = yield* makeHarness({
+            trackers: [filedIn(LINEAR), filedIn(BUILT_IN)],
+            binding: { tracker: LINEAR, scope: "ENG" },
+            issueOverrides: null,
+            workflowRun: {
+              environmentId: ENVIRONMENT_ID,
+              runId: "run-7",
+              workflow: "fix",
+              step: "write",
+            },
+          });
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+                title, status, started_at, updated_at, subject_kind)
+              VALUES ('run-7', 'fix', 1, 't', 'k', 'k', 'running', '2026-08-02T00:00:00.000Z',
+                '2026-08-02T00:00:00.000Z', ${subject})
+            `;
+            const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+            yield* bindings.set({
+              projectId: PROJECT_ID,
+              binding: { tracker: BUILT_IN, scope: "ENG" },
+              updatedAt: "2026-08-03T00:00:00.000Z",
+            });
+          }).pipe(Effect.provideContext(harness.services));
+          expect(yield* harness.call("create_issue", { title: "A part left over" })).toMatchObject({
+            tracker,
+          });
+        }
       }),
     ),
   );
@@ -682,6 +736,60 @@ describe("issue toolkit handlers", () => {
         expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
         const unlinked = yield* harness.call("unlink_issue", { key: "#7" });
         expect(unlinked).toMatchObject({ key: "7", wasLinked: true });
+      }),
+    ),
+  );
+
+  it.effect("knows a thread's link from before its ticket came over from another tracker", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const before: ThreadIssueLink = {
+          tracker: LINEAR,
+          host: "linear.app",
+          scope: "ENG",
+          key: "ENG-7",
+          projectId: PROJECT_ID,
+          url: "https://linear.app/demo/issue/ENG-7",
+          source: "manual",
+          linkedAt: "2026-08-10T00:00:00.000Z",
+          displayKey: "ENG-7",
+          title: "Seven",
+        };
+        const options = {
+          issues: [before, { ...before, key: "ENG-8" }],
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            followed: (link: Parameters<IssueService.IssueService["Service"]["followed"]>[0]) =>
+              Effect.succeed(
+                link.key === "ENG-7"
+                  ? {
+                      ...link,
+                      tracker: GITHUB,
+                      host: "github.com",
+                      scope: "t3tools/t3code",
+                      key: "7",
+                    }
+                  : link,
+              ),
+          },
+        };
+        const linked = (harness: Effect.Success<ReturnType<typeof makeHarness>>) =>
+          Effect.map(harness.call("list_thread_issues", {}), ({ issues }) =>
+            issues.map(({ tracker, key }) => `${tracker} ${key}`),
+          );
+        const unlinking = yield* makeHarness(options);
+        expect(yield* unlinking.call("unlink_issue", { key: "7" })).toMatchObject({
+          url: before.url,
+          wasLinked: true,
+        });
+        expect(yield* linked(unlinking)).toEqual(["linear ENG-8"]);
+
+        // Linked again, it is the ticket here that is linked, once.
+        const linking = yield* makeHarness(options);
+        expect(yield* linking.call("link_issue", { key: "7" })).toMatchObject({
+          alreadyLinked: false,
+        });
+        expect((yield* linked(linking)).toSorted()).toEqual(["github 7", "linear ENG-8"]);
       }),
     ),
   );

@@ -197,7 +197,7 @@ export function WorkflowQuestionCard(props: {
               value={reason.text}
               editable={busy === null && props.canAnswer}
               accessibilityLabel={gt`Reason for ${{ title: view.title }}`}
-              placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
+              placeholder={gt`Why, in a sentence`}
               onChangeText={(text) => setReason({ for: reason.for, text })}
             />
             {reason.text.trim() !== "" ? null : (

@@ -141,6 +141,7 @@ export const dispatcherExperiments = (
         input: Schema.Json,
       }),
       asks: { experiment: "Approve an experiment" },
+      listed: "background",
     },
     Effect.fn(function* (asked, run) {
       yield* T3.title(`Experiment: ${cut(spelled(asked.title), 120)}`);
@@ -184,6 +185,7 @@ export const dispatcherExperiments = (
       const { threadId, ...card } = ready;
       const answer = yield* ask("experiment", {
         kind: "experiment",
+        label: { title: "Asking the owner to approve it" },
         title: cut(
           `Spend at most ${dollars(card.micros)} on this experiment? ${spelled(asked.title)}`,
           200,

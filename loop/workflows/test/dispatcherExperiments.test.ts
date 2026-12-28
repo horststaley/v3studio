@@ -132,6 +132,8 @@ describe("a project's dispatcher proposing an experiment", () => {
         const started = yield* experiments(workflows);
         expect(started).toHaveLength(1);
         expect(told.detail).toContain(`run ${started[0]!.runId}`);
+        // The form by which the list leaves it out of the line a person reads.
+        expect(started[0]!.runId).toMatch(/^[0-9a-f]{32}$/);
         // What the dispatcher's `t3_workflow` goes by, to read its steps.
         expect(started[0]!.subject).toMatchObject({
           kind: "thread",

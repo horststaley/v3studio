@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./state/ticket-import": "./src/state/ticketImport.ts",
+    "./ticket-files": "./src/ticketFiles.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",
@@ -58,6 +60,7 @@
     "./environment-form": "./src/environmentForm.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
+    "./workflow-list": "./src/workflowList.ts",
     "./workflow-settings": "./src/workflowSettings.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",

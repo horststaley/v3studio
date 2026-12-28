@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
@@ -28,6 +29,34 @@ const LINEAR = IssueTrackerKind.make("linear");
 
 const unexpectedTrackerCall = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
+
+const linear = {
+  kind: LINEAR,
+  capabilities: {
+    create: true,
+    edit: true,
+    comment: true,
+    labels: true,
+    assignees: true,
+    reactions: false,
+    templates: false,
+    linkedPullRequests: true,
+    events: true,
+    search: true,
+  },
+  standalone: {
+    tracker: LINEAR,
+    displayName: "Linear",
+    host: "linear.app",
+    scopeNoun: "team",
+    credential: { label: "API key", helpUrl: null },
+  },
+  getViewer: unexpectedTrackerCall("getViewer"),
+  listIssues: unexpectedTrackerCall("listIssues"),
+  getIssue: unexpectedTrackerCall("getIssue"),
+  getComments: unexpectedTrackerCall("getComments"),
+  parseIssueUrl: () => null,
+} satisfies Omit<StandaloneIssueTrackerApi, "probeCredential">;
 
 const readSecrets = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -50,31 +79,7 @@ describe("IssueTrackerConnections", () => {
     let probing = Deferred.makeUnsafe<void>();
     let released = Deferred.makeUnsafe<void>();
     const tracker: StandaloneIssueTrackerApi = {
-      kind: LINEAR,
-      capabilities: {
-        create: true,
-        edit: true,
-        comment: true,
-        labels: true,
-        assignees: true,
-        reactions: false,
-        templates: false,
-        linkedPullRequests: true,
-        events: true,
-        search: true,
-      },
-      standalone: {
-        tracker: LINEAR,
-        displayName: "Linear",
-        host: "linear.app",
-        scopeNoun: "team",
-        credential: { label: "API key", helpUrl: null },
-      },
-      getViewer: unexpectedTrackerCall("getViewer"),
-      listIssues: unexpectedTrackerCall("listIssues"),
-      getIssue: unexpectedTrackerCall("getIssue"),
-      getComments: unexpectedTrackerCall("getComments"),
-      parseIssueUrl: () => null,
+      ...linear,
       probeCredential: ({ token }) =>
         token === "bad"
           ? Effect.fail(
@@ -196,6 +201,104 @@ describe("IssueTrackerConnections", () => {
       yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
       expect(Object.keys(yield* readSecrets)).toHaveLength(1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps what running work began with when a credential can't be removed", () => {
+    const denied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "FileSystem",
+      method: "readFile",
+    });
+    let removable = false;
+    const tracker: StandaloneIssueTrackerApi = {
+      ...linear,
+      probeCredential: unexpectedTrackerCall("probeCredential"),
+    };
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
+              ServerSecretStore.ServerSecretStore.of({
+                ...secrets,
+                get: () =>
+                  Effect.fail(
+                    new ServerSecretStore.SecretStoreReadError({
+                      resource: "the key",
+                      cause: denied,
+                    }),
+                  ),
+                remove: () =>
+                  removable
+                    ? Effect.void
+                    : Effect.fail(
+                        new ServerSecretStore.SecretStoreRemoveError({
+                          resource: "the key",
+                          cause: denied,
+                        }),
+                      ),
+              }),
+            ),
+          ).pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-issue-tracker-denied-test-" }),
+            ),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+      ),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+      const [stayed, moved] = ["stayed" as ProjectId, "moved" as ProjectId];
+      const binding = { tracker: LINEAR, scope: "ENG" };
+      for (const projectId of [stayed, moved]) {
+        yield* bindings.set({ projectId, binding, updatedAt: "1969-01-01T00:00:00.000Z" });
+      }
+      yield* bindings.set({
+        projectId: moved,
+        binding: { tracker: BuiltInIssueTracker.KIND, scope: "ENG" },
+        updatedAt: "1969-03-01T00:00:00.000Z",
+      });
+      const whenItBegan = bindings
+        .list()
+        .pipe(
+          Effect.provideService(
+            IssueTrackerBindings.BindingsAsOf,
+            Effect.succeed("1969-02-01T00:00:00.000Z"),
+          ),
+          Effect.map(Object.fromEntries),
+        );
+
+      yield* Effect.flip(connections.connect({ tracker: LINEAR, token: null }));
+      expect(yield* whenItBegan).toEqual({ stayed: binding, moved: binding });
+
+      // Once it's gone nobody can read with it, and such work still doesn't change trackers.
+      removable = true;
+      yield* connections.connect({ tracker: LINEAR, token: null });
+      const refused = { ...binding, accountId: "disconnected" };
+      expect(yield* whenItBegan).toEqual({ stayed: refused, moved: refused });
+      expect((yield* bindings.list()).has(stayed)).toBe(false);
+
+      // Linked to the tracker again, the project's work goes on with the account it has now.
+      const again = { projectId: stayed, binding, updatedAt: "1971-01-01T00:00:00.000Z" };
+      yield* bindings.set(again);
+      expect(yield* whenItBegan).toEqual({ stayed: binding, moved: refused });
+      expect(yield* bindings.pastAccounts(moved, LINEAR)).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
 

@@ -8,7 +8,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { startLinear } from "./demo-linear.ts";
 import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -21,7 +23,10 @@ export interface Demo {
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
 }
 
-/** A server with made-up projects, threads and tickets and five questions waiting, until the scope closes. */
+/**
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and five
+ * questions waiting, until the scope closes.
+ */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
     const fs = yield* FileSystem.FileSystem;
@@ -33,15 +38,12 @@ export const startDemo = Effect.fn("startDemo")(
       yield* fs.makeDirectory(path.join(baseDir, folder));
     }
     yield* fs.makeDirectory(workspace, { recursive: true });
-    yield* fs.copyFile(
-      path.join(import.meta.dirname, "demo-workflow.js"),
-      path.join(baseDir, "workflows", "demo.ts"),
-    );
     yield* fs.writeFileString(
       path.join(baseDir, "userdata", "settings.json"),
       yield* encodeJson(yield* serverSettings),
     );
 
+    const linear = yield* startLinear(baseDir);
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -51,7 +53,13 @@ export const startDemo = Effect.fn("startDemo")(
             ["--no-browser", "--log-level", "error", workspace],
           ),
           // It prints a pairing code to stdout.
-          { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "inherit",
+            env: linear.env,
+            extendEnv: true,
+          },
         ),
       )
       .pipe(
@@ -62,21 +70,20 @@ export const startDemo = Effect.fn("startDemo")(
           }),
         ),
       );
-    const ask = (kind: string, key: string, ticket?: object) =>
-      encodeJson({ kind, ticket }).pipe(
-        Effect.flatMap((input) =>
+    const start = (workflow: string, input: unknown, key: string) =>
+      encodeJson(input).pipe(
+        Effect.flatMap((json) =>
           run(
             "node",
-            cli("workflow", "start", "demo-ticket", "--input", input).concat([
+            cli("workflow", "start", workflow, "--input", json).concat([
               "--key",
               key,
               "--base-dir",
               baseDir,
             ]),
-          ),
+            // The server's port opens a little before its commands find it; a key starts only once.
+          ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") })),
         ),
-        // The server's port opens a little before its commands find it; a key asks only once.
-        Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
         Effect.mapError((error) => new ScenarioError({ message: String(error) })),
       );
 
@@ -91,13 +98,18 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const { garden } = yield* placeLoop(baseDir, dbPath, (...args) =>
+    const { garden, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
       run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
+    const ask = (kind: string, key: string, ticket?: object) =>
+      start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
     yield* serve;
+    yield* linear.bringOver(port);
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
+    yield* startWork(start, garden);
+    yield* giveChat(dbPath);
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,

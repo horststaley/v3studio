@@ -101,6 +101,7 @@ export const dispatcherQuestions = (
         run: Schema.optional(Schema.String),
       }),
       asks: { question: "Answer a dispatcher" },
+      listed: "background",
     },
     Effect.fn(function* (asked, run) {
       yield* T3.title(`Question: ${cut(spelled(asked.title), 120)}`);
@@ -167,6 +168,7 @@ export const dispatcherQuestions = (
       if ("refused" in ready) return yield* stop(ready.refused);
       const answer = yield* ask(QUESTION, {
         kind: "question",
+        label: { title: "Asking the owner" },
         title: cut(`The dispatcher asks: ${spelled(asked.title)}`, 200),
         choices: [
           ...asked.choices.map(({ label }, index) => ({
@@ -183,7 +185,10 @@ export const dispatcherQuestions = (
         // Taken back, a question ends as one that ran out does, only sooner.
         const ranOut = yield* step(
           "ran-out",
-          { returns: Schema.Boolean, label: kept },
+          {
+            returns: Schema.Boolean,
+            label: { title: "Checking whether the question ran out", ...kept },
+          },
           Effect.map(
             Effect.sync(Date.now),
             (now) =>
@@ -209,7 +214,7 @@ export const dispatcherQuestions = (
       // Kept whole for the watcher, as a run's list entry holds its outcome cut short.
       yield* step(
         "answered",
-        { returns: Schema.Void, label: kept },
+        { returns: Schema.Void, label: { title: "Keeping the answer", ...kept } },
         store.entry(keys.dispatcherAnswer(run.id), Answered).set({
           title: asked.title,
           question: asked.question,

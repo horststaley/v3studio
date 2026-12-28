@@ -85,6 +85,27 @@ export function mayContainStandaloneIssueLink(text: string): boolean {
   return LINEAR_LINK_HINT_PATTERN.test(text);
 }
 
+/** The ticket on this server that a link's issue became, once its project uses this server's tracker. */
+function broughtOverIssue<Project extends LinkProject>(
+  link: { readonly workspace: string; readonly key: string },
+  projects: ReadonlyArray<Project>,
+  trackers: IssueTrackerConnectionList,
+): { readonly project: Project; readonly ref: IssueRef } | null {
+  const own = trackers.trackers.find((connection) => connection.builtIn === true);
+  if (own === undefined) return null;
+  for (const { workspace, projectId, keys } of trackers.broughtOver ?? []) {
+    const key = Object.hasOwn(keys, link.key.toUpperCase())
+      ? keys[link.key.toUpperCase()]
+      : undefined;
+    const project = projects.find(({ id }) => id === projectId);
+    if (key === undefined || project === undefined) continue;
+    if (workspace.toLowerCase() !== link.workspace.toLowerCase()) continue;
+    const scope = key.slice(0, key.lastIndexOf("-"));
+    return { project, ref: { projectId, tracker: own.tracker, host: own.host, scope, key } };
+  }
+  return null;
+}
+
 /**
  * A standalone tracker link resolves through the project bound to its scope, else any bound to
  * the tracker, and only through an account whose credential reaches the workspace it names: team
@@ -99,6 +120,9 @@ function resolveStandaloneIssueLink<Project extends LinkProject>(
   const parsed = trackers === undefined ? null : parseStandaloneIssueLink(url);
   if (parsed === null || trackers === undefined) return null;
   const { tracker, link } = parsed;
+  // A ticket that was brought over opens here, whether or not its old tracker is still connected.
+  const here = broughtOverIssue(link, projects, trackers);
+  if (here !== null) return here;
   const accounts = new Set(
     [...trackers.trackers, ...(trackers.accounts ?? [])]
       .filter(
