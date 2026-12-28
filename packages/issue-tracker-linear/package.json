@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./server/import": "./src/server/LinearImport.ts",
     "./shared/issueUrl": "./src/shared/issueUrl.ts",
     "./server/driver": "./src/server/driver.ts"
   },

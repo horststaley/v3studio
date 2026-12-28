@@ -1,8 +1,10 @@
 // A ticket whose run ended without a merge, started again by its project's dispatcher: end to end
 // on the test V3 Studio of `dispatcher-harness.ts`, its GitHub and its warden stand-ins.
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { issueReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as keys from "../lib/keys.ts";
@@ -270,6 +272,34 @@ describe("starting a ticket again", () => {
       },
       { description: expect.stringContaining("the dispatcher may then start it again") },
     ]);
+  });
+
+  it("says that a run on the tracker the project had before keeps its text", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let card: unknown;
+    await served(
+      w,
+      Effect.fn(function* (workflows) {
+        const before = { ...sample, ...issue, displayKey: "GEN-7", url: URL_7 };
+        const { runId } = yield* workflows.start(
+          "stand-in-picked",
+          { project: "example", issue: before },
+          {
+            idempotencyKey: keys.ticketRun("example", issue),
+            subject: issueReference({ ...before, tracker: IssueTrackerKind.make("before") }),
+          },
+        );
+        yield* workflows.storeSet(keys.followsTicket(runId), true);
+        const asked = yield* propose(workflows, "It drops every item.");
+        card = (yield* workflows.get(asked)).questions[0]?.request;
+      }),
+    );
+    expect(card).toMatchObject({
+      choiceDetails: [
+        { description: "Change it as written; the run going now keeps the text it began with." },
+        {},
+      ],
+    });
   });
 
   it("counts a Yes from when the owner gave it, not from when it was kept", async () => {

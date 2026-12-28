@@ -719,7 +719,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               const fresh = entries
                 .flatMap((entry) => {
                   const created = millisOf(entry.createdAt);
-                  return created === undefined || created < sinceMillis ? [] : [{ entry, created }];
+                  // One that came over from another tracker was opened there, and had its run then.
+                  const old = "broughtOver" in entry && entry.broughtOver === true;
+                  return created === undefined || created < sinceMillis || old
+                    ? []
+                    : [{ entry, created }];
                 })
                 .toSorted((a, b) => a.created - b.created);
               if (
@@ -1994,7 +1998,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ...(identity === undefined
             ? []
             : yield* store.runsWhere({
-                subject: { kind: identity.kind, key: identity.key },
+                subject: identity,
                 skippedTopLevel,
               })),
         ];

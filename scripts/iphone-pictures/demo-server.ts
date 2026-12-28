@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { startLinear } from "./demo-linear.ts";
 import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { waterTicket } from "./demo-tickets.ts";
@@ -42,6 +43,7 @@ export const startDemo = Effect.fn("startDemo")(
       yield* encodeJson(yield* serverSettings),
     );
 
+    const linear = yield* startLinear(baseDir);
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -51,7 +53,13 @@ export const startDemo = Effect.fn("startDemo")(
             ["--no-browser", "--log-level", "error", workspace],
           ),
           // It prints a pairing code to stdout.
-          { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "inherit",
+            env: linear.env,
+            extendEnv: true,
+          },
         ),
       )
       .pipe(
@@ -96,6 +104,7 @@ export const startDemo = Effect.fn("startDemo")(
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
     yield* serve;
+    yield* linear.bringOver(port);
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);

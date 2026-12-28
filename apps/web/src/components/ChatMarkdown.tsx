@@ -117,6 +117,7 @@ import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
+import { TicketFileLink } from "./issue/TicketFile";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
   revealInFileExplorerLabelForKind,
@@ -201,6 +202,7 @@ import {
   resolveIssueLinkTarget,
 } from "@t3tools/client-runtime/issue-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { ticketFileAsset } from "@t3tools/client-runtime/ticket-files";
 import {
   pullRequestLinkPanelTarget,
   startDeferredChangeRequestLinkOpen,
@@ -1711,6 +1713,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
+    const ticketFile = ticketFileAsset(href);
+    if (ticketFile) {
+      return environmentId ? (
+        <TicketFileLink environmentId={environmentId} file={ticketFile}>
+          {hastHasText(node) ? children : undefined}
+        </TicketFileLink>
+      ) : (
+        <span>{children}</span>
+      );
+    }
     // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays text instead of a chip that opens nothing.
     if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
@@ -2076,6 +2088,30 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
+    const ticketFile = ticketFileAsset(classifiedSrc);
+    if (ticketFile && environmentId !== null) {
+      return ticketFile.kind === "image" || ticketFile.kind === "video" ? (
+        <ChatMarkdownAssetImage
+          environmentId={environmentId}
+          resource={ticketFile.resource}
+          alt={altText || ticketFile.name}
+          kind={ticketFile.kind}
+          copyMarkdown={copyMarkdown}
+          standalone={standalone}
+          className={className}
+          style={authoredSizeStyle}
+          imageProps={imageProps}
+          framed={false}
+          onImageExpand={imageExpand}
+        />
+      ) : insideLink ? (
+        <span>{altText || ticketFile.name}</span>
+      ) : (
+        <TicketFileLink environmentId={environmentId} file={ticketFile}>
+          {altText || undefined}
+        </TicketFileLink>
+      );
+    }
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (sourceControlContent && imageSource._tag === "WorkspaceFile") {

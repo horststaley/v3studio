@@ -20,7 +20,9 @@ import {
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
+  type IssueTrackerProjectBinding,
 } from "@t3tools/contracts/issue";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerCredential,
@@ -168,6 +170,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** What came over from another tracker into projects that use V3 Studio's own now. */
+  const broughtOver = Effect.fn("IssueTrackerConnections.broughtOver")(function* (
+    bound: ReadonlyMap<ProjectId, IssueTrackerProjectBinding>,
+  ) {
+    const own = (yield* registry.standalone).find((api) => api.projectIssues !== undefined);
+    if (own?.projectIssues === undefined) return [];
+    const tickets = yield* own.projectIssues
+      .broughtOver()
+      .pipe(Effect.mapError(secretFailure(own.kind, "The tickets could not be read.")));
+    const groups = new Map<
+      string,
+      { workspace: string; projectId: ProjectId; keys: Record<string, string> }
+    >();
+    for (const { workspace, projectId, oldKey, key } of tickets) {
+      if (projectId === null || bound.get(projectId)?.tracker !== own.kind) continue;
+      const id = `${projectId} ${workspace}`;
+      const group = groups.get(id) ?? { workspace, projectId, keys: {} };
+      groups.set(id, group);
+      group.keys[oldKey] = key;
+    }
+    return [...groups.values()];
+  });
+
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: registry.standalone.pipe(
       Effect.flatMap((trackers) =>
@@ -196,9 +221,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
     ),
   }).pipe(
-    Effect.map(({ trackers, accounts, bindings: bound }) => {
+    Effect.bind("broughtOver", ({ bindings: bound }) => broughtOver(bound)),
+    Effect.map(({ trackers, accounts, bindings: bound, broughtOver }) => {
       const all = [...bound];
       return {
+        ...(broughtOver.length === 0 ? {} : { broughtOver }),
         trackers,
         accounts,
         bindings: Object.fromEntries(all.filter(([, binding]) => binding.accountId === undefined)),
@@ -228,11 +255,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
     const clearBindings = (keepAccount = false) =>
-      bindings
-        .removeAccount({ tracker: api.kind, accountId, keepAccount })
-        .pipe(
-          Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
-        );
+      DateTime.now.pipe(
+        Effect.flatMap((now) =>
+          bindings.removeAccount({
+            tracker: api.kind,
+            accountId,
+            keepAccount,
+            removedAt: DateTime.formatIso(now),
+          }),
+        ),
+        Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
+      );
     if (previous === null) {
       // An unreadable credential cannot be restored, so clear bindings before removing it.
       // Keep an added account row until secret removal succeeds so a failed remove stays retryable.
@@ -256,16 +289,14 @@ const make = Effect.gen(function* () {
           return Effect.gen(function* () {
             const updatedAt = DateTime.formatIso(yield* DateTime.now);
             for (const [projectId, binding] of savedBindings) {
-              yield* bindings.set({ projectId, binding, updatedAt });
+              yield* bindings.set({ projectId, binding, updatedAt, restore: true });
             }
           }).pipe(
             Effect.mapError((error) => restoreFailed(new AggregateError([removeCause, error]))),
           );
         }),
       );
-      if (accountId !== null) {
-        yield* clearBindings();
-      }
+      yield* clearBindings();
     } else {
       yield* removeSecret;
       yield* clearBindings().pipe(
