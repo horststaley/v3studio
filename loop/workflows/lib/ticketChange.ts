@@ -42,9 +42,8 @@ const addressOf = (url: string, key: string) => {
   return end === -1 ? url : url.slice(0, end);
 };
 
-/** Queues `event` once for the dispatcher of project entry `name`, if it is on; whether it did. */
+/** Queues `event` once for the dispatcher of project entry `name`; whether it did. */
 const tell = Effect.fn("ticketChange.tell")(function* (
-  loop: Loop,
   name: string,
   projectId: string,
   event: WakeEvent,
@@ -125,7 +124,7 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
       // The owner may have approved it since the first read: the tracker is written before that.
       approved = yield* newer;
       if (!reads(now, approved ?? has)) {
-        edited = yield* tell(loop, name, issue.projectId, {
+        edited = yield* tell(name, issue.projectId, {
           ...news,
           id: `${run.id}/edited/${keys.textDigest(now)}`,
           kind: "edited",
@@ -135,7 +134,7 @@ export const look = Effect.fn("ticketChange.look")(function* (asked: {
   }
   if (approved === undefined) return { changed: null, edited };
   if (asked.merging !== undefined && on) {
-    yield* tell(loop, name, issue.projectId, {
+    yield* tell(name, issue.projectId, {
       ...news,
       id: `${run.id}/again/${asked.merging}`,
       kind: "again",
