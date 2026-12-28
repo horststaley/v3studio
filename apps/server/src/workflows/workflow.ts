@@ -484,20 +484,23 @@ const decodeWithdrawn = Schema.decodeUnknownOption(
     withdrawn: Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
   }),
 );
+const WITHDRAWN = "withdrawn by ";
 const closedDetail = (woke: typeof Woke.Type) => {
   if (woke.withdrawn !== undefined) {
     const { by, reason } = woke.withdrawn;
-    return `withdrawn by ${by}${reason === null ? "" : `: ${reason}`}`;
+    return `${WITHDRAWN}${by}${reason === null ? "" : `: ${reason}`}`;
   }
   return woke.expired ? "timed out" : null;
 };
 /** How a closed question ended, from the detail and result its step keeps. */
 export const closedAs = (detail: string | null, result: Schema.Json): typeof Woke.Type => {
-  const kept = Option.getOrUndefined(decodeWithdrawn(result));
   // An answered question's step has no detail.
-  return kept === undefined
-    ? { expired: detail !== null, value: result }
-    : { expired: true, value: null, ...kept };
+  if (detail === null) return { expired: false, value: result };
+  const kept = Option.getOrUndefined(decodeWithdrawn(result));
+  // A result kept before reasons were cut may be the start of its JSON, as words.
+  const by = detail.startsWith(WITHDRAWN) ? detail.slice(WITHDRAWN.length) : undefined;
+  const withdrawn = kept?.withdrawn ?? (by === undefined ? undefined : { by, reason: null });
+  return { expired: true, value: null, ...(withdrawn === undefined ? {} : { withdrawn }) };
 };
 export const wakeOf = (name: string) => DurableDeferred.make(`wait/${name}`, { success: Woke });
 const finite = [Schema.isFinite()] as const;

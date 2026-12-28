@@ -14,8 +14,6 @@ const CARDS: ReadonlyMap<string, string> = new Map([
 ]);
 /** Who a card says took it back, which its run goes by: `loop/workflows/lib/dispatcherCards.ts`. */
 const BY = "the project's dispatcher";
-/** How many runs a read lists at once. */
-const PAGE = 500;
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -28,25 +26,20 @@ export const cardOf = (run: WorkflowRun, projectId: string) =>
     ? CARDS.get(run.workflow)
     : undefined;
 
-/** The dispatcher's cards that wait for the owner, newest first. */
+/** The dispatcher's open cards, newest first: also of a run that paused with its card up. */
 export const openCards = Effect.fn("dispatch.openCards")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
 ) {
+  const names = new Set(CARDS.values());
   const found: Array<WorkflowRun> = [];
-  let before: string | undefined;
-  for (;;) {
-    const waiting: ReadonlyArray<WorkflowRun> = yield* workflows
-      .list({ status: "waiting", limit: PAGE, ...(before === undefined ? {} : { before }) })
-      .pipe(Effect.mapError(refused));
-    // One answered may wait too, as for its turn to close a ticket.
-    found.push(
-      ...waiting.filter((run) => run.detail !== null && run.detail === cardOf(run, projectId)),
-    );
-    before = waiting.at(-1)?.runId;
-    if (waiting.length < PAGE) return found;
+  for (const { runId, name } of (yield* workflows.questions).toReversed()) {
+    if (!names.has(name)) continue;
+    const { run } = yield* workflows.get(runId);
+    if (cardOf(run, projectId) === name) found.push(run);
   }
-});
+  return found;
+}, Effect.mapError(refused));
 
 /** Takes back an open card of the dispatcher's own. */
 export const takeBack = Effect.fn("dispatch.takeBack")(function* (

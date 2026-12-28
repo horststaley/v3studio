@@ -20,6 +20,9 @@ const REFUSED_FIRST = "The owner had already said no to the card it was to repla
 /** How a run ends whose card the dispatcher took back itself, which wakes it for none of them. */
 const TOOK_BACK = "The dispatcher took it back before the owner answered";
 const GAVE_WAY = `${REPLACED} before the owner answered`;
+/** How one ends that the owner said yes to only after a newer card to change the ticket was up. */
+const NEWER_UP =
+  "Nothing was done: a newer card to change this ticket was up when the owner answered";
 export const tookBack = (run: Pick<Listed, "status" | "detail">) =>
   run.status === "stopped" && (run.detail === TOOK_BACK || run.detail === GAVE_WAY);
 
@@ -35,23 +38,17 @@ export const Replaces = Schema.optional(
 const LOOK_EVERY = "100 millis";
 const LOOKS = 600;
 
+const answeredFirst = (choice: string | null) => (choice === "No" ? REFUSED_FIRST : ANSWERED_FIRST);
+
 /**
- * Takes back `card`, which run `id` replaces; when it `follows`, also the card that took its place
- * meanwhile. Says why run `id`'s own card must go instead, if the owner answered one of them first,
- * and not before `since`.
+ * Takes back the card a new one names; when it `follows`, also the card that took its place
+ * meanwhile. Says why the new card, run `id`'s, must go instead, if the owner answered one first.
  */
-const takeOver = Effect.fn("takeOver")(function* (
-  id: string,
-  card: Card,
-  { follows, since }: { readonly follows: boolean; readonly since: string | undefined },
-) {
+const takeOver = Effect.fn("takeOver")(function* (id: string, card: Card, follows: boolean) {
   for (let old = card; ;) {
     if ((yield* withdraw({ ...old, reason: REPLACED })) === "withdrawn") return undefined;
     const end = yield* questionEnd(old);
-    if (end.state === "answered") {
-      if (since !== undefined && end.at !== null && end.at < since) return undefined;
-      return end.choice === "No" ? REFUSED_FIRST : ANSWERED_FIRST;
-    }
+    if (end.state === "answered") return answeredFirst(end.choice);
     if (end.state !== "withdrawn") return undefined;
     // It was itself to replace one the owner answered first.
     if (end.reason === ANSWERED_FIRST || end.reason === REFUSED_FIRST) return end.reason;
@@ -67,22 +64,71 @@ const takeOver = Effect.fn("takeOver")(function* (
 });
 
 /**
+ * The same of an older card to change the ticket. Only an answer from `since` until the new card
+ * went `up` counts: one before is over, and a later one does nothing.
+ */
+const takeOlder = Effect.fn("takeOlder")(function* (card: Card, since: string, up: string) {
+  if ((yield* withdraw({ ...card, reason: REPLACED })) === "withdrawn") return undefined;
+  const end = yield* questionEnd(card);
+  return end.state === "answered" && end.at !== null && end.at >= since && end.at < up
+    ? answeredFirst(end.choice)
+    : undefined;
+});
+
+/** The ticket a card would change, and the workflow and keys of the project's cards that do. */
+interface Changes {
+  readonly ticket: Issue;
+  readonly workflow: string;
+  readonly keyPrefix: string;
+}
+/**
+ * The runs with a card to change the ticket of run `id`'s: those begun after it, and those before
+ * that weren't over when it `began`.
+ */
+const besides = Effect.fn("besides")(function* (id: string, changes: Changes | undefined) {
+  const none: ReadonlyArray<string> = [];
+  if (changes === undefined) return { newer: none, began: "", older: none };
+  const { workflow, keyPrefix, ticket } = changes;
+  // Newest first, over or not.
+  const all = yield* runs({ workflow, keyPrefix, subject: ticket });
+  const at = all.findIndex((one) => one.id === id);
+  const began = all[at]?.startedAt;
+  if (began === undefined) return { newer: none, began: "", older: none };
+  return {
+    newer: all.slice(0, at).map((one) => one.id),
+    began,
+    older: all
+      .slice(at + 1)
+      .filter(({ endedAt }) => endedAt === null || endedAt >= began)
+      .map((one) => one.id),
+  };
+});
+/** Whether the card of one of these runs was up, by `then` if given, and wasn't taken back. */
+const upBy = Effect.fn("upBy")(function* (ids: ReadonlyArray<string>, name: string, then?: string) {
+  for (const run of ids) {
+    const end = yield* questionEnd({ run, name });
+    if (end.state !== "open" && end.state !== "answered") continue;
+    if (then === undefined || end.asked <= then) return true;
+  }
+  return false;
+});
+
+/**
  * Asks with `card`, the question `name` of `run`, and once it is up takes back the one it replaces,
  * and every older open card to change the same ticket. An answer to one of those that came first
  * stands, and this card goes; answered as well, it counts only after a No.
  */
-export const inPlace = Effect.fn("inPlace")(function* <A, E, R>(
+export const inPlace = Effect.fn("inPlace")(function* <
+  A extends { readonly choice: string; readonly answeredAt?: string },
+  E,
+  R,
+>(
   run: { readonly id: string },
   name: string,
   card: Effect.Effect<Option.Option<A>, E, R>,
   asked: {
     readonly replaces?: typeof Replaces.Type;
-    /** The ticket it would change, and the workflow and keys of the project's cards that do. */
-    readonly changes?: {
-      readonly ticket: Issue | string;
-      readonly workflow: string;
-      readonly keyPrefix: string;
-    };
+    readonly changes?: Changes;
   },
 ) {
   const { replaces, changes } = asked;
@@ -107,32 +153,31 @@ export const inPlace = Effect.fn("inPlace")(function* <A, E, R>(
             }),
           );
           if (mine.state === "none") return yield* Effect.fail(new Error("Its card isn't up"));
-          // Newest first.
-          const same =
-            changes === undefined
-              ? []
-              : yield* runs({
-                  workflow: changes.workflow,
-                  keyPrefix: changes.keyPrefix,
-                  subject: changes.ticket,
-                  status: ["running", "waiting", "paused"],
-                });
-          const at = same.findIndex((one) => one.id === run.id);
-          if (same.slice(0, Math.max(at, 0)).some((one) => one.question?.name === name)) {
+          // Taken back at once by anyone but a newer card, it leaves the older ones as they are.
+          if (mine.state === "withdrawn" && mine.reason !== REPLACED) return true;
+          const { newer, began, older } = yield* besides(run.id, changes);
+          if (yield* upBy(newer, name)) {
             yield* withdraw({ ...own, reason: REPLACED });
             return true;
           }
-          const older = [
-            ...(replaces === undefined ? [] : [{ run: replaces.run, name: replaces.question }]),
-            ...(at === -1 ? [] : same.slice(at + 1)).map((one) => ({ run: one.id, name })),
+          // Of cards to change one ticket the newest stays, so none goes after what replaced one, and
+          // when each was up and answered decides, also of one it names.
+          const looks = [
+            ...(replaces === undefined || older.includes(replaces.run)
+              ? []
+              : [
+                  takeOver(
+                    run.id,
+                    { run: replaces.run, name: replaces.question },
+                    changes === undefined,
+                  ),
+                ]),
+            ...older.map((one) =>
+              takeOlder({ run: one, name }, one === replaces?.run ? "" : began, mine.asked),
+            ),
           ];
-          for (const one of older) {
-            const reason = yield* takeOver(run.id, one, {
-              // Of cards to change one ticket the newest stays, so none goes after what replaced it.
-              follows: changes === undefined,
-              // One it doesn't name, answered before this run began, is no longer in its way.
-              since: one.run === replaces?.run ? undefined : same[at]?.startedAt,
-            });
+          for (const look of looks) {
+            const reason = yield* look;
             if (reason === undefined) continue;
             if ((yield* withdraw({ ...own, reason })) === "withdrawn") return true;
             const said = yield* questionEnd(own);
@@ -144,7 +189,16 @@ export const inPlace = Effect.fn("inPlace")(function* <A, E, R>(
     ],
     { concurrency: "unbounded" },
   );
-  return counts ? answer : Option.none<A>();
+  if (!counts) return Option.none<A>();
+  // A newer card takes this one back, but the owner may have been quicker.
+  const said = Option.getOrUndefined(answer);
+  if (changes === undefined || said === undefined || said.choice === "No") return answer;
+  const late = yield* step(
+    "newer",
+    { returns: Schema.Boolean, label: { title: "Looking for a newer card", bookkeeping: true } },
+    Effect.flatMap(besides(run.id, changes), ({ newer }) => upBy(newer, name, said.answeredAt)),
+  );
+  return late ? yield* stop(NEWER_UP) : answer;
 });
 
 /**

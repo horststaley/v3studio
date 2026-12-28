@@ -491,7 +491,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   one first, that answer stands and the new card is taken back, which the dispatcher is told. If they
   answered both in that moment, only the old one's answer counts, unless it was No. A
   change to a ticket always takes the place of the dispatcher's open change to that ticket, named or
-  not, so an answer can't bring back an older text; other kinds only when named.
+  not, and a Yes to the older one after the newer card went up does nothing, which the dispatcher is
+  told, so an answer can't bring back an older text. Other kinds are replaced only when named.
 - puts one line of advice under an open question of one of the project's ticket runs, or under a
   card of its own: at most 300 characters, or 1,000 where the owner can send it on as their own
   instruction (steps 5 and 6). It answers nothing. The dispatcher is told never to ask the owner to

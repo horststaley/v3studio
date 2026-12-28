@@ -125,9 +125,10 @@ export type WithdrawQuestion = (
   options: { readonly by: string; readonly reason?: string | undefined },
 ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
 /** How a run's question stands: `expired` ran out of time, `none` was never asked or went with its run. */
-export type QuestionEnd =
-  | { readonly state: "open" | "expired" | "none" }
-  | { readonly state: "answered"; readonly choice: string; readonly at: string | null }
+export type QuestionEnd = { readonly state: "none" } | ({ readonly asked: string } & Asked);
+type Asked =
+  | { readonly state: "open" | "expired" }
+  | { readonly state: "answered"; readonly choice: string | null; readonly at: string | null }
   | { readonly state: "withdrawn"; readonly by: string; readonly reason: string | null };
 export type ReadQuestionEnd = (
   runId: string,
@@ -583,7 +584,7 @@ export const withdraw = (options: {
 /**
  * How a question of a run, this one's too, ended: `answered` with the choice and when, `expired`, or
  * `withdrawn` with by whom and why; `open` while it waits, `none` when it was not asked yet or went
- * with its run. Inside `step` or `onEnd` only.
+ * with its run. All but `none` say when it was `asked`. Inside `step` or `onEnd` only.
  */
 export const questionEnd = (options: { readonly run: string; readonly name: string }) =>
   Effect.flatMap(Runs, (runs) => {

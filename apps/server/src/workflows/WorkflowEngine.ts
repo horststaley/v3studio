@@ -1563,10 +1563,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     function* (runId, name) {
       yield* requireRun(runId);
       const open = yield* store.waitAt({ runId, wait: name });
-      if (open !== undefined) return { state: open.request_json === null ? "none" : "open" };
       const claimed = (yield* store.waitsClaimed(runId)).find((wait) => wait.name === name);
       const step = (yield* store.steps(runId)).find((one) => one.name === name);
       if (step?.kind !== "ask") return { state: "none" };
+      const asked = step.started_at;
+      if (open !== undefined) return { state: "open", asked };
       const ended =
         claimed !== undefined
           ? (WorkflowStore.jsonValue(claimed.woke_json ?? "null") as typeof Woke.Type)
@@ -1577,10 +1578,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               )
             : undefined;
       if (ended === undefined) return { state: "none" };
-      if (ended.withdrawn !== undefined) return { state: "withdrawn", ...ended.withdrawn };
-      if (ended.expired) return { state: "expired" };
-      const { choice, answeredAt } = ended.value as AskAnswer<string>;
-      return { state: "answered", choice, at: answeredAt ?? null };
+      if (ended.withdrawn !== undefined) return { state: "withdrawn", asked, ...ended.withdrawn };
+      if (ended.expired) return { state: "expired", asked };
+      // Words, not data, when a server from before reasons were cut kept a long one.
+      const { choice, answeredAt } = Object(ended.value) as Partial<AskAnswer<string>>;
+      return { state: "answered", asked, choice: choice ?? null, at: answeredAt ?? null };
     },
   );
   const advise: Workflows["Service"]["advise"] = Effect.fn("Workflows.advise")(

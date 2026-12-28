@@ -24,6 +24,7 @@ import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, questionEnd, runs, signalAll, start, withdraw, link } from "./stepServices.ts";
 import {
+  closedAs,
   type InRun,
   invoke,
   payloadShape,
@@ -3955,6 +3956,16 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it("a question's end is read from what a server before kept of a long reason", () => {
+  const cut = '{"withdrawn":{"by":"t3 CLI","reason":"xxx…';
+  assert.deepStrictEqual(closedAs("withdrawn by t3 CLI: xxx", cut), {
+    expired: true,
+    value: null,
+    withdrawn: { by: "t3 CLI: xxx", reason: null },
+  });
+  assert.deepStrictEqual(closedAs("timed out", null), { expired: true, value: null });
+});
+
 it.effect("a step reads how a question ended, of a run going or over", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -3968,7 +3979,11 @@ it.effect("a step reads how a question ended, of a run going or over", () =>
             { run, name },
             { idempotencyKey: `end-${++reads}` },
           );
-          return (yield* workflows.waitFor(runId, status("completed"))).result;
+          const { asked, ...end } = (yield* workflows.waitFor(runId, status("completed")))
+            .result as Readonly<Record<string, unknown>>;
+          const step = (yield* workflows.get(run)).steps.find((one) => one.name === name);
+          assert.equal(asked, end.state === "none" ? undefined : step?.startedAt);
+          return end;
         });
         const asks = Effect.fn(function* (key: string) {
           const { runId } = yield* workflows.start("wanting", {}, { idempotencyKey: key });

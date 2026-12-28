@@ -415,6 +415,67 @@ describe("two cards to change one ticket", () => {
     expect(w.tickets.get(ticket)?.body).toBe("It drops the last item. Round once an order.");
   });
 
+  it("never act on the older's, when it comes up only after the newer's", async () => {
+    const LATE =
+      "Nothing was done: a newer card to change this ticket was up when the owner answered";
+    await on((workflows, w) =>
+      Effect.gen(function* () {
+        for (const [turn, said] of ["No", "Yes", undefined, "at once"].entries()) {
+          // Proposed first, but its run can't read the ticket until later.
+          const ticket = `https://linear.app/team/issue/GEN-${turn}`;
+          const older = yield* put(workflows, "proposal", change(ticket, "Round every line"));
+          expect(older.status).toBe("paused");
+          const filed = w.file({ key: `GEN-${turn}`, title: "Fix the cart", body: "As it was." });
+          expect(filed).toBe(ticket);
+          const newer = yield* put(workflows, "proposal", change(ticket, "Round once an order"));
+          if (said === "Yes" || said === "No") {
+            yield* say(workflows, newer.runId, "proposal", said);
+            yield* ends(workflows, newer.runId);
+          }
+          yield* workflows.resume(older.runId);
+          if (said === "at once") {
+            yield* workflows
+              .waitFor(older.runId, (run) => run.detail === "proposal" || run.endedAt !== null)
+              .pipe(Effect.timeout("30 seconds"));
+            yield* say(workflows, older.runId, "proposal", "Yes");
+          }
+          const ended = yield* workflows
+            .waitFor(older.runId, (run) => run.endedAt !== null)
+            .pipe(Effect.timeout("30 seconds"));
+          expect(said === "at once" ? [GAVE_WAY, LATE] : [GAVE_WAY]).toContain(ended.detail);
+          const still = said === "Yes" || said === "No" ? [] : [newer.runId];
+          expect(yield* open(workflows)).toEqual(still);
+          expect(w.tickets.get(ticket)?.body).toBe(
+            said === "Yes" ? "It drops the last item. Round once an order." : "As it was.",
+          );
+          for (const runId of still) yield* workflows.withdraw(runId, "proposal", DISPATCHER);
+        }
+      }),
+    );
+  });
+
+  it("act on one Yes when both are answered as the newer, which names the older, goes up", async () => {
+    await on((workflows, w) =>
+      Effect.gen(function* () {
+        for (let turn = 0; turn < 4; turn++) {
+          const ticket = w.file({ key: `GEN-${turn}`, title: "Fix the cart", body: "As it was." });
+          const older = yield* put(workflows, "proposal", change(ticket, "Round every line"));
+          const newer = yield* put(workflows, "proposal", {
+            ...change(ticket, "Round once an order"),
+            replaces: { run: older.runId, question: "proposal" },
+          });
+          yield* say(workflows, older.runId, "proposal", "Yes");
+          yield* say(workflows, newer.runId, "proposal", "Yes");
+          yield* ends(workflows, older.runId);
+          expect((yield* ends(workflows, newer.runId)).detail).toBe(
+            `Changed GEN-${turn}, approved`,
+          );
+          expect(w.tickets.get(ticket)?.body).toBe("It drops the last item. Round once an order.");
+        }
+      }),
+    );
+  });
+
   it("proposed at the same moment leave one open", async () => {
     await on((workflows, w) =>
       Effect.gen(function* () {

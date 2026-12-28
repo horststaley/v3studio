@@ -702,7 +702,8 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       cardOf("2", OWN, "proposal"),
       cardOf("3", OWN, "close"),
       cardOf("4", OWN, "site"),
-      cardOf("5", OWN, "experiment"),
+      // Its run paused at another step, its card still up.
+      { ...cardOf("5", OWN, "experiment"), status: "paused" as const, detail: "in-place: no" },
       cardOf("answered", OWN),
       // The owner said Yes to this one, which waits for its turn to close the ticket.
       { ...cardOf("closing", OWN, "close"), detail: "closing" },
@@ -712,8 +713,19 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       { ...cardOf("owner's", OWN), workflow: "loop-ask" },
     ];
     const withdrawn: Array<unknown> = [];
+    const open = [
+      ["owner's", "question"],
+      ["merge", "merge"],
+      ["another's", "proposal"],
+      ["answered", "question"],
+      ["5", "experiment"],
+      ["4", "site"],
+      ["3", "close"],
+      ["2", "proposal"],
+      ["1", "question"],
+    ].map(([runId, name]) => ({ runId, name }));
     const workflows = {
-      list: () => Effect.succeed(runs),
+      questions: Effect.succeed(open as never),
       get: (runId: string) =>
         Effect.succeed({
           run: runs.find((run) => run.runId === runId)!,
@@ -862,22 +874,6 @@ it.effect("says in the dispatcher's own words what a proposal changes in a ticke
       });
     }
     expect(started).toHaveLength(1);
-  }),
-);
-
-it.effect("lists an open question behind a page of other waiting runs", () =>
-  Effect.gen(function* () {
-    const others = Array.from({ length: 500 }, (_, index) =>
-      cardOf(`other-${index}`, "project:another"),
-    );
-    const workflows = {
-      list: (filter?: { readonly before?: string }) =>
-        Effect.succeed(filter?.before === "other-499" ? [cardOf("1", OWN)] : others),
-    };
-    const listed = yield* call({ action: "withdraw" }).pipe(
-      Effect.provide(handlersWith(workflows, "dispatcher")),
-    );
-    expect(listed).toMatchObject({ open: [{ runId: "1" }] });
   }),
 );
 
