@@ -56,9 +56,9 @@ interface Page {
 const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
 const NEEDS_YOU = "control:Needs you";
-/** Pull requests and issues share one tab, which starts as pull requests. */
+/** Pull requests and issues share one tab, which starts as pull requests. What opens a menu is no `control:`. */
 const ISSUES = {
-  first: ["control:PRs", "control:Pull requests, switch list", "control:Issues"],
+  first: ["control:PRs", "Pull requests, switch list", "control:Issues"],
   press: ["control:Issues", "control:By project"],
 };
 
@@ -108,7 +108,7 @@ export const PAGES: ReadonlyArray<Page> = [
     name: "ticket",
     ...ISSUES,
     press: [...ISSUES.press, "Water the beds by weather"],
-    shows: "control:Project: Garden",
+    shows: "Assignees",
   },
   {
     name: "tickets-done",
@@ -119,14 +119,14 @@ export const PAGES: ReadonlyArray<Page> = [
   {
     name: "tickets-none",
     ...ISSUES,
-    press: [...ISSUES.press, "control:Project: Garden", "control:Attic"],
+    press: [...ISSUES.press, "Project: Garden", "control:Attic"],
     shows: "No tickets yet",
   },
   // Back to the first project, so that the next pose starts where this one did.
   {
     name: "tickets-switched",
     ...ISSUES,
-    press: [...ISSUES.press, "control:Project: Attic", "control:Garden"],
+    press: [...ISSUES.press, "Project: Attic", "control:Garden"],
     shows: "Say in plain words why a bed was not watered",
   },
 ];

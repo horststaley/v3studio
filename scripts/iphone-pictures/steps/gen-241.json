@@ -1,15 +1,8 @@
 [
   {
     "name": "tickets-garden",
-    "press": [
-      "control:PRs",
-      "control:Pull requests, switch list",
-      "control:Issues",
-      "control:By project",
-      "control:Project:",
-      "control:Garden"
-    ],
-    "shows": "No tickets yet",
+    "press": ["control:PRs", "Pull requests, switch list", "control:Issues", "control:By project"],
+    "shows": "Say in plain words why a bed was not watered",
     "on": ["duo-open", "pro-upright"]
   }
 ]
