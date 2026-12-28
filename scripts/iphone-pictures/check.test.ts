@@ -234,6 +234,44 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    ["control:PRs", "control:Issues", "Issues, switch list", "control:Pull requests"],
+    ["control:Issues", "control:PRs", "Pull requests, switch list", "control:Issues"],
+  ] as const)(
+    "switches the tab that PRs and Issues share to %s, only if it must",
+    ([tab, other, menu, list]) =>
+      Effect.gen(function* () {
+        const pages = [{ name: "list", press: [tab] as const, shows: "a row" }];
+        const pressed = (calls: ReadonlyArray<string>) =>
+          calls
+            .slice(calls.indexOf(`flow run run-duo.json`))
+            .filter((call) => call.startsWith("ax-action activate"))
+            .map((call) => call.replace("ax-action activate ", ""));
+        // What the tab says, and what is in the menu once that is open.
+        let shows: string = other;
+        let open = false;
+        const switched = yield* walk(
+          (call) => {
+            if (call.includes(`activate ${menu}`)) open = true;
+            if (open && call.includes(`activate ${list}`)) shows = tab;
+            return (
+              (call.includes(`expect ${tab} `) && shows !== tab && !(open && list === tab)) ||
+              (call.includes(`expect ${other} `) && shows !== other)
+            );
+          },
+          { pages },
+        );
+        assert.deepEqual(switched.missed, []);
+        assert.include(pressed(switched.calls).join(" > "), [other, menu, list, tab].join(" > "));
+        const already = yield* walk((call) => call.includes(`expect ${other} `), { pages });
+        assert.deepEqual(already.missed, []);
+        assert.notInclude(pressed(already.calls), menu);
+        // A list that never comes is missed.
+        const never = yield* walk((call) => call.includes(`expect ${tab} `), { pages });
+        assert.lengthOf(never.missed, 1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("doesn't press again when the page took the tabs away", () =>
     Effect.gen(function* () {
       const { missed, lostPresses } = yield* walk((call) => call.includes("--selected"));

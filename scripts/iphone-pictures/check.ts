@@ -59,6 +59,19 @@ interface Page {
 const THREAD = "Make remote coding feel local";
 const MERGE = "Merge DEMO-12";
 const NEEDS_YOU = "control:Needs you";
+/** PRs and Issues share a tab, and the app keeps the list that it shows: how to get to each from the other. */
+const SWITCH: Readonly<Record<string, { other: string; menu: string; list: string }>> = {
+  "control:PRs": {
+    other: "control:Issues",
+    menu: "Issues, switch list",
+    list: "control:Pull requests",
+  },
+  "control:Issues": {
+    other: "control:PRs",
+    menu: "Pull requests, switch list",
+    list: "control:Issues",
+  },
+};
 
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
@@ -228,13 +241,18 @@ export const photograph = Effect.fn("photograph")(function* (
   // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
   const activate = (target: string) => sim("ax-action", "activate", target);
   const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
-  // Now and then a press is lost, most often the first after the app starts.
-  const pressTab = Effect.fnUntraced(function* (tab: string) {
-    yield* expected(tab, 1).pipe(
+  /** Waits until this tab is there, or the other one, and returns the one that is. */
+  const tabThere = (tab: string, other = tab) =>
+    expected(tab, 1).pipe(
+      Effect.as(tab),
+      Effect.catch(() => expected(other, 1).pipe(Effect.as(other))),
       // On an open Duo that is turned, the tabs are in the sidebar. An app that is still starting has neither.
       Effect.tapError(() => activate("control:Show sidebar").pipe(Effect.ignore)),
       Effect.retry({ times: 20 }),
     );
+  // Now and then a press is lost, most often the first after the app starts.
+  const pressTab = Effect.fnUntraced(function* (tab: string) {
+    yield* tabThere(tab);
     for (let presses = 1; ; presses++) {
       yield* activate(tab);
       if (yield* succeeds(sim("expect", tab, "--selected", "--timeout", "3"))) return;
@@ -249,6 +267,17 @@ export const photograph = Effect.fn("photograph")(function* (
       }
       yield* Ref.update(noted, (all) => ({ ...all, lostPresses: all.lostPresses + 1 }));
     }
+  });
+  const openTab = Effect.fnUntraced(function* (tab: string) {
+    const shared = SWITCH[tab];
+    // Other pages have a "Needs you" or "issues" of their own, which x86Sim finds before the tab. Chats has none.
+    if (tab === NEEDS_YOU || shared !== undefined) yield* pressTab("control:Chats");
+    if (shared !== undefined && (yield* tabThere(tab, shared.other)) !== tab) {
+      yield* pressTab(shared.other);
+      yield* press(shared.menu);
+      yield* press(shared.list);
+    }
+    yield* pressTab(tab);
   });
   const appState = sim("app-state", APP).pipe(
     Effect.map(({ stdout }) => hidden(stdout)),
@@ -423,9 +452,7 @@ export const photograph = Effect.fn("photograph")(function* (
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
       });
       const [tab = "", ...rest] = page.press;
-      // The Workflows page has a "Needs you" of its own, which x86Sim finds before the tab. Chats has none.
-      const open = (tab === NEEDS_YOU ? pressTab("control:Chats") : Effect.void).pipe(
-        Effect.andThen(pressTab(tab)),
+      const open = openTab(tab).pipe(
         Effect.andThen(Effect.forEach(rest, press, { discard: true })),
         Effect.andThen(ready),
       );
