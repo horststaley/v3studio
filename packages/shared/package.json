@@ -189,7 +189,7 @@
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",
-    "./markdownBareLinks": "./src/markdownBareLinks.ts",
+    "./markdownLiteralText": "./src/markdownLiteralText.ts",
     "./markdownRanges": "./src/markdownRanges.ts",
     "./threadFindText": "./src/threadFindText.ts",
     "./threadSearch": "./src/threadSearch.ts",

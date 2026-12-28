@@ -1,15 +1,24 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain functions over one ticket's text, with a hash
 import * as NodeCrypto from "node:crypto";
-import { bareLinkStarts } from "@t3tools/shared/markdownBareLinks";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { literalTextLookup } from "@t3tools/shared/markdownLiteralText";
 import { type TicketFile, ticketFileUrl } from "@t3tools/shared/ticketFiles";
 import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-linear/server/import";
 
+// Brackets are part of an address in pairs, and a link's also when they are escaped.
+const LINKED = /https?:\/\/(?:\\[!-/:-@[-`{-~]|[^\s<>()\\]|\((?:\\[!-/:-@[-`{-~]|[^\s<>()\\])*\))+/
+  .source;
+const bare = (character: string) => `https?:\\/\\/(?:${character}|\\(${character}*\\))+`;
+const BARE = /[^\s<>()"'`[\]\\]/.source;
+
 /**
  * A web address in ticket text: where a link or picture leads, with the words shown for it, or one
- * standing bare. Either may hold brackets in pairs, and a link's any that are escaped.
+ * standing bare. Full-width marks end a bare one that is ASCII up to there, as in the apps.
  */
-const ADDRESS =
-  /(?:\[([^\]\n]*))?\]\((https?:\/\/(?:\\[!-/:-@[-`{-~]|[^\s<>()\\]|\((?:\\[!-/:-@[-`{-~]|[^\s<>()\\])*\))+)|(https?:\/\/(?:[^\s<>()"'`[\]\\]|\([^\s<>()"'`[\]\\]*\))+)/g;
+const ADDRESS = new RegExp(
+  `(?:\\[([^\\]\\n]*))?\\]\\((${LINKED})|(${bare(`(?=[!-~])${BARE}`)}(?=${SCRIPT_PUNCTUATION.source})|${bare(BARE)})`,
+  "gu",
+);
 
 /** A sentence's or emphasis' marks after a bare address aren't part of it. */
 const addressOf = (linked: string | undefined, bare: string | undefined) =>
@@ -24,7 +33,7 @@ const addressesIn = (text: string) =>
 /** The text with each address of a file that was copied leading to the copy. */
 export function withFiles(text: string, files: ReadonlyMap<string, TicketFile>) {
   if (files.size === 0) return text;
-  const links = bareLinkStarts(text);
+  const isLiteral = literalTextLookup(text);
   return text.replace(
     ADDRESS,
     (whole, _label, linked: string | undefined, bare: string | undefined, at: number) => {
@@ -34,9 +43,9 @@ export function withFiles(text: string, files: ReadonlyMap<string, TicketFile>) 
       const url = ticketFileUrl(file);
       if (linked !== undefined) return `${whole.slice(0, -linked.length)}${url}`;
       // The apps make a link of a bare web address, but not of the server's own.
-      const shown = links.has(at)
-        ? `[${file.fileName.replace(/[&*<[\\\]_`~]/g, "\\$&")}](${url})`
-        : url;
+      const shown = isLiteral(at)
+        ? url
+        : `[${file.fileName.replace(/[&*<[\\\]_`~]/g, "\\$&")}](${url})`;
       return `${shown}${bare!.slice(address.length)}`;
     },
   );

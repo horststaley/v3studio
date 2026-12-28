@@ -63,6 +63,8 @@ describe("the addresses in a ticket's text", () => {
       "~~~sh\ncurl HERE\n~~~",
     ],
     ["one in indented code", `Try:\n\n    ${AT}/plan`, `${AT}/plan`, "plan", "Try:\n\n    HERE"],
+    ["one in square brackets", `[see ${AT}/plan]`, `${AT}/plan`, "plan", "[see [plan.png](HERE)]"],
+    ["full-width marks", `見（${AT}/plan）。`, `${AT}/plan`, "plan", "見（[plan.png](HERE)）。"],
     ["one in quotes", `See "${AT}/plan".`, `${AT}/plan`, "plan", 'See "[plan.png](HERE)".'],
     ["one in a list", `- ${AT}/plan`, `${AT}/plan`, "plan", "- [plan.png](HERE)"],
     ["one in a tag", `<img src="${AT}/plan">`, `${AT}/plan`, "plan", '<img src="HERE">'],
@@ -72,6 +74,13 @@ describe("the addresses in a ticket's text", () => {
     expect(withFiles(text, new Map([[address, FILE]]))).toBe(
       replaced.replace("HERE", ticketFileUrl(FILE)),
     );
+  });
+
+  it("reads each of two addresses with a full-width mark between them", () => {
+    expect([...filesOf([`${AT}/one、${AT}/two`], () => true).keys()]).toEqual([
+      `${AT}/one`,
+      `${AT}/two`,
+    ]);
   });
 
   it("leaves an address it has no other for as it was", () => {
