@@ -718,8 +718,8 @@ export const ticket = workflow(
       }
       return null;
     });
-    // The heads the owner sent back, none of which is reviewed, gated or merged again, and what
-    // they last asked to change.
+    // The heads the owner was asked about up to the last one they sent back, none of which is
+    // reviewed, gated or merged again, and what they last asked to change.
     const returned = new Set<string>();
     let wanted = "";
     /**
@@ -871,7 +871,8 @@ export const ticket = workflow(
         instructions.push({ round, text: reason });
         wanted = reason;
       }
-      returned.add(head);
+      // A Merge they gave an earlier head was for before this: a push back to it isn't what they want.
+      for (const earlier of askedHeads) returned.add(earlier);
       budget++;
       last = `You sent it back: ${wanted}`;
       // The points so far were about the version before what the owner asked for.

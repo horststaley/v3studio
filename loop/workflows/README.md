@@ -77,10 +77,12 @@ head the warden gated.
    which needs a reason and counts only from an app the owner signed in to; from anywhere else it
    stops the run. The reason goes to the builder as written, and every later agent gets it like the
    instructions of step 5. The round after it is one more than the settings give, and goes through
-   CI, every reviewer, any proof and the gate like any other, up to a merge question of its own, which is asked also when a permit lets the merge through. A
-   head the owner sent back is never reviewed, gated or merged again: the warden refuses it too,
-   since the newest answer about that head isn't Merge. If the builder pushes nothing, the owner is
-   asked whether to try again (`unchanged/<round>`). A dispatcher's advice under the question has a
+   CI, every reviewer, any proof and the gate like any other, up to a merge question of its own,
+   which is asked also when a permit lets the merge through. A head the owner sent back is never
+   reviewed, gated or merged again: the warden refuses it too, since the newest answer about that
+   head isn't Merge. Nor is a head they were asked about before it, also after a Merge. If the
+   builder pushes nothing, or goes back to one of these, the owner is asked whether to try again
+   (`unchanged/<round>`). A dispatcher's advice under the question has a
    button that sends the PR back with that advice as the reason, exactly as the card shows it.
 
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that

@@ -287,6 +287,31 @@ describe("a version the owner sends back", () => {
     expect(gated.map((request) => request["head"])).not.toContain(H1);
   });
 
+  it("isn't followed by a merge of an earlier version, on a Merge given before it", async () => {
+    const ended = await runTicket(
+      scenario({
+        // The fix goes back to the first version, whose own card was answered Merge.
+        heads: [H1, H1, H3],
+        answer: (name, world) => {
+          if (name === `merge/${H1}`) world.github.push(7, H2);
+          return name === `merge/${H2}`
+            ? back("Make it blue.")
+            : name === "unchanged/3"
+              ? "Try again"
+              : "Merge";
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(asked(ended.world)).toEqual([
+      `merge/${H1}`,
+      `merge/${H2}`,
+      "unchanged/3",
+      `merge/${H3}`,
+    ]);
+    expect(heads(ended.world)).toEqual([H3]);
+  });
+
   it("stops where the builder pushed nothing, on the owner's word", async () => {
     const ended = await runTicket(
       scenario({

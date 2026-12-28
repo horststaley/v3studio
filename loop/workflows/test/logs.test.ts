@@ -81,6 +81,9 @@ describe("the end of a job's log", () => {
     expect(end("DB_PASSWORD=correcthorsebattery\nexport API_TOKEN='onlylettershere'")).toBe(
       "DB_PASSWORD=[removed]\nexport API_TOKEN='[removed]'",
     );
+    expect(end("APIKEY=correcthorsebattery\nMY_PRIVATEKEY=correcthorsebattery")).toBe(
+      "APIKEY=[removed]\nMY_PRIVATEKEY=[removed]",
+    );
   });
 
   it("keeps a type or a name in an error, which is no secret", () => {
