@@ -4,6 +4,7 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -248,16 +249,27 @@ export function sourceControlHostSettingsSearchId(kind: string) {
   return `source-control-host-${kind}` as const;
 }
 
-/** Each host's own settings: its accounts and token, or the fields of its settings form. */
+/** Each host: its accounts and token, the fields of its settings form, or how to set it up. */
 function sourceControlHostSearchItems(
   definitions: ReadonlyArray<SourceControlDefinition>,
 ): ReadonlyArray<
   SettingsSearchItem & { readonly id: ReturnType<typeof sourceControlHostSettingsSearchId> }
 > {
   return definitions.flatMap((definition) => {
-    if (!definition.settings) return [];
     const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
     const { credentials } = definition;
+    if (!definition.settings) {
+      return [
+        {
+          id: sourceControlHostSettingsSearchId(definition.kind),
+          title: definition.label,
+          to: "/settings/source-control" as const,
+          searchTerms: [`${names} code host install command cli sign in`],
+          environmentOnly: true,
+          scope: "environment-defaults" as const,
+        },
+      ];
+    }
     return [
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
@@ -276,6 +288,19 @@ function sourceControlHostSearchItems(
     ];
   });
 }
+
+export function agentSearchId(driver: string) {
+  return `agent-${driver}` as const;
+}
+
+/** Every agent by name, also one that is not set up and so behind "More agents" or not listed. */
+const AGENT_SEARCH_ITEMS = NEW_PROVIDER_DEFINITIONS.map(({ driverKind, label }) => ({
+  id: agentSearchId(driverKind),
+  title: label,
+  to: "/settings/providers" as const,
+  searchTerms: [driverKind],
+  providerSettingsOnly: true,
+}));
 
 /** For settings that apply to every host. */
 const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
@@ -317,6 +342,8 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Delete inactive worktrees"),
       msg("Delete settled worktrees"),
       msg("Delete unchanged worktrees"),
+      msg("Same as other projects"),
+      msg("Inherit"),
       msg(
         "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
       ),
@@ -339,6 +366,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg("Delete old browser artifacts"),
+      msg("Delete old logs"),
       msg("Delete old rotated logs"),
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
@@ -1096,10 +1124,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-update-checks",
-    title: msg("Provider update checks"),
+    title: msg("Look for new agent versions"),
     to: "/settings/maintenance",
     searchTerms: [
       msg("Updates"),
+      msg("Provider update checks"),
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1141,7 +1170,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [
+      msg("default workspace mode draft local worktree"),
+      msg("As the repository says"),
+      msg("Inherit"),
+    ],
   },
   {
     id: "worktree-submodules",
@@ -1151,6 +1184,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("git submodule init recursive top-level none worktree t3.json"),
+      msg("As the repository says"),
+      msg({ context: "which git submodules" })`All`,
+      msg("Only the repository's own"),
+      msg({ context: "which git submodules" })`None`,
+      msg("Inherit"),
+      msg("Recursive"),
+      msg("Top level only"),
+      msg("Skip"),
     ],
   },
   {
@@ -1383,6 +1424,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
+      msg("More agents"),
       msg("Show in Usage"),
       msg("Native sessions"),
       msg({ context: "settings field, the program a provider runs" })`Command`,
@@ -1636,6 +1678,8 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg("Source control providers"),
+      msg("More code hosts"),
+      msg("Other hosts"),
       msg("Version Control"),
       msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
@@ -1661,11 +1705,16 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Branch naming instructions"),
       msg("Branches"),
       msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
+      msg("Always the same prefix"),
+      msg("A prefix that fits the work"),
+      msg("Static prefix"),
+      msg("Semantic prefix"),
     ],
     environmentOnly: true,
     scope: "project-defaults",
   },
   ...sourceControlHostSearchItems(sourceControlClients.definitions),
+  ...AGENT_SEARCH_ITEMS,
   {
     id: "source-control-writing-style",
     title: msg("Commit and pull request writing"),
@@ -1800,7 +1849,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("T3 Connect"),
     to: "/settings/access",
     targetId: "access-settings",
-    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+    searchTerms: [
+      msg("Connect from anywhere"),
+      msg("From any network, through T3 Connect"),
+      msg("Managed tunnel"),
+      msg("Connect from any network"),
+      msg("managed tunnel cloud other devices remote tunnels limit t3 chat"),
+    ],
     desktopOnly: true,
     cloudBuildOnly: true,
   },
@@ -1826,10 +1881,14 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "hold-webhooks-while-offline",
     localEnvironmentOnly: true,
-    title: msg("Hold webhooks while offline"),
+    title: msg("Keep webhooks while it's off"),
     to: "/settings/access",
     targetId: "access-settings",
-    searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
+    searchTerms: [
+      msg("Hold webhooks while offline"),
+      msg("Hold webhooks"),
+      msg("webhook automations offline queue mailbox t3 connect"),
+    ],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1844,10 +1903,13 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "preview-tunnel",
-    title: msg("Preview tunnel"),
+    title: msg("Open its local sites from other devices"),
     to: "/settings/access",
     targetId: "access-settings",
     searchTerms: [
+      msg("Such as a page an agent is building"),
+      msg("Preview tunnel"),
+      msg("Open local servers elsewhere"),
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
   },
@@ -1890,6 +1952,10 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Pull request sharing"),
     to: "/settings/connections",
     searchTerms: [
+      msg("See pull requests"),
+      msg("See and change them"),
+      msg("Read PRs"),
+      msg("Read and act"),
       `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },

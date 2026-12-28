@@ -20,13 +20,13 @@ import { useSearchableSetting } from "./settingsSearch";
 
 const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: string | Msg }> = [
   { value: "off", label: msg({ context: "pull request routing permission" })`Off` },
-  { value: "read", label: msg("Read PRs") },
-  { value: "read-write", label: msg("Read and act") },
+  { value: "read", label: msg("See pull requests") },
+  { value: "read-write", label: msg("See and change them") },
 ];
 
 const summaryLabels = {
-  "read-write": ({ machines }: { machines: string }) => msg`${{ machines }} read and act`,
-  read: ({ machines }: { machines: string }) => msg`${{ machines }} read PRs`,
+  "read-write": ({ machines }: { machines: string }) => msg`${{ machines }}: see and change`,
+  read: ({ machines }: { machines: string }) => msg`${{ machines }}: see`,
 } as const;
 
 function summarizePullRequestRouting(
@@ -84,9 +84,10 @@ export function PullRequestRoutingSettings({
     >
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         <T>
-          Machines you trust here can read PR data through each other's source control access.
-          Enable both machines. Read and act may use broader permissions than the machine that owns
-          them. This applies only to this device.
+          Lets your environments show each other's pull requests, using each other's sign-in to the
+          code host. Turn it on for both. With “See and change them”, changes can be made with the
+          other environment's sign-in, which may be allowed to do more than yours here. This changes
+          only this device.
         </T>
       </p>
       {environments.map((environment) => (
@@ -113,7 +114,7 @@ export function PullRequestRoutingSettings({
                   if (result._tag === "Failure")
                     toastManager.add({
                       type: "error",
-                      title: gt`Could not save pull request routing permission`,
+                      title: gt`Could not save pull request sharing`,
                     });
                 },
               );
@@ -121,8 +122,8 @@ export function PullRequestRoutingSettings({
           >
             <SelectTrigger
               size="xs"
-              className="w-32"
-              aria-label={gt`${{ environment: environment.label }} pull request routing`}
+              className="w-52"
+              aria-label={gt`${{ environment: environment.label }} pull request sharing`}
             >
               <SelectValue />
             </SelectTrigger>

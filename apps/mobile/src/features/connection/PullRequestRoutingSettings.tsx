@@ -25,18 +25,18 @@ const options: ReadonlyArray<{
   {
     value: "off",
     label: msg({ context: "pull request routing permission" })`Off`,
-    description: msg("Keep source control requests on this environment."),
+    description: msg("Its sign-in is used only for its own pull requests."),
   },
   {
     value: "read",
-    label: msg("Read PRs"),
-    description: msg("Share PR data with other enabled environments."),
+    label: msg("See pull requests"),
+    description: msg("Your other environments can show them with its sign-in."),
   },
   {
     value: "read-write",
-    label: msg("Read and act"),
+    label: msg("See and change them"),
     description: msg(
-      "Actions may use broader source control permissions than the original environment.",
+      "Changes can be made with that environment's sign-in, which may be allowed to do more than yours here.",
     ),
   },
 ];
@@ -49,12 +49,15 @@ export function PullRequestRoutingSettings() {
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  if (catalog.entries.size === 0) return null;
+  const entries = [...catalog.entries.values()].filter(
+    (entry) => entry.enabled && entry.unsupportedReason === undefined,
+  );
+  if (entries.length < 2) return null;
 
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection title={gt`Pull request routing`}>
-        {[...catalog.entries.values()].map((entry) => {
+      <SettingsSection title={gt`Pull request sharing`}>
+        {entries.map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
           const disabled =
@@ -63,7 +66,7 @@ export function PullRequestRoutingSettings() {
             <View key={environmentId}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`${{ environment: entry.target.label }} pull request routing`}
+                accessibilityLabel={gt`${{ environment: entry.target.label }} pull request sharing`}
                 accessibilityState={{ expanded: expanded === environmentId }}
                 className="flex-row items-center gap-3 p-4"
                 onPress={() => setExpanded(expanded === environmentId ? null : environmentId)}
@@ -99,7 +102,7 @@ export function PullRequestRoutingSettings() {
                           setSaving(false);
                           if (result._tag === "Failure")
                             Dialog.alert(
-                              gt`Could not save pull request routing permission`,
+                              gt`Could not save pull request sharing`,
                               gt`Try again before leaving this screen.`,
                             );
                         });
@@ -112,7 +115,7 @@ export function PullRequestRoutingSettings() {
         })}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        {gt`Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.`}
+        {gt`Lets your environments show each other's pull requests, using each other's sign-in to the code host. Turn it on for both. This changes only this device.`}
       </Text>
     </View>
   );

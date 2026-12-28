@@ -419,6 +419,108 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
+describe("EnvironmentProviderSettings agents behind More", () => {
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+  const claude = {
+    ...provider(),
+    instanceId: claudeId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+  };
+  const missingCodex = {
+    ...provider(),
+    installed: false,
+    status: "error" as const,
+    auth: { status: "unknown" as const },
+  };
+  const agent = (name: string) =>
+    page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) });
+
+  it("opens on an agent in use and keeps one that isn't installed behind More", async () => {
+    await setup();
+    await setProviders([missingCodex, claude]);
+    await using _screen = await render(panel());
+    await expect.element(agent("Claude")).toHaveAttribute("aria-current", "true");
+    await expect.element(agent("Codex")).not.toBeInTheDocument();
+
+    await userEvent.click(agent("More agents"));
+    await expect.element(agent("Codex")).toBeVisible();
+  });
+
+  it("lists every agent when none is in use", async () => {
+    await setup();
+    await setProviders([
+      missingCodex,
+      { ...missingCodex, instanceId: claudeId, driver: claude.driver },
+    ]);
+    await using _screen = await render(panel());
+    await expect.element(agent("Codex")).toBeVisible();
+    await expect.element(agent("Claude")).toBeVisible();
+    await expect.element(agent("More agents")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { search: "codex", name: "Codex" },
+    // Never set up, so not listed until something asks for it.
+    { search: "opencode", name: "OpenCode" },
+    { search: "cursor", name: "Grok Build" },
+  ])("opens More and $name when search leads to it", async ({ search, name }) => {
+    await setup();
+    await setProviders([missingCodex, claude]);
+    state.searchTargetId = `agent-${search}`;
+    await using _screen = await render(panel());
+    await expect.element(agent("More agents")).toHaveAttribute("aria-expanded", "true");
+    await expect.element(agent(name)).toHaveAttribute("aria-current", "true");
+  });
+
+  it("opens More again when the same search is repeated after it was folded", async () => {
+    await setup();
+    await setProviders([missingCodex, claude]);
+    state.searchTargetId = "agent-codex";
+    await using screen = await render(panel());
+    await expect.element(agent("More agents")).toHaveAttribute("aria-expanded", "true");
+    state.searchTargetId = null;
+    await screen.rerender(panel());
+    await userEvent.click(agent("More agents"));
+    await expect.element(agent("Codex")).not.toBeInTheDocument();
+
+    state.searchTargetId = "agent-codex";
+    await screen.rerender(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("stays on an agent that is turned off, though it moves behind More", async () => {
+    await setup();
+    const signedOut = { ...provider(), auth: { status: "unknown" as const } };
+    await setProviders([signedOut, claude]);
+    await using screen = await render(panel());
+    await userEvent.click(page.getByRole("switch", { name: "Enable Codex" }).first());
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [codexId]: { driver: signedOut.driver, enabled: false } },
+    };
+    await setProviders([{ ...signedOut, enabled: false }, claude]);
+    await screen.rerender(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("stays on an agent that is signed out there, though it moves behind More", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [codexId]: { driver: provider().driver, enabled: false } },
+    };
+    const off = { ...provider(), enabled: false };
+    await setProviders([{ ...off, auth: { status: "authenticated" } }, claude]);
+    await using screen = await render(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+    page.getByRole("button", { name: "More actions for Codex" }).element().focus();
+    await setProviders([{ ...off, auth: { status: "unauthenticated" } }, claude]);
+    await screen.rerender(panel());
+    await expect.element(agent("Codex")).toHaveAttribute("aria-current", "true");
+    await expect.element(agent("More agents")).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
 describe("EnvironmentProviderSettings instance removal", () => {
   it("offers delete for an ACP instance whose id is a built-in driver's default id", async () => {
     await setup();

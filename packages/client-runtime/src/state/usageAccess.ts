@@ -16,6 +16,7 @@ import type { UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage"
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { isAgentInUse } from "../settingsInUse.ts";
 import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import {
   type AtomCommandResult,
@@ -61,6 +62,11 @@ export function resolveUsageAccess(
   };
 }
 
+/** An agent without an answer. One that is not in use is offered, but nothing waits for it. */
+export interface OpenUsageAccessRequest extends UsageAccessRequest {
+  readonly inUse: boolean;
+}
+
 /**
  * The agents a session can still answer for. A summary lists who was unanswered when its scan
  * began, and a first scan can run long, so it is checked against the live settings.
@@ -70,18 +76,23 @@ export function unansweredUsageAccessRequests(input: {
   readonly summary: Pick<UsageSummary, "accessRequests"> | null;
   /** Null until the environment's settings and provider list have loaded. */
   readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
-}): readonly UsageAccessRequest[] {
+}): readonly OpenUsageAccessRequest[] {
   const { config } = input;
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
   if (!input.canAnswer || config === null) return [];
-  return (input.summary?.accessRequests ?? []).filter(
-    (request) =>
-      config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
+  return (input.summary?.accessRequests ?? []).flatMap((request) => {
+    const provider = config.providers.find(({ instanceId }) => instanceId === request.instanceId);
+    return config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
       // An agent removed or turned off since the scan must not be saved back into settings.
-      config.providers.some(
-        (provider) => provider.instanceId === request.instanceId && provider.enabled,
-      ),
-  );
+      provider?.enabled === true
+      ? [
+          {
+            ...request,
+            inUse: isAgentInUse({ ...request, settings: config.settings, provider, enabled: true }),
+          },
+        ]
+      : [];
+  });
 }
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
@@ -127,6 +138,7 @@ export interface UsageAccessPrompt {
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
+  readonly inUse: boolean;
 }
 
 export const usageAccessPromptKey = ({ environmentId, instanceId }: UsageAccessPrompt): string =>

@@ -9,18 +9,19 @@ import {
 } from "@t3tools/client-runtime/state/issue-trackers";
 import {
   sourceControlClients,
-  sourceControlProviderSummary,
+  sourceControlHostSetup,
+  sourceControlHostStatus,
+  sourceControlToolVersion,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { useEnvironments } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useEnvironmentQuery } from "../../state/query";
@@ -60,7 +61,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={props.title}>
-      <ScrollView
+      <KeyboardScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -69,7 +70,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {props.children}
-      </ScrollView>
+      </KeyboardScrollView>
     </SettingsScreen>
   );
 }
@@ -99,25 +100,32 @@ export function SettingsSourceControlProviderRouteScreen({
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+  const setup = item ? sourceControlHostSetup(item, messages) : null;
   return (
     <DetailPage
       title={
         definition?.label ??
+        item?.label ??
         gt({ context: "settings page of one source control provider" })`Provider`
       }
     >
-      {!environment || !definition ? (
+      {!environment || (!definition && !item) ? (
         <Unavailable />
       ) : (
         <>
           {item ? (
             <Text selectable className="px-2 text-sm text-foreground-muted">
-              {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
+              {[sourceControlToolVersion(item), sourceControlHostStatus(item, messages)]
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
           ) : null}
-          {appSignIn ? (
+          {setup === null ? null : (
+            <Text selectable className="px-2 text-sm text-foreground-muted">
+              {setup}
+            </Text>
+          )}
+          {definition && appSignIn ? (
             <SettingsSection
               title={gt({ context: "settings section title" })`Sign in`}
               footer={gt`A far higher API rate limit than a personal token or CLI login.`}
@@ -131,7 +139,7 @@ export function SettingsSourceControlProviderRouteScreen({
               />
             </SettingsSection>
           ) : null}
-          {!credentials && definition.settings ? (
+          {!credentials && definition?.settings ? (
             <SettingsSection title={gt`Credentials`}>
               <SourceControlHostFieldsForm
                 environment={environment}
@@ -142,7 +150,7 @@ export function SettingsSourceControlProviderRouteScreen({
               />
             </SettingsSection>
           ) : null}
-          {credentials ? (
+          {definition && credentials ? (
             <SettingsSection
               title={
                 appSignIn

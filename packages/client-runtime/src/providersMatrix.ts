@@ -48,6 +48,7 @@ import {
   providerStatusTone,
 } from "./providerStatus.ts";
 import { hasProviderCompatibilityWarning, providerVersionState } from "./providerUpdate.ts";
+import { isAgentInUse } from "./settingsInUse.ts";
 import {
   isProviderCheckPending,
   normalizeProviderAccentColor,
@@ -114,6 +115,8 @@ export interface ProviderCell {
   readonly name: string;
   /** On there, or in some of the selected project's checkouts. */
   readonly enabled: boolean;
+  /** Signed in or turned on there; the rest go behind "More agents". */
+  readonly inUse: boolean;
   readonly state: MatrixState;
 }
 
@@ -364,13 +367,15 @@ export function buildProviderRows(
       );
       const key = providerKey(instance);
       const cells = byProvider.get(key) ?? [];
+      const enabled = enablement.enabled || enablement.mixed;
       cells.push({
         environment: { ...environment, config },
         instance,
         provider,
         projectIds,
         name: instanceName(instance),
-        enabled: enablement.enabled || enablement.mixed,
+        enabled,
+        inUse: isAgentInUse({ ...instance, settings: config.settings, provider, enabled }),
         state: providerCellState(provider, enablement),
       });
       byProvider.set(key, cells);

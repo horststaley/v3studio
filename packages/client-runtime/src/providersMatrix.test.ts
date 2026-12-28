@@ -83,6 +83,14 @@ const claudeRows = (environments: ReadonlyArray<ProvidersEnvironment>) =>
     );
 
 describe("provider accounts across environments", () => {
+  it("marks what is signed in or turned on as in use, on each environment", () => {
+    const inUse = buildProviderRows([environment("mac", [{ auth: maya }])], [], null).map(
+      ({ driver, cells }) => [driver, cells.map((cell) => cell.inUse)],
+    );
+    expect(inUse).toContainEqual(["claudeAgent", [true]]);
+    expect(inUse).toContainEqual(["codex", [false]]);
+  });
+
   it("shares a row only when nothing says the accounts differ", () => {
     expect(
       claudeRows([

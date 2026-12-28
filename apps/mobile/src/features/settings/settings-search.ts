@@ -1,4 +1,6 @@
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
@@ -24,6 +26,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`remote`,
     msg({ context: "settings search keyword" })`linked environments`,
     msg({ context: "settings search keyword" })`link machine`,
+    msg("Pull request sharing"),
+    msg("See pull requests"),
+    msg("See and change them"),
+    msg("Pull request routing"),
+    msg("Read PRs"),
+    msg("Read and act"),
     "tailscale",
   ],
   SettingsAccess: [
@@ -34,6 +42,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`devices`,
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
+    msg("Connect from anywhere"),
+    msg("From any network, through T3 Connect"),
+    msg("Open its local sites from other devices"),
+    msg("Such as a page an agent is building"),
+    msg("Keep webhooks while it's off"),
+    // What these were called before, so a remembered name still leads here.
+    msg("Preview tunnel"),
+    msg("Managed tunnel"),
+    msg("Open local servers elsewhere"),
+    msg("Connect from any network"),
+    msg("Hold webhooks"),
   ],
   SettingsNotifications: [
     msg("Workflows"),
@@ -186,6 +205,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`default workspace`,
+    msg("As the repository says"),
+    msg({ context: "use the inherited value" })`Inherit`,
     msg({ context: "settings search keyword" })`default permissions`,
     msg({ context: "settings search keyword" })`access`,
     msg({ context: "settings search keyword" })`response streaming`,
@@ -228,6 +249,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
+    msg("More agents"),
     msg("Show in Usage"),
     msg("Native sessions"),
     msg("Automatic updates"),
@@ -254,6 +276,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsEnvironmentSourceControl: [
     msg("Source control providers"),
+    msg("More code hosts"),
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
     msg({ context: "settings search keyword" })`co-authors`,
@@ -271,6 +294,18 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`branch prefix`,
     msg({ context: "settings search keyword" })`submodules`,
     msg({ context: "settings search keyword" })`start from remote`,
+    msg("Always the same prefix"),
+    msg("A prefix that fits the work"),
+    msg("As the repository says"),
+    msg({ context: "which git submodules" })`All`,
+    msg("Only the repository's own"),
+    msg({ context: "which git submodules" })`None`,
+    msg("Static prefix"),
+    msg("Semantic prefix"),
+    msg({ context: "use the inherited value" })`Inherit`,
+    msg({ context: "initialize submodules recursively" })`Recursive`,
+    msg("Top level only"),
+    msg({ context: "do not initialize submodules" })`Skip`,
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
@@ -286,6 +321,9 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
+    msg("Look for new agent versions"),
+    msg("Check provider updates"),
+    "provider update checks",
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
@@ -357,3 +395,25 @@ export function filterSettingsSections<
     return kept.length ? [{ ...section, rows: kept }] : [];
   });
 }
+
+/** Every agent and code host by name, for search only: their pages may keep one behind "More". */
+export const NAMED_SETTINGS: readonly (SettingsSearchRow & {
+  readonly page: "SettingsProviderAccounts" | "SettingsEnvironmentSourceControl";
+  /** What the page opens for. */
+  readonly find: string;
+})[] = [
+  ...NEW_PROVIDER_DEFINITIONS.map(({ driverKind, label }) => ({
+    id: `agent-${driverKind}`,
+    label,
+    terms: [driverKind],
+    page: "SettingsProviderAccounts" as const,
+    find: driverKind,
+  })),
+  ...sourceControlClients.definitions.map(({ kind, label, searchKeywords }) => ({
+    id: `code-host-${kind}`,
+    label,
+    terms: searchKeywords ?? [],
+    page: "SettingsEnvironmentSourceControl" as const,
+    find: kind,
+  })),
+];

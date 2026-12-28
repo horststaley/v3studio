@@ -1071,7 +1071,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           : isLocalBackendNetworkAccessible
             ? gt`Remote access is already configured. Change network exposure where the server starts.`
             : currentAuthPolicy === "loopback-browser"
-              ? gt`Only this machine can connect. Restart with a non-loopback host for remote pairing.`
+              ? gt`Only this computer can connect. To let others in, restart the server with its network address.`
               : gt`Network exposure information is unavailable.`
       }
       control={
@@ -1297,7 +1297,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
-                description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
+                description={gt`Opens sites that run on this computer from your other devices.`}
                 managed={previewTunnelDenial}
                 control={
                   <Switch
