@@ -78,10 +78,11 @@ const readBatch = (batch: unknown): { readonly count: number; readonly text: str
 /** Why a batch's message woke the dispatcher: its first news, and how much more came with it. */
 export const whyWoken = (batch: unknown): string => {
   const { count, text } = readBatch(batch);
-  const report = /\b(daily digest|weekly report)\b/i.exec(text.split("\n")[0] ?? "")?.[1];
-  if (report !== undefined) {
-    return report.toLowerCase() === "daily digest" ? "Daily digest" : "Weekly report";
-  }
+  // Looked for after the opening words, which hold the project's name.
+  const report = /, not from the owner\. .*?\b(daily digest|weekly report)\b/.exec(
+    text.split("\n")[0] ?? "",
+  )?.[1];
+  if (report !== undefined) return report === "daily digest" ? "Daily digest" : "Weekly report";
   const first = /^1\. (.*)$/m.exec(text)?.[1];
   const more = count - 1;
   const why = (first === undefined ? undefined : whyOf(first)) ?? "News for it";

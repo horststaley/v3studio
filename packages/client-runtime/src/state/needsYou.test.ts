@@ -225,6 +225,12 @@ describe("needsYouItems", () => {
     expect(about(`${run("run-1").workflow} loop/tries/${"0a".repeat(16)}/`, null)).toEqual([
       expect.stringMatching(/^[A-Z][a-z ]+ · \w+ \d+, [\d:]+\s[AP]M$/),
     ]);
+    // Its key can hold the ticket it was started for, which its shown title then does not.
+    const key = `trigger:["issues","garden",[],""]:https://example.com/LUM-42`;
+    expect(about(`${run("run-1").workflow} ${key}`, ticket)).toEqual([
+      "LUM-42 Faster cache",
+      expect.stringContaining(" · "),
+    ]);
     // An item with no name but its title.
     const page = { label: "Release notes", title: "Release notes", url: "https://example.com/n" };
     expect(about("Nightly check", page)).toEqual(["Release notes", "Nightly check"]);

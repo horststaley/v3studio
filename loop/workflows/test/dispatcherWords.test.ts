@@ -71,9 +71,19 @@ describe("a dispatcher's run, in words", () => {
       "GEN-249 merged, and 1 more thing",
     );
     const report = { kind: "weekly", from: 0, upTo: 1 } as const;
-    expect(whyWoken({ count: 1, text: reportText("example", report, "Facts", undefined) })).toBe(
-      "Weekly report",
-    );
+    // A project's own name can read as the other report's.
+    for (const project of ["example", "daily digest"]) {
+      for (const again of [
+        undefined,
+        { facts: "Facts", missing: [] },
+        { facts: "Facts", missing: ["a fact"] },
+      ]) {
+        const text = reportText(project, { ...report, again }, "Facts", undefined);
+        expect(whyWoken({ count: 1, text })).toBe("Weekly report");
+      }
+      const text = wakeText(project, [event("ended", merged)], { going: 1, number: 2 });
+      expect(whyWoken({ count: 1, text })).toBe("GEN-249 merged");
+    }
   });
 
   it("reads a long message from the start of it the server kept, and one it can't read as news", () => {

@@ -80,13 +80,16 @@ export function needsYouAbout(
   { run, subject }: NeedsYouQuestion,
   locale: string | undefined,
 ): ReadonlyArray<string> {
-  const title = run === null ? [] : [workflowRunTitle(run, undefined, locale)];
-  return subject === null ||
+  // Compared as it is shown: a run with no title of its own can hold its ticket in its key.
+  const title = run === null ? "" : workflowRunTitle(run, undefined, locale);
+  const about =
+    subject === null ||
     subject.label === run?.subject?.kind ||
-    run?.title.includes(subject.label) === true ||
-    (subject.title !== "" && run?.title.includes(subject.title) === true)
-    ? title
-    : [[...new Set([subject.label, subject.title])].filter(Boolean).join(" "), ...title];
+    title.includes(subject.label) ||
+    (subject.title !== "" && title.includes(subject.title))
+      ? ""
+      : [...new Set([subject.label, subject.title])].join(" ").trim();
+  return [about, title].filter(Boolean);
 }
 
 function runSubject(run: WorkflowRun | null): {
