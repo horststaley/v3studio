@@ -260,7 +260,20 @@ describe("searchSettings", () => {
     ["provider update checks", "provider-update-checks"],
     ["hold webhooks while offline", "hold-webhooks-while-offline"],
     ["preview tunnel", "preview-tunnel"],
-  ])("still finds a renamed setting by its old name: %s", (query, id) => {
+    ["open local servers elsewhere", "preview-tunnel"],
+    ["connect from any network", "t3-connect"],
+    ["read and act", "pull-request-routing"],
+    ["static prefix", "worktree-branch-naming"],
+    ["Connect from anywhere", "t3-connect"],
+    ["See pull requests", "pull-request-routing"],
+    ["See and change them", "pull-request-routing"],
+    ["Always the same prefix", "worktree-branch-naming"],
+    ["A prefix that fits the work", "worktree-branch-naming"],
+    ["As the repository says", "worktree-submodules"],
+    ["Only the repository's own", "worktree-submodules"],
+  ])("finds a renamed setting by its old name and by the words on it: %s", (query, id) => {
+    // T3 Connect's own row is in the desktop app only.
+    env.isElectron = true;
     expect(searchSettings(query)[0]?.id).toBe(id);
   });
 });

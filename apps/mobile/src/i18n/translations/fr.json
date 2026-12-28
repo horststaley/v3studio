@@ -1741,7 +1741,7 @@
   "91f39260b17d267c": "Mention de licence",
   "49cdf81a7cacba8c": "Mentions légales",
   "bb788c36a3814065": "Choisissez ce qu’affiche la barre latérale ; Paramètres y est toujours. Ne concerne que cet appareil.",
-  "2633e0c0b6b7e278": "La barre latérale affiche tout ceci, avec Paramètres toujours en dernier. Ne concerne que cet appareil.",
+  "1d8e836a3f2c8465": "La barre latérale affiche les onglets dans cet ordre, avec Paramètres toujours en dernier. Ne concerne que cet appareil.",
   "069ec520646f0666": ["Les ", ["count"], " premiers sont vos onglets ; les autres sont en haut de Paramètres, toujours le dernier onglet. Ne concerne que cet appareil."],
   "38c9bebe3dc47521": "Les onglets masqués n’apparaissent qu’ici.",
   "7ab6ee084822c3f4": ["Configurer ", ["product"]],

@@ -1741,7 +1741,7 @@
   "91f39260b17d267c": "License notice",
   "49cdf81a7cacba8c": "Legal",
   "bb788c36a3814065": "Choose what the side bar shows; Settings is always there. This changes only this device.",
-  "2633e0c0b6b7e278": "The side bar shows all of these, with Settings always last. This changes only this device.",
+  "1d8e836a3f2c8465": "The side bar shows tabs in this order, with Settings always last. This changes only this device.",
   "069ec520646f0666": ["The first ", ["count"], " are your tabs; the rest are at the top of Settings, which is always the last tab. This changes only this device."],
   "38c9bebe3dc47521": "Hidden tabs show only here.",
   "7ab6ee084822c3f4": ["Set up ", ["product"]],

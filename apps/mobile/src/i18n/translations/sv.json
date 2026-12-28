@@ -1741,7 +1741,7 @@
   "91f39260b17d267c": "Licensmeddelande",
   "49cdf81a7cacba8c": "Juridiskt",
   "bb788c36a3814065": "Välj vad sidofältet visar; Inställningar finns alltid där. Gäller bara den här enheten.",
-  "2633e0c0b6b7e278": "Sidofältet visar alla dessa, med Inställningar alltid sist. Gäller bara den här enheten.",
+  "1d8e836a3f2c8465": "Sidofältet visar flikarna i den här ordningen, med Inställningar alltid sist. Gäller bara den här enheten.",
   "069ec520646f0666": ["De första ", ["count"], " är dina flikar; resten finns högst upp i Inställningar, som alltid är sista fliken. Gäller bara den här enheten."],
   "38c9bebe3dc47521": "Dolda flikar visas bara här.",
   "7ab6ee084822c3f4": ["Konfigurera ", ["product"]],

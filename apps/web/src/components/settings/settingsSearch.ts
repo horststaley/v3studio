@@ -1177,6 +1177,8 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("git submodule init recursive top-level none worktree t3.json"),
+      msg("As the repository says"),
+      msg("Only the repository's own"),
     ],
   },
   {
@@ -1687,6 +1689,8 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Branch naming instructions"),
       msg("Branches"),
       msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
+      msg("Always the same prefix"),
+      msg("A prefix that fits the work"),
     ],
     environmentOnly: true,
     scope: "project-defaults",
@@ -1827,7 +1831,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("T3 Connect"),
     to: "/settings/access",
     targetId: "access-settings",
-    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+    searchTerms: [
+      msg("Connect from anywhere"),
+      "connect from any network",
+      msg("managed tunnel cloud other devices remote tunnels limit t3 chat"),
+    ],
     desktopOnly: true,
     cloudBuildOnly: true,
   },
@@ -1879,6 +1887,7 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "access-settings",
     searchTerms: [
       "preview tunnel",
+      "open local servers elsewhere",
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
   },
@@ -1921,7 +1930,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Pull request sharing"),
     to: "/settings/connections",
     searchTerms: [
-      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
+      msg("See pull requests"),
+      msg("See and change them"),
+      `pull request routing trusted environments shared credentials permissions read and act actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {

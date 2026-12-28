@@ -93,7 +93,19 @@ describe("settings that got a new name", () => {
     ["Semantic prefix", "SettingsWorktrees"],
     ["Check provider updates", "SettingsEnvironmentMaintenance"],
     ["Provider update checks", "SettingsEnvironmentMaintenance"],
-  ])("finds %s by its old name", (query, id) => {
+    ["Read and act", "SettingsEnvironments"],
+    ["Connect from anywhere", "SettingsAccess"],
+    ["Open its local sites from other devices", "SettingsAccess"],
+    ["Keep webhooks while it's off", "SettingsAccess"],
+    ["Pull request sharing", "SettingsEnvironments"],
+    ["See pull requests", "SettingsEnvironments"],
+    ["See and change them", "SettingsEnvironments"],
+    ["Always the same prefix", "SettingsWorktrees"],
+    ["A prefix that fits the work", "SettingsWorktrees"],
+    ["As the repository says", "SettingsWorktrees"],
+    ["Only the repository's own", "SettingsWorktrees"],
+    ["Look for new agent versions", "SettingsEnvironmentMaintenance"],
+  ])("finds the page by %s, an old name or the words on it", (query, id) => {
     const rows = [{ id, label: "Its page" }];
     expect(filterSettingsSections([{ rows }], query)).toEqual([{ rows }]);
   });

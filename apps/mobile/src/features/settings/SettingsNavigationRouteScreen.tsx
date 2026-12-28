@@ -57,7 +57,7 @@ export function SettingsNavigationRouteScreen() {
           {!customizable
             ? gt`Choose what the side bar shows; Settings is always there. This changes only this device.`
             : rail
-              ? gt`The side bar shows all of these, with Settings always last. This changes only this device.`
+              ? gt`The side bar shows tabs in this order, with Settings always last. This changes only this device.`
               : gt`The first ${{ count: capacity }} are your tabs; the rest are at the top of Settings, which is always the last tab. This changes only this device.`}
           {customizable && hidden.length > 0 ? `\n${gt`Hidden tabs show only here.`}` : null}
         </Text>
