@@ -8,7 +8,8 @@ import type { LinearRelationKind, LinearTicket } from "@t3tools/issue-tracker-li
 // Brackets are part of an address in pairs, and a link's also when they are escaped.
 const LINKED = /https?:\/\/(?:\\[!-/:-@[-`{-~]|[^\s<>()\\]|\((?:\\[!-/:-@[-`{-~]|[^\s<>()\\])*\))+/
   .source;
-const bare = (character: string) => `https?:\\/\\/(?:${character}|\\(${character}*\\))+`;
+const bare = (character: string) =>
+  `https?:\\/\\/(?:${character}|\\(${character}*\\)|\\[${character}*\\](?!\\())+`;
 const BARE = /[^\s<>()"'`[\]\\]/.source;
 
 /**
