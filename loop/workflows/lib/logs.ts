@@ -37,10 +37,11 @@ const PRINTED: ReadonlyArray<readonly [RegExp, string]> = [
 /**
  * The last `limit` characters of `read`, the end of a job's log, from a line's start: without
  * colours, GitHub's time on each line, or anything shaped like a secret. `whole` says nothing
- * came before `read`; `cut`, whether something was left out.
+ * came before `read`; `cut`, whether something was left out. The line `read` starts in the middle
+ * of goes, since a secret without its start isn't known as one: `end` is empty if it is the only one.
  */
 export const logEnd = (read: string, whole: boolean, limit: number) => {
-  const from = whole ? 0 : read.indexOf("\n") + 1;
+  const from = whole ? 0 : read.indexOf("\n") + 1 || read.length;
   // Cleaned before it is looked through and looked through before it is cut, so neither a colour
   // nor the cut can split a secret past the patterns.
   const lines = NodeUtil.stripVTControlCharacters(read.slice(from))

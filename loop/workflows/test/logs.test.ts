@@ -29,6 +29,12 @@ describe("the end of a job's log", () => {
     expect(end(`${"x".repeat(50)}\u{1f600}${"y".repeat(9)}`, 10)).toBe("y".repeat(9));
   });
 
+  it("leaves out a line whose start wasn't read, also when it is the only one", () => {
+    const rest = "A".repeat(LOG_LIMIT * 2);
+    expect(logEnd(rest, false, LOG_LIMIT)).toEqual({ end: "", cut: true });
+    expect(logEnd(`${rest}\nafter`, false, LOG_LIMIT)).toEqual({ end: "after", cut: true });
+  });
+
   it("gives every failed job a share of what a brief takes", () => {
     expect(logShare(1)).toBe(LOG_LIMIT);
     expect(logShare(100) * 100).toBeLessThanOrEqual(LOGS_LIMIT);

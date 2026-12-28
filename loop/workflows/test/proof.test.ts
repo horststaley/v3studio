@@ -1778,7 +1778,7 @@ const withoutProofs = () => {
     [/\nimport \* as proving from "\.\/lib\/proving\.ts";/, ""],
     [/\n {4}const proofs = proving\.proofsOf\([\s\S]*?\n {4}\}\);\n/, "\n"],
     [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
-    [/proving\.mergeWhy\(proofs, head, held\)/, "held"],
+    [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
     [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
     [
       /\n {6}if \(proofs !== undefined\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,

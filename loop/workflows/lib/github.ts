@@ -337,7 +337,9 @@ const jobLog = async (
   }
   const { text, whole } = await endOfBody(log);
   const read = logEnd(text, whole, limit);
-  return read.end === "" ? { why: "it is empty" } : read;
+  return read.end !== ""
+    ? read
+    : { why: whole ? "it is empty" : "its last line is too long to show" };
 };
 
 /** The end of each failed check's log. One that can't be read says why, and never fails the step. */
