@@ -1006,13 +1006,35 @@ describe("LinearTicketImport", () => {
         closeReason: "canceled",
       });
       expect(yield* stateOf("DEMO-3")).toMatchObject({ name: "Canceled", closeReason: "canceled" });
+      expect((yield* ticket("DEMO-2")).closedAt).toBe("2026-02-01T00:00:00.000Z");
+
+      // Also when a backup calls canceled what is completed here.
+      const backup = yield* BuiltInIssueBackup.exportTickets;
+      yield* BuiltInIssueBackup.importTickets({
+        ...backup,
+        scopes: backup.scopes.map((scope) => ({
+          ...scope,
+          states: [{ name: "Done", category: "closed", closeReason: "canceled" }],
+        })),
+        issues: backup.issues.slice(0, 1).map((issue) => ({
+          ...issue,
+          number: 900,
+          state: "Done",
+          source: { id: "another", workspace: "demo", keys: ["DEMO-900"], content: "" },
+        })),
+      });
+      expect(yield* stateOf("DEMO-900")).toMatchObject({ closeReason: "canceled" });
     }).pipe(
       Effect.provide(
         freshServer(
           linearStandIn(
             world([
               linearIssue("DEMO-1", { state: { name: "Done", type: "completed" } }),
-              linearIssue("DEMO-2", { state: { name: "Done", type: "canceled" } }),
+              linearIssue("DEMO-2", {
+                state: { name: "Done", type: "canceled" },
+                completedAt: "2026-01-20T00:00:00.000Z",
+                canceledAt: "2026-02-01T00:00:00.000Z",
+              }),
               linearIssue("DEMO-3", { state: { name: "Canceled", type: "canceled" } }),
             ]),
           ),

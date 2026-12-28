@@ -202,6 +202,11 @@ function toTicket(
   history: ReadonlyArray<ImportHistory>,
 ): LinearTicket {
   const closed = CLOSED_STATE_TYPES.includes(issue.state.type);
+  // One that was done before it was canceled, or the reverse, may have both dates.
+  const closedAt =
+    issue.state.type === "completed"
+      ? (issue.completedAt ?? issue.canceledAt)
+      : (issue.canceledAt ?? issue.completedAt);
   return {
     id: issue.id,
     key: issue.identifier,
@@ -219,7 +224,7 @@ function toTicket(
     by: writerOf(issue.creator, issue.externalUserCreator, issue.botActor),
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
-    closedAt: closed ? (issue.completedAt ?? issue.canceledAt ?? issue.updatedAt) : null,
+    closedAt: closed ? (closedAt ?? issue.updatedAt) : null,
     comments: byTime(comments).map((comment) => ({
       body: comment.body,
       by: writerOf(comment.user, comment.externalUser, comment.botActor),

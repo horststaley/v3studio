@@ -303,6 +303,35 @@ export interface TicketImport {
   readonly skipped: ReadonlyArray<string>;
 }
 
+/** The state's name under `prefix`, added when it has none like it. */
+export const stateIn = Effect.fn("BuiltInIssueBackup.stateIn")(function* (
+  prefix: string,
+  { name, category, closeReason }: TicketBackup["scopes"][number]["states"][number],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const known = yield* sql<{
+    readonly name: string;
+    readonly category: string;
+    readonly close_reason: string | null;
+  }>`
+    SELECT name, category, close_reason FROM builtin_issue_states WHERE prefix = ${prefix}
+  `;
+  // Open there and closed here would close the ticket, and canceled there and completed here would
+  // call it done, so such a state gets a name of its own. Only Linear's can differ so.
+  for (let nth = 0; ; nth++) {
+    const wanted = nth === 0 ? name : `${name} (Linear${nth === 1 ? "" : ` ${nth}`})`;
+    const found = known.find((state) => state.name.toLowerCase() === wanted.toLowerCase());
+    if (found?.category === category && found.close_reason === closeReason) return found.name;
+    if (found !== undefined) continue;
+    yield* sql`
+      INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+      VALUES (${prefix}, ${wanted}, ${category}, ${closeReason},
+        (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${prefix}))
+    `;
+    return wanted;
+  }
+});
+
 /**
  * Writes one ticket whole: its row, labels, comments and history. Answers false and writes nothing
  * when its key is in use, unless it is to `replace` that ticket, or when it is here under another
@@ -390,6 +419,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
   return yield* sql
     .withTransaction(
       Effect.gen(function* () {
+        const states = new Map<string, string>();
         for (const scope of backup.scopes) {
           yield* sql`
             INSERT INTO builtin_issue_scopes (prefix, next_number, created_at)
@@ -398,12 +428,7 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
           `;
           // A state or label this server lacks is added after its own, which stay as they are.
           for (const state of scope.states) {
-            yield* sql`
-              INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
-              VALUES (${scope.prefix}, ${state.name}, ${state.category}, ${state.closeReason},
-                (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${scope.prefix}))
-              ON CONFLICT (prefix, name) DO NOTHING
-            `;
+            states.set(`${scope.prefix} ${state.name}`, yield* stateIn(scope.prefix, state));
           }
           for (const label of scope.labels) {
             yield* sql`
@@ -418,7 +443,8 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
         const unnamed: string[] = [];
         for (const issue of backup.issues) {
           const key = `${issue.prefix}-${issue.number}`;
-          if (!(yield* writeTicket(issue))) {
+          const state = states.get(`${issue.prefix} ${issue.state}`) ?? issue.state;
+          if (!(yield* writeTicket({ ...issue, state }))) {
             skipped.push(key);
             continue;
           }

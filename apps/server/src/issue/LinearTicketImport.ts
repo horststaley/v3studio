@@ -50,7 +50,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { type BackupTicket, writeTicket } from "./BuiltInIssueBackup.ts";
+import { type BackupTicket, stateIn, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
 import { LINEAR_KEY, noteFirstFree, noteGivenOut, raiseCounters } from "./givenOutKeys.ts";
@@ -446,34 +446,6 @@ const make = Effect.gen(function* () {
       `;
     }
     return fetched;
-  });
-
-  /** The state's name under `prefix`, added when it has none like it. */
-  const stateIn = Effect.fn("LinearTicketImport.stateIn")(function* (
-    prefix: string,
-    { name, category, closeReason }: LinearTicket["state"],
-  ) {
-    const known = yield* sql<{
-      readonly name: string;
-      readonly category: string;
-      readonly close_reason: string | null;
-    }>`
-      SELECT name, category, close_reason FROM builtin_issue_states WHERE prefix = ${prefix}
-    `;
-    // Open there and closed here would close the ticket, and canceled there and completed here
-    // would call it done, so such a state gets a name of its own.
-    for (let nth = 0; ; nth++) {
-      const wanted = nth === 0 ? name : `${name} (Linear${nth === 1 ? "" : ` ${nth}`})`;
-      const found = known.find((state) => state.name.toLowerCase() === wanted.toLowerCase());
-      if (found?.category === category && found.close_reason === closeReason) return found.name;
-      if (found !== undefined) continue;
-      yield* sql`
-        INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
-        VALUES (${prefix}, ${wanted}, ${category}, ${closeReason},
-          (SELECT COUNT(*) FROM builtin_issue_states WHERE prefix = ${prefix}))
-      `;
-      return wanted;
-    }
   });
 
   const settle = (job: JobRow, sourceId: string, outcome: Standing, unread: UnreadFile[] = []) =>
