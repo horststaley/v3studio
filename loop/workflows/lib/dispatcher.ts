@@ -36,7 +36,21 @@ import {
 } from "./wakes.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
-const { workflow, step, agent, sleep, wait, title, stop, skip, start, store, issues, every } = T3;
+const {
+  workflow,
+  step,
+  agent,
+  sleep,
+  wait,
+  title,
+  subject,
+  stop,
+  skip,
+  start,
+  store,
+  issues,
+  every,
+} = T3;
 /** A page of the tracker's listing, as `issues.listPage` gives it. */
 type IssuePage =
   ReturnType<typeof issues.listPage> extends Effect.Effect<infer A, infer _E, infer _R> ? A : never;
@@ -304,6 +318,9 @@ export const dispatcherWorkflow = (
           `${earlier.unknown} isn't a thread ${name}'s dispatcher made in its project: name one it made, or none`,
         );
       }
+      // Its row opens the chat it goes on with before anything wakes it. No project: a dispatcher
+      // reads and cancels the runs about its project, and this one isn't its to cancel.
+      if (earlier.thread !== null) yield* subject({ threadId: earlier.thread });
       const brief = yield* step(
         "thread/brief",
         { returns: Schema.String, label: kept },

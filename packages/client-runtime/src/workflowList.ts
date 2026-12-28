@@ -24,6 +24,7 @@ import {
   workflowRunTitle,
   workflowStepOutcomeAmong,
   workflowStepTitle,
+  workflowDay,
   workflowWakes,
 } from "./workflows.ts";
 
@@ -294,16 +295,13 @@ export interface WorkflowWakeDay {
 export function workflowWakeDays(
   steps: ReadonlyArray<WorkflowStep>,
   resolve: M,
-  { locale, nowMs }: WorkflowClock,
+  clock: WorkflowClock,
 ): ReadonlyArray<WorkflowWakeDay> {
-  const dayOf = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-  const timeOf = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  const dayOf = (at: number) => workflowDay(at, clock);
+  const timeOf = new Intl.DateTimeFormat(clock.locale, { hour: "numeric", minute: "2-digit" });
   const named = new Map([
-    [
-      dayOf.format(nowMs - 86_400_000),
-      resolve(msg({ context: "the day before today" })`Yesterday`),
-    ],
-    [dayOf.format(nowMs), resolve(msg({ context: "this day" })`Today`)],
+    [dayOf(clock.nowMs - 86_400_000), resolve(msg({ context: "the day before today" })`Yesterday`)],
+    [dayOf(clock.nowMs), resolve(msg({ context: "this day" })`Today`)],
   ]);
   const days = new Map<string, WorkflowWakeLine[]>();
   const shown = steps.filter((step) =>
@@ -313,7 +311,7 @@ export function workflowWakeDays(
     right.startedAt.localeCompare(left.startedAt),
   )) {
     const started = Date.parse(step.startedAt);
-    const day = dayOf.format(started);
+    const day = dayOf(started);
     put(days, named.get(day) ?? day, {
       step: step.name,
       time: timeOf.format(started),

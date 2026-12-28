@@ -2990,16 +2990,13 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
         yield* agents.started(chat.runId, "wake/0");
         yield* agents.end(chat.runId, "wake/0", { reply: "Two runs are going." });
         yield* workflows.waitFor(chat.runId, (run) => run.detail === "news");
-        // The same dispatcher's next run, with no chat yet, and one a person started.
-        const input = { held: true };
-        const next = yield* workflows.start("chatRun", input, { ...titled, idempotencyKey: "k2" });
-        const mine = yield* workflows.start("chatRun", input, {
-          ...titled,
-          idempotencyKey: "client:k3",
-        });
-        for (const { runId } of [next, mine]) {
-          yield* workflows.waitFor(runId, (run) => run.detail === "hold");
-        }
+        // The same dispatcher's next run, which has woken no chat yet.
+        const next = yield* workflows.start(
+          "chatRun",
+          { held: true },
+          { ...titled, idempotencyKey: "k2" },
+        );
+        yield* workflows.waitFor(next.runId, (run) => run.detail === "hold");
         const timed = yield* Workflows.startByHand(workflows, {
           workflow: "timer",
           idempotencyKey: "tap",
@@ -3017,9 +3014,10 @@ it.effect("a list says how a workflow's runs are listed, and a run reads as its 
         assert.equal(kept?.progress?.step?.title, "Waiting for news");
         assert.isString(kept?.thread?.threadId);
         assert.isUndefined(kept?.byHand);
-        const threadOf = (runId: string) => runs.find((run) => run.runId === runId)?.thread;
-        assert.deepEqual(threadOf(next.runId), kept?.thread);
-        assert.isUndefined(threadOf(mine.runId));
+        assert.notEqual(kept?.thread?.threadId, "chat");
+        // Until then its subject says which chat it keeps.
+        const fresh = runs.find((run) => run.runId === next.runId);
+        assert.deepEqual(fresh?.thread, { threadId: "chat", environmentId: null });
         const slept = runs.find((run) => run.runId === timed.runId);
         assert.isTrue(slept?.byHand);
         assert.isUndefined(slept?.thread);

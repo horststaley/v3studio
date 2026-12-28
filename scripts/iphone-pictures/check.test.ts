@@ -351,14 +351,13 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("misses a page whose field is covered, unless that is a known fault", () =>
+  it.effect("misses a page whose field is covered", () =>
     Effect.gen(function* () {
       const screen = `\n@e1 textfield "Reason" value="Why" [focused] [covered] (6,5)`;
       const covered = yield* walk(() => false, { screen });
-      assert.deepEqual(covered.knownFaults, ["duo-open answering"]);
       assert.deepEqual(
         covered.missed.map(({ step }) => step),
-        stepsOf(PHONE, PAGES).filter((step) => step !== "duo-open answering"),
+        stepsOf(PHONE, PAGES),
       );
       const others = `\n@e1 textfield "Reason" [focused] (6,5)\n@e2 button "Merge it" [covered] (6,9)`;
       const { missed, knownFaults } = yield* walk(() => false, { screen: others });

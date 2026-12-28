@@ -82,7 +82,7 @@ export function needsYouAbout({ run, subject }: NeedsYouQuestion): ReadonlyArray
     run?.title.includes(subject.label) === true ||
     (subject.title !== "" && run?.title.includes(subject.title) === true)
     ? title
-    : [[subject.label, subject.title].filter(Boolean).join(" "), ...title];
+    : [[...new Set([subject.label, subject.title])].filter(Boolean).join(" "), ...title];
 }
 
 function runSubject(run: WorkflowRun | null): {

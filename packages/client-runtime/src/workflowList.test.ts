@@ -20,6 +20,7 @@ import {
   workflowListWords,
   workflowWakeDays,
 } from "./workflowList.ts";
+import { withWorkflowRun } from "./workflows.ts";
 
 const here = EnvironmentId.make("here");
 const at = (minute: number) => `2026-11-02T15:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -315,6 +316,11 @@ describe("the list of work", () => {
         detail: "sleep until",
         ...progress({ name: "until", kind: "sleep", wakesAt: "2026-11-05T15:00:00.000Z" }),
       }),
+      run("next year", {
+        status: "waiting",
+        detail: "sleep until",
+        ...progress({ name: "until", kind: "sleep", wakesAt: "2027-11-02T15:50:00.000Z" }),
+      }),
       run("news", { status: "waiting", detail: "events 9" }),
       run("queued", { status: "waiting", detail: "queue builders" }),
     ]);
@@ -330,6 +336,7 @@ describe("the list of work", () => {
     expect(words.slice(1).map(({ line }) => line)).toEqual([
       expect.stringMatching(/^Wakes at \d+:50\s[AP]M$/),
       expect.stringMatching(/^Wakes on Nov \d at \d+:\d\d\s[AP]M$/),
+      expect.stringMatching(/^Wakes on Nov \d, 2027 at \d+:50\s[AP]M$/),
       "Waiting for news",
       "Waiting for its turn",
     ]);
@@ -372,6 +379,7 @@ describe("a dispatcher's log", () => {
           startedAt: at(3),
         }),
         step("wake/1/0", { title: "You answered: Yes", status: "running", startedAt: at(4) }),
+        step("long ago", { title: "It began", startedAt: "2025-11-02T15:00:00.000Z" }),
       ],
       mSource,
       clock,
@@ -386,6 +394,20 @@ describe("a dispatcher's log", () => {
         ["The beans merged", "Next come the peas."],
       ],
       ["Yesterday", ["Started", "Two beds are dug."]],
+      ["Nov 2, 2025", ["It began", null]],
     ]);
+  });
+
+  it("names a dispatcher's run read on its own by its project, from its steps' chat", () => {
+    const old = run("old", { workflow: "keeper", title: "garden's dispatcher", ...done(1) });
+    const { runs } = withWorkflowRun(
+      { workflows, runs: [], questions: [] },
+      {
+        run: old,
+        steps: [step("thread"), step("ask", { kind: "ask", threadId: null })],
+        references: [],
+      },
+    );
+    expect(runs[0]?.thread).toEqual({ threadId: "chat-garden", environmentId: null });
   });
 });

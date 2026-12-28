@@ -177,6 +177,10 @@ describe("the list of runs", () => {
     expect(
       told({ status: "completed", endedAt: at(1), detail: `Started. It tells you: run ${other}` }),
     ).toBe("Done: Started. It tells you");
+    // Any other value of that shape is the workflow's own word, as a build's hash is.
+    expect(told({ status: "completed", endedAt: at(1), detail: `Deployed ${other}` })).toBe(
+      `Done: Deployed ${other}`,
+    );
     expect(told({ status: "cancelled", endedAt: at(1), detail: "superseded" })).toBe(
       "Cancelled: superseded",
     );

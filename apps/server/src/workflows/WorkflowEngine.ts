@@ -117,6 +117,12 @@ const namesProject = (subjectJson: string | null) => {
   const { address } = WorkflowStore.subjectOf(subjectJson);
   return typeof (address as { readonly projectId?: unknown } | null)?.projectId === "string";
 };
+/** The thread a run is about, when its subject names one. */
+const threadOfSubject = (subject: WorkflowRun["subject"]): WorkflowRun["thread"] => {
+  const threadId = (subject?.address as { readonly threadId?: unknown } | null | undefined)
+    ?.threadId;
+  return typeof threadId === "string" ? { threadId, environmentId: null } : undefined;
+};
 const END_TRIES = 5;
 // How long a cancelled run's cleanup rests after each failed try before the sweep tries again.
 const END_AFTER = ["5 minutes", "20 minutes", "80 minutes", "5 hours"] as const;
@@ -1263,29 +1269,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             .filter((row) => dispatchers.includes(row.workflow) || !namesProject(row.subject_json))
             .map((row) => row.run_id),
         );
-        // Until a dispatcher's new run has its chat, it stands for the one its last run kept.
-        const chatless = missing.filter(
-          (row) =>
-            dispatchers.includes(row.workflow) &&
-            row.ended_at === null &&
-            !row.idempotency_key.startsWith(BY_HAND) &&
-            !threads.has(row.run_id),
-        );
-        const chats = new Map(threads);
-        for (const row of chatless) {
-          const before = yield* store.threadBefore(row.run_id);
-          if (before !== undefined) chats.set(row.run_id, before);
-        }
         const next = new Map<string, Where>();
         const runs = rows.map((row) => {
           const progress = fetched.get(row.run_id);
-          const thread = chats.get(row.run_id);
+          const thread = threads.get(row.run_id);
           const where = whereByRun.get(row.run_id) ?? {
             ...(progress === undefined ? {} : { progress: namedNow(row.workflow, progress) }),
             ...(thread === undefined ? {} : { thread }),
           };
           next.set(row.run_id, where);
-          return { ...toRun(row), ...where };
+          const run = toRun(row);
+          // Until a dispatcher's new run has woken its chat, its subject says which chat it keeps.
+          const about =
+            where.thread === undefined && dispatchers.includes(row.workflow)
+              ? threadOfSubject(run.subject)
+              : undefined;
+          return { ...run, ...where, ...(about === undefined ? {} : { thread: about }) };
         });
         whereByRun = next;
         const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));

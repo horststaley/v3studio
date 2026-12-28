@@ -450,7 +450,7 @@ function WorkflowRuns() {
               role="tab"
             />
           </View>
-          {lists.every(({ list }) => list.projects.length === 0) ? (
+          {lists.every(({ list }) => list.projects.length === 0 && list.background.length === 0) ? (
             <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
               {shown === "running" ? gt`No work is under way.` : gt`No work yet.`}
             </Text>
@@ -459,7 +459,7 @@ function WorkflowRuns() {
             <EnvironmentRuns
               key={environment.environmentId}
               environmentId={environment.environmentId}
-              label={lists.length > 1 ? environment.label : null}
+              label={environments.length > 1 ? environment.label : null}
               workflows={snapshot.workflows}
               list={list}
             />

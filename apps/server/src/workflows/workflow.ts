@@ -1325,14 +1325,13 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     /**
      * The kinds of question this workflow asks, each with the label a list shows, in the order
      * to show them: an `ask` names one as its `kind`. A question of a kind that is not here is
-     * listed as Other.
+     * asked all the same.
      */
     readonly asks?: AskKinds;
     /**
-     * For runs that are not work a person follows. `"background"` ones, such as a timer or a
-     * watcher, sit behind one line at the end of the list unless they ask, fail or pause.
-     * `"dispatcher"` is for one long run that stands for a project's dispatcher: its row opens
-     * the chat of its latest agent step.
+     * `"background"`: runs no one follows, such as a timer, behind one line at the list's end
+     * unless they ask, fail or pause. `"dispatcher"`: the one long run that keeps a project's
+     * dispatcher chat (its latest agent step's, else its `subject`), titled apart from others'.
      */
     readonly listed?: WorkflowListed;
     /**

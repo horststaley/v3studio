@@ -13,6 +13,7 @@ import { View } from "react-native";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -142,7 +143,7 @@ export function WorkflowQuestionCard(props: {
           </View>
         ))}
         {reason === null ? null : (
-          <View className="gap-1">
+          <KeyboardScrollTarget className="gap-1">
             <TextInput
               autoFocus
               value={reason.text}
@@ -158,7 +159,7 @@ export function WorkflowQuestionCard(props: {
                 </T>
               </Text>
             )}
-          </View>
+          </KeyboardScrollTarget>
         )}
         {thread === null || props.onOpenThread === null ? null : (
           <Button

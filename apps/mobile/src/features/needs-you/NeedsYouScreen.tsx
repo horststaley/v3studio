@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
+import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { useLayoutSettled } from "../../native/native-layout-metrics";
@@ -158,7 +159,7 @@ export function NeedsYouScreen() {
   return (
     <View className="flex-1 flex-row">
       <View className="w-96 border-r border-border-subtle">{list}</View>
-      <ScreenScrollView
+      <KeyboardScrollView
         key={open.key}
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -166,7 +167,7 @@ export function NeedsYouScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
       >
         <NeedsYouCard item={open} />
-      </ScreenScrollView>
+      </KeyboardScrollView>
     </View>
   );
 }

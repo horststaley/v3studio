@@ -264,6 +264,8 @@ describe("a project's dispatcher", () => {
             yield* workflows.waitFor(first?.runId ?? "", (now) => now.status === "completed");
             yield* w.watch;
             yield* w.restsAt("events/2");
+            expect((yield* w.dispatcherRun)?.runId).not.toBe(first?.runId);
+            expect((yield* w.dispatcherRun)?.subject).toBeUndefined();
           }),
         );
       }),
@@ -444,6 +446,8 @@ describe("a project's dispatcher", () => {
           Effect.gen(function* () {
             yield* w.watch;
             yield* w.restsAt("events/1");
+            // Its row opens the chat it goes on with, and no project's dispatcher may cancel it.
+            expect((yield* w.dispatcherRun)?.subject?.address).toEqual({ threadId: "thread-1" });
           }),
         );
       }),

@@ -226,6 +226,9 @@ describe("needsYouItems", () => {
     // Titled by the ticket's other number, as one imported from another tracker has.
     expect(about("OLD-7: Faster cache", ticket)).toEqual(["OLD-7: Faster cache"]);
     expect(about("Nightly check", ticket)).toEqual(["LUM-42 Faster cache", "Nightly check"]);
+    // An item with no name but its title.
+    const page = { label: "Release notes", title: "Release notes", url: "https://example.com/n" };
+    expect(about("Nightly check", page)).toEqual(["Release notes", "Nightly check"]);
     expect(about("Nightly check", { label: "thread", title: "", url: null })).toEqual([
       "Nightly check",
     ]);

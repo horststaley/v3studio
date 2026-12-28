@@ -278,7 +278,10 @@ describe("WorkflowInbox", () => {
       questions: [],
     };
     const onOpenThread = vi.fn();
-    await using screen = await render(inbox({ onOpenThread }));
+    const onOpenDefinitions = vi.fn();
+    await using screen = await render(inbox({ onOpenThread, onOpenDefinitions }));
+    await screen.getByRole("button", { name: "Edit workflow code" }).click();
+    expect(onOpenDefinitions).toHaveBeenCalledOnce();
     await screen.getByRole("option", { name: /The garden's dispatcher/ }).click();
     expect(onOpenThread).toHaveBeenCalledWith("k", { threadId: "chat", environmentId: null });
 

@@ -277,9 +277,18 @@ export function withWorkflowRun(
   if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
     return snapshot;
   }
+  // The server gives a run's chat with its lists alone; read on its own, its steps tell it.
+  const chat = detail.steps.findLast((step) => step.kind === "agent" && step.threadId !== null);
+  const run =
+    detail.run.thread !== undefined || chat?.threadId == null
+      ? detail.run
+      : {
+          ...detail.run,
+          thread: { threadId: chat.threadId, environmentId: chat.environmentId },
+        };
   return {
     ...snapshot,
-    runs: [...snapshot.runs, detail.run],
+    runs: [...snapshot.runs, run],
     questions: [...snapshot.questions, ...(detail.questions ?? [])],
   };
 }
@@ -694,14 +703,17 @@ const progressTitle = (run: WorkflowRun, name: string, resolve: M): string | nul
 };
 
 const wakeFormats = new Map<string, Intl.DateTimeFormat>();
-const wakeFormat = (locale: string | undefined, part: "day" | "time") => {
+const WAKE_PARTS = {
+  day: { month: "short", day: "numeric" },
+  dayOfYear: { month: "short", day: "numeric", year: "numeric" },
+  year: { year: "numeric" },
+  time: { hour: "numeric", minute: "2-digit" },
+} as const;
+const wakeFormat = (locale: string | undefined, part: keyof typeof WAKE_PARTS) => {
   const key = `${part}:${locale ?? ""}`;
   const known = wakeFormats.get(key);
   if (known !== undefined) return known;
-  const made = new Intl.DateTimeFormat(
-    locale,
-    part === "day" ? { month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" },
-  );
+  const made = new Intl.DateTimeFormat(locale, WAKE_PARTS[part]);
   wakeFormats.set(key, made);
   return made;
 };
@@ -712,20 +724,27 @@ export interface WorkflowClock {
   readonly nowMs: number;
 }
 
+/** The day a time is on, with its year once that isn't this year. */
+export const workflowDay = (at: number, { locale, nowMs }: WorkflowClock): string => {
+  const year = wakeFormat(locale, "year");
+  const part = year.format(at) === year.format(nowMs) ? "day" : "dayOfYear";
+  return wakeFormat(locale, part).format(at);
+};
+
 /** When a sleeping run goes on: "Wakes at 3:40 PM", with the day once it isn't today. */
 export function workflowWakes(
   wakesAt: string | undefined,
   resolve: M,
-  { locale, nowMs }: WorkflowClock,
+  clock: WorkflowClock,
 ): string {
   const at = wakesAt === undefined ? NaN : Date.parse(wakesAt);
   if (!Number.isFinite(at)) {
     return resolve(msg({ context: "what a workflow run is doing now" })`Waiting`);
   }
-  const [day, time] = [wakeFormat(locale, "day"), wakeFormat(locale, "time").format(at)];
-  return day.format(at) === day.format(nowMs)
+  const [day, time] = [workflowDay(at, clock), wakeFormat(clock.locale, "time").format(at)];
+  return day === workflowDay(clock.nowMs, clock)
     ? resolve(msg`Wakes at ${{ time }}`)
-    : resolve(msg`Wakes on ${{ day: day.format(at) }} at ${{ time }}`);
+    : resolve(msg`Wakes on ${{ day }} at ${{ time }}`);
 }
 
 // The services a step's failure can name, by what their tools and addresses say in it.
@@ -852,7 +871,7 @@ export function workflowPauseAction(
 }
 
 /** Another run's id in what a run came to, as "Started <id>": for an agent to use, not to read. */
-const RUN_ID = /:?(?: run)? \b[0-9a-f]{32}\b/g;
+const RUN_ID = /(?::? run|(?<=^Started)) [0-9a-f]{32}\b/g;
 
 /**
  * What a run is at right now, as the line under its title, in its workflow's words. A step or
