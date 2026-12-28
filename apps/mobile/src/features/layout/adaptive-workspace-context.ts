@@ -29,6 +29,9 @@ export interface AdaptiveWorkspaceActions {
   /** Shows the sidebar, setting aside the keyboard or an inspector that took its room. */
   readonly revealPrimarySidebar: () => void;
   readonly setPrimarySidebarVisible: (visible: boolean) => void;
+  /** What the list column of the tab on screen reports; see `floating-sidebar.ts`. */
+  readonly nativeSidebarStartsToMove: (comes: boolean) => void;
+  readonly nativeSidebarSettles: (onScreen: boolean, arrived: boolean) => void;
   /**
    * Opens a workspace tab with its list and, with columns, the page it last showed. `keepPages`
    * keeps listed pages such as the new-chat flow on top, for a split expanding rather than a switch.
@@ -64,6 +67,8 @@ interface WorkspacePaneStateValue {
    * (the unfolded Duo). The native split switches between them as a rotation starts.
    */
   readonly sidebarByOrientation: { readonly landscape: boolean; readonly portrait: boolean } | null;
+  /** Changes when the split must be told again which way `sidebarByOrientation.portrait` is. */
+  readonly sidebarOrder: number;
 }
 
 const compactLayout = deriveLayout({ width: 0, height: 0 });
@@ -87,6 +92,8 @@ export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutVal
   togglePrimarySidebar: () => undefined,
   revealPrimarySidebar: () => undefined,
   setPrimarySidebarVisible: () => undefined,
+  nativeSidebarStartsToMove: () => undefined,
+  nativeSidebarSettles: () => undefined,
   openWorkspaceTab: () => undefined,
   setAuxiliaryPaneWidth: () => undefined,
   nativeInspectorWidth: 0,
@@ -98,6 +105,7 @@ export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>(
   primarySidebarSearchQuery: "",
   sidebarToggleable: false,
   sidebarByOrientation: null,
+  sidebarOrder: 0,
 });
 
 /** The window's layout and the workspace's actions. Toggling a pane doesn't re-render readers. */

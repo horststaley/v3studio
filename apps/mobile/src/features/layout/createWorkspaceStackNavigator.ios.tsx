@@ -46,6 +46,7 @@ import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
+import { useFloatingSidebarColumns } from "./useFloatingSidebarColumns";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
@@ -207,7 +208,6 @@ function WorkspaceColumns(
   const gt = useGT();
   const {
     layout,
-    setPrimarySidebarVisible,
     toggleAuxiliaryPane,
     startNewTask,
     openWorkspaceTab,
@@ -316,6 +316,7 @@ function WorkspaceColumns(
     primaryKey: props.primary.key,
     navigation: props.navigation,
   });
+  const sidebarColumns = useFloatingSidebarColumns(hostRef);
   const threadParams = props.detail.findLast((route) => route.name === "Thread")?.params;
   const pullRequestParams = props.detail.findLast(isPullRequestRoute)?.params;
   const selectedPullRequestKey =
@@ -397,11 +398,6 @@ function WorkspaceColumns(
               layout.variant === "medium",
             )
       }
-      onDisplayModeWillChange={({ nativeEvent }) => {
-        if (layout.variant !== "medium") return;
-        if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
-      }}
       displayModeButtonVisibility="never"
       presentsWithGesture
       showInspector={showInspector}
@@ -418,7 +414,7 @@ function WorkspaceColumns(
         preferredInspectorColumnWidthOrFraction: inspectorWidth,
       }}
     >
-      <Split.Column>
+      <Split.Column {...sidebarColumns.list}>
         <Stack.Host>
           <ColumnScreen
             descriptor={primary}
@@ -433,7 +429,7 @@ function WorkspaceColumns(
           />
         </Stack.Host>
       </Split.Column>
-      <Split.Column>
+      <Split.Column {...sidebarColumns.page}>
         <Stack.Host>
           <Stack.Screen
             screenKey="workspace-empty"
