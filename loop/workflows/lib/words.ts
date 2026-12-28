@@ -25,7 +25,7 @@ const family = (model: Model | undefined) =>
 
 const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/** What the builder or the dispatcher is called: its model's family, else what it does. */
+/** What the builder or the planner is called: its model's family, else what it does. */
 export const agentWord = (model: Model | undefined, otherwise: string) =>
   family(model) ?? otherwise;
 
@@ -104,7 +104,7 @@ export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) 
 
 type Ticket = { readonly displayKey: string; readonly title: string };
 
-/** What the dispatcher was asked to do, as its step's sheet shows it. */
+/** What the planner was asked to do, as its step's sheet shows it. */
 export const planTask = (ticket: Ticket) =>
   `Plan the work for ${ticket.displayKey}: ${ticket.title}`;
 
@@ -286,7 +286,7 @@ const approvedBy = (reviewers: number) =>
 export const gateOutcome = (asked: boolean, reviewers: number) => (gated: Gate) => {
   if (gated.allow) return "Cleared to merge";
   const read = conditionsOf(gated.reasons);
-  if (read === null) return "Not merged: the warden couldn't check it";
+  if (read === null) return "Not merged: the server couldn't check it";
   const merge = read.get("merge") ?? null;
   const rules = merge === null ? [] : ruleReasons(merge);
   const refused = [...read].flatMap(([name, why]) => (why === null ? [] : [{ name, why }]));

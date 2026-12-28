@@ -771,10 +771,21 @@ export interface Ended {
   readonly references: ReadonlyArray<WorkflowRunReference>;
 }
 
+// The words settingsWords.test.ts keeps off the loop's settings page.
+const INSIDE = /\b(warden|gates?|gated|sweeps?|prox(y|ies))\b/i;
+
 /** Fails a test whose run shows, without all its steps, one only its author has a name for. */
 export const plainSteps = (
   steps: ReadonlyArray<Pick<WorkflowStep, "name" | "kind" | "title" | "bookkeeping">>,
 ) => {
+  const inside = steps.filter(
+    (step) => step.bookkeeping !== true && step.title !== undefined && INSIDE.test(step.title),
+  );
+  if (inside.length > 0) {
+    throw new Error(
+      `Steps in the loop's own words: ${inside.map((step) => step.title).join(", ")}`,
+    );
+  }
   const unnamed = steps.filter(
     // A wait for a time or for a place in a pool has the app's words.
     (step) =>

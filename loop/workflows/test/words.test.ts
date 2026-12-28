@@ -335,7 +335,7 @@ describe("the gate's outcome", () => {
   it("reads an allowed gate and a reply it can't read without the warden's words", () => {
     expect(gateOutcome(false, 2)(gate([], true))).toBe("Cleared to merge");
     expect(gateOutcome(false, 2)(gate(["reading the PR from GitHub: HTTP 502"]))).toBe(
-      "Not merged: the warden couldn't check it",
+      "Not merged: the server couldn't check it",
     );
   });
 });

@@ -276,7 +276,7 @@ export const ticket = workflow(
       ticketFacts(issue),
     );
     const builder = words.agentWord(p.builder, "The builder");
-    const dispatcher = words.agentWord(p.dispatch, "The dispatcher");
+    const planner = words.agentWord(p.dispatch, "The planner");
     const reviewerWord = words.reviewerWords(p.reviewers);
     if (facts.closed) return yield* skip(`${facts.displayKey} is closed`);
     const at = { repo: p.repo, base: p.base };
@@ -297,12 +297,12 @@ export const ticket = workflow(
       returns: Dispatch,
       timeout: span(p.timeouts.dispatch),
       label: {
-        title: `${dispatcher} is reading the ticket`,
+        title: `${planner} is reading the ticket`,
         task: words.planTask(ticketText),
         outcome: (read) =>
           read.decision === "build"
-            ? `${dispatcher} planned the work`
-            : `${dispatcher} declined it: ${read.reason}`,
+            ? `${planner} planned the work`
+            : `${planner} declined it: ${read.reason}`,
       },
     });
     yield* step(
@@ -424,8 +424,8 @@ export const ticket = workflow(
                 title: "Adding the permit",
                 outcome: (added) =>
                   added.added
-                    ? "The warden added the permit"
-                    : { text: "The warden didn't add the permit", points: added.reasons },
+                    ? "The server added the permit"
+                    : { text: "The server didn't add the permit", points: added.reasons },
               },
             },
             warden.permit(p.warden, { run: run.id, question: "permit/pickup" }),
@@ -754,7 +754,7 @@ export const ticket = workflow(
             returns: Gate,
             retry: { times: 5, schedule: Schedule.exponential("10 seconds") },
             label: {
-              title: "Asking the warden's gate",
+              title: "Checking whether it may merge",
               group: words.round(round),
               outcome: words.gateOutcome(askedHeads.has(head), p.reviewers.length),
             },
@@ -842,7 +842,7 @@ export const ticket = workflow(
         const again = yield* cards.refused(
           `refused/${round}/${attempt}`,
           { ticket: facts.displayKey, why, timeout: span(p.timeouts.question) },
-          { title: "Asks you whether to gate it again", group: words.round(round) },
+          { title: "Asks you whether to try the merge again", group: words.round(round) },
         );
         if (!again) return yield* stopWith(`not merged: ${why}`, `refused/${round}/${attempt}`);
       }
@@ -1265,7 +1265,7 @@ workflow(
   "loop-sweep",
   {
     version: 1,
-    title: "Ticket sweep",
+    title: "Look for new tickets",
     description: `Every ${sweep}, starts a loop-ticket run for any open loop ticket that has none.`,
     outcome: sweptText,
     payload: Tick,
