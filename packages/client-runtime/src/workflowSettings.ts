@@ -7,6 +7,7 @@ import type {
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
   WorkflowSettingsField,
+  WorkflowSettingsFound,
   WorkflowSettingsGroup,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
@@ -44,19 +45,43 @@ export const withEntry = (
 };
 
 /**
- * The entry a form shows when `asked` is wanted: that entry, the shared fields for "" (null), and
- * otherwise the first entry, so an address naming one that isn't there still shows something.
+ * The entry a form shows when `asked` is wanted: that one, or else the first, so an address naming
+ * one that isn't there still shows something. Null when there is none: the shared fields alone.
  */
-export const pickedEntry = (
-  names: ReadonlyArray<string>,
-  asked: string | null,
-  hasShared: boolean,
-): string | null =>
-  asked !== null && names.includes(asked)
-    ? asked
-    : hasShared && asked === ""
-      ? null
-      : (names[0] ?? null);
+export const pickedEntry = (names: ReadonlyArray<string>, asked: string | null): string | null =>
+  asked !== null && names.includes(asked) ? asked : (names[0] ?? null);
+
+/** What a page calls the settings' entries, and the values that are ids. */
+export interface SettingsNames {
+  readonly entry: (name: string) => string;
+  /** The name of what `value` is the id of; undefined where it is no id. */
+  readonly value: (field: WorkflowSettingsField, value: unknown) => string | undefined;
+}
+const OWN_NAMES: SettingsNames = { entry: (name) => name, value: () => undefined };
+
+/**
+ * What each entry goes by: its V3 Studio project's title, with the entry's own name where two have
+ * one title, and its own name where it has no project that `titleOf` knows.
+ */
+const entryTitles = (
+  declaration: Pick<WorkflowSettingsDeclaration, "fields">,
+  entries: WorkflowSettingsValues["entries"],
+  titleOf: (projectId: string) => string | undefined,
+): ReadonlyMap<string, string> => {
+  const project = declaration.fields.find((field) => field.from === "projects")?.key;
+  const titles = Object.entries(entries).map(([name, entry]) => {
+    const id = project === undefined ? undefined : entry.values[project];
+    return [name, (typeof id === "string" ? titleOf(id) : undefined) ?? name] as const;
+  });
+  return new Map(
+    titles.map(([name, title]) => [
+      name,
+      title !== name && titles.some(([other, same]) => other !== name && same === title)
+        ? `${title} (${name})`
+        : title,
+    ]),
+  );
+};
 
 export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds", "millis"] as const;
 export type SpanUnit = (typeof SPAN_UNITS)[number];
@@ -103,6 +128,57 @@ export const fieldGroups = (fields: ReadonlyArray<WorkflowSettingsField>) => {
   return groups;
 };
 
+/** What the server found that `field` of the entry can be; undefined where it doesn't say. */
+export const foundFor = (
+  group: Pick<WorkflowSettingsGroup, "outside">,
+  entry: string | null,
+  field: WorkflowSettingsField,
+): ReadonlyArray<WorkflowSettingsFound> | undefined =>
+  entry === null ? undefined : group.outside?.entries[entry]?.choices?.[field.key];
+
+/** The names for a form with `entries`: `titleOf` gives a V3 Studio project's title by its id. */
+export const settingsNames = (
+  group: Pick<WorkflowSettingsGroup, "declaration" | "outside">,
+  entries: WorkflowSettingsValues["entries"],
+  titleOf: (projectId: string) => string | undefined,
+): SettingsNames => {
+  const titles = entryTitles(group.declaration, entries, titleOf);
+  return {
+    entry: (name) => titles.get(name) ?? name,
+    value: (field, value) => {
+      if (typeof value !== "string") return undefined;
+      if (field.from === "projects") return titleOf(value);
+      if (field.found !== true) return undefined;
+      return Object.keys(group.outside?.entries ?? {})
+        .flatMap((entry) => foundFor(group, entry, field) ?? [])
+        .find((found) => found.value === value)?.label;
+    },
+  };
+};
+
+/** A field as a form for one entry shows it: the entry's own, or one shared by all (null). */
+export interface PlacedField {
+  readonly entry: string | null;
+  readonly field: WorkflowSettingsField;
+}
+
+/**
+ * What the form for `entry` shows at once and what it folds under "More", as the declaration says.
+ * The fields that every entry shares are folded too, last. With no entry there are only those, and
+ * a server from before fields could fold gives none that does.
+ */
+export const placedFields = (
+  declaration: Pick<WorkflowSettingsDeclaration, "shared" | "fields">,
+  entry: string | null,
+): { readonly first: ReadonlyArray<PlacedField>; readonly more: ReadonlyArray<PlacedField> } => {
+  const shared = declaration.shared.map((field) => ({ entry: null, field }));
+  const own = entry === null ? shared : declaration.fields.map((field) => ({ entry, field }));
+  return {
+    first: own.filter(({ field }) => field.more !== true),
+    more: [...own.filter(({ field }) => field.more === true), ...(entry === null ? [] : shared)],
+  };
+};
+
 const canonical = (value: unknown): string =>
   JSON.stringify(value ?? null, (_key, inner: unknown) =>
     typeof inner === "object" && inner !== null && !Array.isArray(inner)
@@ -137,6 +213,91 @@ export const changedCount = (
     ).length;
   }
   return count;
+};
+
+/** The value a form holds, or that is saved, for a placed field. */
+export const placedValue = (
+  values: WorkflowSettingsValues,
+  { entry, field }: PlacedField,
+): WorkflowSettingsJson | undefined =>
+  (entry === null ? values.shared : values.entries[entry]?.values)?.[field.key];
+
+const isUnset = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "string" && value.trim() === "") ||
+  (Array.isArray(value) && value.length === 0);
+
+/** A folded field a person must still hear of. */
+export interface FoldedNote extends PlacedField {
+  readonly value: WorkflowSettingsJson | undefined;
+  /** It needs a value and has none. */
+  readonly missing: boolean;
+  /** Its edit isn't saved yet. */
+  readonly unsaved: boolean;
+  /** What a save found wrong with it. */
+  readonly problems: ReadonlyArray<string>;
+}
+/** How many values that only differ from the default a fold names; it counts the rest. */
+const FOLDED_SHOWN = 4;
+
+/**
+ * What stands under "More" while it is folded: each field with a problem, with no value where it
+ * needs one, or with an edit not saved yet, all of them, and then the first few whose saved value
+ * isn't the default, with how many `others` there are. A field with no default has none to differ
+ * from, unless it may be left empty.
+ */
+export const foldedNotes = (
+  more: ReadonlyArray<PlacedField>,
+  saved: WorkflowSettingsValues,
+  draft: WorkflowSettingsValues,
+  problems: ReadonlyArray<WorkflowSettingsProblem>,
+): { readonly notes: ReadonlyArray<FoldedNote>; readonly others: number } => {
+  const all = more.map((placed): FoldedNote & { readonly changed: boolean } => {
+    const { entry, field } = placed;
+    const value = placedValue(draft, placed);
+    // An entry only in the form was never saved: its edits are what isn't the default.
+    const was =
+      entry !== null && saved.entries[entry] === undefined
+        ? field.default
+        : placedValue(saved, placed);
+    return {
+      ...placed,
+      value,
+      // A read-only one is not for the form to set.
+      missing: !field.optional && !field.confirm && isUnset(value),
+      unsaved: !sameValue(value, was),
+      problems: problemsAt(problems, entry, field.key).map((problem) => problem.message),
+      changed:
+        field.default === undefined
+          ? field.optional && !isUnset(value)
+          : !sameValue(value, field.default),
+    };
+  });
+  const always = (note: FoldedNote) => note.missing || note.unsaved || note.problems.length > 0;
+  const changed = all.filter((note) => note.changed && !always(note));
+  return {
+    notes: [...all.filter(always), ...changed.slice(0, FOLDED_SHOWN)],
+    others: Math.max(0, changed.length - FOLDED_SHOWN),
+  };
+};
+
+/**
+ * The time zone a time of day is in, as in "Los Angeles time", or null for a field that names no
+ * zone. `values` are those of the same entry.
+ */
+export const zoneText = (
+  field: WorkflowSettingsField,
+  fields: ReadonlyArray<WorkflowSettingsField>,
+  values: Readonly<Record<string, WorkflowSettingsJson>>,
+  resolve: M,
+): string | null => {
+  if (field.zone === undefined) return null;
+  const zone =
+    values[field.zone] ?? fields.find((candidate) => candidate.key === field.zone)?.default;
+  if (typeof zone !== "string" || zone.trim() === "") return null;
+  const place = (zone.trim().split("/").at(-1) ?? "").replaceAll("_", " ");
+  return resolve(msg`${{ place }} time`);
 };
 
 /**
@@ -220,6 +381,19 @@ export const valueText = (field: WorkflowSettingsField, value: unknown): string 
   }
 };
 
+/** A value as a line about its field says it, whatever kind it is: "on", "none", "edited". */
+export const saidValue = (
+  field: WorkflowSettingsField,
+  value: unknown,
+  names: SettingsNames,
+  resolve: M,
+): string => {
+  if (isUnset(value)) return field.empty ?? resolve(msg`none`);
+  if (field.kind === "switch") return value === true ? resolve(msg`on`) : resolve(msg`off`);
+  if (field.kind === "long-text") return resolve(msg`edited`);
+  return names.value(field, value) ?? valueText(field, value) ?? resolve(msg`edited`);
+};
+
 interface SavedModel {
   readonly instanceId: string;
   readonly model: string;
@@ -239,8 +413,9 @@ export const changeLines = (
   change: WorkflowSettingsChange,
   providers: ReadonlyArray<ServerProvider>,
   resolve: M,
+  names: SettingsNames = OWN_NAMES,
 ): ReadonlyArray<string> => {
-  const where = change.entry === null ? "" : `${change.entry}: `;
+  const where = change.entry === null ? "" : `${names.entry(change.entry)}: `;
   if (change.field === null) {
     return [
       change.before === undefined
@@ -362,14 +537,10 @@ export const changeLines = (
     ];
     return lines.length === 0 ? edited : lines;
   }
-  // valueText leaves a switch to its caller.
-  const text = (value: unknown) =>
-    field.kind === "switch" && typeof value === "boolean"
-      ? value
-        ? resolve(msg`on`)
-        : resolve(msg`off`)
-      : (valueText(field, value) ?? none);
-  const [before, after] = [text(change.before), text(change.after)];
+  const [before, after] = [
+    saidValue(field, change.before, names, resolve),
+    saidValue(field, change.after, names, resolve),
+  ];
   return [resolve(msg`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`)];
 };
 
@@ -435,14 +606,8 @@ export const waitingEntries = (
         ),
   );
 
-/** The first line of a long text with words on it, as its row shows it; "" when it has none. */
-export const firstLine = (text: unknown): string =>
-  typeof text === "string"
-    ? (text
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find((line) => line !== "") ?? "")
-    : "";
+/** Whether a long text has no words in it, which is all its row says of what it holds. */
+export const isEmptyText = (text: unknown) => typeof text !== "string" || text.trim() === "";
 
 // As the loop's briefs are filled in: `{{name}}`, spaces allowed inside the braces.
 const blankNames = (text: string) =>

@@ -72,7 +72,7 @@ const savedAs = (
 describe("the loop's settings", () => {
   it("refuses two entries on one repo", () => {
     settingsWith({}, { other: { ...example.projects.example, briefs, project: "another" } });
-    expect(declared).toThrow("example and other share owner/example");
+    expect(declared).toThrow("example and other both use owner/example");
   });
   it("imports the example as it is, its briefs among it", () => {
     settingsWith({});
@@ -91,11 +91,11 @@ describe("the loop's settings", () => {
   });
   it("refuses a started state that is the done state", () => {
     settingsWith({ started: "Done" });
-    expect(declared).toThrow("example: started and done name one state, Done");
+    expect(declared).toThrow("example: Pick another state: a merged ticket moves to Done already.");
   });
   it("refuses a repo not written in lowercase, as the warden names it", () => {
     settingsWith({ repo: "Owner/Example" });
-    expect(declared).toThrow("example: write repo in lowercase, owner/example");
+    expect(declared).toThrow("example: Write the repository in small letters: owner/example");
   });
   it("has the digest and weekly report off until they are turned on, each with its times", () => {
     settingsWith({ dispatcher: { runs: 2, wakes: 6 } });
@@ -172,7 +172,7 @@ describe("the loop's settings", () => {
     settingsWith({}, {}, { models: { ...models, reviewers: ["claude-*", "gpt-*"] } });
     expect(declared).not.toThrow();
     settingsWith({}, {}, { models: { planner: ["claude-opus-*"], builder: ["claude-opus"] } });
-    expect(declared).toThrow(/Builder is on claude-opus-5-6, .*Planner is on claude-sonnet-5-6, /);
+    expect(declared).toThrow(/Planner is on claude-sonnet-5-6, .*Builder is on claude-opus-5-6, /);
   });
   it("refuses two reviewers with one name, as the reviewers field does", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{
@@ -206,7 +206,7 @@ describe("the loop's settings", () => {
     expect(LOOP.check?.(renamed)).toContainEqual({
       entry: "example",
       field: "reviewers",
-      message: 'name each reviewer with letters, digits, dashes and underscores, not "two words"',
+      message: 'Name each reviewer with letters, digits, dashes and underscores, not "two words"',
     });
   });
   it("lets a project added in the app wait, off, for its entry in the file", () => {
@@ -224,7 +224,7 @@ describe("the loop's settings", () => {
     expect(LOOP.check?.(added(true))).toContainEqual(
       expect.objectContaining({
         entry: "web",
-        message: expect.stringContaining("no entry for web"),
+        message: expect.stringContaining("The server doesn't have web on its list"),
       }),
     );
   });
@@ -308,7 +308,7 @@ describe("the loop's settings", () => {
     // As the first settings, the declaration checks them, a group that isn't one among them.
     expect(declared).toThrow("Review rounds");
     settingsWith({ timeouts: "1 hour" });
-    expect(declared).toThrow("Planning");
+    expect(declared).toThrow("Time to plan");
   });
 });
 
@@ -401,7 +401,7 @@ describe("readProject", () => {
         expect(plain.prove).toBeUndefined();
         expect(plain.aristotle).toBeUndefined();
         settingsWith({ prove: { wait: "6 hours" } });
-        expect(declared).toThrow("example: proving needs Aristotle's CLI and login folder");
+        expect(declared).toThrow("example: Aristotle isn't set up on the server yet");
         settingsWith({ prove: { wait: "6 hours", watch: "20 minutes" } }, {}, { aristotle });
         const proving = yield* readProject(declared(), "example");
         expect(proving.prove).toEqual({ wait: "6 hours", watch: "20 minutes" });
@@ -418,7 +418,7 @@ describe("readProject", () => {
   });
   it("refuses a proof wait that isn't a span", () => {
     settingsWith({ prove: { wait: "soon" } }, {}, { aristotle });
-    expect(declared).toThrow("Proof wait");
+    expect(declared).toThrow("Wait for a proof");
   });
 });
 

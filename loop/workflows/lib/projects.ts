@@ -10,7 +10,9 @@ import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
 import { BLANKS } from "./briefs.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
-import { type WardenRead, wardenView } from "./outside.ts";
+import { dispatcherThread, ticketRuns } from "./keys.ts";
+import { type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
+import { DispatcherThreads } from "./schemas.ts";
 import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
@@ -218,15 +220,20 @@ const MERGE_METHODS = [
   { value: "merge", label: "Merge commit" },
   { value: "rebase", label: "Rebase and merge" },
 ];
-const PROJECT = "Project";
-const TICKETS = "Tickets";
-const REVIEW = "Review";
-const AGENTS = "Agents";
-const LIMITS = "Time limits and CI";
-const MERGING = "Merging";
-const BRIEFS = "Briefs";
-const PROVING = "Proving";
-const DISPATCHER = "Project dispatcher";
+// What people change first.
+const AGENTS = { group: "Agents" };
+const DISPATCHER = { group: "Project dispatcher" };
+// The rest, folded under "More" in the app.
+const PROJECT = { group: "Project", more: true };
+const TICKETS = { group: "Tickets", more: true };
+const REVIEWS = { group: "Reviews", more: true };
+const LIMITS = { group: "Time limits", more: true };
+const CHECKS = { group: "Checks", more: true };
+const MERGING = { group: "Merging", more: true };
+const PROOFS = { group: "Proofs", more: true };
+const DISPATCHER_MORE = { group: "Dispatcher", more: true };
+const BRIEFS = { group: "Briefs", more: true };
+const ALL_PROJECTS = { group: "For all projects", more: true };
 /** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
@@ -416,7 +423,7 @@ const problems = (
       ([repo, shared]) =>
         (shared?.length ?? 0) > 1
           ? [
-              `${(shared ?? []).map(([name]) => name).join(" and ")} share ${repo}: give each repo one entry`,
+              `${(shared ?? []).map(([name]) => name).join(" and ")} both use ${repo}. Only one project can use a repository.`,
             ]
           : [],
     ),
@@ -432,7 +439,7 @@ const problems = (
         ? (shared ?? []).map(([entry]) => ({
             entry,
             field: "dispatcher",
-            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, and a project with a dispatcher on has one entry: turn the dispatcher off, or move the others to their own project`,
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are the same project, which a dispatcher can look after only once. Turn the dispatcher off, or pick another project for the others.`,
           }))
         : [],
     ),
@@ -454,7 +461,8 @@ const problems = (
       if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
         found.push({
           field: "prove",
-          message: `proving needs Aristotle's CLI and login folder (aristotle) at the top of ${settingsPath()} on the server: add them there first`,
+          message:
+            "Aristotle isn't set up on the server yet. Set it up there first: see “Proving with Aristotle” in the loop's guide.",
         });
       }
       // A run's `Project` and its step names take only these.
@@ -462,19 +470,20 @@ const problems = (
       if (badNames.length > 0) {
         found.push({
           field: "reviewers",
-          message: `name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
+          message: `Name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
         });
       }
       if (reviewers.some((reviewer) => typeof reviewer.images !== "boolean")) {
         found.push({
           field: "reviewers",
-          message: "say of each reviewer whether it looks at pictures",
+          message: "Say of each reviewer whether it looks at pictures.",
         });
       }
       if (fields.dispatcher && machine?.projects[entry]?.environment !== undefined) {
         found.push({
           field: "dispatcher",
-          message: "a project dispatcher runs on this server, so its project's agents must too",
+          message:
+            "A project dispatcher works on this server, and this project's agents work on another one.",
         });
       }
       for (const field of ["dispatcher_sites", "dispatcher_sites_refused"] as const) {
@@ -514,21 +523,21 @@ const problems = (
       if (fields.started === fields.done) {
         found.push({
           field: "started",
-          message: `started and done name one state, ${fields.done}`,
+          message: `Pick another state: a merged ticket moves to ${fields.done} already.`,
         });
       }
       if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(fields.repo)) {
-        found.push({ field: "repo", message: "write the repo as owner/name" });
+        found.push({ field: "repo", message: "Write the repository as owner/name." });
       } else if (fields.repo !== fields.repo.toLowerCase()) {
         // The warden's gate config and the PR names it reads are lowercase.
         found.push({
           field: "repo",
-          message: `write repo in lowercase, ${fields.repo.toLowerCase()}`,
+          message: `Write the repository in small letters: ${fields.repo.toLowerCase()}`,
         });
       }
       if (on && machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
         found.push({
-          message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder: add one there`,
+          message: `The server doesn't have ${entry} on its list yet: see “What a project needs on the server” in the loop's guide.`,
         });
       }
       return found.map((problem) => ({ entry, ...problem }));
@@ -536,99 +545,61 @@ const problems = (
   ];
 };
 
-/** The loop's settings, as `T3.settings("loop", LOOP)` declares them for the app. */
+/** What a declaration's `outside` can read of the server's records. */
+type Reads = Parameters<NonNullable<Parameters<typeof T3.settings>[1]["outside"]>>[1];
+
+const decodeThreads = Schema.decodeUnknownOption(DispatcherThreads);
+
+/** What the server's records say of the entry `name`, for what the page asks and offers. */
+const recordOf = async (
+  name: string,
+  fields: WorkflowSettingsValues["shared"],
+  reads: Reads,
+): Promise<ProjectRecord> => {
+  const project = fields["project"];
+  const kept =
+    typeof project === "string"
+      ? decodeThreads(await reads.stored(dispatcherThread(name, project)))
+      : Option.none();
+  const { last, made } = Option.getOrElse(kept, (): typeof DispatcherThreads.Type => ({
+    last: "",
+    made: [],
+  }));
+  const chats = await Promise.all(
+    made
+      // Its current one is what none picked means.
+      .filter((id) => id !== last || id === fields["dispatcher_thread"])
+      .map(async (id) => ({ id, thread: await reads.thread(id) })),
+  );
+  return {
+    merged: await reads.completed("loop-ticket", ticketRuns(name)),
+    chats: chats
+      .flatMap(({ id, thread }) =>
+        thread === undefined ? [] : [{ value: id, label: thread.title, usedAt: thread.usedAt }],
+      )
+      .toSorted((a, b) => b.usedAt.localeCompare(a.usedAt)),
+  };
+};
+
+/**
+ * The loop's settings, as `T3.settings("loop", LOOP)` declares them for the app: what people change
+ * first, then what the app folds under "More". The texts are for a person who never read the
+ * loop's code, so they name no part of it; `test/settingsWords.test.ts` holds them to that.
+ */
 export const LOOP = {
   title: "Loop",
-  description: "How the loop takes each project's tickets to a merged pull request.",
+  description: "How each project's tickets become merged changes.",
   entries: "project",
   shared: {
     sweep: {
       kind: "span",
-      title: "Sweep",
-      help: "How often the loop looks for open tickets that have no run",
+      title: "Look for new tickets every",
+      help: "How often it looks for tickets that nobody has started on.",
       default: "15 minutes",
+      ...ALL_PROJECTS,
     },
   },
   fields: {
-    project: {
-      kind: "choice",
-      from: "projects",
-      title: "V3 Studio project",
-      help: "Its tracker holds the tickets",
-      group: PROJECT,
-    },
-    repo: {
-      kind: "choice",
-      from: "repos",
-      project: "project",
-      title: "Repository",
-      help: "The GitHub repository the project's checkout pushes to, as the warden's policies name it",
-      group: PROJECT,
-    },
-    base: {
-      kind: "choice",
-      from: "branches",
-      project: "project",
-      title: "Base branch",
-      help: "The branch pull requests merge into",
-      group: PROJECT,
-    },
-    labels: {
-      kind: "choices",
-      from: "tracker-labels",
-      project: "project",
-      title: "Ticket labels",
-      help: "A ticket the loop takes carries every one",
-      min: 1,
-      default: ["loop"],
-      group: TICKETS,
-    },
-    started: {
-      kind: "choice",
-      from: "tracker-states",
-      project: "project",
-      title: "Started state",
-      help: "Where a ticket moves once the loop picks it up; none moves it nowhere",
-      optional: true,
-      group: TICKETS,
-    },
-    done: {
-      kind: "choice",
-      from: "tracker-states",
-      project: "project",
-      title: "Done state",
-      help: "Where a ticket moves once its pull request merges",
-      default: "Done",
-      group: TICKETS,
-    },
-    rounds: {
-      kind: "number",
-      title: "Review rounds",
-      help: "Rounds before the run asks you whether to go on",
-      min: 1,
-      max: 20,
-      default: 3,
-      group: REVIEW,
-    },
-    reviewers: {
-      kind: "model-slots",
-      get models() {
-        return loadMachine()?.models?.reviewers;
-      },
-      title: "Reviewers",
-      help: "Every one must approve a change before it merges. At least two, each on a model of its own",
-      min: 2,
-      group: REVIEW,
-    },
-    builder: {
-      kind: "model",
-      get models() {
-        return loadMachine()?.models?.builder;
-      },
-      title: "Builder",
-      help: "Builds the change and fixes what CI and the reviewers find",
-      group: AGENTS,
-    },
     dispatch: {
       kind: "model",
       get models() {
@@ -636,229 +607,313 @@ export const LOOP = {
       },
       project: "project",
       title: "Planner",
-      help: "Decides whether to build a ticket and plans the work; none uses the server's default",
+      help: "Reads each ticket, decides whether to build it and plans the work.",
       optional: true,
-      group: AGENTS,
+      ...AGENTS,
     },
-    timeout_dispatch: {
-      kind: "span",
-      title: "Planning",
-      help: "Longest the planner may take",
-      default: "30 minutes",
-      group: LIMITS,
+    builder: {
+      kind: "model",
+      get models() {
+        return loadMachine()?.models?.builder;
+      },
+      title: "Builder",
+      help: "Writes the change, and fixes what the checks and the reviewers find.",
+      ...AGENTS,
     },
-    timeout_build: {
-      kind: "span",
-      title: "Building",
-      help: "Longest a build or a fix may take",
-      default: "4 hours",
-      group: LIMITS,
-    },
-    timeout_review: {
-      kind: "span",
-      title: "Reviewing",
-      help: "Longest one review may take",
-      default: "1 hour",
-      group: LIMITS,
-    },
-    timeout_question: {
-      kind: "span",
-      title: "Your answer",
-      help: "How long a question waits for you before the run takes it as no",
-      default: "7 days",
-      group: LIMITS,
-    },
-    ci_poll: {
-      kind: "span",
-      title: "CI check every",
-      help: "How often the run looks at CI while it waits",
-      default: "2 minutes",
-      spans: ["30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes"],
-      group: LIMITS,
-    },
-    ci_polls: {
-      kind: "number",
-      title: "CI checks before giving up",
-      help: "How many times the run looks before it stops for CI that didn't finish",
-      min: 1,
-      max: 1000,
-      default: 60,
-      group: LIMITS,
-    },
-    merge_method: {
-      kind: "choice",
-      title: "Merge method",
-      options: MERGE_METHODS,
-      default: "squash",
-      group: MERGING,
-    },
-    brief_dispatch: {
-      kind: "long-text",
-      title: "Planner's brief",
-      help: "Tells the agent that plans each ticket, or turns it down, what to do",
-      blanks: BLANKS.dispatch,
-      group: BRIEFS,
-    },
-    brief_builder: {
-      kind: "long-text",
-      title: "Builder's brief",
-      help: "Tells the agent that builds each change what to do",
-      blanks: BLANKS.builder,
-      group: BRIEFS,
-    },
-    brief_reviewer: {
-      kind: "long-text",
-      title: "Reviewer's brief",
-      help: "Tells each agent that reviews a pull request what to do",
-      blanks: BLANKS.reviewer,
-      confirm: true,
-      group: BRIEFS,
-    },
-    prove: {
-      kind: "switch",
-      title: "Prove with Aristotle",
-      help: "Offers to have Aristotle prove part of an approved PR that changes C, C++, Rust or Verilog, once you say so. Needs Aristotle's CLI and login named in projects.json on the server",
-      default: false,
-      group: PROVING,
-    },
-    prove_wait: {
-      kind: "span",
-      title: "Proof wait",
-      help: "How long the run waits for a proof's result before it asks you",
-      default: "6 hours",
-      group: PROVING,
-    },
-    prove_watch: {
-      kind: "span",
-      title: "One watch",
-      help: "How long one watch of a proof lasts; none is 5 minutes. The run reads how far the proof is after each watch",
-      optional: true,
-      group: PROVING,
+    reviewers: {
+      kind: "model-slots",
+      get models() {
+        return loadMachine()?.models?.reviewers;
+      },
+      title: "Reviewers",
+      help: "Every one must approve a change before it merges. At least two, each on a different model.",
+      min: 2,
+      ...AGENTS,
     },
     dispatcher: {
       kind: "switch",
       title: "Project dispatcher",
-      help: "One thread that looks after this project's tickets. It gets a message when a run ends, fails or needs you, and when it's time to pick more tickets.",
+      help: "An agent that looks after this project's tickets in one chat. It hears when work on a ticket ends, fails or needs you, and when there is room to start more.",
       default: false,
-      group: DISPATCHER,
+      ...DISPATCHER,
     },
     dispatcher_model: {
       kind: "model",
       get models() {
         return loadMachine()?.models?.dispatcher;
       },
-      title: "Its model",
-      help: "Opus 5.6 with the builder's provider, unless you pick another.",
+      title: "Dispatcher's model",
+      help: "Claude Opus 5.6, unless you pick another.",
       optional: true,
-      empty: "Opus 5.6 with the builder's provider",
-      group: DISPATCHER,
+      empty: "Claude Opus 5.6",
+      ...DISPATCHER,
     },
     dispatcher_runs: {
       kind: "number",
-      title: "Runs at a time",
-      help: "How many tickets it keeps going. It gets a message when fewer are running, saying how many ready tickets wait.",
+      title: "Tickets at a time",
+      help: "How many tickets it keeps going at once.",
       min: 1,
       max: 20,
       default: DISPATCHER_RUNS,
-      group: DISPATCHER,
-    },
-    dispatcher_wakes: {
-      kind: "number",
-      title: "Messages an hour",
-      help: "The most messages it gets in an hour. The rest wait.",
-      min: 1,
-      max: 60,
-      default: DISPATCHER_WAKES,
-      group: DISPATCHER,
-    },
-    dispatcher_sites: {
-      kind: "text",
-      title: "Sites it may reach",
-      help: "Besides GitHub and the usual package registries, which are open from the start. Put a space between names, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you on a card before it uses a new one.",
-      optional: true,
-      group: DISPATCHER,
-    },
-    dispatcher_sites_refused: {
-      kind: "text",
-      title: "Sites it may not reach",
-      help: "Always closed, even with all other sites on. It can't ask for them again. Written the same way. Git, npm and its other tools still reach what the server's own list opens for this project.",
-      optional: true,
-      group: DISPATCHER,
-    },
-    dispatcher_all_sites: {
-      kind: "switch",
-      title: "All other sites",
-      help: "Lets it reach every public site without asking, except the ones listed above as closed. This server and private networks always stay closed.",
-      default: false,
-      group: DISPATCHER,
-    },
-    dispatcher_thread: {
-      kind: "text",
-      title: "Its thread",
-      help: "Leave empty to keep its current thread. To go back to an earlier one, paste that thread's id.",
-      optional: true,
-      group: DISPATCHER,
+      ...DISPATCHER,
     },
     dispatcher_digest: {
       kind: "switch",
       title: "Daily digest",
-      help: "A short summary in its thread: what waits for you, what merged, what is being built, what is next, and what was spent. You get one notification for it. A day with nothing to tell sends none.",
+      help: "A short summary in its chat: what waits for you, what merged, what is being built, what is next, and what was spent. You get one notification for it. A day with nothing to tell sends none.",
       default: false,
-      group: DISPATCHER,
+      ...DISPATCHER,
     },
     dispatcher_digest_times: {
       kind: "text",
       title: "Digest time",
-      help: "On a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
+      help: "In the project's time zone, on a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
+      zone: "dispatcher_zone",
       default: DIGEST_TIMES,
-      group: DISPATCHER,
+      ...DISPATCHER,
+    },
+    project: {
+      kind: "choice",
+      from: "projects",
+      title: "Project",
+      help: "The project whose tickets it works on.",
+      ...PROJECT,
+    },
+    repo: {
+      kind: "choice",
+      from: "repos",
+      project: "project",
+      title: "Repository",
+      help: "The GitHub repository its changes go to.",
+      ...PROJECT,
+    },
+    base: {
+      kind: "choice",
+      from: "branches",
+      project: "project",
+      title: "Branch",
+      help: "The branch that finished changes merge into.",
+      ...PROJECT,
+    },
+    labels: {
+      kind: "choices",
+      from: "tracker-labels",
+      project: "project",
+      title: "Ticket labels",
+      help: "It works only on tickets that have all of these labels.",
+      min: 1,
+      default: ["loop"],
+      ...TICKETS,
+    },
+    started: {
+      kind: "choice",
+      from: "tracker-states",
+      project: "project",
+      title: "State when work starts",
+      help: "Where a ticket moves once work on it starts. With none, it stays where it is.",
+      optional: true,
+      ...TICKETS,
+    },
+    done: {
+      kind: "choice",
+      from: "tracker-states",
+      project: "project",
+      title: "State when merged",
+      help: "Where a ticket moves once its change has merged.",
+      default: "Done",
+      ...TICKETS,
+    },
+    rounds: {
+      kind: "number",
+      title: "Review rounds",
+      help: "How many rounds of review and fixes it does before it asks you whether to go on.",
+      min: 1,
+      max: 20,
+      default: 3,
+      ...REVIEWS,
+    },
+    timeout_dispatch: {
+      kind: "span",
+      title: "Time to plan",
+      help: "The longest the planner may take.",
+      default: "30 minutes",
+      ...LIMITS,
+    },
+    timeout_build: {
+      kind: "span",
+      title: "Time to build",
+      help: "The longest the builder may take for a change or a fix.",
+      default: "4 hours",
+      ...LIMITS,
+    },
+    timeout_review: {
+      kind: "span",
+      title: "Time to review",
+      help: "The longest one review may take.",
+      default: "1 hour",
+      ...LIMITS,
+    },
+    timeout_question: {
+      kind: "span",
+      title: "Time for your answer",
+      help: "How long a question waits for you. After that it counts as a no.",
+      default: "7 days",
+      ...LIMITS,
+    },
+    ci_poll: {
+      kind: "span",
+      title: "Look at the checks every",
+      help: "How often it looks whether the checks on GitHub have finished.",
+      default: "2 minutes",
+      spans: ["30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes"],
+      ...CHECKS,
+    },
+    ci_polls: {
+      kind: "number",
+      title: "Looks before it gives up",
+      help: "How many times it looks before it stops because the checks didn't finish.",
+      min: 1,
+      max: 1000,
+      default: 60,
+      ...CHECKS,
+    },
+    merge_method: {
+      kind: "choice",
+      title: "Merge method",
+      help: "How GitHub adds a finished change to the branch.",
+      options: MERGE_METHODS,
+      default: "squash",
+      ...MERGING,
+    },
+    prove: {
+      kind: "switch",
+      title: "Prove with Aristotle",
+      help: "Offers to have Aristotle, a proof service, prove part of an approved change in C, C++, Rust or Verilog. It asks you each time. Aristotle has to be set up on the server first.",
+      default: false,
+      ...PROOFS,
+    },
+    prove_wait: {
+      kind: "span",
+      title: "Wait for a proof",
+      help: "How long it waits for a proof's result before it asks you.",
+      default: "6 hours",
+      ...PROOFS,
+    },
+    prove_watch: {
+      kind: "span",
+      title: "Look at a proof every",
+      help: "How often it looks how far a proof is. With none, every 5 minutes.",
+      optional: true,
+      ...PROOFS,
+    },
+    dispatcher_wakes: {
+      kind: "number",
+      title: "Messages an hour",
+      help: "The most messages the dispatcher gets in an hour. The rest wait.",
+      min: 1,
+      max: 60,
+      default: DISPATCHER_WAKES,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_sites: {
+      kind: "text",
+      title: "Sites it may open",
+      help: "GitHub and the usual package sites are always open. Put a space between others, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you before it uses a new one.",
+      optional: true,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_sites_refused: {
+      kind: "text",
+      title: "Sites it may never open",
+      help: "Always closed, even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
+      optional: true,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_all_sites: {
+      kind: "switch",
+      title: "Open all other sites",
+      help: "It may open every public site without asking, except the ones you closed above. This server and private networks always stay closed.",
+      default: false,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_thread: {
+      kind: "text",
+      title: "Earlier chat",
+      help: "It goes on in its current chat. To go back to an earlier one, pick it here.",
+      optional: true,
+      empty: "Its current chat",
+      found: true,
+      ...DISPATCHER_MORE,
     },
     dispatcher_weekly: {
       kind: "switch",
       title: "Weekly report",
-      help: "A look back on the week in its thread, written the way its brief below says. You get one notification for it.",
+      help: "A look back on the week in its chat, written the way its brief below says. You get one notification for it.",
       default: false,
-      group: DISPATCHER,
+      ...DISPATCHER_MORE,
     },
     dispatcher_weekly_day: {
       kind: "choice",
       title: "Report day",
       options: WEEKDAYS.map((label, day) => ({ value: String(day), label })),
       default: WEEKLY_DAY,
-      group: DISPATCHER,
+      ...DISPATCHER_MORE,
     },
     dispatcher_weekly_time: {
       kind: "text",
       title: "Report time",
       help: "On a 24-hour clock, such as 09:00.",
+      zone: "dispatcher_zone",
       default: WEEKLY_TIME,
-      group: DISPATCHER,
+      ...DISPATCHER_MORE,
     },
     dispatcher_zone: {
       kind: "text",
       title: "Time zone",
       help: "For the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
       default: SERVER_ZONE,
-      group: DISPATCHER,
+      ...DISPATCHER_MORE,
+    },
+    brief_dispatch: {
+      kind: "long-text",
+      title: "Planner's brief",
+      help: "What the planner is told to do with each ticket.",
+      blanks: BLANKS.dispatch,
+      ...BRIEFS,
+    },
+    brief_builder: {
+      kind: "long-text",
+      title: "Builder's brief",
+      help: "What the builder is told to do.",
+      blanks: BLANKS.builder,
+      ...BRIEFS,
+    },
+    brief_reviewer: {
+      kind: "long-text",
+      title: "Reviewer's brief",
+      help: "What each reviewer is told to do.",
+      blanks: BLANKS.reviewer,
+      confirm: true,
+      ...BRIEFS,
     },
     brief_dispatcher: {
       kind: "long-text",
       title: "Project dispatcher's brief",
-      help: "What you want from it, in your own words. Leave empty for the standard brief.",
+      help: "What you want from it, in your own words. Leave it empty for the standard brief.",
       optional: true,
-      group: BRIEFS,
+      ...BRIEFS,
     },
     brief_weekly: {
       kind: "long-text",
       title: "Weekly report's brief",
-      help: "Tells the project dispatcher what to write in the weekly report around the facts V3 Studio gives it",
+      help: "What the dispatcher is told to write in the weekly report, around the facts V3 Studio gives it.",
       default: WEEKLY_BRIEF,
-      group: BRIEFS,
+      ...BRIEFS,
     },
   },
   check: problems,
   adopt,
-  outside: (values) => {
+  outside: async (values, reads) => {
     const machine = loadMachine();
     const read: Promise<WardenRead> =
       machine === undefined
@@ -869,15 +924,18 @@ export const LOOP = {
               Effect.catch((error) => Effect.succeed<WardenRead>({ problem: error.message })),
             ),
           );
-    return read.then((warden) =>
-      wardenView({
-        values,
-        machine,
-        from: NodePath.basename(settingsPath()),
-        warden,
-        exists: NodeFS.existsSync,
-      }),
+    const records = Promise.all(
+      Object.entries(values.entries).map(
+        async ([name, entry]) => [name, await recordOf(name, entry.values, reads)] as const,
+      ),
     );
+    return wardenView({
+      values,
+      machine,
+      warden: await read,
+      exists: NodeFS.existsSync,
+      records: Object.fromEntries(await records),
+    });
   },
   seed: () => {
     const machine = loadMachine();

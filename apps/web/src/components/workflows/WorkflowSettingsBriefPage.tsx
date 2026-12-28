@@ -28,6 +28,7 @@ const startAtTop = (page: HTMLDivElement | null) => page?.scrollIntoView({ block
 /** One brief on a page of its own: its text to read or edit, and the blanks the app fills in. */
 export function WorkflowSettingsBriefPage({
   entry,
+  called,
   field,
   saved,
   edit,
@@ -41,6 +42,8 @@ export function WorkflowSettingsBriefPage({
   onSave,
 }: {
   readonly entry: string | null;
+  /** What the page calls that entry. */
+  readonly called: string | null;
   readonly field: WorkflowSettingsField;
   readonly saved: string;
   readonly edit: BriefEdit | null;
@@ -144,13 +147,13 @@ export function WorkflowSettingsBriefPage({
       </div>
       <div className="space-y-1 px-1">
         <h2 className="text-lg font-semibold">{field.title}</h2>
-        {entry === null ? null : <p className="text-sm font-medium">{entry}</p>}
+        {called === null ? null : <p className="text-sm font-medium">{called}</p>}
         {field.help ? <p className="text-sm text-muted-foreground">{field.help}</p> : null}
         {readOnly}
         {field.confirm ? null : unsavedEntry ? (
           <p className="text-sm text-muted-foreground">
             <T>
-              <Var>{entry}</Var> isn't saved yet. This text is kept in the form and saved with it.
+              <Var>{called}</Var> isn't saved yet. This text is kept in the form and saved with it.
             </T>
           </p>
         ) : (

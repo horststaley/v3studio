@@ -1,14 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { WorkflowSettingsError, type WorkflowSettingsValues } from "@t3tools/contracts";
+import {
+  type OrchestrationV2ThreadShell,
+  WorkflowSettingsError,
+  type WorkflowSettingsValues,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
-import { declare, type SettingsInput, type SettingsSource } from "./settings.ts";
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import { declare, type OutsideReads, type SettingsInput, type SettingsSource } from "./settings.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 const isSettingsError = Schema.is(WorkflowSettingsError);
@@ -64,6 +71,7 @@ const loaded = Effect.fn("loaded")(function* (
   input: SettingsInput,
   store: WorkflowSettings.SettingsStore = WorkflowSettings.memoryStore(),
   breaks: (values: WorkflowSettingsValues) => string | undefined = () => undefined,
+  reads?: OutsideReads,
 ) {
   const registry = yield* WorkflowSettings.makeRegistry(store);
   const reloads: Array<string> = [];
@@ -85,6 +93,7 @@ const loaded = Effect.fn("loaded")(function* (
           return String(error);
         }
       }),
+    ...(reads === undefined ? {} : { reads }),
   });
   return { registry, store, made, service, reloads, load };
 });
@@ -208,6 +217,26 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
       .declaration.shared[0]?.empty,
     "Opus on the builder's",
   );
+  // What folds, which zone a time is in and what the server finds reach the app as declared.
+  const placed = declare("loop", {
+    title: "Loop",
+    shared: {
+      at: { kind: "text", title: "At", zone: "zone", more: true },
+      zone: { kind: "text", title: "Zone", more: false },
+      chat: { kind: "text", title: "Chat", optional: true, found: true },
+    },
+  }).declaration.shared;
+  assert.deepStrictEqual(
+    placed.map(({ key, more, zone, found }) => [key, more, zone, found]),
+    [
+      ["at", true, "zone", undefined],
+      ["zone", undefined, undefined, undefined],
+      ["chat", undefined, undefined, true],
+    ],
+  );
+  wrong(shared({ kind: "text", more: "yes" }), `field "a"'s more is true or false`);
+  wrong(shared({ kind: "text", zone: "gone" }), "`zone` names a text field beside it");
+  wrong(shared({ kind: "number", found: true }), "only a text field takes `found`");
   wrong(shared({ kind: "model", empty: "Opus" }), "only an optional field says what empty means");
   wrong(shared({ kind: "model", optional: true, empty: 5 }), `field "a"'s empty is text`);
   wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
@@ -423,7 +452,10 @@ it.effect("a save that breaks a rule or changes a confirm field keeps nothing", 
       reviewers.problems.map((problem) => [problem.entry, problem.field]),
       [["app", "reviewers"]],
     );
-    assert.include(reviewers.problems[0]?.message ?? "", "Change it in projects.json");
+    assert.include(
+      reviewers.problems[0]?.message ?? "",
+      "change it in the workflow's files on the server",
+    );
 
     const [after] = (yield* service.list).groups;
     assert.strictEqual(after?.version, 1);
@@ -924,7 +956,10 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
         ["app", "reviewers"],
       ],
     );
-    assert.include(removed.message, "app comes from projects.json: take it out there.");
+    assert.include(
+      removed.message,
+      "The workflow's files on the server list app: take it out there first.",
+    );
     const added = yield* service
       .save(
         {
@@ -972,7 +1007,7 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
     );
     assert.include(
       noReviewers.message,
-      "web stays off until projects.json on the server lists it.",
+      "web stays off until the workflow's files on the server list it.",
     );
   }),
 );
@@ -1004,8 +1039,8 @@ it.effect("a project added in the app saves off and waits for the files to list 
           : given;
       },
       outside: (values) => ({
-        title: "Set at the warden",
-        change: "Change these at the warden.",
+        title: "Set on the server",
+        change: "Change these on the server.",
         problem: null,
         shared: [{ label: "Entries", value: Object.keys(values.entries).join(", ") }],
         entries: {},
@@ -1040,7 +1075,7 @@ it.effect("a project added in the app saves off and waits for the files to list 
         app,
       )
       .pipe(Effect.flip);
-    assert.include(on.message, "web stays off until projects.json on the server lists it.");
+    assert.include(on.message, "web stays off until the workflow's files on the server list it.");
     yield* service.save(
       { name: "loop", baseVersion: 2, values: { ...first, shared: saved!.values.shared } },
       app,
@@ -1065,15 +1100,80 @@ it.effect("a workflow that can't say what is set outside the app still lists its
   Effect.gen(function* () {
     const { service } = yield* loaded({
       ...loop(seeded()),
-      outside: () => Promise.reject(new Error("no warden")),
+      outside: () => Promise.reject(new Error("connect ENOENT /run/limits/sock")),
     });
     const [group] = (yield* service.list).groups;
     assert.strictEqual(group?.version, 1);
-    assert.include(group?.outside?.problem ?? "", "no warden");
+    // It says what is missing; the reason, with its path, is in the server's log.
+    assert.include(group?.outside?.problem ?? "", "a spending limit, couldn't be read");
+    assert.notInclude(group?.outside?.problem ?? "", "/run");
     const wrong = yield* loaded({ ...loop(seeded()), outside: () => ({ title: 3 }) as never });
     const [other] = (yield* wrong.service.list).groups;
-    assert.include(other?.outside?.problem ?? "", "couldn't say what is set outside the app");
+    assert.include(other?.outside?.problem ?? "", "a spending limit, couldn't be read");
   }),
+);
+
+it.effect("what is set outside the app can say what the server's own records hold", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* WorkflowsMigration;
+    const run = (id: string, key: string, status: string) => sql`
+      INSERT INTO workflow_runs
+        (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+      VALUES (${id}, 'ticket', 1, 't', ${key}, 'T', ${status}, '2026-05-01', '2026-05-01')
+    `;
+    yield* run("r1", "runs/app/1/", "completed");
+    yield* run("r2", "runs/app_two/1/", "failed");
+    yield* sql`
+      INSERT INTO workflow_store (key, value_json, updated_at)
+      VALUES ('chats/app', '{"last":"t1"}', '2026-05-01')
+    `;
+    const at = DateTime.makeUnsafe("2026-05-02T08:00:00.000Z");
+    const shell = (id: string, deleted = false) =>
+      ({
+        id,
+        title: `Chat ${id}`,
+        createdAt: at,
+        latestUserMessageAt: null,
+        deletedAt: deleted ? at : null,
+      }) as unknown as OrchestrationV2ThreadShell;
+    const reads = yield* WorkflowSettings.makeReads((id) =>
+      Effect.succeed(id === "t1" ? shell(id) : id === "t2" ? shell(id, true) : null),
+    );
+    const seen: Array<unknown> = [];
+    const { service } = yield* loaded(
+      {
+        ...loop(seeded()),
+        outside: async (_values, given) => {
+          seen.push(
+            await given.completed("ticket", "runs/app/"),
+            await given.completed("ticket", "runs/app_two/"),
+            await given.completed("other", "runs/app/"),
+            await given.stored("chats/app"),
+            await given.stored("chats/web"),
+            await given.thread("t1"),
+            await given.thread("t2"),
+            await given.thread("t3"),
+          );
+          return { title: "On the server", change: "", problem: null, shared: [], entries: {} };
+        },
+      },
+      undefined,
+      undefined,
+      reads,
+    );
+    assert.strictEqual((yield* service.list).groups[0]?.outside?.problem, null);
+    assert.deepStrictEqual(seen, [
+      true,
+      false,
+      false,
+      { last: "t1" },
+      undefined,
+      { title: "Chat t1", usedAt: "2026-05-02T08:00:00.000Z" },
+      undefined,
+      undefined,
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
 it("where entries have confirm fields, the files say which entries there are, after a save too", () => {

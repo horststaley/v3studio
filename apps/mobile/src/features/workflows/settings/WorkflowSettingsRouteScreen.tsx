@@ -7,17 +7,25 @@ import {
   changedCount,
   changeLines,
   fieldGroups,
-  firstLine,
+  foldedNotes,
+  foundFor,
+  isEmptyText,
   newEntry,
   newEntryProblem,
   pickedEntry,
+  type PlacedField,
+  placedFields,
+  placedValue,
   problemsAt,
   sameValue,
+  type SettingsNames,
+  settingsNames,
   valueText,
   waitingEntries,
   withEntry,
-  withValue,
+  withField,
   type WorkflowSettingsJson as Json,
+  zoneText,
 } from "@t3tools/client-runtime/workflow-settings";
 import {
   EnvironmentId,
@@ -50,7 +58,7 @@ import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
-import { useEnvironmentServerConfig } from "../../../state/entities";
+import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { saveMobilePreferences } from "../../../state/preferences";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -61,7 +69,8 @@ import { useWorkspaceMenusInPage } from "../../layout/workspace/useSystemWorkspa
 import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
-import { FieldControl, type FieldTarget } from "./WorkflowSettingsFields";
+import { FieldControl } from "./WorkflowSettingsFields";
+import { MoreSettings } from "./WorkflowSettingsMore";
 import {
   basisOf,
   busyOf,
@@ -74,8 +83,6 @@ import { workflowSettingsServers } from "./workflowSettingsServer.logic";
 export type WorkflowSettingsParams = { readonly environmentId: string };
 
 const isSettingsError = Schema.is(WorkflowSettingsError);
-// The shared fields' menu id: native menus pass ids back as text, and an entry is never named so.
-const SHARED = "t3:shared";
 
 /** The settings the workflow files on a server declare, each drawn as a form from its fields. */
 export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<WorkflowSettingsParams>) {
@@ -221,7 +228,9 @@ function GroupForm({
   readonly group: WorkflowSettingsGroup;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
+  const projects = useProjects();
   const { declaration } = group;
   const { draft, update, answer } = useSettingsDraft(environmentId, group);
   // Counted up by Discard, so each control starts again from the saved value.
@@ -240,10 +249,18 @@ function GroupForm({
     label: "workflow settings undo",
     reportFailure: false,
   });
-  const names = Object.keys(draft.values.entries).sort();
-  const hasShared = declaration.shared.length > 0;
-  const picked = pickedEntry(names, draft.entry, hasShared);
-  const shownShared = picked === null;
+  const called = settingsNames(
+    group,
+    draft.values.entries,
+    (id) =>
+      projects.find((project) => project.environmentId === environmentId && project.id === id)
+        ?.title,
+  );
+  const names = Object.keys(draft.values.entries).sort((a, b) =>
+    called.entry(a).localeCompare(called.entry(b)),
+  );
+  const picked = pickedEntry(names, draft.entry);
+  const placed = placedFields(declaration, picked);
   const changed = changedCount(declaration, group.values, draft.values);
   const waiting = waitingEntries(group, draft.values);
 
@@ -290,11 +307,11 @@ function GroupForm({
     }
   };
 
-  const shownEntry = shownShared ? undefined : draft.values.entries[picked];
-  const savedEntry = shownShared ? undefined : group.values.entries[picked];
-  const shownWaiting = !shownShared && waiting.has(picked);
+  const shownEntry = picked === null ? undefined : draft.values.entries[picked];
+  const savedEntry = picked === null ? undefined : group.values.entries[picked];
+  const shownWaiting = picked !== null && waiting.has(picked);
   // Only an entry added in the app can be taken out here: the files bring back one they list.
-  const removable = !shownShared && (shownWaiting || savedEntry === undefined);
+  const removable = picked !== null && (shownWaiting || savedEntry === undefined);
   const noun = declaration.entryNoun;
   const addEntry = (name: string, from: string | null) =>
     update((current) => ({
@@ -314,14 +331,14 @@ function GroupForm({
       : Dialog.choose(gt`Start from`, [
           { text: gt`The defaults`, onPress: () => addEntry(name, null) },
           ...names.map((other) => ({
-            text: gt`A copy of ${{ from: other }}`,
+            text: gt`A copy of ${{ from: called.entry(other) }}`,
             onPress: () => addEntry(name, other),
           })),
         ]);
   const askName = (initialValue: string) =>
     Dialog.prompt({
       title: gt`Add ${{ noun: noun ?? "" }}`,
-      message: gt`It starts off. Pick its settings and save, then follow its checklist on the server. Read-only settings are never copied.`,
+      message: gt`It starts off. Pick its settings and save: the page then says what it still needs before it can run. Read-only settings are never copied.`,
       initialValue,
       confirmText: gt({ context: "add a workflow project to the settings" })`Add`,
       onConfirm: (typed) => {
@@ -349,27 +366,88 @@ function GroupForm({
         ),
       },
     }));
-  const fields = shownShared ? declaration.shared : declaration.fields;
-  const values = shownShared ? draft.values.shared : (shownEntry?.values ?? {});
-  const savedValues = shownShared ? group.values.shared : (savedEntry?.values ?? {});
-  const projectOf = (field: WorkflowSettingsField) => {
-    const project = field.project === undefined ? undefined : values[field.project];
+  /** The values beside a field: those of its entry, or the shared ones. */
+  const valuesAt = (at: string | null) =>
+    at === null ? draft.values.shared : (draft.values.entries[at]?.values ?? {});
+  const projectOf = ({ entry: at, field }: PlacedField) => {
+    const project = field.project === undefined ? undefined : valuesAt(at)[field.project];
     return typeof project === "string" ? (project as ProjectId) : null;
   };
-  const setValue = (key: string, value: Json | undefined) =>
-    update((current) => ({
-      ...current,
-      values: shownShared
-        ? { ...current.values, shared: withValue(current.values.shared, key, value) }
-        : withEntry(current.values, picked, (entry) => ({
-            ...entry,
-            values: withValue(entry.values, key, value),
-          })),
-    }));
+  const zoneOf = ({ entry: at, field }: PlacedField) =>
+    zoneText(field, at === null ? declaration.shared : declaration.fields, valuesAt(at), m);
+  const folded = foldedNotes(placed.more, group.values, draft.values, draft.problems);
+  const moreOpen = draft.more ?? folded.notes.some((note) => note.missing);
   const problemLines = [
     ...problemsAt(draft.problems, picked, null),
-    ...(shownShared ? [] : problemsAt(draft.problems, null, null)),
+    ...(picked === null ? [] : problemsAt(draft.problems, null, null)),
   ];
+  const sectionsOf = (listed: ReadonlyArray<PlacedField>) =>
+    [...(picked === null ? [] : [picked]), null].flatMap((at) =>
+      fieldGroups(listed.filter((one) => one.entry === at).map(({ field }) => field)).map(
+        ({ group: title, fields }) => ({
+          at,
+          title: title ?? (at === null && picked !== null ? gt`Shared by all` : declaration.title),
+          fields,
+        }),
+      ),
+    );
+  const sections = (listed: ReadonlyArray<PlacedField>) =>
+    sectionsOf(listed).map(({ at, title, fields }) => (
+      <SettingsSection key={`${at ?? ""}/${title}`} title={title}>
+        {fields.map((field, index) => {
+          const one = { entry: at, field };
+          const value = placedValue(draft.values, one);
+          const saved = placedValue(group.values, one);
+          const target = { environmentId, name: declaration.name, entry: at, field: field.key };
+          const problems = problemsAt(draft.problems, at, field.key).map(
+            (problem) => problem.message,
+          );
+          return field.kind === "long-text" ? (
+            <BriefRow
+              key={field.key}
+              first={index === 0}
+              field={field}
+              value={value}
+              changed={!sameValue(value, saved)}
+              problems={problems}
+              onOpen={() => {
+                update((current) => ({ ...current, more: current.more ?? moreOpen }));
+                navigation.navigate("WorkflowSettingsBrief", target);
+              }}
+            />
+          ) : (
+            <FieldBlock
+              // Per entry, so a control's own state never carries over to another entry.
+              key={`${discards}/${at ?? ""}/${field.key}`}
+              first={index === 0}
+              field={field}
+              value={value}
+              saved={saved}
+              zone={zoneOf(one)}
+              problems={problems}
+            >
+              <FieldControl
+                target={target}
+                field={field}
+                value={value}
+                project={projectOf(one)}
+                found={foundFor(group, at, field)}
+                disabled={!canSave || busy || field.confirm}
+                onChange={(next) =>
+                  update((current) => ({
+                    ...current,
+                    // Open for what was missing, it stays so once that has a value.
+                    more: current.more ?? (moreOpen || null),
+                    values: withField(current.values, at, field.key, next),
+                  }))
+                }
+              />
+            </FieldBlock>
+          );
+        })}
+      </SettingsSection>
+    ));
+  const moreSections = sectionsOf(placed.more);
 
   return (
     <View className="gap-5">
@@ -384,30 +462,19 @@ function GroupForm({
       <SettingsSection>
         <SelectRow
           label={gt`Settings for`}
-          value={shownShared ? gt`Shared` : picked}
-          actions={[
-            ...names.map((name) => ({
-              id: name,
-              title: waiting.has(name)
-                ? gt`${{ name }} (waiting)`
-                : draft.values.entries[name]?.on === false
-                  ? gt`${{ name }} (off)`
-                  : name,
-              state: name === picked ? ("on" as const) : undefined,
-            })),
-            ...(hasShared
-              ? [
-                  {
-                    id: SHARED,
-                    title: gt`Shared`,
-                    state: shownShared ? ("on" as const) : undefined,
-                  },
-                ]
-              : []),
-          ]}
-          onSelect={(id) => update((current) => ({ ...current, entry: id === SHARED ? "" : id }))}
+          value={picked === null ? gt`None` : called.entry(picked)}
+          actions={names.map((name) => ({
+            id: name,
+            title: waiting.has(name)
+              ? gt`${{ name: called.entry(name) }} (waiting)`
+              : draft.values.entries[name]?.on === false
+                ? gt`${{ name: called.entry(name) }} (off)`
+                : called.entry(name),
+            state: name === picked ? ("on" as const) : undefined,
+          }))}
+          onSelect={(id) => update((current) => ({ ...current, entry: id }))}
         />
-        {shownShared || shownEntry === undefined ? null : (
+        {picked === null || shownEntry === undefined ? null : (
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">
               <T>Starts runs</T>
@@ -461,8 +528,8 @@ function GroupForm({
       {shownWaiting && group.waiting !== undefined ? (
         <Text className="px-1 text-sm text-foreground-muted">
           <T>
-            Off until <Var>{group.waiting.from}</Var> on the server lists it. Its read-only settings
-            come from there too.
+            It stays off until the server has it on its list. Its read-only settings come from there
+            too.
           </T>
         </Text>
       ) : shownEntry !== undefined && !shownEntry.on ? (
@@ -476,41 +543,24 @@ function GroupForm({
         </Text>
       ))}
 
-      {fieldGroups(fields.filter((field) => field.kind !== "long-text")).map(
-        ({ group: title, fields: grouped }) => (
-          <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
-            {grouped.map((field, index) => {
-              const target: FieldTarget = {
-                environmentId,
-                name: declaration.name,
-                entry: picked,
-                field: field.key,
-              };
-              return (
-                <FieldBlock
-                  // Per entry, so a control's own state never carries over to another entry.
-                  key={`${discards}/${picked ?? ""}/${field.key}`}
-                  first={index === 0}
-                  field={field}
-                  value={values[field.key]}
-                  saved={savedValues[field.key]}
-                  problems={problemsAt(draft.problems, picked, field.key).map(
-                    (problem) => problem.message,
-                  )}
-                >
-                  <FieldControl
-                    target={target}
-                    field={field}
-                    value={values[field.key]}
-                    project={projectOf(field)}
-                    disabled={!canSave || busy || field.confirm}
-                    onChange={(value) => setValue(field.key, value)}
-                  />
-                </FieldBlock>
-              );
-            })}
-          </SettingsSection>
-        ),
+      {picked === null || group.outside === undefined ? null : (
+        <BeforeItRuns outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
+      )}
+
+      {sections(placed.first)}
+      {placed.more.length === 0 ? null : (
+        <MoreSettings
+          open={moreOpen}
+          onToggle={() => update((current) => ({ ...current, more: !moreOpen }))}
+          groups={moreSections.map(({ title }) => title)}
+          notes={folded.notes}
+          others={folded.others}
+          sharedTitle={moreSections.find(({ at }) => at === null)?.title ?? ""}
+          zoneOf={zoneOf}
+          names={called}
+        >
+          {sections(placed.more)}
+        </MoreSettings>
       )}
 
       <View className="gap-3">
@@ -541,40 +591,12 @@ function GroupForm({
         />
       </View>
 
-      {fieldGroups(fields.filter((field) => field.kind === "long-text")).map(
-        ({ group: title, fields: grouped }) => (
-          <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
-            {grouped.map((field, index) => (
-              <BriefRow
-                key={field.key}
-                first={index === 0}
-                field={field}
-                value={values[field.key]}
-                changed={!sameValue(values[field.key], savedValues[field.key])}
-                problems={problemsAt(draft.problems, picked, field.key).map(
-                  (problem) => problem.message,
-                )}
-                onOpen={() =>
-                  navigation.navigate("WorkflowSettingsBrief", {
-                    environmentId,
-                    name: declaration.name,
-                    entry: picked,
-                    field: field.key,
-                  })
-                }
-              />
-            ))}
-          </SettingsSection>
-        ),
-      )}
-
-      {group.outside === undefined ? null : (
-        <Outside outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
-      )}
+      {group.outside === undefined ? null : <Outside outside={group.outside} entry={picked} />}
 
       <History
         environmentId={environmentId}
         group={group}
+        called={called}
         busy={busy || !canSave}
         onUndo={(version) =>
           Dialog.alert(
@@ -594,101 +616,97 @@ function GroupForm({
   );
 }
 
-/** What the workflow says is set outside the app, read-only, and an entry's checklist. */
-function Outside({
+/** What an entry still needs on the server, or no one can tell from here; nothing when all is there. */
+function BeforeItRuns({
   outside,
   entry,
   saved,
 }: {
   readonly outside: WorkflowSettingsOutside;
-  readonly entry: string | null;
+  readonly entry: string;
   readonly saved: boolean;
 }) {
   const gt = useGT();
-  const own = entry === null ? undefined : outside.entries[entry];
-  const items = entry === null ? outside.shared : (own?.items ?? []);
-  const lines: Array<{ readonly key: string; readonly node: ReactNode }> = [];
-  if (outside.change !== "") {
-    lines.push({
-      key: "change",
-      node: <Text className="text-sm text-foreground-muted">{outside.change}</Text>,
-    });
-  }
-  if (outside.problem !== null) {
-    lines.push({
-      key: "problem",
-      node: <Text className="text-sm text-foreground-muted">{outside.problem}</Text>,
-    });
-  }
-  for (const item of items) {
-    lines.push({
-      key: `item:${item.label}`,
-      node: (
-        <View className="gap-0.5">
+  const items = (outside.entries[entry]?.checklist ?? []).filter((item) => item.done !== true);
+  if (items.length === 0 && saved) return null;
+  return (
+    <SettingsSection title={gt`Before it can run`}>
+      {items.length === 0 ? (
+        <Text className="px-4 py-3 text-sm text-foreground-muted">
+          <T>Save it to see what it needs on the server.</T>
+        </Text>
+      ) : (
+        items.map((item, index) => (
+          <View
+            key={item.label}
+            className={cn(
+              "gap-0.5 px-4 py-3",
+              index === 0 ? undefined : "border-t border-border-subtle",
+            )}
+          >
+            <Text
+              className={cn(
+                "text-sm",
+                item.done === false ? "text-warning-foreground" : "text-foreground-muted",
+              )}
+            >
+              {item.done === false
+                ? gt({ context: "a checklist item still to do" })`To do`
+                : gt({
+                    context: "a checklist item the app can't check",
+                  })`Can't be checked from here`}
+            </Text>
+            <Text textRole="body" className="text-foreground">
+              {item.label}
+            </Text>
+            {item.how === undefined ? null : (
+              <Text className="text-sm text-foreground-muted">{item.how}</Text>
+            )}
+          </View>
+        ))
+      )}
+    </SettingsSection>
+  );
+}
+
+/** What the workflow says is set outside the app, read-only: an entry's values, then all entries'. */
+function Outside({
+  outside,
+  entry,
+}: {
+  readonly outside: WorkflowSettingsOutside;
+  readonly entry: string | null;
+}) {
+  const own = entry === null ? [] : (outside.entries[entry]?.items ?? []);
+  const items = [...own, ...outside.shared];
+  if (outside.problem === null && items.length === 0) return null;
+  return (
+    <SettingsSection
+      title={outside.title}
+      {...(outside.change === "" ? {} : { footer: outside.change })}
+    >
+      {outside.problem === null ? null : (
+        <Text className="px-4 py-3 text-sm text-warning-foreground">{outside.problem}</Text>
+      )}
+      {items.map((item, index) => (
+        <View
+          key={item.label}
+          className={cn(
+            "gap-0.5 px-4 py-3",
+            index === 0 && outside.problem === null ? undefined : "border-t border-border-subtle",
+          )}
+        >
           <Text className="text-sm text-foreground-muted">{item.label}</Text>
           <Text textRole="body" className="text-foreground">
             {item.value}
           </Text>
-        </View>
-      ),
-    });
-  }
-  if (entry !== null && own === undefined && !saved) {
-    lines.push({
-      key: "unsaved",
-      node: (
-        <Text className="text-sm text-foreground-muted">
-          <T>Save it to see what it needs on the server.</T>
-        </Text>
-      ),
-    });
-  }
-  for (const item of own?.checklist ?? []) {
-    lines.push({
-      key: `check:${item.label}`,
-      node: (
-        <View className="gap-0.5">
-          <Text
-            className={cn(
-              "text-sm",
-              item.done === true
-                ? "text-foreground"
-                : item.done === false
-                  ? "text-warning-foreground"
-                  : "text-foreground-muted",
-            )}
-          >
-            {item.done === true
-              ? gt({ context: "a checklist item that is done" })`Done`
-              : item.done === false
-                ? gt({ context: "a checklist item still to do" })`To do`
-                : gt({ context: "a checklist item the app can't check" })`Check on the server`}
-          </Text>
-          <Text textRole="body" className="text-foreground">
-            {item.label}
-          </Text>
-          {item.done === true || item.how === undefined ? null : (
-            <Text className="text-sm text-foreground-muted">{item.how}</Text>
-          )}
-        </View>
-      ),
-    });
-  }
-  return (
-    <SettingsSection title={outside.title}>
-      {lines.map((line, index) => (
-        <View
-          key={line.key}
-          className={cn("px-4 py-3", index === 0 ? undefined : "border-t border-border-subtle")}
-        >
-          {line.node}
         </View>
       ))}
     </SettingsSection>
   );
 }
 
-/** A long text as one row: its name, what it is for and its first line. It opens on its own page. */
+/** A long text as one row: its name and what it is for. It opens on its own page. */
 function BriefRow({
   field,
   value,
@@ -704,7 +722,6 @@ function BriefRow({
   readonly first: boolean;
   readonly onOpen: () => void;
 }) {
-  const line = firstLine(value);
   return (
     <Pressable
       accessibilityRole="button"
@@ -729,9 +746,11 @@ function BriefRow({
           </Text>
         ) : null}
         {field.help ? <Text className="text-sm text-foreground-muted">{field.help}</Text> : null}
-        <Text className="text-sm text-foreground-secondary" numberOfLines={1}>
-          {line === "" ? <T context="a long text with nothing in it">Empty</T> : line}
-        </Text>
+        {isEmptyText(value) ? (
+          <Text className="text-sm text-foreground-secondary">
+            <T context="a long text with nothing in it">Empty</T>
+          </Text>
+        ) : null}
         {problems.map((problem) => (
           <Text key={problem} className="text-sm text-danger-foreground">
             {problem}
@@ -752,6 +771,7 @@ function FieldBlock({
   field,
   value,
   saved,
+  zone,
   problems,
   first,
   children,
@@ -759,6 +779,8 @@ function FieldBlock({
   readonly field: WorkflowSettingsField;
   readonly value: Json | undefined;
   readonly saved: Json | undefined;
+  /** For a time of day: the zone it is in. */
+  readonly zone: string | null;
   readonly problems: ReadonlyArray<string>;
   readonly first: boolean;
   readonly children: ReactNode;
@@ -773,10 +795,11 @@ function FieldBlock({
       tone: "text-warning-foreground",
     });
   }
+  if (zone !== null) notes.push({ key: "zone", text: zone, tone: "text-foreground" });
   if (field.confirm) {
     notes.push({
       key: "confirm",
-      text: gt`Read only. A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.`,
+      text: gt`Read only. A change here loosens a check, so it needs your confirmation. Until the app can ask for that, change it in the workflow's files on the server.`,
     });
   }
   if (field.help) notes.push({ key: "help", text: field.help });
@@ -810,11 +833,13 @@ function FieldBlock({
 function History({
   environmentId,
   group,
+  called,
   busy,
   onUndo,
 }: {
   readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
+  readonly called: SettingsNames;
   readonly busy: boolean;
   readonly onUndo: (version: number) => void;
 }) {
@@ -838,7 +863,7 @@ function History({
               {` · ${version.savedBy}${version.note ? ` · ${version.note}` : ""}`}
             </Text>
             {version.changes
-              .flatMap((change) => changeLines(group.declaration, change, providers, m))
+              .flatMap((change) => changeLines(group.declaration, change, providers, m, called))
               .map((line) => (
                 <Text key={line} className="text-sm text-foreground">
                   {line}

@@ -17,6 +17,7 @@ import type {
   ProviderOptionDescriptor,
   ProviderOptionSelection,
   WorkflowSettingsField,
+  WorkflowSettingsFound,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -35,6 +36,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { buildModelOptions, buildSettingModelOptions } from "../../../lib/modelOptions";
+import { relativeTime } from "../../../lib/time";
 import {
   applyProviderOptionSelection,
   changedProviderOptions,
@@ -72,6 +74,8 @@ interface ControlProps {
   readonly field: WorkflowSettingsField;
   readonly value: Json | undefined;
   readonly project: ProjectId | null;
+  /** What the server found it can be, for a field that says it does. */
+  readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
   readonly disabled: boolean;
   readonly onChange: (value: Json | undefined) => void;
 }
@@ -92,6 +96,7 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 
 export function FieldControl(props: ControlProps) {
   const gt = useGT();
+  const m = useMessages();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -125,6 +130,23 @@ export function FieldControl(props: ControlProps) {
     case "model-slots":
       return <ModelSlots {...props} />;
     case "text":
+      if (field.found === true) {
+        return (
+          <OptionRow
+            {...props}
+            options={
+              props.found?.map(({ value: id, label, usedAt }) => ({
+                value: id,
+                label:
+                  usedAt === undefined
+                    ? label
+                    : gt`${{ label }}, last used ${{ ago: relativeTime(usedAt, undefined, m) }}`,
+              })) ?? null
+            }
+            problem={null}
+          />
+        );
+      }
       return (
         <FormField
           label={field.title}
@@ -276,7 +298,9 @@ function OptionRow({
   const missing =
     saved !== null && known !== null && !known.some((option) => option.value === saved);
   const label =
-    saved === null ? gt`None` : (listed.find((option) => option.value === saved)?.label ?? saved);
+    saved === null
+      ? (field.empty ?? gt`None`)
+      : (listed.find((option) => option.value === saved)?.label ?? saved);
   return (
     <>
       <SelectRow
@@ -290,7 +314,7 @@ function OptionRow({
                   ? [
                       {
                         id: NONE,
-                        title: gt`None`,
+                        title: field.empty ?? gt`None`,
                         state: saved === null ? ("on" as const) : undefined,
                       },
                     ]
@@ -741,6 +765,13 @@ function ModelRow({
       {selection === null && !field.optional ? (
         <Note warning>
           <T>No model is set.</T>
+        </Note>
+      ) : null}
+      {option?.providerBadge?.showBadge === true ? (
+        <Note>
+          <T context="which of a provider's accounts runs the model">
+            With <Var>{option.providerBadge.displayName}</Var>
+          </T>
         </Note>
       ) : null}
       {nothingToPick ? (

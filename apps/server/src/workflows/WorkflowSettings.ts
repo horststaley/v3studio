@@ -3,6 +3,7 @@
 // whole before it is kept, so a failed one leaves the last good version in force.
 import {
   ProjectId,
+  ThreadId,
   type VcsRemote,
   type WorkflowSettingsChoices,
   type WorkflowSettingsChoicesInput,
@@ -30,6 +31,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
+import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { prefixUpperBound } from "./WorkflowStore.ts";
 import {
   changes,
   compared,
@@ -38,6 +41,8 @@ import {
   entryOf,
   filled,
   type ModelName,
+  noReads,
+  type OutsideReads,
   problems,
   problemText,
   same,
@@ -48,6 +53,7 @@ import {
   waitingIn,
 } from "./settings.ts";
 
+const decodeStored = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOutside = Schema.decodeUnknownEffect(WorkflowSettingsOutside);
 // The page waits this long for what is set outside the app before showing why it couldn't.
 const OUTSIDE_WAIT = "10 seconds";
@@ -172,6 +178,52 @@ export const makeStore = Effect.gen(function* () {
       Effect.orDie,
     ),
   } satisfies SettingsStore;
+});
+
+/** The server's records as a declaration's `outside` reads them, with `shell` giving threads. */
+export const makeReads = Effect.fn("WorkflowSettings.makeReads")(function* (
+  shell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  return {
+    completed: (workflow, keyPrefix) =>
+      run(
+        Effect.map(
+          // A range, not LIKE, which would read `%` and `_` in a key as patterns.
+          sql`
+            SELECT 1 FROM workflow_runs
+            WHERE workflow = ${workflow} AND idempotency_key >= ${keyPrefix}
+              AND idempotency_key < ${prefixUpperBound(keyPrefix) ?? "\u{10ffff}"}
+              AND status = 'completed'
+            LIMIT 1
+          `,
+          (rows) => rows.length > 0,
+        ),
+      ),
+    stored: (key) =>
+      run(
+        Effect.map(
+          sql<{ readonly value_json: string }>`
+            SELECT value_json FROM workflow_store WHERE key = ${key}
+          `,
+          ([row]) => (row === undefined ? undefined : decodeStored(row.value_json)),
+        ),
+      ),
+    thread: (threadId) =>
+      run(
+        Effect.map(shell(ThreadId.make(threadId)), (found) =>
+          found === null || found.deletedAt !== null
+            ? undefined
+            : {
+                title: found.title,
+                usedAt: DateTime.formatIso(
+                  found.latestRunRequestedAt ?? found.latestUserMessageAt ?? found.createdAt,
+                ),
+              },
+        ),
+      ),
+  } satisfies OutsideReads;
 });
 
 /** The settings clients read and change, over the declarations the loaded files made. */
@@ -335,6 +387,8 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       name: string,
       values: WorkflowSettingsValues,
     ) => Effect.Effect<string | undefined>;
+    /** What a declaration's `outside` can read of the server's records. */
+    readonly reads?: OutsideReads;
   }) => {
     /** What a version changed from the one before it, leaving out what the files changed. */
     const changedBy = (
@@ -351,19 +405,27 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       const read = one.outside;
       if (read === undefined) return Effect.undefined;
       return Effect.tryPromise({
-        try: async () => read(values),
+        try: async () => read(values, deps.reads ?? noReads),
         catch: outsideFailure,
       }).pipe(
         Effect.flatMap((given) => decodeOutside(given)),
         Effect.timeout(OUTSIDE_WAIT),
         Effect.catch((error) =>
-          Effect.succeed<WorkflowSettingsOutside>({
-            title: "Set outside the app",
-            change: "",
-            problem: `The workflow couldn't say what is set outside the app: ${outsideFailure(error)}`,
-            shared: [],
-            entries: {},
-          }),
+          Effect.as(
+            // The page says only what is missing: the reason can hold a path, or code.
+            Effect.logWarning("What is set on the server couldn't be read for the settings page", {
+              settings: one.declaration.name,
+              reason: outsideFailure(error),
+            }),
+            {
+              title: "Set on the server",
+              change: "",
+              problem:
+                "What is set on the server, such as a spending limit, couldn't be read just now. The server's log says why.",
+              shared: [],
+              entries: {},
+            } satisfies WorkflowSettingsOutside,
+          ),
         ),
       );
     };
@@ -430,7 +492,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
       }
       const values = filled(declaration, given);
-      // Until the app can ask for the owner's confirmation at the warden, a confirm field stays as
+      // Until the app can ask for the owner's confirmation, a confirm field stays as
       // the files give it, or where they give nothing, as it is now (which `now` reads with the
       // files' values over the saved ones). An entry added or removed counts too: it sets or drops
       // what its confirm fields hold.
@@ -459,14 +521,14 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           ),
       ].map((place) => ({
         ...place,
-        message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
+        message:
+          "A change here loosens a check, so it needs your confirmation, which the app can't ask for yet. For now, change it in the workflow's files on the server.",
       }));
       // Where entries have confirm fields, the files list their entries (`now` reads them so):
       // one they list, taken out here, would come back. One added here waits, off, until they
       // list it and give its confirm fields.
       const fromSeed = entriesFromFiles(at.declared);
       const waiting = waitingIn(at.declared, values);
-      const from = seed?.from ?? "the workflow's files";
       const unlisted =
         fromSeed === undefined
           ? []
@@ -476,14 +538,14 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
                 .map((entry) => ({
                   entry,
                   field: null,
-                  message: `${entry} comes from ${from}: take it out there.`,
+                  message: `The workflow's files on the server list ${entry}: take it out there first.`,
                 })),
               ...[...waiting]
                 .filter((entry) => entryOf(values, entry)?.on === true)
                 .map((entry) => ({
                   entry,
                   field: null,
-                  message: `${entry} stays off until ${from} on the server lists it.`,
+                  message: `${entry} stays off until the workflow's files on the server list it.`,
                 })),
             ].toSorted((a, b) => a.entry.localeCompare(b.entry));
       const found = [

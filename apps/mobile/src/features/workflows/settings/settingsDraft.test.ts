@@ -19,7 +19,8 @@ const group = (version: number, rounds: number): WorkflowSettingsGroup => ({
 describe("a settings form on the phone", () => {
   it("keeps its edits while the server has the values it started from", () => {
     const fresh = settled(undefined, group(2, 3));
-    expect(fresh).toMatchObject({ made: null, entry: null, saving: false, problems: [] });
+    expect(fresh).toMatchObject({ made: null, entry: null, more: null, saving: false });
+    expect(fresh.problems).toEqual([]);
     const edited = {
       ...fresh,
       values: { shared: {}, entries: { app: { on: true, values: { rounds: 5 } } } },
@@ -28,11 +29,12 @@ describe("a settings form on the phone", () => {
     expect(settled(edited, group(2, 3))).toBe(edited);
   });
 
-  it("starts again from a new version or new values, keeping the entry shown", () => {
-    const before = { ...settled(undefined, group(2, 3)), entry: "app", made: 3 };
+  it("starts again from a new version or new values, keeping the entry shown and More open", () => {
+    const before = { ...settled(undefined, group(2, 3)), entry: "app", more: true, made: 3 };
     const next = settled(before, group(3, 4));
     expect(next.values.entries.app?.values.rounds).toBe(4);
-    expect(next).toMatchObject({ entry: "app", made: null, saving: false, problems: [] });
+    expect(next).toMatchObject({ entry: "app", more: true, made: null, saving: false });
+    expect(next.problems).toEqual([]);
     expect(settled(before, group(2, 9)).values.entries.app?.values.rounds).toBe(9);
   });
 

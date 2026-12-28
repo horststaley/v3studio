@@ -126,6 +126,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Opens on the model's own provider even with favorites, for a model that is a setting. */
   opensOnModel?: boolean;
+  /** Names a provider's accounts in words, here and in the list, not by a mark on the logo. */
+  namesInstances?: boolean;
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -197,7 +199,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
   const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+    !props.namesInstances &&
+    activeEntry !== null &&
+    shouldShowInstanceBadge(activeEntry, props.instanceEntries);
   const instanceBadgeText =
     activeEntry !== null && showInstanceBadge
       ? resolveProviderInstanceInitials(activeEntry, props.instanceEntries)
@@ -342,6 +346,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       onRequestClose={() => setIsMenuOpen(false)}
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
       {...(props.opensOnModel ? { opensOnModel: true } : {})}
+      {...(props.namesInstances ? { namesInstances: true } : {})}
       {...(props.onAddProvider
         ? {
             onAddProvider: () => {

@@ -28,6 +28,12 @@ export interface FieldInput {
   readonly title: string;
   readonly help?: string;
   readonly group?: string;
+  /** Folds it under "More" in the app, apart from the settings people change first. */
+  readonly more?: boolean;
+  /** For a time of day: the text field beside it that names the time zone it is in. */
+  readonly zone?: string;
+  /** For a text: `outside` gives each entry's `choices` for it, so the app offers those to pick. */
+  readonly found?: boolean;
   readonly default?: unknown;
   readonly optional?: boolean;
   /** What leaving an optional field empty means, which the app says for its empty choice. */
@@ -64,6 +70,24 @@ export interface Seed {
   };
 }
 
+/** What a declaration's `outside` can read of the server's records. */
+export interface OutsideReads {
+  /** Whether a run of `workflow` whose key starts with `keyPrefix` ever completed. */
+  readonly completed: (workflow: string, keyPrefix: string) => Promise<boolean>;
+  /** The value workflows keep in the store at `key`; undefined when there is none. */
+  readonly stored: (key: string) => Promise<unknown>;
+  /** A thread's title and when it was last used; undefined for one that isn't there. */
+  readonly thread: (
+    threadId: string,
+  ) => Promise<{ readonly title: string; readonly usedAt: string } | undefined>;
+}
+/** For a runtime with no records behind it. */
+export const noReads: OutsideReads = {
+  completed: () => Promise.resolve(false),
+  stored: () => Promise.resolve(undefined),
+  thread: () => Promise.resolve(undefined),
+};
+
 export interface SettingsInput {
   readonly title: string;
   readonly description?: string;
@@ -94,11 +118,13 @@ export interface SettingsInput {
     files: Seed["values"],
   ) => WorkflowSettingsValues;
   /**
-   * What is set outside the app, shown read-only beside the form (the warden's config, say), and
-   * for each entry what still needs a hand on the server. Read for the values saved now.
+   * What is set outside the app, shown read-only beside the form (a spending limit, say), and
+   * for each entry what still needs a hand on the server. Read for the values saved now, with
+   * what `reads` gives of the server's own records.
    */
   readonly outside?: (
     values: WorkflowSettingsValues,
+    reads: OutsideReads,
   ) => WorkflowSettingsOutside | Promise<WorkflowSettingsOutside>;
 }
 
@@ -184,6 +210,9 @@ const FIELD_OPTIONS = [
   "title",
   "help",
   "group",
+  "more",
+  "zone",
+  "found",
   "default",
   "optional",
   "empty",
@@ -428,7 +457,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (sources.length > 0 && input.options === undefined && input.from === undefined) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
   }
-  for (const text of ["help", "group", "project", "empty"] as const) {
+  for (const text of ["help", "group", "project", "empty", "zone"] as const) {
     if (input[text] !== undefined && typeof input[text] !== "string") {
       throw new Error(`${at}'s ${text} is text.`);
     }
@@ -439,10 +468,13 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     }
   }
   // A protected field must not turn writable through a typo such as confirm: "true".
-  for (const flag of ["optional", "confirm"] as const) {
+  for (const flag of ["optional", "confirm", "more", "found"] as const) {
     if (input[flag] !== undefined && typeof input[flag] !== "boolean") {
       throw new Error(`${at}'s ${flag} is true or false.`);
     }
+  }
+  if (input.found === true && input.kind !== "text") {
+    throw new Error(`${at}: only a text field takes \`found\`.`);
   }
   if (input.empty !== undefined && input.optional !== true) {
     throw new Error(`${at}: only an optional field says what empty means.`);
@@ -483,6 +515,9 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     title: input.title.trim(),
     ...(input.help === undefined ? {} : { help: input.help }),
     ...(input.group === undefined ? {} : { group: input.group }),
+    ...(input.more === true ? { more: true } : {}),
+    ...(input.zone === undefined ? {} : { zone: input.zone }),
+    ...(input.found === true ? { found: true } : {}),
     optional: input.optional === true,
     ...(input.empty === undefined ? {} : { empty: input.empty }),
     confirm: input.confirm === true,
@@ -518,6 +553,14 @@ const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
   if (!isRecord(fields)) throw new Error(`${where} is each field by its name.`);
   const made = Object.entries(fields).map(([key, input]) => fieldOf(where, key, input));
   for (const field of made) {
+    if (
+      field.zone !== undefined &&
+      made.find((other) => other.key === field.zone)?.kind !== "text"
+    ) {
+      throw new Error(
+        `${where} field "${field.key}": \`zone\` names a text field beside it that holds a time zone.`,
+      );
+    }
     if (field.from === undefined || field.from === "projects") continue;
     const project = made.find((other) => other.key === field.project);
     if (project === undefined || project.from !== "projects") {

@@ -1,7 +1,9 @@
-// What the loop's settings page shows as set outside the app: the warden's config, read-only, and
-// for each project what still needs a hand on the server before it can run.
+// What the loop's settings page shows as set on the server: the warden's config, read-only, and
+// for each project what still needs a hand there before it can run. The texts are for a person who
+// never read the loop's code, so they name no part of it; `test/settingsWords.test.ts` holds them to that.
 import type {
   WorkflowSettingsCheckItem,
+  WorkflowSettingsFound,
   WorkflowSettingsOutside,
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
@@ -9,38 +11,55 @@ import type {
 import type { Machine } from "./projects.ts";
 import type { WardenSettings } from "./warden.ts";
 
-const TITLE = "Set at the warden";
-const CHANGE = "Change these in the warden's config, as root, then restart the warden.";
+const TITLE = "Set on the server";
+const GUIDE = "“What a project needs on the server” in the loop's guide";
+const CHANGE = `These change only on the server: see ${GUIDE} (loop/workflows/README.md).`;
+const UNREAD = "Couldn't be read";
 
 /** What the warden answered: its settings, null from one too old to say, or why it couldn't. */
 export type WardenRead =
   | { readonly settings: WardenSettings | null }
   | { readonly problem: string };
 
-const OLD_WARDEN =
-  "Update the warden: the installed one takes reviews only by the names in its config";
+/** What the server's records say of one project. */
+export interface ProjectRecord {
+  /** It merged a ticket, so what it needs to run is there. */
+  readonly merged: boolean;
+  /** The dispatcher's earlier chats, newest first. */
+  readonly chats: ReadonlyArray<WorkflowSettingsFound>;
+}
 
 const dollars = (millionths: number) => `$${(millionths / 1_000_000).toFixed(2)}`;
 const listed = (items: ReadonlyArray<string>) => (items.length === 0 ? "None" : items.join(", "));
+
+/** Why the warden gave nothing, without the path or code its error holds. */
+const whyUnread = (problem: string) =>
+  /ENOENT|ECONNREFUSED|ENOTSOCK/.test(problem)
+    ? "isn't running"
+    : /EACCES|EPERM/.test(problem)
+      ? "doesn't let V3 Studio ask it"
+      : /didn't answer within/.test(problem)
+        ? "didn't answer in time"
+        : "gave no answer that V3 Studio could read";
 
 /** The warden's part of the page, and each project's checklist, for the values saved now. */
 export const wardenView = (input: {
   readonly values: WorkflowSettingsValues;
   readonly machine: Machine | undefined;
-  /** The machine file's path, as its checklist names it. */
-  readonly from: string;
   readonly warden: WardenRead;
   readonly exists: (path: string) => boolean;
+  readonly records?: Readonly<Record<string, ProjectRecord>>;
 }): WorkflowSettingsOutside => {
-  const { machine, from } = input;
+  const { machine } = input;
   const read = "settings" in input.warden ? input.warden.settings : null;
+  const what = "The daily spending limit and what else is set on the server couldn't be read";
   const problem =
     machine === undefined
-      ? `${from} is not on the server, so the warden's address isn't known.`
+      ? `${what}: the server has no list of the loop's projects yet.`
       : "problem" in input.warden
-        ? `The warden couldn't be read: ${input.warden.problem}`
+        ? `${what}: the service there that keeps it ${whyUnread(input.warden.problem)}.`
         : read === null
-          ? "The warden installed on the server doesn't show its settings yet. They show here once it is updated."
+          ? `${what}: the service there that keeps it is too old to show it. Update it to see it here.`
           : null;
   const gate = read?.gate ?? null;
   const floors = read?.daily_floors ?? null;
@@ -49,19 +68,19 @@ export const wardenView = (input: {
       ? []
       : [
           {
-            label: "Fewest reviewers the gate merges with",
+            label: "Fewest reviewers to merge",
             value:
               gate === null
-                ? "The gate isn't set up"
+                ? "Merging isn't set up"
                 : typeof gate.reviewers === "number"
                   ? String(gate.reviewers)
-                  : OLD_WARDEN,
+                  : "Update needed on the server",
           },
           {
-            label: "Your confirmed devices",
+            label: "Your devices that can confirm",
             value: gate === null ? "None" : String(gate.confirmed_sessions),
           },
-          { label: "Policy files", value: listed(read.policies) },
+          { label: "Rule files", value: listed(read.policies) },
         ];
   const entries = Object.fromEntries(
     Object.entries(input.values.entries).map(([name, entry]) => {
@@ -71,64 +90,69 @@ export const wardenView = (input: {
       const base = typeof fields["base"] === "string" ? fields["base"] : undefined;
       const gated = repo === undefined || gate === null ? undefined : gate.repos[repo];
       const floor = project === undefined || floors === null ? undefined : floors[project];
-      const items =
-        read === null
+      const file =
+        machine !== undefined && Object.hasOwn(machine.projects, name)
+          ? machine.projects[name]
+          : undefined;
+      const experiments = file?.experiments ?? [];
+      const items = [
+        {
+          label: "Daily spending limit",
+          value: read === null ? UNREAD : floor === undefined ? "None set" : dollars(floor),
+        },
+        ...(read === null
           ? []
           : [
               {
-                label: "Daily spending limit",
-                value: floor === undefined ? "None set" : dollars(floor),
+                label: "Checks that must pass",
+                value: gated === undefined ? "Merging isn't set up" : listed(gated.required_checks),
               },
               {
-                label: "Required checks",
-                value: gated === undefined ? "Not gated" : listed(gated.required_checks),
-              },
-              {
-                label: "Builders may change CI files",
+                label: "The builder may change the checks",
                 value:
                   project !== undefined && (read.builders_change_ci ?? []).includes(project)
                     ? "Yes"
                     : "No",
               },
-            ];
-      const file =
-        machine !== undefined && Object.hasOwn(machine.projects, name)
-          ? machine.projects[name]
-          : undefined;
+            ]),
+        ...(experiments.length === 0
+          ? []
+          : [{ label: "Experiments it may start", value: listed(experiments) }]),
+      ];
       const reviewers = Array.isArray(fields["reviewers"]) ? fields["reviewers"].length : 0;
-      const checklist: Array<WorkflowSettingsCheckItem> = [
+      const all: Array<WorkflowSettingsCheckItem> = [
         {
-          label: `${repo ?? "Its repo"} is in the warden's gate config`,
+          label: `Merging is set up for ${repo ?? "its repository"}`,
           done: read === null ? null : gated !== undefined,
-          how: "Add it under gate.repos with its required checks, and its owner's installation under github.installations, as root, then restart the warden.",
+          how: `Add the repository there, with the checks that must pass: see ${GUIDE}.`,
         },
         {
-          label: "It has a daily spending limit at the warden",
+          label: "It has a daily spending limit",
           done: read === null ? null : floor !== undefined,
-          how: "Add the V3 Studio project's id under daily_floors in the warden's config, as root, then restart the warden.",
+          how: `Without one it may spend nothing. Set it there: see ${GUIDE}.`,
         },
         {
-          label: `${from} has an entry for ${name}`,
+          label: "The server has this project on its list",
           done: machine === undefined ? null : file !== undefined,
-          how: "With its briefs folder, as projects.example.json shows. Until it has one, the project stays off.",
+          how: `Until then the project stays off. Add it there: see ${GUIDE}.`,
         },
         ...(gate === null
           ? []
           : [
               typeof gate.reviewers === "number"
                 ? {
-                    label: "It has as many reviewers as the gate asks for",
+                    label: `It has enough reviewers: at least ${gate.reviewers} must approve`,
                     done: reviewers >= gate.reviewers,
-                    how: `The gate merges only what at least ${gate.reviewers} reviewers approved: add a reviewer above.`,
+                    how: "Add a reviewer.",
                   }
                 : {
-                    label: "The warden takes reviews from any reviewer set here",
+                    label: "The server accepts these reviewers",
                     done: false,
-                    how: `${OLD_WARDEN}, so it refuses to merge what new runs build.`,
+                    how: `It merges nothing they approve until it is updated: see ${GUIDE}.`,
                   },
             ]),
         {
-          label: "Its checkout and worktree folders",
+          label: "Its folders are on the server",
           done:
             file === undefined
               ? null
@@ -136,20 +160,33 @@ export const wardenView = (input: {
                 file.worktrees !== undefined &&
                 input.exists(file.checkout) &&
                 input.exists(file.worktrees),
-          how: `Name them as checkout and worktrees in its entry in ${from}, and make them on the server. Boxes work from the checkout, and the run's cleanup removes only what is in them.`,
+          how: `It needs one for the code and one for the work under way. Make both there and name them: see ${GUIDE}.`,
         },
         {
-          label: `GitHub's rules for ${base ?? "its base"} require loop/gate from the warden's App`,
+          label: `GitHub lets only approved changes into ${base ?? "its branch"}`,
           done: null,
-          how: "Only GitHub can show this: see \u201cThe rules the owner sets on GitHub\u201d in the warden's README. The gate refuses to merge until it holds.",
+          how: `Only GitHub shows this. Nothing merges until its rule is set there: see ${GUIDE}.`,
         },
         {
-          label: `The egress proxy's config lists ${repo ?? "its repo"}`,
+          label: `Its agents can reach ${repo ?? "its repository"}`,
           done: null,
-          how: "Only the proxy's user can read that config: see \u201cThe proxy's config\u201d in loop/boxes/README.md.",
+          how: `Only the server shows this: see ${GUIDE}.`,
         },
       ];
-      return [name, { items, checklist }];
+      const record = input.records?.[name];
+      // After a merge, what no one can tell from here was evidently right; what is known to be
+      // missing still stops the next one.
+      const checklist = all.filter(
+        (item) => item.done === false || (item.done === null && record?.merged !== true),
+      );
+      return [
+        name,
+        {
+          items,
+          checklist,
+          ...(record === undefined ? {} : { choices: { dispatcher_thread: record.chats } }),
+        },
+      ];
     }),
   );
   return { title: TITLE, change: CHANGE, problem, shared, entries };

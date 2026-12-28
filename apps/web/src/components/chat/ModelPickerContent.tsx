@@ -387,6 +387,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   listFooter?: ReactNode;
   onAddProvider?: () => void;
   opensOnModel?: boolean;
+  /** Names a provider's accounts in words beside their models, not by a mark on the logo. */
+  namesInstances?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1248,7 +1250,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     index={index}
                     slug={model.slug}
                     name={model.name}
-                    subProvider={model.subProvider}
+                    subProvider={
+                      props.namesInstances && badgedInstanceIds.has(model.instanceId)
+                        ? model.instanceDisplayName
+                        : model.subProvider
+                    }
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
@@ -1262,7 +1268,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         : modelKey === activeModelKey
                     }
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
-                    showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
+                    showInstanceBadge={
+                      !props.namesInstances && badgedInstanceIds.has(model.instanceId)
+                    }
                     providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}

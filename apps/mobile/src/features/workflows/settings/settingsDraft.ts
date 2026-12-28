@@ -22,8 +22,10 @@ export type SettingsDraft = {
   readonly values: WorkflowSettingsValues;
   /** The version a save or undo made. Until the server lists it, the form waits. */
   readonly made: number | null;
-  /** The entry asked for: a name, "" for the shared fields, or null for the first entry. */
+  /** The entry asked for, or null for the first. */
   readonly entry: string | null;
+  /** Whether "More" is open; null until a person opened or closed it. */
+  readonly more: boolean | null;
   readonly saving: boolean;
   /** What the server found wrong with the last save. */
   readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
@@ -58,6 +60,7 @@ export const settled = (
         values: startingValues(group, carried),
         made: made !== null && group.version < made ? made : null,
         entry: stored?.entry ?? null,
+        more: stored?.more ?? null,
         saving: stored?.saving ?? false,
         problems: [],
         carried,

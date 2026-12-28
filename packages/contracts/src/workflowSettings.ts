@@ -51,6 +51,12 @@ export const WorkflowSettingsField = Schema.Struct({
   help: Schema.optional(Schema.String),
   /** Fields with the same group show together, in the order they are declared. */
   group: Schema.optional(Schema.String),
+  /** Shown folded under "More", apart from the settings people change first. */
+  more: Schema.optionalKey(Schema.Boolean),
+  /** For a time of day: the key of the field naming the time zone it is in. */
+  zone: Schema.optionalKey(Schema.String),
+  /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
+  found: Schema.optionalKey(Schema.Boolean),
   default: Schema.optional(Schema.Json),
   /** The field may be left empty. */
   optional: Schema.Boolean,
@@ -136,6 +142,15 @@ export const WorkflowSettingsOutsideItem = Schema.Struct({
 });
 export type WorkflowSettingsOutsideItem = typeof WorkflowSettingsOutsideItem.Type;
 
+/** A value the server found for a text field, so that a client can offer it to pick. */
+export const WorkflowSettingsFound = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  /** For a thread: when it was last used. */
+  usedAt: Schema.optionalKey(Schema.String),
+});
+export type WorkflowSettingsFound = typeof WorkflowSettingsFound.Type;
+
 /** Something an entry needs on the server before it can run; `done` is null when no one can tell from here. */
 export const WorkflowSettingsCheckItem = Schema.Struct({
   label: Schema.String,
@@ -145,9 +160,9 @@ export const WorkflowSettingsCheckItem = Schema.Struct({
 });
 export type WorkflowSettingsCheckItem = typeof WorkflowSettingsCheckItem.Type;
 
-/** What the workflow says is set outside the app, as the warden's config, and changed there. */
+/** What the workflow says is set outside the app, on the server, and changed there. */
 export const WorkflowSettingsOutside = Schema.Struct({
-  /** As in "Set at the warden". */
+  /** As in "Set on the server". */
   title: Schema.String,
   /** How to change these values. */
   change: Schema.String,
@@ -159,6 +174,10 @@ export const WorkflowSettingsOutside = Schema.Struct({
     Schema.Struct({
       items: Schema.Array(WorkflowSettingsOutsideItem),
       checklist: Schema.Array(WorkflowSettingsCheckItem),
+      /** By a text field's key: what the server found it can be. */
+      choices: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.Array(WorkflowSettingsFound)),
+      ),
     }),
   ),
 });
