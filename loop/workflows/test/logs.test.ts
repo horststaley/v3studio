@@ -66,6 +66,12 @@ describe("the end of a job's log", () => {
     expect(logEnd(`cut\n${body}\n${TIME}${close}\nafter`, false, LOG_LIMIT).end).toBe(
       "[removed]\nafter",
     );
+    // One that was never printed to its last line, before output so short that all of it is kept.
+    const blank = `${TIME}\n`.repeat(100);
+    expect(logEnd(`cut\n${body}\n${blank}${TIME}after`, false, LOG_LIMIT).end).toMatch(
+      /^\[removed\]\n+after$/,
+    );
+    expect(logEnd(`cut\n${body}\n`, false, LOG_LIMIT).end).toBe("[removed]");
     // A test that only prints a key's last line hides nothing before it.
     expect(end(`failed\n${close}\nafter`)).toBe(`failed\n${close}\nafter`);
   });
@@ -91,12 +97,19 @@ describe("the end of a job's log", () => {
     expect(end(error)).toBe(error);
   });
 
-  it.each(["eyJaaaaaaaa-", "token=", "a.a-", "://a:", "bearer ", "authorization: ", "-----END "])(
-    "reads a log that repeats %j, written to make it slow, within the test's time",
-    (part) => {
-      const log = part.repeat(Math.ceil(LOG_READ_BYTES / part.length));
-      expect(end(log).length).toBeLessThanOrEqual(LOG_LIMIT);
-      expect(logEnd(`\n${log}`, false, LOG_LIMIT).end.length).toBeLessThanOrEqual(LOG_LIMIT);
-    },
-  );
+  it.each([
+    "eyJaaaaaaaa-",
+    "token=",
+    "a.a-",
+    "://a:",
+    "bearer ",
+    "authorization: ",
+    "-----END ",
+    "aB3dE5gH7jK9mN1p\n",
+    "aB3d",
+  ])("reads a log that repeats %j, written to make it slow, within the test's time", (part) => {
+    const log = part.repeat(Math.ceil(LOG_READ_BYTES / part.length));
+    expect(end(log).length).toBeLessThanOrEqual(LOG_LIMIT);
+    expect(logEnd(`\n${log}`, false, LOG_LIMIT).end.length).toBeLessThanOrEqual(LOG_LIMIT);
+  });
 });

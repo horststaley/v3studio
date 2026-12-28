@@ -13,8 +13,10 @@ export const LOGS_LIMIT = 60_000;
 /** Each job's share of `LOGS_LIMIT` when `jobs` of them failed. */
 export const logShare = (jobs: number) => Math.min(LOG_LIMIT, Math.floor(LOGS_LIMIT / jobs));
 
-// The end of a key whose first line was before what was read.
-const KEY_END = /^[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----/;
+// The rest of a key whose first line was before what was read: up to its last line or, when that
+// was never printed, the lines at the start that look like a key's.
+const KEY_REST =
+  /^(?:[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|[ \t]{0,20}[A-Za-z0-9+/=]{16,76}(?:\n[ \t]{0,20}[A-Za-z0-9+/=]{16,76})*(?![^\n]))/;
 
 // Shapes a log prints that a file sent to Aristotle isn't refused for. Each repeat is bounded, so
 // no log can make one slow.
@@ -51,7 +53,7 @@ export const logEnd = (read: string, whole: boolean, limit: number) => {
   const scrubbed = scrub(lines);
   const clean = PRINTED.reduce(
     (left, [pattern, by]) => left.replace(pattern, by),
-    whole ? scrubbed : scrubbed.replace(KEY_END, "[removed]"),
+    whole ? scrubbed : scrubbed.replace(KEY_REST, "[removed]"),
   ).trimEnd();
   if (clean.length <= limit) return { end: clean, cut: !whole };
   const last = clean.slice(-limit).replace(/^[\udc00-\udfff]/, "");
