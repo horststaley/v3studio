@@ -63,6 +63,7 @@ describe("the addresses in a ticket's text", () => {
       "~~~sh\ncurl HERE\n~~~",
     ],
     ["one in indented code", `Try:\n\n    ${AT}/plan`, `${AT}/plan`, "plan", "Try:\n\n    HERE"],
+    ["one in quotes", `See "${AT}/plan".`, `${AT}/plan`, "plan", 'See "[plan.png](HERE)".'],
     ["one in a list", `- ${AT}/plan`, `${AT}/plan`, "plan", "- [plan.png](HERE)"],
     ["one in a tag", `<img src="${AT}/plan">`, `${AT}/plan`, "plan", '<img src="HERE">'],
     ["a definition", `[1]: ${AT}/plan`, `${AT}/plan`, "plan", "[1]: HERE"],
