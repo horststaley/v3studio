@@ -86,6 +86,8 @@ describe("the addresses in a ticket's text", () => {
       "x[^1]\n\n[^1]: [plan.png](HERE).",
     ],
     ["one after a byte order mark", `\uFEFF<${AT}/plan_>`, `${AT}/plan_`, "plan_", "\uFEFF<HERE>"],
+    ["marks in code", `\`${AT}/plan_.\``, `${AT}/plan_.`, "plan_.", "`HERE`"],
+    ["marks in a command", `    curl ${AT}/plan_; ls`, `${AT}/plan_`, "plan_", "    curl HERE; ls"],
     ["one in code", `\`${AT}/plan\``, `${AT}/plan`, "plan", "`HERE`"],
     ["one in spaced code", `\` ${AT}/plan \``, `${AT}/plan`, "plan", "` HERE `"],
     [

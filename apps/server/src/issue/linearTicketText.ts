@@ -48,11 +48,17 @@ function addressesIn(text: string): ReadonlyArray<Address> {
       const start = from + match.index;
       // The words of a link stay as they are.
       if (isLabel(start)) continue;
+      const inCode = isLiteral(start);
       // One run together with the address before it isn't a link to Markdown.
-      const bare = !isLiteral(start) && !text.startsWith("](", start - 2);
-      const quoted = !bare && /["']/.test(text.charAt(start + match[0].length));
-      // A sentence's or emphasis' marks after it aren't part of it.
-      const address = quoted ? match[0] : match[0].replace(/[.,;:!?*_~]+$/, "");
+      const bare = !inCode && !text.startsWith("](", start - 2);
+      // A sentence's or emphasis' marks after it aren't part of it. Code and tags have no emphasis,
+      // and quotes there hold just the address.
+      const after = !inCode
+        ? /[.,;:!?*_~]+$/
+        : /["'`]/.test(text.charAt(start + match[0].length))
+          ? ""
+          : /[.,;:!?]+$/;
+      const address = match[0].replace(after, "");
       found.push({ start, end: start + address.length, address, bare });
     }
   };
