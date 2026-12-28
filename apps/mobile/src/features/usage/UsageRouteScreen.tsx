@@ -387,7 +387,7 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
-              {accessPrompts.length > 0 ? (
+              {accessPrompts.some((prompt) => prompt.inUse) ? (
                 <UsageAccessCard prompts={accessPrompts} />
               ) : showingLimits ? (
                 <UsageLimitsSection

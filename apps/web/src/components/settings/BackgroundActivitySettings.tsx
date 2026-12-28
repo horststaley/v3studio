@@ -56,11 +56,9 @@ const BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS: Record<
 };
 
 const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
-  balanced: msg("Pauses probes for idle clients, locked hosts, or low power mode."),
-  performance: msg(
-    "Allows scoped background probes while any subscribed client remains connected.",
-  ),
-  "battery-saver": msg("Also pauses background probes when the host or client is on battery."),
+  balanced: msg("Checks less often when nobody is using it, or to save power."),
+  performance: msg("Checks more often, for as long as an app is connected."),
+  "battery-saver": msg("Checks rarely, and not while on battery power."),
 };
 
 const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
@@ -405,7 +403,7 @@ export function BackgroundActivitySettingsRow() {
         <span className="inline-flex items-center gap-1.5">
           {searchableSetting("background-activity").title}
           <PolicyTooltip>
-            {gt`This shared policy gates background work such as Git refreshes and provider health probes after their individual intervals elapse.`}
+            {gt`Decides when work may run in the background, such as fetching from Git and checking on your agents.`}
           </PolicyTooltip>
         </span>
       }

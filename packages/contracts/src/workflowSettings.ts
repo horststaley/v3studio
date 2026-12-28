@@ -51,6 +51,17 @@ export const WorkflowSettingsField = Schema.Struct({
   help: Schema.optional(Schema.String),
   /** Fields with the same group show together, in the order they are declared. */
   group: Schema.optional(Schema.String),
+  /** Shown folded under "More", apart from the settings people change first. */
+  more: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The keys of switches beside it: with all of them off, or not shown themselves, the field does
+   * nothing, so a client leaves it out. Its value stays.
+   */
+  when: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** For a time of day: the key of the field naming the time zone it is in. */
+  zone: Schema.optionalKey(Schema.String),
+  /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
+  found: Schema.optionalKey(Schema.Boolean),
   default: Schema.optional(Schema.Json),
   /** The field may be left empty. */
   optional: Schema.Boolean,
@@ -70,7 +81,7 @@ export const WorkflowSettingsField = Schema.Struct({
   max: Schema.optional(Schema.Number),
   options: Schema.optional(Schema.Array(WorkflowSettingsOption)),
   from: Schema.optional(WorkflowSettingsSource),
-  /** The key of the field naming the V3 Studio project that branches, tracker values and a model's default are of. */
+  /** The key of the field naming the V3 Studio project that branches, tracker values, found choices and a model's default are of. */
   project: Schema.optional(Schema.String),
   /**
    * For a model or model slots: the models the field takes, each a name or a start and `*`. Absent
@@ -136,6 +147,15 @@ export const WorkflowSettingsOutsideItem = Schema.Struct({
 });
 export type WorkflowSettingsOutsideItem = typeof WorkflowSettingsOutsideItem.Type;
 
+/** A value the server found for a text field, so that a client can offer it to pick. */
+export const WorkflowSettingsFound = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  /** For a thread: when it was last used. */
+  usedAt: Schema.optionalKey(Schema.String),
+});
+export type WorkflowSettingsFound = typeof WorkflowSettingsFound.Type;
+
 /** Something an entry needs on the server before it can run; `done` is null when no one can tell from here. */
 export const WorkflowSettingsCheckItem = Schema.Struct({
   label: Schema.String,
@@ -145,12 +165,14 @@ export const WorkflowSettingsCheckItem = Schema.Struct({
 });
 export type WorkflowSettingsCheckItem = typeof WorkflowSettingsCheckItem.Type;
 
-/** What the workflow says is set outside the app, as the warden's config, and changed there. */
+/** What the workflow says is set outside the app, on the server, and changed there. */
 export const WorkflowSettingsOutside = Schema.Struct({
-  /** As in "Set at the warden". */
+  /** As in "Set on the server". */
   title: Schema.String,
-  /** How to change these values. */
+  /** How to change these values, for a client that doesn't know `guide`. */
   change: Schema.String,
+  /** The page that says how to change these values and give an entry what it needs. */
+  guide: Schema.optionalKey(Schema.Struct({ title: Schema.String, url: Schema.String })),
   /** Why they can't be shown now; the form works as before. */
   problem: Schema.NullOr(Schema.String),
   shared: Schema.Array(WorkflowSettingsOutsideItem),
@@ -159,6 +181,10 @@ export const WorkflowSettingsOutside = Schema.Struct({
     Schema.Struct({
       items: Schema.Array(WorkflowSettingsOutsideItem),
       checklist: Schema.Array(WorkflowSettingsCheckItem),
+      /** By a text field's key: what the server found it can be. */
+      choices: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.Array(WorkflowSettingsFound)),
+      ),
     }),
   ),
 });

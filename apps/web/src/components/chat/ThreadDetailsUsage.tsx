@@ -336,6 +336,7 @@ function UsageAccessRow({
               environmentLabel: "",
               instanceId,
               driver: provider.driver,
+              inUse: true,
             },
           ]}
           onOpenChange={setOpen}

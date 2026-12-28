@@ -482,12 +482,15 @@ function McpServerRows({
       <>
         {notice}
         <SettingsRow
-          title={<T>No MCP servers</T>}
+          title={<T>No servers yet</T>}
           description={
             canManage ? (
-              <T>Add one here, or from the servers your agents use below.</T>
+              <T>
+                MCP servers give your agents more tools. Add one here, or from the servers your
+                agents use below.
+              </T>
             ) : (
-              <T>No MCP servers configured on this environment.</T>
+              <T>MCP servers give your agents more tools.</T>
             )
           }
         />
@@ -1026,9 +1029,10 @@ function AgentMcpServerRows({
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
-    useMessages(),
+    m,
   );
   const [agentFilter, setAgentFilter] = useState<string>(ALL_AGENTS);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
@@ -1184,7 +1188,7 @@ function AgentMcpServerRows({
           const unsupported = server.transport === undefined;
           const off = isAgentMcpServerOff(ownSettings, server.name);
           const quiet = added || unsupported || off;
-          const compactSources = formatAgentSourcesCompact(server.sources);
+          const compactSources = formatAgentSourcesCompact(server.sources, m);
           const detailSources = formatAgentSourcesDetail(server.sources);
           const summary =
             server.transport === undefined

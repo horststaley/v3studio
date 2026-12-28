@@ -9,11 +9,11 @@ import { SettingsSection } from "./SettingsSection";
 
 const MODES = {
   static: {
-    label: msg("Static prefix"),
+    label: msg("Always the same prefix"),
     description: msg("Add your prefix to the generated branch name."),
   },
   semantic: {
-    label: msg("Semantic prefix"),
+    label: msg("A prefix that fits the work"),
     description: msg`Let the model choose ${{ examples: "feat/, fix/, refactor/" }}, or another prefix.`,
   },
   custom: {

@@ -81,7 +81,7 @@ function formatValue(
             : key === "reviewGuideModelSelection"
               ? resolve(msg("Source control writer model"))
               : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
+                ? resolve(msg("As the repository says"))
                 : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {

@@ -179,7 +179,7 @@ describe("a version the owner sends back", () => {
     // The run's page shows each with its reason; nothing public does.
     expect(
       ended.steps
-        .filter((step) => step.name.startsWith("fix/") && !step.name.endsWith("/kept"))
+        .filter((step) => /^fix\/\d+$/.test(step.name))
         .map((step) => [step.outcome, step.points]),
     ).toEqual([
       [

@@ -5,6 +5,7 @@ import {
   usageAccessPromptKey as promptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
+import { splitByUse } from "@t3tools/client-runtime/settings-in-use";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -29,8 +30,12 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
-function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
+function useUsageAccessChoices(all: readonly UsageAccessPrompt[], onAnswered: () => void) {
   const gt = useGT();
+  const [showsMore, setShowsMore] = useState(false);
+  const { shown, more } = splitByUse(all, (prompt) => prompt.inUse);
+  // An answer counts only for the agents on screen; the rest are asked about once they are in use.
+  const prompts = showsMore ? all : shown;
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
   });
@@ -66,6 +71,9 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
   };
 
   return {
+    prompts,
+    more: showsMore ? [] : more,
+    showMore: () => setShowsMore(true),
     declined,
     toggle,
     saving,
@@ -94,15 +102,9 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
 }
 
 function UsageAccessRows({
-  prompts,
-  declined,
-  disabled,
-  onToggle,
+  choices: { prompts, more, showMore, declined, saving: disabled, toggle: onToggle },
 }: {
-  readonly prompts: readonly UsageAccessPrompt[];
-  readonly declined: ReadonlySet<string>;
-  readonly disabled: boolean;
-  readonly onToggle: (prompt: UsageAccessPrompt, checked: boolean) => void;
+  readonly choices: UsageAccessChoices;
 }) {
   const m = useMessages();
   const agents = usePromptLabels(prompts);
@@ -144,6 +146,11 @@ function UsageAccessRows({
           </section>
         );
       })}
+      {more.length > 0 ? (
+        <Button variant="ghost-muted" disabled={disabled} onClick={showMore}>
+          <T>More agents</T>
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -176,7 +183,7 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
   );
 }
 
-/** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
+/** The Usage page's own content until every agent in use has an answer. The rest of the app stays usable. */
 export function UsageAccessQuestion({
   prompts,
 }: {
@@ -196,12 +203,7 @@ export function UsageAccessQuestion({
           <UsageAccessIntro />
         </p>
       </div>
-      <UsageAccessRows
-        prompts={prompts}
-        declined={choices.declined}
-        disabled={choices.saving}
-        onToggle={choices.toggle}
-      />
+      <UsageAccessRows choices={choices} />
       <div className="flex justify-end gap-2">
         <UsageAccessActions choices={choices} />
       </div>
@@ -230,12 +232,7 @@ export function UsageAccessDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <UsageAccessRows
-            prompts={prompts}
-            declined={choices.declined}
-            disabled={choices.saving}
-            onToggle={choices.toggle}
-          />
+          <UsageAccessRows choices={choices} />
         </DialogPanel>
         <DialogFooter>
           <UsageAccessActions choices={choices} />

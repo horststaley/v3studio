@@ -18,7 +18,7 @@ export function hostPressureSummary(strained: ReadonlyArray<ShownHostPressure>) 
     case "disk":
       return msg`${{ count }} machines are almost out of disk space`;
     case "io":
-      return msg`${{ count }} machines have disk I/O waits`;
+      return msg`${{ count }} machines have a busy disk`;
     case "cpu":
       return msg`${{ count }} machines are overloaded`;
   }
@@ -33,7 +33,7 @@ export function hostPressureTitle(kind: HostPressureKind, name: string | null) {
         ? msg("Almost out of disk space")
         : msg`${{ name }} is almost out of disk space`;
     case "io":
-      return name === null ? msg("Disk I/O waits") : msg`Disk I/O waits on ${{ name }}`;
+      return name === null ? msg("Disk is busy") : msg`${{ name }}'s disk is busy`;
     case "cpu":
       return name === null ? msg("Machine overloaded") : msg`${{ name }} is overloaded`;
   }

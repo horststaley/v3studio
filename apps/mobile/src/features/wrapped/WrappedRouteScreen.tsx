@@ -293,7 +293,7 @@ export function WrappedRouteScreen() {
     );
   }
 
-  if (live.accessPrompts.length > 0) {
+  if (live.accessPrompts.some((prompt) => prompt.inUse)) {
     return (
       <ScrollView
         className="flex-1 bg-sheet"

@@ -113,6 +113,8 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("moved"), head: CommitId }),
   Schema.Struct({ outcome: Schema.Literal("closed") }),
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
+  /** The owner approved a newer text of the ticket since the reviews. */
+  Schema.Struct({ outcome: Schema.Literal("ticket") }),
   /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
   Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
   /** `gate` when it was the gate, asked again, that refused. */
@@ -124,7 +126,11 @@ export const Landed = Schema.Union([
 ]);
 export type Landed = typeof Landed.Type;
 
-/** The ticket as the run reads it once. */
+/**
+ * The ticket as the run first reads it. `messages` marks a run that gives its builder what its
+ * dispatcher told it between steps, and `approval` one that looks for the owner's changes to the
+ * ticket, so one from before either replays as it was.
+ */
 export const TicketFacts = Schema.Struct({
   key: Schema.String,
   displayKey: Schema.String,
@@ -132,6 +138,9 @@ export const TicketFacts = Schema.Struct({
   url: Schema.String,
   body: Schema.String,
   closed: Schema.Boolean,
+  messages: Schema.optional(Schema.Literal(true)),
+  /** When the owner's last Yes to the ticket was kept, read just before it; null without one. */
+  approval: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TicketFacts = typeof TicketFacts.Type;
 
@@ -290,3 +299,9 @@ export const ProofChecked = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
   Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
 ]);
+
+/** The threads a project's dispatcher runs made, and the one it last worked in. */
+export const DispatcherThreads = Schema.Struct({
+  last: Schema.String,
+  made: Schema.Array(Schema.String),
+});

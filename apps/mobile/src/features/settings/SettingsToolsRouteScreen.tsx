@@ -66,6 +66,9 @@ export function SettingsToolsRouteScreen() {
           </Text>
         ) : (
           <>
+            <Text textRole="footnote" className="px-2 text-foreground-muted">
+              {gt`MCP servers give your agents more tools.`}
+            </Text>
             <UnreadToolsSection environments={environments} />
             <EnvironmentMatrix
               rows={rows}
@@ -87,7 +90,7 @@ export function SettingsToolsRouteScreen() {
                 </View>
               ) : (
                 <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-                  {gt`No MCP servers`}
+                  {gt`No servers yet`}
                 </Text>
               )}
               <ListActionRow

@@ -82,8 +82,15 @@ build_image() {
     "$here" > /dev/null
   # podman's own filter, and personality(ADDR_NO_RANDOMIZE): without it every simulated process
   # keeps its own copy of the translated code, and memory runs out.
-  jq '.syscalls += [{names: ["personality"], action: "SCMP_ACT_ALLOW",
-    args: [{index: 0, value: 262144, op: "SCMP_CMP_EQ"}]}]' \
+  # The core limit stays at the 1 the container begins with, at which the kernel writes no dump. The
+  # simulated launchd sets it to 0, at which systemd-coredump writes all of it: that is answered as done.
+  jq '(.syscalls[] | select(.names | index("prlimit64")) | .names) -= ["prlimit64", "setrlimit"] | .syscalls += [
+    {names: ["personality"], action: "SCMP_ACT_ALLOW", args: [{index: 0, value: 262144, op: "SCMP_CMP_EQ"}]},
+    {names: ["prlimit64"], action: "SCMP_ACT_ALLOW", args: [{index: 1, value: 4, op: "SCMP_CMP_NE"}]},
+    {names: ["prlimit64"], action: "SCMP_ACT_ALLOW", args: [{index: 1, value: 4, op: "SCMP_CMP_EQ"}, {index: 2, value: 0, op: "SCMP_CMP_EQ"}]},
+    {names: ["prlimit64"], action: "SCMP_ACT_ERRNO", errnoRet: 0, args: [{index: 1, value: 4, op: "SCMP_CMP_EQ"}, {index: 2, value: 0, op: "SCMP_CMP_NE"}]},
+    {names: ["setrlimit"], action: "SCMP_ACT_ALLOW", args: [{index: 0, value: 4, op: "SCMP_CMP_NE"}]},
+    {names: ["setrlimit"], action: "SCMP_ACT_ERRNO", errnoRet: 0, args: [{index: 0, value: 4, op: "SCMP_CMP_EQ"}]}]' \
     /usr/share/containers/seccomp.json > "$work/seccomp.json"
 }
 
@@ -94,7 +101,7 @@ contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
   shift 2
   while [ "$1" != -- ]; do options+=("$1"); shift; done
   shift
-  podman run --rm --interactive --init --name "$NAME" --timeout $((minutes * 60)) \
+  podman run --rm --interactive --init --name "$NAME" --ulimit core=1:1 --timeout $((minutes * 60)) \
     --network slirp4netns:allow_host_loopback=false,enable_ipv6=false --dns 1.1.1.1 \
     --cap-drop all --cap-add NET_ADMIN,SETUID,SETGID,SETPCAP,CHOWN \
     --security-opt "seccomp=$work/seccomp.json" \

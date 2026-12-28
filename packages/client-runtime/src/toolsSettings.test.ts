@@ -3,9 +3,11 @@ import {
   type AgentMcpServer,
   type McpServerConfig,
 } from "@t3tools/contracts/agentTools";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.ts";
+import { formatAgentSourcesCompact, isAgentMcpServerInT3 } from "./toolsSettings.ts";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (
@@ -19,6 +21,29 @@ const agentServer = (
   sources: [],
 });
 const saved: McpServerConfig = { enabled: true, transport };
+
+describe("formatAgentSourcesCompact", () => {
+  it("counts an agent's projects, each once, and names none", () => {
+    const from = (agent: string, project?: string) => ({
+      agent,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      file: "/demo/config.json",
+      ...(project === undefined ? {} : { project }),
+    });
+    const said = (...sources: ReadonlyArray<ReturnType<typeof from>>) =>
+      formatAgentSourcesCompact(sources, mSource);
+    expect(said(from("Claude"))).toBe("Claude");
+    expect(said(from("Claude"), from("Claude", "/demo/a"))).toBe("Claude, in 1 project");
+    expect(
+      said(
+        from("Claude", "/demo/a"),
+        from("Claude", "/demo/b"),
+        from("Claude", "/demo/a"),
+        from("Codex"),
+      ),
+    ).toBe("Claude, in 2 projects · Codex");
+  });
+});
 
 describe("isAgentMcpServerInT3", () => {
   it("recognizes the numbered name an import picks for a long or reserved name", () => {

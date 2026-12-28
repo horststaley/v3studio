@@ -623,11 +623,11 @@ const WAITING_ON_CHECKS = /required status checks?\b/i;
 
 /**
  * Merges the PR at exactly the gated head, only while it's open there on that base, `gate` allows
- * it, the head's newest `loop/gate` is this run's for this PR, and nothing holds it. A draft leaves
- * draft only after those checks; then the holds and the PR are read again. A merge this step already
- * did is reported again, with no gate asked.
+ * it, the head's newest `loop/gate` is this run's for this PR, nothing holds it and its ticket isn't
+ * `outdated`. A draft leaves draft only after those checks; then the last two and the PR are read
+ * again. A merge this step already did is reported again, with no gate asked.
  */
-export const land = Effect.fn("land")(function* (
+export const land = Effect.fn("land")(function* <R = never>(
   config: GitHubConfig,
   gated: {
     readonly repo: string;
@@ -639,6 +639,7 @@ export const land = Effect.fn("land")(function* (
   },
   gate: Effect.Effect<Gate, Error>,
   holds: (pr: string) => Effect.Effect<number, Error>,
+  outdated: Effect.Effect<boolean, Error, R> = Effect.succeed(false),
 ) {
   const pr = prName(gated.repo, gated.number);
   const token = yield* attempt(() => repoToken(config, gated.repo));
@@ -646,6 +647,7 @@ export const land = Effect.fn("land")(function* (
     send(config, `Bearer ${token}`, method, `/repos/${gated.repo}${path}`, body);
   const read = () => attempt(() => readPullWith(call, gated.number));
   const notHeld = Effect.fn("notHeld")(function* () {
+    if (yield* outdated) return { outcome: "ticket" } as const;
     const held = yield* holds(pr);
     return held > 0
       ? ({ outcome: "refused", why: `${pr} has ${held} of the owner's holds on it` } as const)

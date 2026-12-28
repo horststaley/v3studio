@@ -36,7 +36,8 @@ export function SettingsNavigationRouteScreen() {
   const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
   const floatingTabs = useAndroidFloatingTabs();
-  const capacity = Platform.OS === "android" && layout.usesSplitView && !floatingTabs ? 5 : 4;
+  const rail = Platform.OS === "android" && layout.usesSplitView && !floatingTabs;
+  const capacity = rail ? order.length : 4;
   const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const hidden = resolveHiddenNavigationTabs(
@@ -53,9 +54,12 @@ export function SettingsNavigationRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
         <Text className="px-2 text-sm text-foreground-muted">
-          {customizable
-            ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
-            : gt`Choose which links appear in navigation. Settings always stays visible. Saved on this device.`}
+          {!customizable
+            ? gt`Choose what the side bar shows; Settings is always there. This changes only this device.`
+            : rail
+              ? gt`The side bar shows tabs in this order, with Settings always last. This changes only this device.`
+              : gt`The first ${{ count: capacity }} are your tabs; the rest are at the top of Settings, which is always the last tab. This changes only this device.`}
+          {customizable && hidden.length > 0 ? `\n${gt`Hidden tabs show only here.`}` : null}
         </Text>
         <SettingsSection title={customizable ? gt`Tab order` : gt`Navigation entries`}>
           {order
@@ -85,8 +89,8 @@ export function SettingsNavigationRouteScreen() {
                   icon={hidden.includes(tab) ? "eye.slash" : "eye"}
                   accessibilityLabel={
                     hidden.includes(tab)
-                      ? gt`Show ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
-                      : gt`Hide ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
+                      ? gt`Show ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} again`
+                      : gt`Hide ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} everywhere but here`
                   }
                   disabled={!ready}
                   onPress={() => {

@@ -1,19 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
+import { isSourceControlHostInUse, splitByUse } from "@t3tools/client-runtime/settings-in-use";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
   sourceControlClients,
   sourceControlHostSettingsFields,
+  sourceControlHostStatus,
+  sourceControlToolVersion,
   sourceControlProviderReady,
-  sourceControlProviderSummary,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlProviderDiscoveryItem } from "@t3tools/contracts/sourceControl";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -22,7 +24,9 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import { KeyboardScrollTarget } from "../../../components/ui/KeyboardScrollView";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
+import { useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
@@ -30,6 +34,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
+import { MoreSection } from "./MoreSection";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsSection } from "./SettingsSection";
 
@@ -48,6 +53,8 @@ const hasToken = (token: SettingsSecretValue | undefined) =>
 export function SourceControlProvidersSection(props: {
   readonly environments: readonly SettingsTarget[];
   readonly canWrite: (environmentId: EnvironmentId) => boolean;
+  /** The host a search led here for. */
+  readonly find?: string | undefined;
 }) {
   const gt = useGT();
   return (
@@ -62,6 +69,7 @@ export function SourceControlProvidersSection(props: {
               : gt`Source control providers`
           }
           disabled={!props.canWrite(environment.environmentId)}
+          find={props.find}
         />
       ))}
     </>
@@ -72,6 +80,7 @@ function EnvironmentProviders(props: {
   readonly environment: SettingsTarget;
   readonly title: string;
   readonly disabled: boolean;
+  readonly find: string | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -85,6 +94,7 @@ function EnvironmentProviders(props: {
     label: "save source control providers",
   });
   const navigation = useNavigation();
+  const projects = useProjects();
   const items = discovery.data?.sourceControlProviders ?? [];
   const offered = environment.serverConfig.settings.offeredSourceControlProviders;
   const disabled = props.disabled || !canUpdate;
@@ -97,48 +107,63 @@ function EnvironmentProviders(props: {
       </SettingsSection>
     ) : null;
   }
-  return (
-    <SettingsSection title={props.title}>
-      {items.map((item, index) => {
-        const definition = sourceControlClients.find(item.kind);
-        return (
-          <SettingsProviderRow
-            key={item.kind}
-            icon={
-              <SourceControlIcon
-                icon={definition?.icon ?? null}
-                size={Platform.OS === "android" ? 20 : 18}
-                colorClassName="accent-icon"
-              />
-            }
-            label={item.label}
-            detail={Option.getOrNull(item.version)}
-            description={sourceControlProviderSummary(item, messages)}
-            ready={sourceControlProviderReady(item)}
-            separated={index > 0}
-            {...(definition?.credentials || definition?.settings
-              ? {
-                  onPress: () =>
-                    navigation.navigate("SettingsSourceControlProvider", {
-                      environmentId,
-                      kind: item.kind,
-                    }),
-                }
-              : {})}
-            toggle={{
-              accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
-              value: isSourceControlProviderOffered(offered, item.kind),
-              disabled,
-              onValueChange: (value) =>
-                void updateSettings({
-                  environmentId,
-                  input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
-                }),
-            }}
+  const projectHosts = new Set(
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => project.repositoryIdentity?.provider),
+  );
+  const hosts = splitByUse(items, (item) =>
+    isSourceControlHostInUse(item, environment.serverConfig.settings, projectHosts),
+  );
+  const hostRow = (item: SourceControlProviderDiscoveryItem, index: number) => {
+    const definition = sourceControlClients.find(item.kind);
+    return (
+      <SettingsProviderRow
+        key={item.kind}
+        icon={
+          <SourceControlIcon
+            icon={definition?.icon ?? null}
+            size={Platform.OS === "android" ? 20 : 18}
+            colorClassName="accent-icon"
           />
-        );
-      })}
-    </SettingsSection>
+        }
+        label={item.label}
+        detail={sourceControlToolVersion(item)}
+        description={sourceControlHostStatus(item, messages)}
+        ready={sourceControlProviderReady(item)}
+        separated={index > 0}
+        onPress={() =>
+          navigation.navigate("SettingsSourceControlProvider", {
+            environmentId,
+            kind: item.kind,
+          })
+        }
+        toggle={{
+          accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
+          value: isSourceControlProviderOffered(offered, item.kind),
+          disabled,
+          onValueChange: (value) =>
+            void updateSettings({
+              environmentId,
+              input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
+            }),
+        }}
+      />
+    );
+  };
+  return (
+    <>
+      <SettingsSection title={props.title}>{hosts.shown.map(hostRow)}</SettingsSection>
+      {hosts.more.length > 0 ? (
+        <MoreSection
+          label={gt`More code hosts`}
+          names={hosts.more.map((item) => item.label)}
+          startsOpen={hosts.more.some((item) => item.kind === props.find)}
+        >
+          <SettingsSection>{hosts.more.map(hostRow)}</SettingsSection>
+        </MoreSection>
+      ) : null}
+    </>
   );
 }
 
@@ -203,30 +228,34 @@ export function SourceControlTokenForm(props: {
       <Text className="text-xs leading-relaxed text-foreground-muted">
         {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
       </Text>
-      <ConnectionFormField
-        label={gt({ context: "source control host name field" })`Host`}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        placeholder={defaultHost}
-        editable={!locked}
-        value={host}
-        onChangeText={setHost}
-      />
-      <SecretTextInput
-        accessibilityLabel={gt`${{ provider: definition.label }} token`}
-        placeholder={
-          saved
-            ? gt`Saved. Enter a new token to replace it`
-            : gt({ context: "access token field" })`Token`
-        }
-        value={draft}
-        onChangeText={setDraft}
-        onSubmitEditing={(value) => {
-          if (value.trim()) void save(value.trim());
-        }}
-        editable={!locked}
-      />
+      <KeyboardScrollTarget>
+        <ConnectionFormField
+          label={gt({ context: "source control host name field" })`Host`}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          placeholder={defaultHost}
+          editable={!locked}
+          value={host}
+          onChangeText={setHost}
+        />
+      </KeyboardScrollTarget>
+      <KeyboardScrollTarget>
+        <SecretTextInput
+          accessibilityLabel={gt`${{ provider: definition.label }} token`}
+          placeholder={
+            saved
+              ? gt`Saved. Enter a new token to replace it`
+              : gt({ context: "access token field" })`Token`
+          }
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={(value) => {
+            if (value.trim()) void save(value.trim());
+          }}
+          editable={!locked}
+        />
+      </KeyboardScrollTarget>
       <Text className="text-xs text-foreground-muted">
         {savedHosts.length === 0
           ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
@@ -323,7 +352,7 @@ export function SourceControlHostFieldsForm(props: {
   return (
     <View className="gap-4 p-4">
       {fields.map((field) => (
-        <View key={field.key} className="gap-1.5">
+        <KeyboardScrollTarget key={field.key} className="gap-1.5">
           {field.secret ? (
             <>
               <Text className="text-2xs font-t3-bold tracking-[0.8px] text-foreground-muted">
@@ -359,7 +388,7 @@ export function SourceControlHostFieldsForm(props: {
           {field.description ? (
             <Text className="text-xs text-foreground-muted">{field.description}</Text>
           ) : null}
-        </View>
+        </KeyboardScrollTarget>
       ))}
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">

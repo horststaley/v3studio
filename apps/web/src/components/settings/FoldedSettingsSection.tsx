@@ -12,6 +12,7 @@ export function FoldedSettingsSection({
   summary,
   control,
   headerPlacement = "inside",
+  opensFor,
   children,
 }: {
   readonly id: string;
@@ -19,6 +20,8 @@ export function FoldedSettingsSection({
   readonly summary?: string | null;
   readonly control?: ReactNode;
   readonly headerPlacement?: "inside" | "outside";
+  /** Search targets inside the fold, which open it as its own does. */
+  readonly opensFor?: ReadonlyArray<string>;
   readonly children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -28,7 +31,9 @@ export function FoldedSettingsSection({
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   if (seenSearchTargetId !== searchTargetId) {
     setSeenSearchTargetId(searchTargetId);
-    if (searchTargetId === id && !open) setOpen(true);
+    if (searchTargetId !== null && (searchTargetId === id || opensFor?.includes(searchTargetId))) {
+      setOpen(true);
+    }
   }
 
   if (headerPlacement === "outside") {
