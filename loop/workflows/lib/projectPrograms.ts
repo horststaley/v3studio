@@ -14,8 +14,8 @@ interface Ran {
 }
 
 const CALL_MS = 60_000;
-/** Services restart in it, and it may make a disk of 20 GiB. */
-const ADD_MS = 20 * 60_000;
+/** It waits 15 minutes for its moment, services restart in it, and it may make a disk of 20 GiB. */
+const ADD_MS = 40 * 60_000;
 
 const run = (
   program: string,
@@ -143,12 +143,15 @@ const decodeSaid = Schema.decodeUnknownOption(Said);
 const refusalIn = (lines: ReadonlyArray<string>) => {
   const at = lines.findIndex((line) => line.startsWith("v3studio-project: "));
   const said = lines[at]?.slice("v3studio-project: ".length) ?? "";
-  return said === "nothing changed" ? (lines[at - 1] ?? "") : said;
+  return said === "nothing changed" ? (lines[at - 1] ?? "").replace(/^loop-warden: /, "") : said;
 };
 
-/** Has root put in what the owner said Yes to in `runId`. Run again, it goes on. */
-export const add = async (runId: string): Promise<Added> => {
-  const { code, stdout, stderr } = await root(["add", runId], ADD_MS);
+/**
+ * Has root put in what the owner said Yes to in `runId`, once nothing is at work or, with `now`, only
+ * if nothing is. Run again, it goes on.
+ */
+export const add = async (runId: string, now = false): Promise<Added> => {
+  const { code, stdout, stderr } = await root(["add", runId, ...(now ? ["--now"] : [])], ADD_MS);
   const all = `${stdout}\n${stderr}`;
   const said = Option.getOrUndefined(decodeSaid(jsonOf(/^RESULT (.+)$/m.exec(stdout)?.[1] ?? "")));
   if (code === 0 && said !== undefined) return { end: "done", ...said };

@@ -113,12 +113,13 @@ A second command adds a project to this machine's settings, once you said Yes to
 The workflow `loop-project-setup` runs it (`loop/workflows/README.md`, "Setting up a project"):
 
 ```sh
-sudo v3studio-project add RUN    # set up the project you said Yes to in that run
-sudo v3studio-project list       # name the workspaces and site lists a project can pick
-sudo v3studio-project --recover  # put back what a power cut interrupted
+sudo v3studio-project add RUN        # set up the project you said Yes to in that run
+sudo v3studio-project add RUN --now  # the same, without waiting for a quiet moment
+sudo v3studio-project list           # name the workspaces and site lists a project can pick
+sudo v3studio-project --recover      # put back what a power cut interrupted
 ```
 
-It takes a run's id and nothing else. Everything it adds comes from the run's question in V3 Studio, which
+It takes a run's id, and whether to wait. Everything it adds comes from the run's question in V3 Studio, which
 `loop-warden project` reads by the rules a merge's Yes has: from one of your confirmed sessions, to this
 asking, on a card that showed exactly these settings (`loop/warden/README.md`, "A project's setup"). The
 caller, the workflow and the repository can't add a word. As with an update, the work runs in a unit of
@@ -137,16 +138,17 @@ What it adds, all or nothing:
 - **It only adds.** Another project's values and the shared ones stay as they are. A value of this project
   that is there and differs is a refusal: change it by hand. The files come out with their JSON laid out
   afresh.
-- **It restarts nothing while an agent works.** Then it ends with 4, and the workflow tries again later.
-  Only the services whose files changed restart: the warden, the proxy or both.
+- **It restarts nothing while an agent works.** `add` looks every 5 seconds for a moment without one, for
+  15 minutes, and reads the Yes and the files again after it. Then it ends with 4, and the workflow tries
+  again later. Only the services whose files changed restart: the warden, the proxy or both.
 - **Each program reads its new settings before they are in force.** If a service doesn't start with them,
   or the command is killed, every file goes back, the home it made goes, and the services start again. A
   file that someone else changed meanwhile stays as they left it.
 - Run again, it adds what is missing, and does nothing when all is there.
-- It ends with 3 when the loop's GitHub App has no access to the repository.
+- It ends with 3 when the warden's GitHub App has no access to the repository.
 
 `list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
-server's user to read.
+server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
 
 ## Known limits
 

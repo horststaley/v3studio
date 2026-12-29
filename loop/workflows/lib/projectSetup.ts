@@ -45,9 +45,9 @@ export const TIMES = {
   /** Between two looks whether an App was let in, in the first hour and after it. */
   look: 60_000,
   laterLook: 10 * 60_000,
-  /** Between two tries while something is at work, and how many tries. */
+  /** Between two tries while something is at work, each of which waits too, and how many tries. */
   busy: 2 * 60_000,
-  tries: 720,
+  tries: 96,
 };
 type Times = typeof TIMES;
 
@@ -275,7 +275,8 @@ const onServer = Effect.fn("onServer")(function* (
       );
       if (let_) continue;
       const seen = yield* letIn(run, "gate", repo, slug, times, programs.Added, async () => {
-        const next = await programs.add(run.id);
+        // Without its wait, so that the question goes away as soon as the App is in.
+        const next = await programs.add(run.id, true);
         return next.end === "no access" || (next.end === "busy" && !next.reached)
           ? undefined
           : next;

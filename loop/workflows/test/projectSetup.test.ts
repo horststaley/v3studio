@@ -136,7 +136,11 @@ describe("setting a project up", () => {
       // Tickets of the same title that aren't the one on the card.
       s.file({ key: "GEN-1", title: "Add the Test check", body: "Something else" });
       s.file({ key: "GEN-2", title: "Add the Test check", body: "Something else", labels: [] });
-      const { result, proposal } = await served(s);
+      // Words of its own instructions that a brief has before them, too.
+      const own = "What this project's owner says about it, for every agent:";
+      const { result, proposal } = await served(s, {
+        instructions: `Build it with make.\n\n${own}\n\nTest it with make test.`,
+      });
       expect(missingIn(result)).toEqual({});
       const { input } = s.writes().find(({ args }) => args.at(-1)?.endsWith("README.md"))!;
       expect(Buffer.from(JSON.parse(input).content, "base64").toString()).toBe("# engine\n");
@@ -354,6 +358,20 @@ describe("a setup that has to wait", () => {
   );
 
   it(
+    "says in the server's own words why it didn't take the project",
+    async () => {
+      const s = await setup((world) => {
+        world.server.add = ["no GitHub"];
+      });
+      const { result } = await served(s);
+      expect(missingIn(result)["The server's settings"]).toBe(
+        "The server didn't take it. It says: GitHub answered HTTP 500 for the App.",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "asks for each GitHub App that can't reach the repository, and goes on once it can",
     async () => {
       const s = await setup((world) => {
@@ -382,6 +400,10 @@ describe("a setup that has to wait", () => {
             const { result, questions } = yield* s.result(workflows, run);
             expect(missingIn(result)).toEqual({});
             expect(questions).toEqual([]);
+            // While the question is up it only looks, and doesn't wait for a quiet moment.
+            const adds = s.calls().filter(({ args }) => args[2] === "add");
+            expect(adds[0]?.args.at(-1)).toBe(run);
+            expect(adds.at(-1)?.args.at(-1)).toBe("--now");
           }),
         ),
       );

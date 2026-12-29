@@ -237,6 +237,10 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
     text: "The project's folder on this server, or the one for its worktrees, has a name that a card can't show.",
     todo: "Move it to one with letters, digits, dots and dashes only.",
   });
+  stop(facts.worktrees !== null && facts.root.startsWith(`${facts.worktrees}/`), {
+    text: "The project's folder on this server lies in the folder of its own worktrees.",
+    todo: "Move it out of there first.",
+  });
   for (const list of [facts.labels, facts.states]) {
     if (list.problem === null || found.some(({ text }) => text.startsWith("Its tickets"))) continue;
     found.push({

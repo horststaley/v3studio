@@ -893,7 +893,8 @@ its folder.
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
 
 1. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
-   adds the project's own entries. Until it has, nothing else changes. It waits while an agent is at work.
+   adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no agent
+   is at work, for a day or so if it has to.
 2. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
    can't let one in, a card has the link, and the run goes on by itself once it is in.
 3. **The first commit,** for an empty repository: a README with its name.

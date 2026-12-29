@@ -25,7 +25,8 @@ export const withInstructions = (brief: string, instructions: string) =>
   `${brief.trimEnd()}${OWN}${instructions}\n`;
 const instructionsIn = (brief: unknown) => {
   if (typeof brief !== "string") return undefined;
-  const at = brief.lastIndexOf(OWN);
+  // The first: the instructions may have the same words in them.
+  const at = brief.indexOf(OWN);
   return at < 0 ? undefined : brief.slice(at + OWN.length).replace(/\n$/, "");
 };
 

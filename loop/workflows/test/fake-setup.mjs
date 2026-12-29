@@ -50,8 +50,11 @@ if (program === "sudo") {
   if (says === "no yes") {
     end(
       1,
-      `loop-warden: question "setup" was answered from session "x", which isn't one of the owner's confirmed sessions\nv3studio-project: the warden found no Yes to go by; nothing changed`,
+      `loop-warden: question "setup" was answered from session "x", which isn't one of the owner's confirmed sessions\nv3studio-project: nothing changed`,
     );
+  }
+  if (says === "no GitHub") {
+    end(1, "loop-warden: GitHub answered HTTP 500 for the App\nv3studio-project: nothing changed");
   }
   if (says === "broken") {
     end(

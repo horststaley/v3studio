@@ -156,12 +156,13 @@ for bad in "" -x --inside ../run-1 "run-1;id" "run 1" run-1/x; do unchanged 2 us
 unchanged 2 usage
 unchanged 2 usage add
 unchanged 2 usage add run-1 run-2
+unchanged 2 usage list --now
 unchanged 2 usage --inside run-1
 unchanged 2 usage --after now
 unchanged 2 usage list run-1
 
 test_ "it does nothing without the owner's Yes to exactly this"
-unchanged 1 "found no Yes" add run-2
+unchanged 1 "no such run" add run-2
 ask 0 '{"choice":"No"}'
 unchanged 1 "didn't say Yes" add run-1
 ask 0 '{"answeredBySession":"laptop"}'
@@ -178,7 +179,7 @@ unchanged 3 'RESULT {"app":{.*"slug":"loop-app","installation":null,"lacks":\[\]
 mv /srv/loop/away /srv/loop/installation.json
 sql "INSERT INTO workflow_runs VALUES ('r', 'A made-up ticket', 'running', NULL)"
 sql "INSERT INTO workflow_steps VALUES ('r', 'build', 'agent', 'running')"
-unchanged 4 'workflow step build of "A made-up ticket"' add run-1
+unchanged 4 'workflow step build of "A made-up ticket"' add run-1 --now
 sql "UPDATE workflow_steps SET status = 'completed'"
 exec 8>/var/lib/v3studio-update/lock
 flock 8
@@ -224,12 +225,31 @@ project add run-1 && fail "it took rules it can't read for none"
 says "can't read $policy; nothing changed"
 rm "$policy"
 
+# While a made-up agent works, starts `add` in the background and returns once it waits.
+add_while_busy() {
+  sql "UPDATE workflow_steps SET status = 'running'"
+  as_studio sudo -n v3studio-project add run-1 >"$out" 2>&1 &
+  caller=$!
+  timeout 60 bash -c "until grep -qs 'Waiting for' $out; do sleep 0.1; done" || fail "it doesn't wait"
+}
+test_ "a Yes that is gone after the wait doesn't count"
+running=$(pids)
+add_while_busy
+ask 0 '{"choice":"No"}'
+sql "UPDATE workflow_steps SET status = 'completed'"
+! wait "$caller" || fail "it went on without a Yes"
+says "didn't say Yes"
+is_as_before "$before"
+[[ $(pids) == "$running" ]] || fail "it restarted a service"
+ask 0
+
 # --- The project ---
 
-test_ "it adds the project, and changes nothing else"
+test_ "it waits for a quiet moment, then adds the project and changes nothing else"
 cp --parents "${settings[@]}" /srv
-running=$(pids)
-project add run-1 || fail "the project"
+add_while_busy
+sql "UPDATE workflow_steps SET status = 'completed'"
+wait "$caller" || fail "the project"
 says 'RESULT {"app":{"id":1234,"slug":"loop-app","installation":99,"lacks":\["actions: write".*\]},"home":true}'
 [[ $(stat -c '%U %a' "${settings[@]}" "$policy" | xargs) == "loop-warden 600 loop-proxy 600 root 644 loop-warden 600" ]] || fail "a file has another owner or mode"
 [[ $(<"$image") == 1GiB ]] || fail "the dispatcher has no home"
