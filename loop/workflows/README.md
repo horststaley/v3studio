@@ -899,7 +899,8 @@ its folder.
    (`loop/boxes/README.md`, "A project's own packages"). If that fails, nothing changes, and the part says
    which package it was.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
-   adds the project's own entries. Until it has, nothing else changes. It waits while an agent is at work.
+   adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
+   agent is at work, for a day or so if it has to.
 3. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
    can't let one in, a card has the link, and the run goes on by itself once it is in.
 4. **The first commit,** for an empty repository: a README with its name.
@@ -924,6 +925,9 @@ after each start of the server and kept in memory.
 
 Known limits:
 
+- It works with github.com only, not with a GitHub of your own.
+- A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand, packages for its
+  workspace too.
 - A label the tracker doesn't have, and a standard workspace, are not made.
 - Packages come from Ubuntu's `main` and `universe` alone.
 - Only the base gets rules. If GitHub's default branch is another, the proposal says so.

@@ -64,24 +64,15 @@
         "- Must pass before a merge: Lint",
         "- Must pass before a merge: Test",
         "- Its builders may not change the files that define the checks",
-        "- Planner: model-a on planner, effort=high",
-        "- Builder: model-b on builder",
-        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
-        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- Planner: model-a, effort high",
+        "- Builder: model-b",
+        "- Reviewer 1: model-c, effort max, fast off",
+        "- Reviewer 2: model-d[1m]",
         "- Workspace: node",
         "- Sites its agents may reach: default",
         "- Its tickets have the label: loop",
         "- A ticket moves when work starts to: In Progress",
         "- A ticket moves when it is merged to: Done",
-        "- Its name in the settings: engine",
-        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
-        "",
-        "Its folder on the server, and the folder of its worktrees:",
-        "",
-        "```text",
-        "/home/demo/engine",
-        "/home/demo/.t3/worktrees/engine",
-        "```",
         "",
         "What every agent is told about it:",
         "",
@@ -91,9 +82,24 @@
         "Build it with 'make', test it with 'make test'.",
         "```",
         "",
-        "No first ticket is filed.",
+        "This files no first ticket.",
         "",
-        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on."
+        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.",
+        "",
+        "The exact names, for the record:",
+        "",
+        "- Planner: model-a on planner, effort=high",
+        "- Builder: model-b on builder",
+        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
+        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
+        "- Its name in the settings: engine",
+        "- Its folder on the server, and the folder of its worktrees:",
+        "",
+        "```text",
+        "/home/demo/engine",
+        "/home/demo/.t3/worktrees/engine",
+        "```"
       ]
     },
     {
@@ -130,25 +136,16 @@
         "- Must pass before a merge: Test (linux, 3.12) + a=b @c's & d",
         "- Must pass before a merge: Build / ./a.ts /",
         "- Its builders may change the files that define the checks, so look at such a change before you say Yes to it",
-        "- Planner: model-a on planner, effort=high",
-        "- Builder: model-b on builder, fast on",
-        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
-        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- Planner: model-a, effort high",
+        "- Builder: model-b, fast on",
+        "- Reviewer 1: model-c, effort max, fast off",
+        "- Reviewer 2: model-d[1m]",
         "- Workspace: node",
         "- Sites its agents may reach: default",
         "- Its tickets have the label: loop",
         "- Its tickets have the label: area: engine",
         "- A ticket stays in its state when work starts",
         "- A ticket moves when it is merged to: Done",
-        "- Its name in the settings: engine",
-        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
-        "",
-        "Its folder on the server, and the folder of its worktrees:",
-        "",
-        "```text",
-        "/home/demo/engine",
-        "/home/demo/.t3/worktrees/engine",
-        "```",
         "",
         "What every agent is told about it:",
         "",
@@ -169,7 +166,22 @@
         "name: Test",
         "```",
         "",
-        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on."
+        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.",
+        "",
+        "The exact names, for the record:",
+        "",
+        "- Planner: model-a on planner, effort=high",
+        "- Builder: model-b on builder, fast on",
+        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
+        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
+        "- Its name in the settings: engine",
+        "- Its folder on the server, and the folder of its worktrees:",
+        "",
+        "```text",
+        "/home/demo/engine",
+        "/home/demo/.t3/worktrees/engine",
+        "```"
       ]
     }
   ],
@@ -387,7 +399,7 @@
     {
       "choice": "base",
       "change": {
-        "base": "ma\u0131n"
+        "base": "maın"
       }
     },
     {
@@ -531,7 +543,7 @@
     {
       "choice": "checks",
       "change": {
-        "checks": ["\u202etseT"]
+        "checks": ["‮tseT"]
       }
     },
     {
@@ -1101,7 +1113,7 @@
     {
       "choice": "instructions",
       "change": {
-        "instructions": "caf\u00e9"
+        "instructions": "café"
       }
     },
     {
@@ -1113,7 +1125,7 @@
     {
       "choice": "instructions",
       "change": {
-        "instructions": "a\u202eb"
+        "instructions": "a‮b"
       }
     },
     {

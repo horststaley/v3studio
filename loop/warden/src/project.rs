@@ -199,11 +199,24 @@ impl Model {
             })
     }
 
+    /// As a person knows it: the last part of its name, and its options in words.
     fn words(&self) -> String {
-        let mut words = format!("{} on {}", self.model, self.instance_id);
+        let last = self
+            .model
+            .rsplit('/')
+            .next()
+            .filter(|part| !part.is_empty());
+        self.with_options(last.unwrap_or(&self.model).to_owned(), ' ')
+    }
+
+    fn exactly(&self) -> String {
+        self.with_options(format!("{} on {}", self.model, self.instance_id), '=')
+    }
+
+    fn with_options(&self, mut words: String, is: char) -> String {
         for ModelOption { id, value } in &self.options {
             words.push_str(&match value {
-                OptionValue::Word(value) => format!(", {id}={value}"),
+                OptionValue::Word(value) => format!(", {id}{is}{value}"),
                 OptionValue::Switch(on) => format!(", {id} {}", if *on { "on" } else { "off" }),
             });
         }
@@ -281,7 +294,8 @@ impl Settings {
         .find_map(|(right, name)| (!right).then_some(name))
     }
 
-    /// The card's text for settings `problem` finds nothing in. Never change a word here alone.
+    /// The card's text for settings `problem` finds nothing in: what the owner decides on in short
+    /// words, then every exact name, so no two settings have one text. Never change a word here alone.
     pub fn body(&self) -> String {
         let mut lines = vec![
             format!("Set up {} for the workflows with exactly this:", self.repo),
@@ -321,25 +335,40 @@ impl Settings {
             "- A ticket moves when it is merged to: {}",
             self.done
         ));
-        lines.push(format!("- Its name in the settings: {}", self.name));
-        lines.push(format!("- V3 Studio project: {}", self.project));
-        let mut block = |title: &str, text: &str| {
-            lines.extend(["", title, "", "```text", text, "```"].map(String::from));
-        };
-        block(
-            "Its folder on the server, and the folder of its worktrees:",
-            &format!("{}\n{}", self.checkout, self.worktrees),
-        );
-        block("What every agent is told about it:", &self.instructions);
+        let block =
+            |title: &str, text: &str| ["", title, "", "```text", text, "```"].map(String::from);
+        lines.extend(block(
+            "What every agent is told about it:",
+            &self.instructions,
+        ));
         match &self.first_ticket {
-            Some(ticket) => block(
+            Some(ticket) => lines.extend(block(
                 "The first ticket, filed at the end:",
                 &format!("{}\n\n{}", ticket.title, ticket.body),
-            ),
-            None => lines.extend(["", "No first ticket is filed."].map(String::from)),
+            )),
+            None => lines.extend(["", "This files no first ticket."].map(String::from)),
         }
         lines.push(String::new());
         lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.".into());
+        lines.extend(["", "The exact names, for the record:", ""].map(String::from));
+        lines.push(format!("- Planner: {}", self.planner.exactly()));
+        lines.push(format!("- Builder: {}", self.builder.exactly()));
+        for (at, reviewer) in self.reviewers.iter().enumerate() {
+            lines.push(format!("- Reviewer {}: {}", at + 1, reviewer.exactly()));
+        }
+        lines.push(format!("- V3 Studio project: {}", self.project));
+        lines.push(format!("- Its name in the settings: {}", self.name));
+        lines.extend(
+            [
+                "- Its folder on the server, and the folder of its worktrees:",
+                "",
+                "```text",
+                &self.checkout,
+                &self.worktrees,
+                "```",
+            ]
+            .map(String::from),
+        );
         lines.join("\n")
     }
 }

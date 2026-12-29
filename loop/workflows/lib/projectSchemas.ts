@@ -249,6 +249,8 @@ export const Facts = Schema.Struct({
   /** Its name in the loop's settings, and whether it is there already. */
   name: Text,
   already: Schema.Boolean,
+  /** It has briefs that no setup wrote, so what every agent is told can't be set here. */
+  ownBriefs: Schema.Boolean,
   /** Another project of this server has the repository. */
   taken: Schema.NullOr(Text),
   held: Held,

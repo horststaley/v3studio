@@ -673,6 +673,8 @@ in_unit() {
   trap 'say "It goes on without you. Its log: $log" || true; exit 130' INT TERM HUP
   tail -n +1 -f --pid="$pid" "$log" || true
   wait "$pid" || status=$?
+  # A project's tries that came to nothing yet are many, and would push out the logs that say something.
+  if [[ $NAME == v3studio-project && $status == [34] ]]; then rm -f "$log"; fi
   exit "$status"
 }
 

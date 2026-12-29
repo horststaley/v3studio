@@ -16,6 +16,8 @@ WORK=$STATE/work
 LIB=/usr/local/libexec/$NAME
 HOMES=/var/lib/loop-homes
 HOME_GIB=20
+# How long it waits for a moment in which nothing is at work, in minutes.
+WAIT=15
 # Each file of settings, whose it is, and the service that reads it as it starts. The launcher reads
 # its own for each box, and `saved` is this command's: what each project's own workspace is made of.
 declare -A FILES=(
@@ -29,16 +31,17 @@ declare -A USERS=([warden]=loop-warden [policy]=loop-warden [proxy]=loop-proxy [
 
 usage() {
   cat >&2 <<END
-usage: sudo $NAME add RUN            set up the project the owner said Yes to in RUN
-       sudo $NAME build RUN          only build the workspace it needs, and try it
-       sudo $NAME rebuild            build each project's own workspace again whose standard one changed
-       sudo $NAME back OWNER/NAME    give a project the workspace it had before
-       sudo $NAME images [--remove]  list the images built here that no project uses, or remove them
-       sudo $NAME list               name the workspaces and site lists a project can pick
-       sudo $NAME packages NAME      list the Ubuntu packages a standard workspace has
-       sudo $NAME --recover          put back what a power cut interrupted
-It ends with 3 when the loop's GitHub App has no access to the repository, and with 4 when something is
-at work, so nothing could be changed: run it again later.
+usage: sudo $NAME add RUN [--now]          set up the project the owner said Yes to in RUN
+       sudo $NAME build RUN                only build the workspace it needs, and try it
+       sudo $NAME rebuild [--now]          build each project's own workspace again whose standard one changed
+       sudo $NAME back OWNER/NAME [--now]  give a project the workspace it had before
+       sudo $NAME images [--remove]        list the images built here that no project uses, or remove them
+       sudo $NAME list                     name the workspaces and site lists a project can pick
+       sudo $NAME packages NAME            list the Ubuntu packages a standard workspace has
+       sudo $NAME --recover                put back what a power cut interrupted
+It ends with 3 when the warden's GitHub App has no access to the repository, and with 4 when something is
+at work, so nothing could be changed: run it again later. \`add\`, \`rebuild\` and \`back\` wait $WAIT minutes
+for a moment without, and with --now not at all.
 END
   exit 2
 }
@@ -82,12 +85,23 @@ restart_changed() {
   for service in $(to_restart); do restart_service "$service" || failed=1; done
   return "$failed"
 }
-# With `moves`, a project gets another workspace, so its agents finish in the one they are in first.
-idle_or_busy() {
-  local names
+# Whether nothing is at work that this would cut into: a restart, or with `moves` another workspace for a
+# project, whose agents finish in the one they are in first. It leaves what is in `names`.
+quiet() {
+  names=''
   [[ $moves == true || -n $(to_restart) ]] || return 0
   names=$(at_work) || die "can't tell whether anything is at work; nothing changed"
-  [[ -z $names ]] || busy "nothing changed, since that would cut into these:"$'\n'"$names"
+  [[ -z $names ]]
+}
+# A busy loop has a few seconds between two agents, so it looks often.
+wait_quiet() {
+  local names last=''
+  until quiet; do
+    ((SECONDS < deadline)) || busy "nothing changed, since that would cut into these:"$'\n'"$names"
+    [[ $names == "$last" ]] || say "Waiting for:"$'\n'"$names"
+    last=$names
+    sleep 5
+  done
 }
 
 settings() { "$NODE" "$LIB/project-settings.mjs" "$@"; }
@@ -107,6 +121,8 @@ build_wanted() {
       failed=1
     fi
   done 3<"$WORK/wanted"
+  # The time it took isn't taken from the wait.
+  deadline=$((SECONDS + wait))
   return "$failed"
 }
 # An empty folder of work, with copies of these settings.
@@ -174,13 +190,15 @@ finish_earlier() {
   [[ -e $STATE/journal ]] || return 0
   # shellcheck source=/dev/null
   . "$STATE/journal"
-  ! ((placed)) || idle_or_busy
+  ! ((placed)) || wait_quiet
   put_back || die "that has to be put back first; nothing else changed"
 }
 
-# The work itself, in the unit `in_unit` starts. $1 is what to do, and $2 the run or the repository.
+# The work itself, in the unit `in_unit` starts. $1 is what to do, $2 the run or the repository, and $3
+# how many minutes to wait for a quiet moment.
 inside() {
-  local project='' repo='' changed='' moves=false
+  local wait=$(($3 * 60)) deadline project='' repo='' changed='' moves=false names
+  deadline=$((SECONDS + wait))
   finish_earlier
   case $1 in
     recover) say "Nothing is unfinished" ;;
@@ -195,7 +213,8 @@ set_up() {
   local only=$1 run=$2 checkout installation one home answer free
   read_settings
   say "Reading what the owner said Yes to in $run"
-  agreed "$run" "${FILES[warden]}" >"$WORK/agreed" || die "the warden found no Yes to go by; nothing changed"
+  # The warden says why not, on the line before.
+  agreed "$run" "${FILES[warden]}" >"$WORK/agreed" || die "nothing changed"
   project=$(json d.settings.name <"$WORK/agreed")
   repo=$(json d.settings.repo <"$WORK/agreed")
   checkout=$(json d.settings.checkout <"$WORK/agreed")
@@ -204,7 +223,7 @@ set_up() {
   [[ $project =~ ^[a-z0-9][a-z0-9-]*$ && $repo =~ ^[a-z0-9-]+/[a-z0-9._-]+$ && $checkout == /* ]] ||
     die "the warden's answer isn't a project's; nothing changed"
   if [[ $installation == none ]]; then
-    say "The loop's GitHub App has no access to $repo; nothing changed"
+    say "The warden's GitHub App has no access to $repo; nothing changed"
     result null
     exit 3
   fi
@@ -292,10 +311,10 @@ remove_images() {
   say "Removed"
 }
 
-# Puts in what `changed` names, all of it or nothing. $1 is the run the owner's Yes is in.
+# Puts in what `changed` names, all of it or nothing. $1 is the run the owner's Yes is in, or none.
 put_in() {
   local one
-  idle_or_busy
+  wait_quiet
   journal 0
   if [[ $changed == *home ]]; then
     say "Making the home of $repo's dispatcher"
@@ -303,11 +322,10 @@ put_in() {
   fi
   for one in ${changed%home}; do stage "$one" "$WORK/new/$one"; done
   check_staged "$1"
-  # Agents may have started since, and someone may have changed a file.
-  idle_or_busy
-  for one in ${changed%home}; do
-    [[ $one == policy ]] || cmp -s "$WORK/$one" <(read_file "$one") ||
-      die "$(path_of "$one") was just changed by someone else; run this again"
+  # Agents may have started since. While it waits for them the owner may stop the run, or change a file.
+  until quiet; do
+    wait_quiet
+    check_staged "$1"
   done
   journal 1
   for one in ${changed%home}; do
@@ -318,17 +336,25 @@ put_in() {
   rm -f "${STATE:?}/journal"
 }
 
-# Each program reads its new settings before they are in force. The warden reads the Yes again too.
+# Each program reads its new settings before they are in force, and the warden the Yes once more. What
+# they were made from has to be there still; what the App lacks may have changed.
 check_staged() {
-  local again
-  if [[ " $changed " == *" warden "* ]]; then
-    again=$(agreed "$1" "${FILES[warden]}.new") || die "the warden refuses the new settings"
-    [[ $again == "$(<"$WORK/agreed")" ]] || die "the owner's Yes changed meanwhile"
+  local one was now config=${FILES[warden]} counts='JSON.stringify([d.settings, d.app.id, d.app.installation])'
+  if [[ $1 != none ]]; then
+    [[ " $changed " != *" warden "* ]] || config+=.new
+    agreed "$1" "$config" >"$WORK/again" || die "nothing changed"
+    was=$(json "$counts" <"$WORK/agreed") now=$(json "$counts" <"$WORK/again")
+    [[ $now == "$was" ]] || die "the owner's Yes or the App's access changed meanwhile; nothing changed"
+    mv -f "$WORK/again" "$WORK/agreed"
   fi
   [[ " $changed " != *" proxy "* ]] ||
     as_owner proxy /usr/local/bin/loop-proxy --check "${FILES[proxy]}.new" </dev/null || die "the proxy refuses the new settings"
   [[ " $changed " != *" box "* ]] ||
     /usr/local/libexec/loop-box/loop-box check "${FILES[box]}.new" || die "the box launcher refuses the new settings"
+  for one in ${changed%home}; do
+    [[ $one == policy ]] || cmp -s "$WORK/$one" <(read_file "$one") ||
+      die "$(path_of "$one") was just changed by someone else; run this again"
+  done
 }
 
 # For the workflow that ran this: what it needs to know, as one line of JSON. $1 is whether the
@@ -364,7 +390,14 @@ packages_of() {
 }
 
 front() {
-  local command=${1:-} word=${2:-none} outdated
+  local command=${1:-} word wait=0 outdated
+  case $command in
+    add | rebuild | back)
+      wait=$WAIT
+      if (($# > 1)) && [[ ${!#} == --now ]]; then wait=0 && set -- "${@:1:$#-1}"; fi
+      ;;
+  esac
+  word=${2:-none}
   case $command:$# in
     list:1 | rebuild:1 | images:1) ;;
     --recover:1) command=recover ;;
@@ -399,7 +432,7 @@ front() {
       fi
       ;;
   esac
-  in_unit "Set up a project for the loop" now "$command" "$word"
+  in_unit "Set up a project for the loop" now "$command" "$word" "$wait"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

@@ -6,13 +6,23 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import type { ProjectSettings } from "./projectCard.ts";
-import { withInstructions } from "./projectFacts.ts";
 import type { Repository } from "./projectSchemas.ts";
 import { decodeMachine, loadMachine, type Loop, settingsPath } from "./projects.ts";
 
 const ROLES = ["dispatch", "builder", "reviewer"] as const;
 type Briefs = Readonly<Record<(typeof ROLES)[number], string>>;
 const EXAMPLE = NodeURL.fileURLToPath(new URL("../briefs.example", import.meta.url));
+
+/** Where a brief from here on holds what the project's own instructions are. */
+const OWN = "\n\nWhat this project's owner says about it, for every agent:\n\n";
+const withInstructions = (brief: string, instructions: string) =>
+  `${brief.trimEnd()}${OWN}${instructions}\n`;
+export const instructionsIn = (brief: unknown) => {
+  if (typeof brief !== "string") return undefined;
+  // The first: the instructions may have the same words in them.
+  const at = brief.indexOf(OWN);
+  return at < 0 ? undefined : brief.slice(at + OWN.length).replace(/\n$/, "");
+};
 
 /** The briefs a project starts with: the examples, each with the project's own instructions. */
 const briefsFor = (instructions: string) =>
@@ -46,26 +56,40 @@ const put = (path: string, text: string, mode?: number) => {
   NodeFS.renameSync(next, path);
 };
 
-/** Makes the worktrees' folder and the briefs; false when it has other briefs already. */
-export const addFiles = (settings: ProjectSettings) => {
-  NodeFS.mkdirSync(settings.worktrees, { recursive: true });
-  const folder = briefsFolder(settings.name);
-  const wanted = briefsFor(settings.instructions);
-  const now = ROLES.map((role) => {
+const briefsAt = (name: string) => {
+  const folder = briefsFolder(name);
+  return ROLES.map((role) => {
     const path = NodePath.join(folder, `${role}.md`);
     return { role, path, text: NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null };
   });
-  if (now.some(({ role, text }) => text !== null && text !== wanted[role])) return false;
-  NodeFS.mkdirSync(folder, { recursive: true });
-  for (const { role, path, text } of now) if (text === null) put(path, wanted[role]);
+};
+/** Whether the folder for its briefs has one that no setup wrote. */
+export const othersBriefs = (name: string) =>
+  briefsAt(name).some(({ text }) => text !== null && instructionsIn(text) === undefined);
+
+/**
+ * Makes the worktrees' folder and the briefs; false when it has briefs that no setup wrote. Those of
+ * a project in the list stay. Of one that isn't they are an unfinished setup's, which nobody reads
+ * yet: other ones are put aside.
+ */
+export const addFiles = (settings: ProjectSettings) => {
+  NodeFS.mkdirSync(settings.worktrees, { recursive: true });
+  const listed = inList(settings.name);
+  if (!listed && othersBriefs(settings.name)) return false;
+  const wanted = briefsFor(settings.instructions);
+  NodeFS.mkdirSync(briefsFolder(settings.name), { recursive: true });
+  for (const { role, path, text } of briefsAt(settings.name)) {
+    if (text === wanted[role] || (text !== null && listed)) continue;
+    if (text !== null) NodeFS.renameSync(path, `${path}.old`);
+    put(path, wanted[role]);
+  }
   return true;
 };
 
 export const filesThere = (settings: ProjectSettings) =>
-  [
-    settings.worktrees,
-    ...ROLES.map((role) => NodePath.join(briefsFolder(settings.name), `${role}.md`)),
-  ].every((path) => NodeFS.existsSync(path));
+  [settings.worktrees, ...briefsAt(settings.name).map(({ path }) => path)].every((path) =>
+    NodeFS.existsSync(path),
+  );
 
 const reviewersOf = ({ reviewers }: ProjectSettings) =>
   reviewers.map((model, at) => ({ name: `reviewer-${at + 1}`, model }));

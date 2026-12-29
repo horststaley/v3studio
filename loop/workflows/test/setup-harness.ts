@@ -97,7 +97,7 @@ const start = () => ({
   },
   server: {
     /** What root's command does next, each once and then the last: "done" when nothing is left. */
-    add: [] as Array<"done" | "busy" | "no yes" | "broken">,
+    add: [] as Array<"done" | "busy" | "no yes" | "no GitHub" | "broken">,
     lacks: [] as Array<string>,
     /** What a build comes to, each once: "done" when nothing is left, else why it failed. */
     build: [] as Array<string>,

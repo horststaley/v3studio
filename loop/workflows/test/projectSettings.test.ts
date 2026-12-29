@@ -179,8 +179,24 @@ describe("the server's settings with a project added", () => {
     ],
     [
       "another project in its folder",
-      "example/other has one",
+      "folder of example/other",
       (on) => (on.box.projects[0].worktrees = worktrees),
+    ],
+    [
+      "another project's worktrees in its folder",
+      "folder of example/other",
+      (on) => (on.box.projects[0].worktrees = `${checkout}/w`),
+    ],
+    [
+      "its worktrees in another project's folder",
+      "folder of example/other",
+      (on) => (on.box.projects[0].checkout = NodePath.dirname(worktrees)),
+    ],
+    [
+      "its folder in that of its worktrees",
+      "folder of its own worktrees",
+      () => {},
+      { checkout: `${worktrees}/engine` },
     ],
     ["another site list", "site list of", (on) => (on.proxy.projects[repo] = "wide")],
     [

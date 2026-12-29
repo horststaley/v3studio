@@ -46,9 +46,9 @@ export const TIMES = {
   /** Between two looks whether an App was let in, in the first hour and after it. */
   look: 60_000,
   laterLook: 10 * 60_000,
-  /** Between two tries while something is at work, and how many tries. */
+  /** Between two tries while something is at work, each of which waits too, and how many tries. */
   busy: 2 * 60_000,
-  tries: 720,
+  tries: 96,
 };
 type Times = typeof TIMES;
 
@@ -306,7 +306,7 @@ const onServer = Effect.fn("onServer")(function* (
           outcome: (end) =>
             end.outcome === "done" && end.value.end === "done"
               ? "The server has it in its settings"
-              : "The server doesn't have it in its settings yet",
+              : "The server doesn't have it yet",
         },
       },
       asked(() => programs.add(run.id)),
@@ -315,7 +315,7 @@ const onServer = Effect.fn("onServer")(function* (
   for (let nth = 1; ; nth++) {
     const tried = yield* add(nth);
     let said: programs.Added =
-      tried.outcome === "done" ? tried.value : { end: "failed", why: tried.reason };
+      tried.outcome === "done" ? tried.value : { end: "failed", reached: false, why: tried.reason };
     if (said.end === "no access") {
       if (looked) return { came: notIn(said.app.slug, repo) };
       looked = true;
@@ -336,10 +336,9 @@ const onServer = Effect.fn("onServer")(function* (
       );
       if (let_) continue;
       const seen = yield* letIn(run, "gate", repo, slug, times, programs.Added, async () => {
-        const next = await programs.add(run.id);
-        return next.end === "no access" || (next.end === "busy" && !next.reached)
-          ? undefined
-          : next;
+        // Without its wait, so that the question goes away as soon as the App is in.
+        const next = await programs.add(run.id, true);
+        return next.end === "no access" || ("reached" in next && !next.reached) ? undefined : next;
       });
       if (seen === undefined) return { came: notIn(slug, repo) };
       said = seen;
@@ -496,7 +495,7 @@ const theRest = Effect.fn("theRest")(function* (
         ? notIn(app.value.slug, repo)
         : app.value.lacks.length > 0
           ? lacks(app.value.slug, app.value.lacks)
-          : done("Both GitHub Apps can work in the repository."),
+          : done("Both GitHub Apps have access."),
   );
 
   if (ready.bare) {
@@ -523,8 +522,8 @@ const theRest = Effect.fn("theRest")(function* (
         files.addFiles(settings)
           ? done("They are on the server.")
           : missing(
-              "It has other instructions on the server already, which stay.",
-              "Change them in the workflows' settings instead.",
+              "It has instructions on the server already that no setup wrote, and they stay.",
+              "Move them out of the folder of its briefs, and start the setup again.",
             ),
       ),
     ),
@@ -548,7 +547,7 @@ const theRest = Effect.fn("theRest")(function* (
                 `Set up ${repo}`,
               )
               .pipe(Effect.tapError(() => Effect.sync(() => takeBack?.())));
-            return done("It is there, turned off until you turn it on.");
+            return done("It is there, turned off for now.");
           }),
         ),
   );
@@ -572,7 +571,7 @@ const theRest = Effect.fn("theRest")(function* (
             asked(() => github.addRules(rules)),
             (added) =>
               added === "added"
-                ? done(`Only the workflows and the repository's administrators can change ${base}.`)
+                ? done(`The rules for ${base} are set.`)
                 : added === "others"
                   ? missing(
                       `GitHub has rules of the same name for ${base}, which say something else and stay.`,

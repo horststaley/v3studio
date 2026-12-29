@@ -123,7 +123,9 @@ sudo v3studio-project packages NAME      # list the Ubuntu packages a standard w
 sudo v3studio-project --recover          # put back what a power cut interrupted
 ```
 
-`add` and `build` take a run's id and nothing else. Everything it adds comes from the run's question in V3 Studio, which
+With `--now` at the end, `add`, `rebuild` and `back` don't wait for a quiet moment.
+
+`add` and `build` take a run's id. Everything `add` adds comes from the run's question in V3 Studio, which
 `loop-warden project` reads by the rules a merge's Yes has: from one of your confirmed sessions, to this
 asking, on a card that showed exactly these settings (`loop/warden/README.md`, "A project's setup"). The
 caller, the workflow and the repository can't add a word. As with an update, the work runs in a unit of
@@ -144,13 +146,14 @@ What it adds, all or nothing:
   that is there and differs is a refusal: change it by hand. Only the packages added to its workspace may
   be others. The files come out with their JSON laid out
   afresh.
-- **It restarts nothing while an agent works.** Then it ends with 4, and the workflow tries again later.
-  Only the services whose files changed restart: the warden, the proxy or both.
+- **It restarts nothing while an agent works.** `add` looks every 5 seconds for a moment without one, for
+  15 minutes, and reads the Yes and the files again after it. Then it ends with 4, and the workflow tries
+  again later. Only the services whose files changed restart: the warden, the proxy or both.
 - **Each program reads its new settings before they are in force.** If a service doesn't start with them,
   or the command is killed, every file goes back, the home it made goes, and the services start again. A
   file that someone else changed meanwhile stays as they left it.
 - Run again, it adds what is missing, and does nothing when all is there.
-- It ends with 3 when the loop's GitHub App has no access to the repository.
+- It ends with 3 when the warden's GitHub App has no access to the repository.
 
 ### A project's own workspace
 
@@ -165,7 +168,7 @@ then make an image for each role from the standard one and these packages, as `B
 - **Building disturbs nobody.** It needs no idle moment and changes no setting. If one image can't be built,
   none is put in. One build or update runs at a time: a second one ends with 4.
 - **Switching waits.** A project that is set up gets its new images once no agent is at work anywhere on the
-  server. Its boxes start from them from then on.
+  server, for which `add`, `rebuild` and `back` wait alike. Its boxes start from them from then on.
 - **Going back:** `back` swaps the project's images with those it had before, once they start and no agent is at
   work. Run again, it swaps them back.
 - **A new standard image** goes in the launcher's config by hand, as before. The workflow
@@ -178,7 +181,7 @@ then make an image for each role from the standard one and these packages, as `B
 - `images` names those no project uses now or can go back to, with their sizes. `--remove` removes them.
 
 `list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
-server's user to read.
+server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
 
 ## Known limits
 

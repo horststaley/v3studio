@@ -20,6 +20,9 @@ const own = (record, key) => (Object.hasOwn(record ?? {}, key) ? record[key] : u
 const keyOf = (record, name) =>
   Object.keys(record).find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
 
+/** Whether one of two folders is the other, or lies in it. */
+const overlap = (a, b) => `${a}/`.startsWith(`${b}/`) || `${b}/`.startsWith(`${a}/`);
+
 /** What was saved of a project's own workspace, while its images are still that one's. */
 const madeOf = (saved, { repo, images }) => {
   const one = own(saved, repo.toLowerCase());
@@ -223,12 +226,18 @@ const plan = ({
   const known = next.box.projects.find((one) => one.repo.toLowerCase() === repo);
   let changes = false;
   if (known === undefined) {
-    // The launcher finds a project by its worktrees' folder, so no two may share one.
-    const taken = box.projects.find(
-      (one) => one.worktrees === entry.worktrees || one.checkout === entry.checkout,
+    // The launcher finds a project by its worktrees' folder, so none may reach into another's.
+    if (`${entry.checkout}/`.startsWith(`${entry.worktrees}/`))
+      throw new Refusal("The project's folder lies in the folder of its own worktrees.");
+    const taken = box.projects.find((one) =>
+      [one.worktrees, one.checkout].some((theirs) =>
+        [entry.worktrees, entry.checkout].some((ours) => overlap(theirs, ours)),
+      ),
     );
     if (taken !== undefined)
-      throw new Refusal(`${taken.repo} has one of the project's folders on the server already.`);
+      throw new Refusal(
+        `One of the project's folders is a folder of ${taken.repo} on the server, or lies in one, or holds one.`,
+      );
     next.box.projects.push(entry);
     if (wanted !== undefined) next.saved[repo] = { ...wantedAs(wanted, images), before: null };
   } else {

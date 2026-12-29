@@ -158,7 +158,6 @@ pub fn branch(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// An image pinned by digest, `registry/path@sha256:<64 hex>`, with no tag.
 /// A workspace's name. With no `/` in it, it's never a project's repo.
 pub fn workspace(value: &str) -> Result<(), String> {
     let ok = (1..=40).contains(&value.len())
@@ -172,6 +171,7 @@ pub fn workspace(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// An image pinned by digest, `registry/path@sha256:<64 hex>`, with no tag.
 pub fn image(value: &str) -> Result<(), String> {
     let refuse = || Err("must be an image pinned by digest, name@sha256:<64 hex>".into());
     let Some((name, digest)) = value.split_once("@sha256:") else {

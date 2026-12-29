@@ -4,8 +4,8 @@
 import { asked } from "./projectFacts.ts";
 import * as programs from "./projectPrograms.ts";
 
-/** Between two tries while something is at work, and how many: until the next day's. */
-export const REBUILD_TIMES = { busy: 10 * 60_000, tries: 120 };
+/** Between two tries, each of which waits a quarter of an hour, and how many: until the next day's. */
+export const REBUILD_TIMES = { busy: 10 * 60_000, tries: 50 };
 
 export const workspaceRebuild = (times: typeof REBUILD_TIMES = REBUILD_TIMES) =>
   T3.workflow(

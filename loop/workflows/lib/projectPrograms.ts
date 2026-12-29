@@ -14,8 +14,8 @@ interface Ran {
 }
 
 const CALL_MS = 60_000;
-/** Services restart in it, and it may make a disk of 20 GiB. */
-const ADD_MS = 20 * 60_000;
+/** It waits 15 minutes for its moment, services restart in it, and it may make a disk of 20 GiB. */
+const ADD_MS = 40 * 60_000;
 /** An hour at most for each role's image. */
 const BUILD_MS = 4 * 60 * 60_000;
 
@@ -142,7 +142,12 @@ export const Added = Schema.Union([
   Schema.Struct({ end: Schema.Literal("busy"), reached: Schema.Boolean }),
   /** The Yes came from no device that counts, so nothing changed. */
   Schema.Struct({ end: Schema.Literal("no yes") }),
-  Schema.Struct({ end: Schema.Literal("failed"), why: Schema.String }),
+  /** `reached` unless it was the warden that failed, before or while it looked at the App. */
+  Schema.Struct({
+    end: Schema.Literal("failed"),
+    reached: Schema.Boolean,
+    why: Schema.String,
+  }),
 ]);
 export type Added = typeof Added.Type;
 const decodeSaid = Schema.decodeUnknownOption(Said);
@@ -155,16 +160,21 @@ const refusalIn = (lines: ReadonlyArray<string>) => {
 };
 
 const NO_YES = /confirmed sessions|outside the owner's apps/;
-/** Has root put in what the owner said Yes to in `runId`. Run again, it goes on. */
-export const add = async (runId: string): Promise<Added> => {
-  const { code, stdout, stderr } = await root(["add", runId], ADD_MS);
+/**
+ * Has root put in what the owner said Yes to in `runId`, once nothing is at work or, with `now`, only
+ * if nothing is. Run again, it goes on.
+ */
+export const add = async (runId: string, now = false): Promise<Added> => {
+  const { code, stdout, stderr } = await root(["add", runId, ...(now ? ["--now"] : [])], ADD_MS);
   const all = `${stdout}\n${stderr}`;
   const said = Option.getOrUndefined(decodeSaid(jsonOf(/^RESULT (.+)$/m.exec(stdout)?.[1] ?? "")));
   if (code === 0 && said !== undefined) return { end: "done", ...said };
   if (code === 3 && said !== undefined) return { end: "no access", ...said };
   if (code === 4) return { end: "busy", reached: all.includes("would cut into these") };
   if (NO_YES.test(all)) return { end: "no yes" };
-  return { end: "failed", why: refusalIn(all.split("\n")) };
+  const refusal = refusalIn(all.split("\n"));
+  const why = refusal.replace(/^loop-warden: /, "");
+  return { end: "failed", reached: why === refusal, why };
 };
 
 /** Why no workspace could be built, in the words of `packages.sh`, else the command's own. */
