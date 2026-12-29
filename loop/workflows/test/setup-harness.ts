@@ -75,6 +75,7 @@ const start = () => ({
     rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,
     /** Whether each GitHub App reaches the repository, and whether this sign-in can let them in. */
     loopIn: true,
+    loopApp: 66,
     suspended: false,
     /** Whether GitHub fails when the loop's own App asks it. */
     appDown: false,
@@ -198,7 +199,7 @@ export const setup = async (
   const api = NodeHttp.createServer((request, response) => {
     const { github } = read();
     const answers: Record<string, unknown> = {
-      "/app": { id: 66, slug: "loop-app" },
+      "/app": { id: github.loopApp, slug: "loop-app" },
       "/app/installations/42": {
         account: { login: github.account },
         permissions: {

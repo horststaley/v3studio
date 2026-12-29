@@ -512,6 +512,49 @@ describe("a setup that can't do all of it", () => {
     TIMEOUT,
   );
 
+  it.each([
+    [
+      "before the Yes",
+      {
+        "GitHub access for the workflows":
+          "It couldn't be looked at. The workflows have another GitHub App by now.",
+        "GitHub's branch rules":
+          "Not started, as this comes first: GitHub access for the workflows.",
+      },
+      0,
+    ],
+    [
+      "after the rules",
+      { "GitHub access for the workflows": "It was done, but it isn't there as you chose it." },
+      2,
+    ],
+  ])(
+    "isn't done when the workflows get another GitHub App %s, which the rules don't let merge",
+    async (when, missing, rulesets) => {
+      const s = await setup();
+      const swap = () => s.say((world) => void (world.github.loopApp = 67));
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            if (when === "before the Yes") swap();
+            else NodeFS.writeFileSync(s.at("hold"), "3");
+            yield* s.answer(workflows, run, "Set up");
+            if (when === "after the rules") {
+              yield* s.written(3);
+              swap();
+              yield* s.letGo;
+            }
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      expect(missingIn(result)).toEqual(missing);
+      expect(s.world().github.rulesets).toHaveLength(rulesets);
+    },
+    TIMEOUT,
+  );
+
   it(
     "doesn't say that this sign-in may not set rules when GitHub only fails",
     async () => {
