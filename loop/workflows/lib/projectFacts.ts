@@ -135,7 +135,7 @@ const readRepository = async (
       archived: json.archived === true,
       defaultBranch: json.default_branch,
       empty,
-      branches: empty ? [json.default_branch] : all.map((one) => one.name).filter(isBranch),
+      branches: (empty ? [json.default_branch] : all.map((one) => one.name)).filter(isBranch),
       base,
       head,
       mergeMethod:

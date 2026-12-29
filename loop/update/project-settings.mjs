@@ -1,6 +1,6 @@
-// Adds a project to copies of the warden's, the box launcher's and the egress proxy's settings, for
-// v3studio-project (README.md). `plan FOLDER` reads them there, writes what changes to FOLDER/new and
-// prints whether the project's dispatcher has a home (null: it can have no dispatcher).
+// Adds a project to copies of the warden's, the launcher's and the proxy's settings (README.md).
+// `plan FOLDER` reads them there, writes what changes to FOLDER/new and prints whether its dispatcher
+// has a home (null: it can have no dispatcher), then the repository as the box's settings write it.
 // `list WARDEN BOX PROXY` prints what a project can pick.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -284,7 +284,7 @@ const onServer = Effect.fn("onServer")(function* (
       const { gate } = ready.installations;
       const { slug } = said.app;
       // GitHub lets some sign-ins add a repository to an App that is installed. Then no one is asked.
-      const let_ = yield* step(
+      const wasLetIn = yield* step(
         "access/gate/try",
         {
           returns: Schema.Boolean,
@@ -296,7 +296,7 @@ const onServer = Effect.fn("onServer")(function* (
               Effect.orElseSucceed(() => false),
             ),
       );
-      if (let_) continue;
+      if (wasLetIn) continue;
       const seen = yield* letIn(run, "gate", repo, slug, times, programs.Added, async () => {
         // Without its wait, so that the question goes away as soon as the App is in.
         const next = await programs.add(run.id, true);
@@ -385,7 +385,7 @@ const readBack = Effect.fn("readBack")(function* (
   const wrong: Array<(typeof READ_BACK)[number]> = [];
   if (
     !right(["dailyUsdMicros", "checks", "workspace", "sites"]) ||
-    (choices.buildersChangeChecks && held.buildersChangeChecks !== true)
+    choices.buildersChangeChecks !== (held.buildersChangeChecks === true)
   ) {
     wrong.push("server");
   }

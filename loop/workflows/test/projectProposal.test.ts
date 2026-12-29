@@ -275,6 +275,15 @@ describe("proposing a project's setup", () => {
             world.github.branches = ["feature#1"];
           },
         ],
+        // One without a commit has only the name its first branch will get.
+        [
+          [/branches on GitHub all have names/],
+          (world) => {
+            world.github.repo.default_branch = "_main";
+            world.github.branches = [];
+          },
+          { commits: false },
+        ],
         [
           [/remotes of the project's folder/],
           undefined,

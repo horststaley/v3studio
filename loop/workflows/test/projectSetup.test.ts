@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -133,6 +134,14 @@ describe("setting a project up", () => {
         },
         { commits: false },
       );
+      // The clone gets GitHub's commit, although another remote of it is gone.
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", args, { stdio: "pipe" });
+      git("init", "-q", s.at("origin"));
+      const author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+      git("-C", s.at("origin"), ...author, "commit", "-q", "--allow-empty", "-m", "Add a README");
+      git("-C", s.at("engine"), "remote", "add", "origin", s.at("origin"));
+      git("-C", s.at("engine"), "remote", "add", "backup", s.at("nowhere"));
       // Tickets of the same title that aren't the one on the card.
       s.file({ key: "GEN-1", title: "Add the Test check", body: "Something else" });
       s.file({ key: "GEN-2", title: "Add the Test check", body: "Something else", labels: [] });

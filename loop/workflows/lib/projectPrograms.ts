@@ -111,7 +111,10 @@ export const fetchAll = async (folder: string) => {
   const { code } = await run("git", ["-C", folder, "fetch", "--quiet", "--all"], {
     ms: 5 * CALL_MS,
   });
-  if (code !== 0) throw new Error("The clone on this server couldn't fetch it from GitHub");
+  // Another remote may be out of reach, which doesn't matter once the commit is here.
+  if (code !== 0 && !(await cloneAt(folder)).commits) {
+    throw new Error("The clone on this server couldn't fetch it from GitHub");
+  }
 };
 
 const PROGRAM = "/usr/local/sbin/v3studio-project";
