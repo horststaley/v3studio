@@ -101,3 +101,25 @@ Nothing was tried against the running server.
   that, and the owner adds to it by hand.
 - When the owner hands a step's thread to another machine, the thread goes on there as an
   ordinary one, without its step's role.
+
+## Setting a project up (GEN-270)
+
+Written with the change; no pass above covers it. `loop-project-proposal` and `loop-project-setup`
+(`loop/workflows/README.md`, "Setting up a project") add a way for the workflows to change what is set on
+the server and on GitHub.
+
+- **Trusted:** your Yes, on a card whose text is exactly the settings, from a session the warden's config
+  lists. The warden reads it, not the workflow, and root's part comes before any other change.
+- **Not trusted:** the repository's text, a model's answer and what a run is started with. A model reads the
+  text with no tools, in an empty folder, and can only fill in choices: each is checked against a list or
+  against what a card can show, and the card shows all of them. No name or text of the repository is in a
+  command's words, a path or an address. Files are asked for by GitHub's hash of them.
+- **Not counted:** the call to that model is in no project's daily limit, as it may come before there is a
+  project to count it for. One proposal makes one call of at most 100,000 characters, tried twice at most, of
+  3 minutes each (`WITHOUT_TOOLS` in `apps/server/src/workflows/WorkflowProjects.ts`). A setup makes none. An app you signed in to, or a workflow, can start proposals as it can start any
+  workflow.
+- **As the server's user:** the loop's own list of projects, its briefs, the branch rules and the first
+  ticket are written with V3 Studio's own sign-ins, after the warden read the Yes. Anything that runs as that
+  user could do the same without a card, as before.
+- A project's agents could change a branch other than its base, such as the default one, until you add a
+  rule for it. The proposal says so when the base isn't the default branch.

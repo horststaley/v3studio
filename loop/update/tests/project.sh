@@ -174,7 +174,7 @@ unchanged 1 "didn't show the owner exactly" add run-1
 test_ "it ends with 3 for an App without access, and with 4 while an agent works"
 ask 0
 mv /srv/loop/installation.json /srv/loop/away
-unchanged 3 'RESULT {"app":{.*"slug":"loop-app"},"home":null}' add run-1
+unchanged 3 'RESULT {"app":{.*"slug":"loop-app","installation":null,"lacks":\[\]},"home":null}' add run-1
 mv /srv/loop/away /srv/loop/installation.json
 sql "INSERT INTO workflow_runs VALUES ('r', 'A made-up ticket', 'running', NULL)"
 sql "INSERT INTO workflow_steps VALUES ('r', 'build', 'agent', 'running')"
@@ -216,6 +216,13 @@ test_ "settings a program refuses never come into force"
 mv /var/lib/loop-proxy/credentials/model /var/lib/loop-proxy/credentials/away
 unchanged 1 "the proxy refuses the new settings" add run-1
 mv /var/lib/loop-proxy/credentials/away /var/lib/loop-proxy/credentials/model
+
+test_ "rules it can't read stay"
+as_warden() { runuser -u loop-warden -- "$@"; }
+as_warden touch "$policy" && as_warden chmod 000 "$policy"
+project add run-1 && fail "it took rules it can't read for none"
+says "can't read $policy; nothing changed"
+rm "$policy"
 
 # --- The project ---
 

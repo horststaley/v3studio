@@ -280,11 +280,17 @@ export const world = (
     issues: {
       ...unavailable.issues,
       // The open tickets, for a setup that looks whether its first ticket is there.
-      list: () =>
+      list: (query) =>
         Effect.succeed(
           options.projects === undefined
             ? []
-            : [...tracker.values()].filter((ticket) => !ticket.closed).map(detailOf),
+            : [...tracker.values()]
+                .filter(
+                  (ticket) =>
+                    !ticket.closed &&
+                    (query.labels ?? []).every((label) => ticket.labels.includes(label)),
+                )
+                .map(detailOf),
         ),
       // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
       listPage: (query) =>

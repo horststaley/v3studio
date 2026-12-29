@@ -19,6 +19,11 @@ head the warden gated.
   as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
   reads their files. `lib/paidExperiment.ts` holds `paid-experiment` and its two small helpers, and
   `paidProgram.ts` runs a project's own program for them (see "A project's paid experiment").
+- `lib/projectProposal.ts` and `lib/projectSetup.ts` hold `loop-project-proposal` and
+  `loop-project-setup` (see "Setting up a project"). `projectFacts.ts` reads what is so,
+  `projectRules.ts` decides from it with no call to the world, `projectCard.ts` has the card's one text,
+  `projectPrograms.ts` runs `gh`, `git` and root's command, and `projectGitHub.ts` and
+  `projectFiles.ts` make the changes.
 
 ## A ticket's run
 
@@ -827,6 +832,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
   only when the project comes into the app), `rounds`, `merge_method`, `timeouts` and CI polling.
+- `on: false` has a project come into the app turned off, as the setup's own entries do. It is read only
+  then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
   show, and `phone` for a phone app's, which no box can run. `seeing` names the `reviewers` that
   look at pictures, and is read only with them. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
@@ -863,11 +870,61 @@ defaults while it is closed. A field all projects share stands there too, marked
 stays. An app from before these shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
 person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
 
+### Setting up a project
+
+A project is set up from V3 Studio, on one Yes. All of "What a project needs on the server", below, is
+then done for you. Once, before the first one, the owner runs `sudo loop/update/setup.sh`
+(`loop/update/README.md`), and V3 Studio's user must be able to write the file `LOOP_PROJECTS` names, and
+its folder.
+
+`loop-project-proposal` fills in every choice, each with a short reason, and changes nothing:
+
+- Code reads the project, its tracker's labels and states, this server's workspaces and site lists
+  (`v3studio-project list`), and GitHub, as whoever the server is signed in as. The checks proposed are
+  those that ran on every one of the newest pull requests.
+- One call to a model with no tools picks a workspace and a site list and drafts what every agent is told.
+  It gets the README and the build and CI files as quoted text. It is the planner of the first project set
+  up here, else a model of the server's own. A pick that isn't in its list, or text a card can't show, is
+  dropped, and the rules fill in the choice or leave it to you.
+- A repository without checks is proposed one named `Test`, builders that may change the checks, and a
+  first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
+- After a setup that ended with something missing, it proposes what you chose then.
+
+`loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
+
+1. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
+   adds the project's own entries. Until it has, nothing else changes. It waits while an agent is at work.
+2. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
+   can't let one in, a card has the link, and the run goes on by itself once it is in.
+3. **The first commit,** for an empty repository: a README with its name.
+4. **Folders and instructions:** the worktrees' folder, and the project's briefs, which are
+   `briefs.example/` with the instructions at the end, beside the other projects' briefs.
+5. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
+   project dispatcher, stays with you.
+6. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
+   GitHub", for the project's base.
+7. **The first ticket,** if there is one.
+
+Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
+the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
+there. It never changes what is set already, so a choice that differs is refused before the card.
+
+Known limits:
+
+- A label the tracker doesn't have, and a workspace, are not made.
+- Only the base gets rules. If GitHub's default branch is another, the proposal says so.
+- GitHub has no rulesets for a private repository on its free plan. The setup says so, and the gate holds
+  every merge until the rules are there.
+- GitHub lets only some sign-ins add a repository to an App (a classic token with the `repo` scope). With
+  any other, you get the card.
+- If V3 Studio stops in the second between filing the first ticket and noting it, the next try finds the
+  ticket by its title, text and labels. One you changed in that second is filed again.
+
 ### What a project needs on the server
 
 The settings page lists under "Before it can run" what a project still lacks, and what can't be
-checked from there until its first merge. All of it is set by the owner on the server's machine or on
-GitHub, never in the app. For a project `owner/repo`:
+checked from there until its first merge. "Setting up a project", above, does all of it. By hand, the owner
+sets it on the server's machine and on GitHub, never in the app. For a project `owner/repo`:
 
 1. **Merging is set up.** In the warden's config, `/var/lib/loop-warden/config.json`, add the
    repository in lower case to `gate.repos`, with its `required_checks`, and the account's
@@ -943,3 +1000,10 @@ The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project'
 cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
 lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
 silent or doesn't stop, a second run waiting its turn, the daily bill, and the program's build.
+
+The setup's tests (`test/project*.test.ts`) run stand-ins for `gh`, for `sudo` with root's command, for the
+Apps' side of GitHub and for the model (`test/fake-setup.mjs`), on a real empty clone. They cover a Node, a C and
+an empty repository, a README that gives orders to a model that follows them, a No, an answer from another
+session or from no app, choices that don't fit, a service that doesn't start, rules GitHub refuses, an App
+let in while the card is up, a project already there, and a stop at every change outside V3 Studio. Root's
+command has its own, against real services (`loop/update/README.md`), and the warden's are in `loop/warden`.

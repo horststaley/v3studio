@@ -29,6 +29,7 @@ import {
   Settings,
 } from "./projectSchemas.ts";
 import { loadMachine, type Loop } from "./projects.ts";
+import { sameText } from "./sameText.ts";
 
 const { step, ask, sleep, stop, questionEnd, withdraw, store, issues } = T3;
 
@@ -434,10 +435,15 @@ const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings)
   const before = Option.getOrUndefined(yield* filed.get);
   if (before !== undefined) return done("It is filed already.", before.url);
   if (ticket === null) return done("None is wanted.");
-  const open = yield* issues.list({ project, state: "open", query: ticket.title });
-  const { url } =
-    open.find(({ title }) => title === ticket.title) ??
-    (yield* issues.create({ project, title: ticket.title, body: ticket.body, labels }));
+  const { title, body } = ticket;
+  let url: string | undefined;
+  // Another ticket of the same title isn't it, so its text and labels count too.
+  for (const one of yield* issues.list({ project, state: "open", labels, query: title })) {
+    if (one.title !== title) continue;
+    const detail = yield* issues.read(one);
+    if (sameText(detail.body ?? "", body)) url = detail.url;
+  }
+  url ??= (yield* issues.create({ project, title, body, labels })).url;
   yield* filed.set({ url });
   return done(`It is filed: ${ticket.title}.`, url);
 });

@@ -131,11 +131,14 @@ describe("setting a project up", () => {
         },
         { commits: false },
       );
+      // Tickets of the same title that aren't the one on the card.
+      s.file({ key: "GEN-1", title: "Add the Test check", body: "Something else" });
+      s.file({ key: "GEN-2", title: "Add the Test check", body: "Something else", labels: [] });
       const { result, proposal } = await served(s);
       expect(missingIn(result)).toEqual({});
       const { input } = s.writes().find(({ args }) => args.at(-1)?.endsWith("README.md"))!;
       expect(Buffer.from(JSON.parse(input).content, "base64").toString()).toBe("# engine\n");
-      expect([...s.tickets.values()]).toMatchObject([
+      expect([...s.tickets.values()].slice(2)).toMatchObject([
         {
           title: "Add the Test check",
           body: proposal.choices.firstTicket.value?.body,

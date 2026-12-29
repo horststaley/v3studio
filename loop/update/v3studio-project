@@ -214,7 +214,10 @@ set_up() {
   done
 
   copy_settings warden proxy box saved
-  read_file policy >"$WORK/policy" 2>/dev/null || true
+  : >"$WORK/policy"
+  if as_owner policy test -e "$(path_of policy)" </dev/null; then
+    read_file policy >"$WORK/policy" || die "can't read $(path_of policy); nothing changed"
+  fi
   settings wanted "$WORK" >"$WORK/wanted" || die "nothing changed"
   build_wanted || die "the workspace of $repo couldn't be built; nothing changed"
   if [[ $only == build ]]; then
