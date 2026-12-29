@@ -1,0 +1,240 @@
+// What the owner's Yes to a project's setup covers, and the one text that shows it. The warden has
+// the same rules in Rust (`loop/warden/src/project.rs`) and takes a Yes only when the card's text is
+// this one for its settings, to the letter: `loop/warden/tests/project-cards.json` holds both to it.
+import type { ProjectSetupChoices, ProjectSetupModel } from "@t3tools/contracts/projectSetup";
+
+/** All of a setup: the choices, and what code works out beside them. */
+export interface ProjectSettings extends ProjectSetupChoices {
+  /** The V3 Studio project's id. */
+  readonly project: string;
+  /** Its entry in the loop's settings. */
+  readonly name: string;
+  /** The project's folder on the server, and the folder its worktrees are made in. */
+  readonly checkout: string;
+  readonly worktrees: string;
+}
+
+export const MOST = {
+  line: 100,
+  title: 200,
+  instructions: 6000,
+  ticket: 4000,
+  checks: 20,
+  labels: 10,
+  options: 10,
+  reviewers: 6,
+} as const;
+export const DAILY = { min: 1_000_000, max: 500_000_000 } as const;
+const CENT = 10_000;
+/** The gate's own status, which can't wait for itself. */
+const GATE = "loop/gate";
+
+/** `_` opens or closes emphasis but between two letters or digits. */
+const looseUnderscore = /(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/;
+
+/** One line both apps show as written, whatever stands in it: the characters no Markdown reads. */
+export const showsAsWritten = (text: string, most: number = MOST.line) =>
+  text.length <= most &&
+  /^[A-Za-z0-9./#,():+@='&_-]+(?: [A-Za-z0-9./#,():+@='&_-]+)*$/.test(text) &&
+  !looseUnderscore.test(text);
+
+/** Text a fenced block shows as written: nothing in it ends the block or hides a part. */
+export const fencedAsWritten = (text: string, most: number) =>
+  text.length <= most &&
+  text.trim() !== "" &&
+  /^[\t\n\x20-\x7e]*$/.test(text) &&
+  !/`|\*\*|__/.test(text);
+
+/** A branch as git and a GitHub rule take it, with nothing a pattern reads. */
+export const isBranch = (text: string) =>
+  showsAsWritten(text) &&
+  /^[A-Za-z0-9._/-]+$/.test(text) &&
+  !text.startsWith("-") &&
+  !text.includes("..") &&
+  text
+    .split("/")
+    .every((part) => part !== "" && !part.startsWith(".") && !/\.(?:lock)?$/.test(part));
+
+export const isRepo = (text: string) =>
+  showsAsWritten(text, 140) &&
+  /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(text) &&
+  !/\/\.{1,2}$/.test(text);
+
+export const isFolder = (text: string) =>
+  text.length <= 400 &&
+  /^(?:\/[A-Za-z0-9._-]+)+$/.test(text) &&
+  !/\/(?:\.{1,2}(?:\/|$)|-)/.test(text) &&
+  !text.includes("__");
+
+const isId = (text: string) => /^[A-Za-z0-9-]{1,100}$/.test(text);
+export const isEntryName = (text: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(text);
+
+export const isModelName = (text: string) =>
+  text.length <= MOST.line &&
+  /^[A-Za-z0-9][A-Za-z0-9._/:@[\]-]*$/.test(text) &&
+  !looseUnderscore.test(text);
+const isWord = (text: string) =>
+  text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !looseUnderscore.test(text);
+
+const modelProblem = (model: ProjectSetupModel) =>
+  !isWord(model.instanceId) || !isModelName(model.model)
+    ? "Its name has characters a card can't show."
+    : (model.options ?? []).length > MOST.options ||
+        new Set((model.options ?? []).map((option) => option.id)).size !==
+          (model.options ?? []).length ||
+        (model.options ?? []).some(
+          (option) =>
+            !isWord(option.id) || (typeof option.value === "string" && !isWord(option.value)),
+        )
+      ? "One of its options can't be shown on a card."
+      : undefined;
+
+const unlike = (texts: ReadonlyArray<string>) => new Set(texts).size === texts.length;
+
+/** Why settings can't be shown on a card, each with the choice it is about. */
+export const cardProblems = (
+  settings: ProjectSettings,
+): ReadonlyArray<{ readonly choice: keyof ProjectSettings; readonly text: string }> => {
+  const found: Array<{ choice: keyof ProjectSettings; text: string }> = [];
+  const need = (right: boolean, choice: keyof ProjectSettings, text: string) => {
+    if (!right) found.push({ choice, text });
+  };
+  const plain =
+    "It can have letters, digits, spaces and simple signs only, 100 characters at most.";
+  need(isId(settings.project), "project", "The project's id isn't one.");
+  need(isEntryName(settings.name), "name", "Its name in the settings isn't one.");
+  need(isRepo(settings.repo), "repo", "Write the repository as owner/name, in small letters.");
+  need(isBranch(settings.base), "base", "Its name has characters that can't be shown safely.");
+  need(
+    Number.isInteger(settings.dailyUsdMicros) &&
+      settings.dailyUsdMicros % CENT === 0 &&
+      settings.dailyUsdMicros >= DAILY.min &&
+      settings.dailyUsdMicros <= DAILY.max,
+    "dailyUsdMicros",
+    "Pick from 1 to 500 dollars, in whole cents.",
+  );
+  need(
+    settings.checks.length >= 1 && settings.checks.length <= MOST.checks && unlike(settings.checks),
+    "checks",
+    `Pick from 1 to ${MOST.checks} different checks.`,
+  );
+  need(
+    settings.checks.every((check) => showsAsWritten(check)),
+    "checks",
+    plain,
+  );
+  need(!settings.checks.includes(GATE), "checks", `${GATE} can't be one of them.`);
+  for (const role of ["planner", "builder"] as const) {
+    const problem = modelProblem(settings[role]);
+    if (problem !== undefined) need(false, role, problem);
+  }
+  need(
+    settings.reviewers.length >= 1 && settings.reviewers.length <= MOST.reviewers,
+    "reviewers",
+    `Pick at most ${MOST.reviewers} reviewers.`,
+  );
+  need(
+    unlike(settings.reviewers.map((one) => one.model)),
+    "reviewers",
+    "Each reviewer needs a model of its own.",
+  );
+  settings.reviewers.forEach((reviewer, at) => {
+    const problem = modelProblem(reviewer);
+    if (problem !== undefined) need(false, "reviewers", `Reviewer ${at + 1}: ${problem}`);
+  });
+  need(showsAsWritten(settings.workspace, 140), "workspace", plain);
+  need(showsAsWritten(settings.sites), "sites", plain);
+  need(
+    settings.labels.length >= 1 && settings.labels.length <= MOST.labels && unlike(settings.labels),
+    "labels",
+    `Pick from 1 to ${MOST.labels} different labels.`,
+  );
+  need(
+    settings.labels.every((label) => showsAsWritten(label)),
+    "labels",
+    plain,
+  );
+  need(settings.started === null || showsAsWritten(settings.started), "started", plain);
+  need(showsAsWritten(settings.done), "done", plain);
+  need(settings.started !== settings.done, "started", "Pick another state than the merged one.");
+  need(
+    fencedAsWritten(settings.instructions, MOST.instructions) &&
+      !settings.instructions.includes("{{"),
+    "instructions",
+    `Write plain English letters and signs, without \`, **, __ or {{, ${MOST.instructions} characters at most.`,
+  );
+  const ticket = settings.firstTicket;
+  need(
+    ticket === null ||
+      (showsAsWritten(ticket.title, MOST.title) && fencedAsWritten(ticket.body, MOST.ticket)),
+    "firstTicket",
+    `Write plain English letters and signs, without \`, ** or __: ${MOST.title} characters at most in the title, ${MOST.ticket} in the text.`,
+  );
+  need(
+    isFolder(settings.checkout),
+    "checkout",
+    "The project's folder has a name a card can't show.",
+  );
+  need(
+    isFolder(settings.worktrees),
+    "worktrees",
+    "The worktrees' folder has a name a card can't show.",
+  );
+  need(settings.checkout !== settings.worktrees, "worktrees", "The two folders are the same.");
+  return found;
+};
+
+const modelWords = ({ instanceId, model, options }: ProjectSetupModel) =>
+  [
+    `${model} on ${instanceId}`,
+    ...(options ?? []).map(({ id, value }) =>
+      typeof value === "string" ? `${id}=${value}` : `${id} ${value ? "on" : "off"}`,
+    ),
+  ].join(", ");
+
+const block = (text: string) => ["```text", text, "```"];
+
+/** The card's text for settings `cardProblems` finds nothing in. Never change a word here alone. */
+export const cardBody = (settings: ProjectSettings) =>
+  [
+    `Set up ${settings.repo} for the workflows with exactly this:`,
+    "",
+    `- Finished changes merge into: ${settings.base}`,
+    `- Its agents may spend each day: ${Math.floor(settings.dailyUsdMicros / 1_000_000)}.${String(
+      (settings.dailyUsdMicros % 1_000_000) / CENT,
+    ).padStart(2, "0")} US dollars`,
+    ...settings.checks.map((check) => `- Must pass before a merge: ${check}`),
+    settings.buildersChangeChecks
+      ? "- Its builders may change the files that define the checks, so look at such a change before you say Yes to it"
+      : "- Its builders may not change the files that define the checks",
+    `- Planner: ${modelWords(settings.planner)}`,
+    `- Builder: ${modelWords(settings.builder)}`,
+    ...settings.reviewers.map((model, at) => `- Reviewer ${at + 1}: ${modelWords(model)}`),
+    `- Workspace: ${settings.workspace}`,
+    `- Sites its agents may reach: ${settings.sites}`,
+    ...settings.labels.map((label) => `- Its tickets have the label: ${label}`),
+    settings.started === null
+      ? "- A ticket stays in its state when work starts"
+      : `- A ticket moves when work starts to: ${settings.started}`,
+    `- A ticket moves when it is merged to: ${settings.done}`,
+    `- Its name in the settings: ${settings.name}`,
+    `- V3 Studio project: ${settings.project}`,
+    "",
+    "Its folder on the server, and the folder of its worktrees:",
+    "",
+    ...block(`${settings.checkout}\n${settings.worktrees}`),
+    "",
+    "What every agent is told about it:",
+    "",
+    ...block(settings.instructions),
+    "",
+    ...(settings.firstTicket === null
+      ? ["No first ticket is filed."]
+      : [
+          "The first ticket, filed at the end:",
+          "",
+          ...block(`${settings.firstTicket.title}\n\n${settings.firstTicket.body}`),
+        ]),
+    "",
+    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.",
+  ].join("\n");

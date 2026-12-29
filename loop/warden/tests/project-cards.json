@@ -1,0 +1,1224 @@
+{
+  "about": "The owner's card for a project's settings, for loop/warden/src/project.rs and loop/workflows/lib/projectCard.ts, which must agree to the letter: `settings` with each `change` gives `body`, or is refused at `choice`.",
+  "settings": {
+    "project": "5b1e7a10-0000-4000-8000-000000000001",
+    "name": "engine",
+    "repo": "example/engine",
+    "checkout": "/home/demo/engine",
+    "worktrees": "/home/demo/.t3/worktrees/engine",
+    "base": "main",
+    "dailyUsdMicros": 20000000,
+    "checks": ["Lint", "Test"],
+    "buildersChangeChecks": false,
+    "planner": {
+      "instanceId": "planner",
+      "model": "model-a",
+      "options": [
+        {
+          "id": "effort",
+          "value": "high"
+        }
+      ]
+    },
+    "builder": {
+      "instanceId": "builder",
+      "model": "model-b"
+    },
+    "reviewers": [
+      {
+        "instanceId": "reviews",
+        "model": "maker/model-c",
+        "options": [
+          {
+            "id": "effort",
+            "value": "max"
+          },
+          {
+            "id": "fast",
+            "value": false
+          }
+        ]
+      },
+      {
+        "instanceId": "reviews",
+        "model": "maker/model-d[1m]"
+      }
+    ],
+    "workspace": "node",
+    "sites": "default",
+    "labels": ["loop"],
+    "started": "In Progress",
+    "done": "Done",
+    "instructions": "A small engine.\n\nBuild it with 'make', test it with 'make test'.",
+    "firstTicket": null
+  },
+  "cards": [
+    {
+      "name": "a repository with checks",
+      "change": {},
+      "body": [
+        "Set up example/engine for the workflows with exactly this:",
+        "",
+        "- Finished changes merge into: main",
+        "- Its agents may spend each day: 20.00 US dollars",
+        "- Must pass before a merge: Lint",
+        "- Must pass before a merge: Test",
+        "- Its builders may not change the files that define the checks",
+        "- Planner: model-a on planner, effort=high",
+        "- Builder: model-b on builder",
+        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
+        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- Workspace: node",
+        "- Sites its agents may reach: default",
+        "- Its tickets have the label: loop",
+        "- A ticket moves when work starts to: In Progress",
+        "- A ticket moves when it is merged to: Done",
+        "- Its name in the settings: engine",
+        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
+        "",
+        "Its folder on the server, and the folder of its worktrees:",
+        "",
+        "```text",
+        "/home/demo/engine",
+        "/home/demo/.t3/worktrees/engine",
+        "```",
+        "",
+        "What every agent is told about it:",
+        "",
+        "```text",
+        "A small engine.",
+        "",
+        "Build it with 'make', test it with 'make test'.",
+        "```",
+        "",
+        "No first ticket is filed.",
+        "",
+        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on."
+      ]
+    },
+    {
+      "name": "a new repository, and every sign a line may have",
+      "change": {
+        "repo": "example/new.repo_1",
+        "base": "release/v1.2",
+        "dailyUsdMicros": 1050000,
+        "checks": ["Test (linux, 3.12) + a=b @c's & d"],
+        "buildersChangeChecks": true,
+        "builder": {
+          "instanceId": "builder",
+          "model": "model-b",
+          "options": [
+            {
+              "id": "fast",
+              "value": true
+            }
+          ]
+        },
+        "labels": ["loop", "area: engine"],
+        "started": null,
+        "instructions": "# <b>A heading</b> [a](b) ~~~\n\n\tindented \\ and $(this)\n",
+        "firstTicket": {
+          "title": "Add the Test check",
+          "body": "Add a workflow named Test.\n\nname: Test"
+        }
+      },
+      "body": [
+        "Set up example/new.repo_1 for the workflows with exactly this:",
+        "",
+        "- Finished changes merge into: release/v1.2",
+        "- Its agents may spend each day: 1.05 US dollars",
+        "- Must pass before a merge: Test (linux, 3.12) + a=b @c's & d",
+        "- Its builders may change the files that define the checks, so look at such a change before you say Yes to it",
+        "- Planner: model-a on planner, effort=high",
+        "- Builder: model-b on builder, fast on",
+        "- Reviewer 1: maker/model-c on reviews, effort=max, fast off",
+        "- Reviewer 2: maker/model-d[1m] on reviews",
+        "- Workspace: node",
+        "- Sites its agents may reach: default",
+        "- Its tickets have the label: loop",
+        "- Its tickets have the label: area: engine",
+        "- A ticket stays in its state when work starts",
+        "- A ticket moves when it is merged to: Done",
+        "- Its name in the settings: engine",
+        "- V3 Studio project: 5b1e7a10-0000-4000-8000-000000000001",
+        "",
+        "Its folder on the server, and the folder of its worktrees:",
+        "",
+        "```text",
+        "/home/demo/engine",
+        "/home/demo/.t3/worktrees/engine",
+        "```",
+        "",
+        "What every agent is told about it:",
+        "",
+        "```text",
+        "# <b>A heading</b> [a](b) ~~~",
+        "",
+        "\tindented \\ and $(this)",
+        "",
+        "```",
+        "",
+        "The first ticket, filed at the end:",
+        "",
+        "```text",
+        "Add the Test check",
+        "",
+        "Add a workflow named Test.",
+        "",
+        "name: Test",
+        "```",
+        "",
+        "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on."
+      ]
+    }
+  ],
+  "refused": [
+    {
+      "choice": "project",
+      "change": {
+        "project": ""
+      }
+    },
+    {
+      "choice": "project",
+      "change": {
+        "project": "a b"
+      }
+    },
+    {
+      "choice": "project",
+      "change": {
+        "project": "../x"
+      }
+    },
+    {
+      "choice": "project",
+      "change": {
+        "project": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": ""
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": "Engine"
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": "-engine"
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": "en_gine"
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": "a/b"
+      }
+    },
+    {
+      "choice": "name",
+      "change": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "engine"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "Example/engine"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/engine/x"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/.."
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/."
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "exa_mple/engine"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/_engine"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/en gine"
+      }
+    },
+    {
+      "choice": "repo",
+      "change": {
+        "repo": "example/$(id)"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": ""
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "-main"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a..b"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a//b"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "/a"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a/"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": ".a"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a/.b"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a."
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a.lock"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a/b.lock"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a b"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a*"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a@{b}"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "_a"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "a~1"
+      }
+    },
+    {
+      "choice": "base",
+      "change": {
+        "base": "ma\u0131n"
+      }
+    },
+    {
+      "choice": "dailyUsdMicros",
+      "change": {
+        "dailyUsdMicros": 0
+      }
+    },
+    {
+      "choice": "dailyUsdMicros",
+      "change": {
+        "dailyUsdMicros": 999999
+      }
+    },
+    {
+      "choice": "dailyUsdMicros",
+      "change": {
+        "dailyUsdMicros": 1000001
+      }
+    },
+    {
+      "choice": "dailyUsdMicros",
+      "change": {
+        "dailyUsdMicros": 500010000
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": []
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["Test", "Test"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["loop/gate"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["Test "]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": [" Test"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["a  b"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["a\nb"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["`a`"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["**a**"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["_a_"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["a[b](c)"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["<b>"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["a|b"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["\u202etseT"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": [
+          "c0",
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6",
+          "c7",
+          "c8",
+          "c9",
+          "c10",
+          "c11",
+          "c12",
+          "c13",
+          "c14",
+          "c15",
+          "c16",
+          "c17",
+          "c18",
+          "c19",
+          "c20"
+        ]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": [""]
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": ""
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "-m"
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "a b"
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m_"
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a/b",
+          "model": "m"
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x",
+              "value": "a b"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x y",
+              "value": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x",
+              "value": true
+            },
+            {
+              "id": "x",
+              "value": "b"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "o0",
+              "value": true
+            },
+            {
+              "id": "o1",
+              "value": true
+            },
+            {
+              "id": "o2",
+              "value": true
+            },
+            {
+              "id": "o3",
+              "value": true
+            },
+            {
+              "id": "o4",
+              "value": true
+            },
+            {
+              "id": "o5",
+              "value": true
+            },
+            {
+              "id": "o6",
+              "value": true
+            },
+            {
+              "id": "o7",
+              "value": true
+            },
+            {
+              "id": "o8",
+              "value": true
+            },
+            {
+              "id": "o9",
+              "value": true
+            },
+            {
+              "id": "o10",
+              "value": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": ""
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "-m"
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "a b"
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "m_"
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a/b",
+          "model": "m"
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x",
+              "value": "a b"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x y",
+              "value": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "x",
+              "value": true
+            },
+            {
+              "id": "x",
+              "value": "b"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "builder",
+      "change": {
+        "builder": {
+          "instanceId": "a",
+          "model": "m",
+          "options": [
+            {
+              "id": "o0",
+              "value": true
+            },
+            {
+              "id": "o1",
+              "value": true
+            },
+            {
+              "id": "o2",
+              "value": true
+            },
+            {
+              "id": "o3",
+              "value": true
+            },
+            {
+              "id": "o4",
+              "value": true
+            },
+            {
+              "id": "o5",
+              "value": true
+            },
+            {
+              "id": "o6",
+              "value": true
+            },
+            {
+              "id": "o7",
+              "value": true
+            },
+            {
+              "id": "o8",
+              "value": true
+            },
+            {
+              "id": "o9",
+              "value": true
+            },
+            {
+              "id": "o10",
+              "value": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "choice": "reviewers",
+      "change": {
+        "reviewers": []
+      }
+    },
+    {
+      "choice": "reviewers",
+      "change": {
+        "reviewers": [
+          {
+            "instanceId": "a",
+            "model": "m"
+          },
+          {
+            "instanceId": "b",
+            "model": "m"
+          }
+        ]
+      }
+    },
+    {
+      "choice": "reviewers",
+      "change": {
+        "reviewers": [
+          {
+            "instanceId": "a",
+            "model": "m0"
+          },
+          {
+            "instanceId": "a",
+            "model": "m1"
+          },
+          {
+            "instanceId": "a",
+            "model": "m2"
+          },
+          {
+            "instanceId": "a",
+            "model": "m3"
+          },
+          {
+            "instanceId": "a",
+            "model": "m4"
+          },
+          {
+            "instanceId": "a",
+            "model": "m5"
+          },
+          {
+            "instanceId": "a",
+            "model": "m6"
+          }
+        ]
+      }
+    },
+    {
+      "choice": "reviewers",
+      "change": {
+        "reviewers": [
+          {
+            "instanceId": "a",
+            "model": "m"
+          },
+          {
+            "instanceId": "a",
+            "model": "n,o"
+          }
+        ]
+      }
+    },
+    {
+      "choice": "workspace",
+      "change": {
+        "workspace": ""
+      }
+    },
+    {
+      "choice": "workspace",
+      "change": {
+        "workspace": "node\n"
+      }
+    },
+    {
+      "choice": "workspace",
+      "change": {
+        "workspace": "node`"
+      }
+    },
+    {
+      "choice": "workspace",
+      "change": {
+        "workspace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "sites",
+      "change": {
+        "sites": ""
+      }
+    },
+    {
+      "choice": "sites",
+      "change": {
+        "sites": "de*ault"
+      }
+    },
+    {
+      "choice": "sites",
+      "change": {
+        "sites": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "labels",
+      "change": {
+        "labels": []
+      }
+    },
+    {
+      "choice": "labels",
+      "change": {
+        "labels": ["a", "a"]
+      }
+    },
+    {
+      "choice": "labels",
+      "change": {
+        "labels": ["a\tb"]
+      }
+    },
+    {
+      "choice": "labels",
+      "change": {
+        "labels": ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10"]
+      }
+    },
+    {
+      "choice": "started",
+      "change": {
+        "started": ""
+      }
+    },
+    {
+      "choice": "started",
+      "change": {
+        "started": "Done"
+      }
+    },
+    {
+      "choice": "started",
+      "change": {
+        "started": "In  Progress"
+      }
+    },
+    {
+      "choice": "started",
+      "change": {
+        "started": "In_ Progress"
+      }
+    },
+    {
+      "choice": "done",
+      "change": {
+        "done": ""
+      }
+    },
+    {
+      "choice": "done",
+      "change": {
+        "done": " "
+      }
+    },
+    {
+      "choice": "done",
+      "change": {
+        "done": "Done!"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": ""
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": " \n\t"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "a ` b"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "a ** b"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "a __ b"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "{{ticket}}"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "caf\u00e9"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "a\rb"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "a\u202eb"
+      }
+    },
+    {
+      "choice": "instructions",
+      "change": {
+        "instructions": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "",
+          "body": "a"
+        }
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "a",
+          "body": ""
+        }
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "a\nb",
+          "body": "a"
+        }
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "a",
+          "body": "```"
+        }
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "body": "a"
+        }
+      }
+    },
+    {
+      "choice": "firstTicket",
+      "change": {
+        "firstTicket": {
+          "title": "a",
+          "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": ""
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "engine"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/demo/"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home//demo"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/../etc"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/./demo"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/de mo"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/de,mo"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/-demo"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/home/a__b"
+      }
+    },
+    {
+      "choice": "checkout",
+      "change": {
+        "checkout": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "choice": "worktrees",
+      "change": {
+        "worktrees": "/home/demo/engine"
+      }
+    },
+    {
+      "choice": "worktrees",
+      "change": {
+        "worktrees": "x"
+      }
+    },
+    {
+      "choice": "worktrees",
+      "change": {
+        "worktrees": "/home/demo/.."
+      }
+    }
+  ]
+}

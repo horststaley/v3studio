@@ -12,6 +12,7 @@ pub mod github;
 pub mod holds;
 pub mod http;
 pub mod policy;
+pub mod project;
 pub mod pulls;
 pub mod rate;
 pub mod request;
