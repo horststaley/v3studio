@@ -466,7 +466,11 @@ function Choices({
           <ProjectSetupParts parts={before.parts} />
         </SettingsSection>
       ) : before?.state === "declined" ? (
-        <Message title={gt`Nothing was set up`} text={before.text} />
+        <Message
+          title={gt`Nothing was set up`}
+          // It is the end of a sentence in the run's own line.
+          text={`${before.text.charAt(0).toUpperCase()}${before.text.slice(1)}`}
+        />
       ) : before?.state === "refused" ? (
         <Message
           warning

@@ -245,8 +245,10 @@ export const photograph = Effect.fn("photograph")(function* (
     );
   const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
-  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
-  const activate = (target: string) => sim("ax-action", "activate", target);
+  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does. Only
+  // a touch opens the bar's native menu, though: VoiceOver's press does nothing to it on a simulated Duo.
+  const activate = (target: string) =>
+    target === BAR_MENU ? sim("tap", target) : sim("ax-action", "activate", target);
   let step = "";
   // The button says "Hide sidebar", but no sidebar is there: a person presses it twice. It is counted, not hidden.
   const reopenSidebar = Effect.gen(function* () {

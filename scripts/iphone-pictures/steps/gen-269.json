@@ -2,7 +2,7 @@
   {
     "name": "setup-list",
     "press": ["control:Workflows"],
-    "shows": "control:Set up Attic: go on"
+    "shows": "control:Set up demo/attic: go on"
   },
   {
     "name": "setup-menu",
@@ -37,22 +37,28 @@
   },
   {
     "name": "setup-needs-you",
-    "press": ["control:Workflows", "Set up Linux"],
-    "shows": "It may spend at most $20 a day"
+    "press": ["control:Workflows", "Set up demo/linux"],
+    "shows": "Its agents may spend each day: 20.00 US dollars"
   },
   {
     "name": "setup-going",
-    "press": ["control:Workflows", "Set up React"],
-    "shows": "Waiting for an agent to finish"
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:React",
+      "control:Open"
+    ],
+    "shows": "control:Cancel run"
   },
   {
     "name": "setup-ready",
-    "press": ["control:Workflows", "control:All", "Set up Workshop"],
+    "press": ["control:Workflows", "control:All", "Set up demo/workshop"],
     "shows": "control:Turn it on"
   },
   {
     "name": "setup-half",
-    "press": ["control:Workflows", "Set up Attic, Not finished"],
+    "press": ["control:Workflows", "Set up demo/attic, Not finished"],
     "shows": "control:Go on"
   }
 ]

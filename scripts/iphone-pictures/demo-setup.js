@@ -94,12 +94,67 @@ export const setupProposal = workflow(
   }),
 );
 
-const doneIn = (name) => [
-  ["app", "The GitHub App", `The GitHub App may work in demo/${name.toLowerCase()}`],
-  ["rules", "The branch's rules", "main takes a change only once its checks pass"],
-  ["settings", "Its settings", "Its settings are in place, turned off"],
+const PARTS = [
+  ["app", "GitHub access for the workflows", "Both GitHub Apps have access."],
+  ["settings", "The workflows' settings", "It is there, turned off for now."],
+  ["rules", "GitHub's branch rules", "The rules for main are set."],
 ];
 const finished = ([, title, text]) => ({ title, state: "done", text });
+
+const modelWords = ({ model, options = [] }) =>
+  [model.split("/").at(-1), ...options.map(({ id, value }) => `${id} ${value}`)].join(", ");
+const modelExactly = ({ instanceId, model, options = [] }) =>
+  [`${model} on ${instanceId}`, ...options.map(({ id, value }) => `${id}=${value}`)].join(", ");
+const block = (text) => ["```text", text, "```"];
+const modelLines = (choices, words) => [
+  `- Planner: ${words(choices.planner)}`,
+  `- Builder: ${words(choices.builder)}`,
+  ...choices.reviewers.map((model, at) => `- Reviewer ${at + 1}: ${words(model)}`),
+];
+
+/** The card in the words of the real one, `cardBody` in the workflows' own code. */
+const cardFor = (project, name, choices) =>
+  [
+    `Set up ${choices.repo} for the workflows with exactly this:`,
+    "",
+    `- Finished changes merge into: ${choices.base}`,
+    `- Its agents may spend each day: ${(choices.dailyUsdMicros / 1_000_000).toFixed(2)} US dollars`,
+    ...choices.checks.map((check) => `- Must pass before a merge: ${check}`),
+    choices.buildersChangeChecks
+      ? "- Its builders may change the files that define the checks, so look at such a change before you say Yes to it"
+      : "- Its builders may not change the files that define the checks",
+    ...modelLines(choices, modelWords),
+    `- Workspace: ${choices.workspace}`,
+    `- Sites its agents may reach: ${choices.sites}`,
+    ...choices.labels.map((label) => `- Its tickets have the label: ${label}`),
+    choices.started === null
+      ? "- A ticket stays in its state when work starts"
+      : `- A ticket moves when work starts to: ${choices.started}`,
+    `- A ticket moves when it is merged to: ${choices.done}`,
+    "",
+    "What every agent is told about it:",
+    "",
+    ...block(choices.instructions),
+    "",
+    ...(choices.firstTicket === null
+      ? ["This files no first ticket."]
+      : [
+          "The first ticket, filed at the end:",
+          "",
+          ...block(`${choices.firstTicket.title}\n\n${choices.firstTicket.body}`),
+        ]),
+    "",
+    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.",
+    "",
+    "The exact names, for the record:",
+    "",
+    ...modelLines(choices, modelExactly),
+    `- V3 Studio project: ${project}`,
+    `- Its name in the settings: ${name}`,
+    "- Its folder on the server, and the folder of its worktrees:",
+    "",
+    ...block(`/srv/demo/${name}\n/srv/demo/worktrees/${name}`),
+  ].join("\n");
 
 export const setup = workflow(
   "loop-project-setup",
@@ -124,62 +179,57 @@ export const setup = workflow(
   },
   Effect.fn(function* ({ project, choices, demo = { name: "Greenhouse", kind: "asks" } }) {
     const { name, kind } = demo;
+    const proposed = Object.entries(proposalFor(project, name).choices);
+    const all = {
+      ...Object.fromEntries(proposed.map(([key, { value }]) => [key, value])),
+      ...choices,
+    };
     yield* setupTags(project);
-    yield* title(`Set up ${name}`);
+    yield* title(`Set up ${all.repo}`);
     yield* did("check", {
-      title: "Checking your choices",
+      title: "Checking every choice",
       outcome: () => "Every choice fits",
     });
     if (kind === "asks") {
       const answer = yield* ask("setup", {
         kind: "project",
-        title: `Set up ${name}?`,
+        title: `Set up ${all.repo} for the workflows?`,
         choices: [
-          { value: "Set up", description: "Does what is written here, and nothing else." },
-          { value: "No", description: "Changes nothing." },
+          { value: "Set up", description: "Do all of it once, exactly as written." },
+          { value: "No", description: "Leave it; nothing changes." },
         ],
-        data: {
-          body: [
-            `V3 Studio will work on demo/${name.toLowerCase()} and merge into ${choices.base ?? "main"}.`,
-            `- It may spend at most $${(choices.dailyUsdMicros ?? 20_000_000) / 1_000_000} a day.`,
-            `- A change merges once these checks pass: ${(choices.checks ?? ["Lint", "Test"]).join(", ")}.`,
-            `- Its agents work in the workspace “${choices.workspace ?? "Standard"}”.`,
-            "- It stays off until you turn it on.",
-          ].join("\n"),
-        },
+        data: { body: cardFor(project, name.toLowerCase(), all) },
       });
-      if (answer.value?.choice !== "Set up") return { state: "declined", text: "You said no." };
+      if (answer.value?.choice !== "Set up") return { state: "declined", text: "you said no." };
     }
-    const [app, rules, settings] = doneIn(name);
+    const [app, settings, rules] = PARTS;
     const part = ([id, titled, outcome]) =>
       did(id, { title: titled, group: "Setting up", outcome: () => outcome });
+    yield* part(app);
+    if (kind === "going") {
+      yield* forever("settings", {
+        title: "Waiting until no agent is at work",
+        group: "Setting up",
+      });
+    }
+    yield* part(settings);
     if (kind === "half") {
-      yield* part(app);
-      yield* part(settings);
       return {
         state: "incomplete",
         parts: [
           finished(app),
+          finished(settings),
           {
             title: rules[1],
             state: "missing",
-            text: "main has no rule that a change must pass its checks.",
-            todo: "Your GitHub plan has no such rules for a private repository. Make it public or change the plan, then go on.",
+            text: "This server's sign-in to GitHub may not set rules for main.",
+            todo: "Sign the server in as an administrator of the repository, or set the rules by hand. A private repository needs a paid GitHub plan for them.",
             url: "https://github.com/demo/attic/settings/rules",
           },
-          finished(settings),
         ],
       };
     }
-    yield* part(app);
-    if (kind === "going") {
-      yield* forever("rules", {
-        title: "Waiting for an agent to finish before the service restarts",
-        group: "Setting up",
-      });
-    }
     yield* part(rules);
-    yield* part(settings);
-    return { state: "ready", parts: [app, rules, settings].map(finished) };
+    return { state: "ready", parts: PARTS.map(finished) };
   }),
 );

@@ -284,12 +284,12 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
   it.effect("opens the workflow settings from the bar's menu, only where the bar has one", () =>
     Effect.gen(function* () {
       const steps = ["duo-open workflow-settings"];
-      const menu = "ax-action activate control:More actions";
+      const menu = "tap control:More actions";
       const settings = "ax-action activate control:Workflow settings";
       let open = false;
       const folded = yield* walk(
         (call) => {
-          if (call.includes("activate control:More actions")) open = true;
+          if (call.includes("tap control:More actions")) open = true;
           return !open && call.includes("expect control:Workflow settings");
         },
         { steps },
