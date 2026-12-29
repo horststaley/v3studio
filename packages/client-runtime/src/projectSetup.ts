@@ -92,8 +92,24 @@ export const readProposal = (run: Pick<WorkflowRun, "result">): ProjectProposal 
   Option.getOrNull(decodeProposal(run.result));
 
 /** What a setup's run came to; null while it has no result, or for one the list cut short. */
-export const readSetupResult = (run: Pick<WorkflowRun, "result">): ProjectSetupResult | null =>
+const readSetupResult = (run: Pick<WorkflowRun, "result">): ProjectSetupResult | null =>
   Option.getOrNull(decodeResult(run.result));
+
+/**
+ * What the page of a setup's run that ended says it came to: null for one that stopped before that,
+ * undefined while only its shortened result is here. `own` is the run read by itself.
+ */
+export function setupRunResult(
+  run: Pick<WorkflowRun, "status" | "result" | "endedAt">,
+  own: { readonly data: WorkflowRunDetail | null; readonly problem: string | null },
+): ProjectSetupResult | null | undefined {
+  if (run.status !== "completed") return null;
+  const listed = readSetupResult(run);
+  if (listed !== null) return listed;
+  // Read again when the run ends, so for a moment it is there as it was under way.
+  if (own.data?.run.endedAt === run.endedAt) return readSetupResult(own.data.run);
+  return own.problem === null ? undefined : null;
+}
 
 export type ProjectSetupState = ProjectSetupResult["state"] | "running" | "stopped";
 

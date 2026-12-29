@@ -204,11 +204,12 @@ export function ProjectSetupOutcome({
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  /** Null for a run that stopped before it came to one. */
-  readonly result: ProjectSetupResult | null;
+  /** Null for a run that stopped before it came to one, undefined until it is read. */
+  readonly result: ProjectSetupResult | null | undefined;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  if (result === undefined) return null;
   if (result?.state === "ready") {
     return <ProjectSetupNext environmentId={environmentId} projectId={projectId} />;
   }

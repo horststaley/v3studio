@@ -29,6 +29,7 @@ import {
   setupEdit,
   setupModelsText,
   setupProblemsAt,
+  setupRunResult,
   setupValues,
   startProjectSetup,
   startProposal,
@@ -366,6 +367,22 @@ describe("where a project stands", () => {
     const again = { ...asked(6), result: proposed.result };
     const details = { proposal: { data: { run: again, steps: [] }, problem: null }, setup: unread };
     expect(view([again, short], { details: details as never })).toEqual({ kind: "loading" });
+  });
+
+  it("says on a run's page what it came to, once all of that is read", () => {
+    const result: ProjectSetupResult = { state: "incomplete", parts: [] };
+    const ended = setup(9, result);
+    const cut = { ...ended, result: { state: "incomplete" } };
+    const read = (run: WorkflowRun) => ({
+      data: { run, steps: [], references: [] },
+      problem: null,
+    });
+    const underWay = read({ ...ended, status: "running", endedAt: null, result: null });
+    expect(setupRunResult(ended, underWay)).toEqual(result);
+    expect(setupRunResult(cut, underWay)).toBeUndefined();
+    expect(setupRunResult(cut, { ...underWay, problem: "Gone." })).toBeNull();
+    expect(setupRunResult(cut, read(ended))).toEqual(result);
+    expect(setupRunResult({ ...ended, status: "stopped", result: null }, underWay)).toBeNull();
   });
 
   it("offers the first setup until one is under way or left unfinished", () => {

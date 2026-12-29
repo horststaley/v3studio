@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   projectSetupUnfinished,
-  readSetupResult,
+  setupRunResult,
   setupProjectOf,
 } from "@t3tools/client-runtime/project-setup";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -817,7 +817,7 @@ export function WorkflowRunFeed({
                       <ProjectSetupOutcome
                         environmentId={environmentId}
                         projectId={ProjectId.make(setupProject)}
-                        result={readSetupResult(detail.data?.run ?? run)}
+                        result={setupRunResult(run, { data: detail.data, problem: detail.error })}
                       />
                     </div>
                   ) : (

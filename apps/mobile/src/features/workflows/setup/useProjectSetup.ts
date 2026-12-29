@@ -24,7 +24,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectSetupChoices } from "@t3tools/contracts/projectSetup";
 import { useMessages } from "gt-react-native";
-import { useContext, useEffect, useEffectEvent, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { uuidv4 } from "../../../lib/uuid";
 import { useProjectClone } from "../../../state/projectClones";
@@ -62,20 +62,28 @@ export function useTurnOnProject(environmentId: EnvironmentId, projectId: Projec
     label: "project turn on",
     reportFailure: false,
   });
-  const [saving, setSaving] = useState(false);
+  // The version last saved on. The switches show as they were until the server lists the next one.
+  const [savedOn, setSavedOn] = useState<number | null>(null);
+  // Taken in the handler itself: a second press can come before the busy state renders.
+  const acting = useRef<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const input = canSave ? projectTurnedOn(settings.data?.groups ?? [], projectId) : null;
   const turnOn = async () => {
-    if (saving || input === null) return;
-    setSaving(true);
+    if (input === null || acting.current === input.baseVersion) return;
+    acting.current = input.baseVersion;
+    setSavedOn(input.baseVersion);
     setProblem(null);
     const result = await save({ environmentId, input });
-    setSaving(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      setProblem(atomCommandFailureMessage(result, m));
-    }
+    if (result._tag !== "Failure") return;
+    acting.current = null;
+    setSavedOn(null);
+    if (!isAtomCommandInterrupted(result)) setProblem(atomCommandFailureMessage(result, m));
   };
-  return { turnOn: input === null ? null : () => void turnOn(), saving, problem };
+  return {
+    turnOn: input === null ? null : () => void turnOn(),
+    saving: input !== null && savedOn === input.baseVersion,
+    problem,
+  };
 }
 
 /** A project's setup: what its page shows, and what it can start. */

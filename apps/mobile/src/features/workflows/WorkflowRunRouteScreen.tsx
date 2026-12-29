@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { readSetupResult, setupProjectOf } from "@t3tools/client-runtime/project-setup";
+import { setupProjectOf, setupRunResult } from "@t3tools/client-runtime/project-setup";
 import { workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   workflowChatOf,
@@ -356,7 +356,7 @@ function RunBody(props: {
             <ProjectSetupOutcome
               environmentId={environmentId}
               projectId={ProjectId.make(setupProject)}
-              result={readSetupResult({ result })}
+              result={setupRunResult(run, { data: detail.data, problem: detail.error })}
             />
           ) : null}
           {/* A result's fields are the workflow's code: they show only behind "Show details". */}
