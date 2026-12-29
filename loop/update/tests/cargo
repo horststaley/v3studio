@@ -1,0 +1,12 @@
+#!/bin/bash
+# A stand-in for cargo: a program that sleeps, with the commit's own ending.
+set -euo pipefail
+crate=$(dirname "${*: -1}")
+mkdir -p "$CARGO_TARGET_DIR/release"
+case $crate in
+  loop/boxes) name=loop-box ;;
+  loop/boxes/proxy) name=loop-proxy ;;
+  loop/warden) name=loop-warden ;;
+esac
+cat /usr/bin/sleep "$crate/version" >"$CARGO_TARGET_DIR/release/$name"
+chmod +x "$CARGO_TARGET_DIR/release/$name"

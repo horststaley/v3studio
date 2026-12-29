@@ -1,0 +1,130 @@
+# v3studio-update
+
+One command puts a new version of V3 Studio on its server, and keeps a way back:
+
+```sh
+sudo v3studio-update COMMIT                       # put a commit of main on the server
+sudo v3studio-update --dry-run COMMIT             # name each step and do none
+sudo v3studio-update --wait 240 COMMIT            # wait up to 4 hours for agents to finish, not 1
+sudo v3studio-update --back COMMIT                # go back to the copy of an earlier version
+sudo v3studio-update --back --old-database COMMIT # and to that copy's database and settings
+sudo v3studio-update --recover                    # finish what a power cut interrupted
+```
+
+`COMMIT` is all 40 hex digits. The user V3 Studio runs as needs no password for it.
+
+## What is trusted
+
+**Whoever can put code on `main` of the repository in `/etc/v3studio-update.conf` can put it on the
+server.** There it runs as the server's user, and as the users of the box launcher, the egress proxy
+and the warden. No password stands in between, only GitHub's rules for `main` and its checks. So protect
+`main` as you would the server.
+
+Trusted too: GitHub's answers over TLS, the packages the lockfiles on `main` name, and the build tools on
+the machine, which only root may be able to change (`NODE` and `BUILD_PATH` in the config).
+
+Not trusted:
+
+- **The caller**, which agents run beside. The command takes options and a commit, nothing else. It does
+  its work in a unit that systemd starts, so the caller's environment, folder and open files don't reach
+  it.
+- **The server user's files.** Root never opens one. What reads or writes them runs as that user, so a
+  link planted there leads only where the user could go already.
+- **What the build leaves.** An account of its own, `v3studio-build`, builds in an empty folder, in a unit
+  that can write nothing else. Once nothing of it runs, root copies plain files, folders and links that
+  stay inside, and refuses the rest. Root runs nothing that was built.
+
+## What an update does
+
+| Step                                                                                                                                                                                                 | If it fails                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 1. Asks GitHub whether the commit is on `main`, newer than what runs, and has every check green                                                                                                      | Nothing changed                                                                                        |
+| 2. Fetches and builds it as `v3studio-build`                                                                                                                                                         | Nothing changed                                                                                        |
+| 3. Checks that it changes no unit or `sudo` file, and that the disk has room                                                                                                                         | Nothing changed                                                                                        |
+| 4. Waits until no agent works: no workflow step of an agent, no thread's turn, no box                                                                                                                | Nothing changed; it names what is at work                                                              |
+| 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                                              | The server starts again                                                                                |
+| 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                                         | The server starts again                                                                                |
+| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed, or if one had failed | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
+| 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                                                     | The old programs, database and settings go back, and the server starts. It prints what the server said |
+| 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                                            | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
+
+A skipped check counts as green, since Fork CI skips some jobs on every commit; a commit with no check that
+succeeded is refused.
+
+The way back runs however the update ends, also when it is killed. It goes on when its caller goes away,
+as a caller that runs under the server does when the server stops. A second update at the same time is
+refused. Each run's log is in `/var/log/v3studio-update`, for the server's user to read.
+
+When a database goes back, the one it replaces isn't deleted: it stays in `userdata/update-replaced-…`
+until the next time one goes back.
+
+## Going back
+
+`--back` needs a copy: the last three are in `/var/lib/v3studio-update/copies`, each named by its time
+(UTC) and the commit that ran then. It first copies the present state, like an update.
+
+- If the database took no new step since, only the programs change, and today's database stays.
+- If it did, the older server can't use today's database. The command stops and says so. With
+  `--old-database` the copy's database and settings go back too: **what was done since that copy's time
+  leaves the server**, and is only in the new copy.
+
+## Setup
+
+Once, by the owner, from the checkout the server runs from:
+
+```sh
+sudo loop/update/setup.sh          # writes /etc/v3studio-update.conf and stops
+sudoedit /etc/v3studio-update.conf # this machine's service, port, folders and tools
+sudo loop/update/setup.sh          # does the rest
+sudo systemctl restart v3studio    # when no agent is at work
+```
+
+It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
+tracks and what was built from them, so no config or key in the checkout comes along), points the service
+at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule.
+
+**Before the restart, the service must set `LOOP_PROJECTS` to its projects file.** A `projects.json` beside
+`ticket.ts` stays in the old checkout, where the server no longer looks, and without one no ticket starts a
+workflow. The setup says so if it finds one there. And if the service has an `EnvironmentFile` that sets
+`T3CODE_WORKFLOWS`, take that line out: it would win over the drop-in.
+
+From then on the server's program and its workflow files are root's. V3 Studio can no longer change a
+workflow file from the app, and "touch `ticket.ts`" needs `sudo`:
+`sudo touch /opt/v3studio/current/loop/workflows/ticket.ts`.
+
+### When it stops for a unit or sudo file
+
+The command never installs a systemd unit, a `sudo` rule, a config, a key, a limit, a box image or a new
+version of itself. A commit whose `.service`, `.socket`, `.timer`, `.mount` or `.sudoers` files differ from the
+ones the setup last saw is refused, with their names, since its programs may need them. Then, from a
+checkout of that commit:
+
+```sh
+sudo loop/boxes/setup.sh OWNER   # installs the loop's units and rules
+sudo loop/update/setup.sh        # notes that this machine has them; installs this command's own
+```
+
+The files are compared with those of the checkout the setup ran from, not with the ones in `/etc`, so a
+change you made there by hand doesn't stop an update, and isn't looked at.
+
+## Known limits
+
+- A busy loop may leave no moment without an agent. Then the wait runs out and nothing changes. A thread
+  that waits for an answer counts as at work.
+- After a power cut in the middle, the server starts with the version it was at. The next run, or
+  `--recover`, puts it right, without waiting for agents. If a database was just being put back, that starts
+  over: what the server did since the cut is then only in `userdata/update-replaced-…`.
+- If the way back fails too, say on a full disk, the command says so. The next run or `--recover` tries
+  again. The server stays stopped only if it can't start, or if its database is missing, since it would
+  begin an empty one.
+- The server's own user could answer in the server's place, or change its database, at any time. That can
+  make an update look better or worse than it went. It gives no more than that user has.
+
+## Checks
+
+`tests/container.sh` runs `tests/update.sh` in a container with a systemd of its own, by rootful podman
+(Fork CI's Loop Box job): the setup and the real command, against a stand-in GitHub, server and build tools.
+It covers each refusal, a hostile caller, a changed lockfile, a build that fails or leaves odd files,
+agents at work, a second update, a version that crashes, an update killed midway, a warden that doesn't
+start, planted links, going back with and without the old database, the three copies, an empty workflow
+list, a changed unit file, and a recovery from what a power cut leaves.

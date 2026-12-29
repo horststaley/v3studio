@@ -741,7 +741,8 @@ principal for this workflow is `Loop::Agent::"loop-ticket"`.
 
 Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`
 again, so intake follows it. After editing `projects.json`, touch `ticket.ts` so the server
-loads it again.
+loads it again. On a server set up for `v3studio-update` the file is root's:
+`sudo touch /opt/v3studio/current/loop/workflows/ticket.ts` (`loop/update/README.md`).
 
 ### How the settings page is laid out
 
