@@ -296,12 +296,18 @@ export async function startProposal(starter: ProjectSetupStarter): Promise<void>
   const { registry, draft, project, runs } = starter;
   const was = settledSetupDraft(registry.get(draft), runs);
   if (was.proposal !== null) return;
-  const state = runs.setup === null ? null : projectSetupState(runs.setup);
+  const { setup, proposal } = runs;
+  const state = setup === null ? null : projectSetupState(setup);
+  // Changes made to a proposal after that setup are the owner's since.
+  const covered =
+    (state === "ready" || state === "incomplete") &&
+    (proposal === null || (setup !== null && proposal.startedAt < setup.startedAt));
   const sent = { key: starter.newKey(), before: runs.proposal?.runId ?? null };
   registry.set(draft, {
     ...was,
     // What a Yes covered comes back in the proposal, but for what can't be any more.
-    ...(state === "ready" || state === "incomplete" ? { edits: {}, changed: [] } : {}),
+    ...(covered ? { edits: {}, changed: [] } : {}),
+    ...(was.setup === null ? { setupProblem: null } : {}),
     proposal: sent,
     proposalProblem: null,
   });
@@ -342,7 +348,13 @@ export async function startProjectSetup(
     ...(was.setup ?? { key: starter.newKey(), before: runs.setup?.runId ?? null, choices }),
     lost: false,
   };
-  registry.set(draft, { ...was, changed: [], setup: sent, setupProblem: null });
+  registry.set(draft, {
+    ...was,
+    changed: [],
+    setup: sent,
+    setupProblem: null,
+    proposalProblem: null,
+  });
   const result = await starter.start({
     workflow: PROJECT_SETUP_WORKFLOW,
     payload: { project, choices: sent.choices as unknown as Schema.Json },

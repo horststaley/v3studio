@@ -149,8 +149,14 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
   return {
     view,
     draft,
-    /** The steps of the proposal under way. */
-    steps: looked !== null && looked.run.runId === runs.proposal?.runId ? looked.steps : [],
+    /** The steps of the proposal under way; until it is listed, the one there is the last. */
+    steps:
+      looked !== null &&
+      looked.run.runId === runs.proposal?.runId &&
+      draft.proposal === null &&
+      !asks
+        ? looked.steps
+        : [],
     /** The server is reached; without it a list shown may be old. */
     problem: snapshot.data === null ? snapshot.error : null,
     look: ask,

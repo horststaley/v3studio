@@ -13,7 +13,7 @@ import {
   setupProjectOf,
 } from "@t3tools/client-runtime/project-setup";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
+import { PROJECT_PROPOSAL_WORKFLOW, PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type {
   WorkflowQuestion,
   WorkflowRun,
@@ -348,6 +348,8 @@ export function WorkflowRunFeed({
   };
   const ended = run.endedAt !== null;
   const setupProject = run.workflow === PROJECT_SETUP_WORKFLOW ? setupProjectOf(run) : null;
+  // The setup's page shows what a proposal holds, in words of its own.
+  const showsFields = run.workflow !== PROJECT_PROPOSAL_WORKFLOW;
   const ranMs = ended
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
@@ -833,7 +835,7 @@ export function WorkflowRunFeed({
                   ) : (
                     <>
                       <ResultLines lines={resultLines} />
-                      {workflowResultBeyondWords(result) ? (
+                      {showsFields && workflowResultBeyondWords(result) ? (
                         <WorkflowDetails lines={workflowResultLines(result, m)} />
                       ) : null}
                     </>

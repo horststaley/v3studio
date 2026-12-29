@@ -33,7 +33,7 @@ import {
   workflowSubjectOpens,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
+import { PROJECT_PROPOSAL_WORKFLOW, PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -234,6 +234,8 @@ function RunBody(props: {
   );
   const ended = run.endedAt !== null;
   const setupProject = run.workflow === PROJECT_SETUP_WORKFLOW ? setupProjectOf(run) : null;
+  // The setup's page shows what a proposal holds, in words of its own.
+  const showsFields = run.workflow !== PROJECT_PROPOSAL_WORKFLOW;
   // A list sends a large result cut short; the run itself has all of it.
   const result = detail.data?.run.result ?? run.result;
   // What a completed run came to, in its workflow's words, as the web's end card says it.
@@ -377,7 +379,7 @@ function RunBody(props: {
               ))}
             </View>
           ) : null}
-          {ended && setupProject === null && workflowResultBeyondWords(result) ? (
+          {ended && setupProject === null && showsFields && workflowResultBeyondWords(result) ? (
             <Details lines={workflowResultLines(result, m)} />
           ) : null}
         </View>

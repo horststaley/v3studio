@@ -280,6 +280,28 @@ describe("one setup at a time", () => {
     await startProposal(starter);
     expect(sent).toHaveLength(2);
   });
+
+  it("says why a look or a start failed until the next of either", async () => {
+    const { starter, draft } = starting([refusal, refusal, refusal], "either");
+    await startProposal(starter);
+    await startProjectSetup(starter, choicesOf());
+    expect(draft()).toMatchObject({ proposalProblem: null, setupProblem: "Not now." });
+    await startProposal(starter);
+    expect(draft()).toMatchObject({ proposalProblem: { text: "Not now." }, setupProblem: null });
+  });
+
+  it("keeps on a new look what the owner changed since the last setup", async () => {
+    const edits = { base: "next" };
+    const kept = async (key: string, runs: ProjectSetupStarter["runs"]) => {
+      const { starter, draft } = starting([AsyncResult.success({ runId: "r1" })], key);
+      starter.registry.set(starter.draft, withSetupEdit(draft(), edits));
+      await startProposal({ ...starter, runs });
+      return draft().edits;
+    };
+    const half = setup(5, incomplete);
+    expect(await kept("covered", { proposal: asked(1), setup: half })).toEqual({});
+    expect(await kept("since", { proposal: asked(6), setup: half })).toEqual(edits);
+  });
 });
 
 describe("where a project stands", () => {
