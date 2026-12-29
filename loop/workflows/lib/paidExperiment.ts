@@ -11,7 +11,7 @@ import { loadMachine } from "./projects.ts";
 import { GOING } from "./wakes.ts";
 import { count, dollars, kept, lasting } from "./words.ts";
 
-const { workflow, step, stop, skip, sleep, title, store, ask, within, runs, start, withdraw } = T3;
+const { workflow, step, stop, skip, sleep, title, store, ask, within, runs, start, cancel } = T3;
 
 /** One at a time makes or reads the built checkouts. */
 const BUILD_POOL = "paid-experiment-build";
@@ -331,9 +331,8 @@ export const paidExperiments = (times: Times = TIMES) => {
         // By the notice itself: a kill can come after it and before the mark says so.
         const cards = yield* runs({ keyPrefix: keys.paidNotice(`${id}/running`) });
         if (cards.length > 0) {
-          for (const card of cards) {
-            yield* withdraw({ run: card.id, name: NOTICE, reason: "It has stopped" });
-          }
+          // Cancelled, not withdrawn: after a restart it may not have asked yet, and never may now.
+          for (const card of cards) yield* cancel(card.id, "It has stopped");
           yield* tell(`${id}/stopped`, { kind: "stopped", ...about, charged });
         }
         return yield* settle({ charged, sure: true });
