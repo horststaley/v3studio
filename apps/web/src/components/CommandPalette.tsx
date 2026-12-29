@@ -639,7 +639,7 @@ function OpenCommandPaletteDialog(props: {
     props.openIntent?.kind === "add-project" ? (props.openIntent.setup ?? null) : null,
   );
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    addProjectSetup?.create ? addProjectSetup.environmentId : null,
+    addProjectSetup?.environmentId ?? null,
   );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);

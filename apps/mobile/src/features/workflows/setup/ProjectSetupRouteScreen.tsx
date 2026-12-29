@@ -425,6 +425,11 @@ function Choices({
   const left = setupChoicesLeft(values);
   const problemsOf = (choice: ProjectSetupChoice | null) =>
     setupProblemsAt(view, choice, draft.changed);
+  const marked =
+    before?.state === "refused" &&
+    before.problems.some(
+      ({ choice }) => choice !== null && problemsOf(choice as ProjectSetupChoice).length > 0,
+    );
   // Why "Look again" did nothing.
   const notLooked = draft.proposalProblem === null ? [] : [draft.proposalProblem.text];
   const asksOwner = ({ choice }: ProjectSetupRow) =>
@@ -502,9 +507,9 @@ function Choices({
           title={gt`Nothing was set up`}
           // Nothing is marked for what isn't about one choice.
           text={
-            before.problems.length === problemsOf(null).length
-              ? problemsOf(null).join(" ")
-              : gt`Not every choice fits. Change what is marked, then set it up again.`
+            marked
+              ? gt`Not every choice fits. Change what is marked, then set it up again.`
+              : problemsOf(null).join(" ")
           }
         />
       ) : stopped !== null ? (
@@ -559,7 +564,7 @@ function Choices({
         <View className="gap-3">
           <Problems
             problems={[
-              ...problemsOf(null),
+              ...(marked ? problemsOf(null) : []),
               ...(draft.setupProblem === null ? [] : [draft.setupProblem]),
               ...notLooked,
             ]}
