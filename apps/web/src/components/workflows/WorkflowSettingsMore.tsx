@@ -114,7 +114,7 @@ export function WorkflowSettingsMore({
             <T context="the settings people seldom change, folded">More</T>
           </span>
           {open ? null : (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">
+            <span className="min-w-0 text-xs text-muted-foreground">
               {groups.join(", ")}
             </span>
           )}
