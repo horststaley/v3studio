@@ -41,13 +41,14 @@ const CODE_MENU_ACTIONS = [
   { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
 ];
 
-/** A fence in a language enriched-markdown cannot colour, drawn like its native block. */
+/** A fence enriched-markdown cannot colour, or cannot start wrapped, drawn like its native block. */
 export function HighlightedCodeBlock(props: {
   readonly code: string;
   readonly fence: string;
   readonly language: string;
   /** False only while the library withholds an unclosed fence (`streamingAnimation`, which T3 never enables, so always true today); highlighting waits for it. */
   readonly complete: boolean;
+  readonly startsWrapped?: boolean;
   readonly scheme: HighlightScheme;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly codeStyle: NonNullable<MarkdownStyle["codeBlock"]>;
@@ -55,7 +56,7 @@ export function HighlightedCodeBlock(props: {
   const { code, codeStyle, textStyle } = props;
   const gt = useGT();
   const resolve = useMessages();
-  const [wrapped, setWrapped] = useState(false);
+  const [wrapped, setWrapped] = useState(props.startsWrapped ?? false);
   const lines = useMarkdownCodeHighlight({
     code,
     language: props.language,

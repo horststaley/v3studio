@@ -13,6 +13,7 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useOpenProjectTickets } from "../../issues/projectTicketsNavigation";
 import { SettingsSection } from "../../settings/components/SettingsSection";
+import { forgetPickedEntry } from "../settings/settingsDraft";
 import { useProjectsSetUp, useTurnOnProject } from "./useProjectSetup";
 
 /** What is missing, what to do about it, and where. */
@@ -104,11 +105,14 @@ export function ProjectSetupNext({
   const canImport =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.ticketImport === true;
   const { turnOn, saving, problem } = useTurnOnProject(environmentId, projectId);
-  const openSettings = () =>
+  const openSettings = () => {
+    // The settings may be open below this page, on another project.
+    forgetPickedEntry(environmentId);
     navigation.navigate("WorkflowSettings", {
       environmentId,
       ...(settings === undefined ? {} : { entry: settings.entry }),
     });
+  };
   const steps: ReadonlyArray<NextStep> = [
     ...(settings?.on === true || turnOn === null
       ? []

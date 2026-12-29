@@ -21,7 +21,7 @@ import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectSetupChoices } from "@t3tools/contracts/projectSetup";
 import { type WorkflowStep, workflowStepShown } from "@t3tools/contracts/workflow";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -209,10 +209,18 @@ function PickedProject({
     label: "project clone retry",
   });
   const openRun = (runId: string) => navigation.navigate("WorkflowRun", { environmentId, runId });
+  const shown = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a start answered after the owner picked another project must not open its run over that one's page
+  useLayoutEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const start = async (choices: ProjectSetupChoices) => {
     const runId = await setup.start(choices);
-    // A start answered after the owner left the page must not open its run over what they moved to.
-    if (runId !== null && navigation.isFocused()) openRun(runId);
+    // Nor over a page they moved on to, which leaves this one mounted below it.
+    if (runId !== null && shown.current && navigation.isFocused()) openRun(runId);
   };
   switch (view.kind) {
     case "loading":

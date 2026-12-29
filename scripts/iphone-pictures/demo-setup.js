@@ -94,12 +94,46 @@ export const setupProposal = workflow(
   }),
 );
 
+// The words of the real setup's steps and parts, in its order.
 const PARTS = [
-  ["app", "GitHub access for the workflows", "Both GitHub Apps have access."],
-  ["settings", "The workflows' settings", "It is there, turned off for now."],
-  ["rules", "GitHub's branch rules", "The rules for main are set."],
+  {
+    id: "server",
+    step: "Adding it to the server when it is idle",
+    outcome: "The server has it in its settings",
+    title: "The server's settings",
+    text: "The server has it in its settings.",
+  },
+  {
+    id: "app",
+    step: "Letting the GitHub App in",
+    outcome: "The App can work in the repository",
+    title: "GitHub access for the workflows",
+    text: "Both GitHub Apps have access.",
+  },
+  {
+    id: "files",
+    step: "Writing its folders and instructions",
+    title: "Its folders and instructions",
+    text: "Folders and instructions are in place.",
+  },
+  {
+    id: "settings",
+    step: "Adding it to the settings, turned off",
+    title: "The workflows' settings",
+    text: "The settings are in place, turned off.",
+  },
+  {
+    id: "rules",
+    step: "Setting GitHub's branch rules",
+    title: "GitHub's branch rules",
+    text: "The rules for main are set.",
+  },
 ];
-const finished = ([, title, text]) => ({ title, state: "done", text });
+const NO_RULES = {
+  text: "This server's sign-in to GitHub may not set rules for main.",
+  todo: "Sign the server in as an administrator of the repository, or set the rules by hand. A private repository needs a paid GitHub plan for them.",
+  url: "https://github.com/demo/attic/settings/rules",
+};
 
 const modelWords = ({ model, options = [] }) =>
   [model.split("/").at(-1), ...options.map(({ id, value }) => `${id} ${value}`)].join(", ");
@@ -186,7 +220,7 @@ export const setup = workflow(
     };
     yield* setupTags(project);
     yield* title(`Set up ${all.repo}`);
-    yield* did("check", {
+    yield* did("choices", {
       title: "Checking every choice",
       outcome: () => "Every choice fits",
     });
@@ -202,34 +236,27 @@ export const setup = workflow(
       });
       if (answer.value?.choice !== "Set up") return { state: "declined", text: "you said no." };
     }
-    const [app, settings, rules] = PARTS;
-    const part = ([id, titled, outcome]) =>
-      did(id, { title: titled, group: "Setting up", outcome: () => outcome });
-    yield* part(app);
     if (kind === "going") {
-      yield* forever("settings", {
+      yield* forever("server/1/wait", {
         title: "Waiting until no agent is at work",
         group: "Setting up",
       });
     }
-    yield* part(settings);
-    if (kind === "half") {
-      return {
-        state: "incomplete",
-        parts: [
-          finished(app),
-          finished(settings),
-          {
-            title: rules[1],
-            state: "missing",
-            text: "This server's sign-in to GitHub may not set rules for main.",
-            todo: "Sign the server in as an administrator of the repository, or set the rules by hand. A private repository needs a paid GitHub plan for them.",
-            url: "https://github.com/demo/attic/settings/rules",
-          },
-        ],
-      };
+    const parts = [];
+    for (const { id, step, outcome, title: titled, text } of PARTS) {
+      const missing = kind === "half" && id === "rules" ? NO_RULES : null;
+      yield* did(id, {
+        title: step,
+        group: "Setting up",
+        outcome: () => missing?.text ?? outcome ?? text,
+      });
+      parts.push({ title: titled, state: missing ? "missing" : "done", text, ...missing });
     }
-    yield* part(rules);
-    return { state: "ready", parts: PARTS.map(finished) };
+    yield* did("check", {
+      title: "Reading it all back",
+      group: "Setting up",
+      outcome: () => "Everything is as you chose it",
+    });
+    return { state: kind === "half" ? "incomplete" : "ready", parts };
   }),
 );
