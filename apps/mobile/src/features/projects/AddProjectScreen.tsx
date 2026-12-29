@@ -111,7 +111,7 @@ import {
   useRemoteEnvironmentRuntime,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import { chooserDraftKey } from "./AddProjectScreen.logic";
+import { chooserDraftKey, openedForSetup } from "./AddProjectScreen.logic";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
@@ -809,6 +809,13 @@ function useOpenNewTaskDraft() {
     originRoute: NavigationState<ParamListBase>["routes"][number] | undefined,
   ) => {
     if (!isActiveRoute(navigation, originRoute)) return;
+    if (openedForSetup(navigation.getState()?.routes ?? [])) {
+      const { environmentId, projectId } = params;
+      navigation.dispatch(
+        StackActions.popTo("WorkflowSettingsSetup", { environmentId, projectId }),
+      );
+      return;
+    }
     const chooserDraft =
       params.draftId === undefined
         ? chooserDraftKey(
@@ -1276,7 +1283,9 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     environment?.offeredSourceControlProviders,
   );
   const [name, setName] = useState("");
-  const [publishes, setPublishes] = useState(false);
+  // A project is set up from its repository on GitHub, so for that one is made unless asked not to.
+  const forSetup = openedForSetup(navigation.getState()?.routes ?? []);
+  const [publishes, setPublishes] = useState(forSetup);
   const [publishKind, setPublishKind] = useState<SourceControlProviderKind | null>(null);
   const publishTarget = getNewProjectPublishTarget(publishTargets, publishKind);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1349,7 +1358,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       Dialog.alert(m(msg("Created without a first commit")), commitError);
     }
     if (publishes && publishTarget !== null) {
-      void publishRepository({
+      const published = publishRepository({
         environmentId: environment.environmentId,
         input: {
           cwd: workspaceRoot,
@@ -1371,6 +1380,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           );
         }
       });
+      if (forSetup) await published;
     }
     // The draft screen resolves its project from the client store, so it
     // must not open before the create event has arrived.

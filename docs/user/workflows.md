@@ -10,6 +10,18 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 Turn on **Settings → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.v3studio/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
 
+## Set up a project
+
+**Set up a project** gets a project ready for agents to work on its tickets. Press it in the Workflows tab's header, or in the workflow settings; while no project is set up, it is the one big button in the tab.
+
+1. Pick the project. **Another repository** and **New repository** add one first and bring you back.
+2. V3 Studio looks at the project, which can take a few minutes, and fills in every choice with a short reason: the repository and its branch, the most it may spend a day, the checks a change must pass, and where its agents work. The models and the rest are under **More**. Change only what you want to.
+3. Press **Set it up**. The run opens and shows all it will do; nothing is set up before your Yes. You can leave: the run goes on, and the same page finds it again.
+
+Once it is ready, **Turn it on** starts work on the project's tickets and keeps a dispatcher going. From there you can also bring its tickets over from Linear, or write a first one. If something is missing, the run says what to do about it, and **Go on** in the list takes you back to finish it. What is done stays.
+
+Your connection needs full access to the server, and a server that is too old says that it has to be updated.
+
 ## Create a workflow
 
 Place `.ts` files in `~/.v3studio/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
@@ -140,7 +152,7 @@ The Workflows tab is on the phone and, through **Open workflows** in the command
 
 **Needs you** in the sidebar (web and desktop, or **Open Needs you** in the command palette) and on the phone is one list for the whole app: every connected server's open workflow questions, along with every thread waiting for your approval or answer, oldest first, with a count beside it. Each row starts with its project's name. Pick one to answer it in place, from the run's real question or the thread's real request; **See the work**, under the question, opens the run behind it. An answer given anywhere (here, on the run's page, or in the thread) clears it everywhere. With nothing waiting, it says so in one line.
 
-- **Workflow settings**: Workflows that declare settings share one page. Open it from the settings button in the Workflows tab's header, or from **Workflows** in the app's own settings. On the phone with more than one server, it opens on the one chosen in the Settings filter, or else on the one you used last; the menu at the top switches to another. What people change most comes first, and the rest is under **More**, with the settings that all projects share. A setting that does nothing while a switch is off, such as the time of a digest that is off, is hidden; its value is kept and comes back with the switch. You can also edit the long texts that instruct agents (briefs) there.
+- **Workflow settings**: Workflows that declare settings share one page. Open it from the settings button in the Workflows tab's header, or from **Workflows** in the app's own settings. On the phone with more than one server, it opens on the one chosen in the Settings filter, or else on the one you used last; the menu at the top switches to another. What people change most comes first, and the rest is under **More**, with the settings that all projects share. To add a project there, use [**Set up a project**](#set-up-a-project). A setting that does nothing while a switch is off, such as the time of a digest that is off, is hidden; its value is kept and comes back with the switch. You can also edit the long texts that instruct agents (briefs) there.
 - **What a project needs first**: **Before it can run** lists what is still missing on the server and what the app can't check for you. Once the project has merged a ticket, only what is known to be missing stays. Change its project, repository or branch, and the list is back until a ticket merges there. What is under **Set on the server**, such as the daily spending limit, can be changed only there.
 - **Start by hand**: **Start**, at the top of the page on the web and desktop and under the runs on the phone, offers the workflows you can start as they are, by their plain names: not background ones, and none that needs input typed as JSON. With none like that, it isn't shown. A workflow starts after a confirm, and the run opens once started, titled "_name_, started by hand at _time_ UTC" until the workflow gives it a title. A second tap, or a retry after a lost reply, is the same run. Every other workflow can be started from **Edit workflow code** on the web and desktop, where you type its input as JSON under a short hint of its shape, or from the command line. The workflow checks the input, and one that doesn't fit is turned down with the reason before any run exists.
 - **What counts as background**: A workflow says so itself, with `listed: "background"` in its options. `listed: "dispatcher"` marks the one run that is a project's dispatcher. Without either, its runs are listed as work.

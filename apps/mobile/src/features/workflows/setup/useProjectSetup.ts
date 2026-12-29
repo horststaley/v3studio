@@ -1,0 +1,175 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  projectSetupDraftAtom,
+  type ProjectSetupStarter,
+  projectSetupRuns,
+  projectsSetUp,
+  projectTurnedOn,
+  projectSetupView,
+  type ProjectSetupValues,
+  readProposal,
+  settledSetupDraft,
+  setupValues,
+  startProjectSetup,
+  startProposal,
+  withSetupEdit,
+} from "@t3tools/client-runtime/project-setup";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectSetupChoices } from "@t3tools/contracts/projectSetup";
+import { useMessages } from "gt-react-native";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
+
+import { uuidv4 } from "../../../lib/uuid";
+import { useProjectClone } from "../../../state/projectClones";
+import { useEnvironmentQuery } from "../../../state/query";
+import { serverEnvironment } from "../../../state/server";
+import { useAtomCommand } from "../../../state/use-atom-command";
+
+/** The projects this server's workflows are set up for; undefined until known, null when unread. */
+export function useProjectsSetUp(environmentId: EnvironmentId) {
+  const settings = useEnvironmentQuery(
+    serverEnvironment.workflowSettings({ environmentId, input: {} }),
+  );
+  if (settings.data !== null) return projectsSetUp(settings.data.groups);
+  return settings.error === null ? undefined : null;
+}
+
+/** Turns a project on in one press; `turnOn` is null where this connection can't. */
+export function useTurnOnProject(environmentId: EnvironmentId, projectId: ProjectId) {
+  const m = useMessages();
+  const settings = useEnvironmentQuery(
+    serverEnvironment.workflowSettings({ environmentId, input: {} }),
+  );
+  const canSave = useAtomValue(
+    serverEnvironment.saveWorkflowSettings.permissionAtom(environmentId),
+  );
+  const save = useAtomCommand(serverEnvironment.saveWorkflowSettings, {
+    label: "project turn on",
+    reportFailure: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const input = canSave ? projectTurnedOn(settings.data?.groups ?? [], projectId) : null;
+  const turnOn = async () => {
+    if (saving || input === null) return;
+    setSaving(true);
+    setProblem(null);
+    const result = await save({ environmentId, input });
+    setSaving(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      setProblem(atomCommandFailureMessage(result, m));
+    }
+  };
+  return { turnOn: input === null ? null : () => void turnOn(), saving, problem };
+}
+
+/** A project's setup: what its page shows, and what it can start. */
+export function useProjectSetup(environmentId: EnvironmentId, projectId: ProjectId) {
+  const m = useMessages();
+  const registry = useContext(RegistryContext);
+  const [openedMs] = useState(() => toServerClock(environmentId, Date.now()));
+  const [again, setAgain] = useState(false);
+  const snapshot = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  );
+  const runs = projectSetupRuns(snapshot.data ?? { runs: [] }, projectId);
+  const detailOf = (runId: string | undefined) =>
+    runId === undefined ? null : serverEnvironment.workflowRun({ environmentId, input: { runId } });
+  const proposal = useEnvironmentQuery(detailOf(runs.proposal?.runId));
+  const setup = useEnvironmentQuery(detailOf(runs.setup?.runId));
+  const settings = useProjectsSetUp(environmentId);
+  const clone = useProjectClone({ environmentId, projectId });
+  const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
+  const start = useAtomCommand(serverEnvironment.startWorkflowRun, {
+    label: "project setup start",
+    reportFailure: false,
+  });
+  const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
+    label: "project proposal cancel",
+    reportFailure: false,
+  });
+  const atom = projectSetupDraftAtom(scopedProjectKey({ environmentId, projectId }));
+  const draft = settledSetupDraft(useAtomValue(atom), runs);
+  const view = projectSetupView({
+    project: projectId,
+    snapshot: snapshot.data ?? undefined,
+    settings,
+    draft,
+    details: {
+      proposal: { data: proposal.data, problem: proposal.error },
+      setup: { data: setup.data, problem: setup.error },
+    },
+    clone,
+    canStart,
+    openedMs,
+    again,
+  });
+  const starter: ProjectSetupStarter = {
+    registry,
+    draft: atom,
+    project: projectId,
+    runs,
+    newKey: uuidv4,
+    start: (input) => start({ environmentId, input }),
+    cancel: (runId) => cancel({ environmentId, input: { runId } }),
+    resolve: m,
+  };
+  const ask = () => void startProposal(starter);
+  const asks = view.kind === "looking" && view.ask;
+  const askNow = useEffectEvent(ask);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page opened on a project with no proposal has the server look at it
+  useEffect(() => {
+    if (asks) askNow();
+  }, [asks]);
+  return {
+    view,
+    draft,
+    /** The steps of the proposal under way. */
+    steps: proposal.data?.run.runId === runs.proposal?.runId ? (proposal.data?.steps ?? []) : [],
+    /** The server is reached; without it a list shown may be old. */
+    problem: snapshot.data === null ? snapshot.error : null,
+    look: ask,
+    lookAgain: () => setAgain(true),
+    edit: (change: Partial<ProjectSetupValues>) =>
+      registry.set(atom, withSetupEdit(settledSetupDraft(registry.get(atom), runs), change)),
+    start: async (choices: ProjectSetupChoices) => {
+      setAgain(false);
+      return startProjectSetup(starter, choices);
+    },
+  };
+}
+
+/**
+ * The choices of the page beneath a picker, which the picker reads and writes in the same draft;
+ * null once the page has none to pick from.
+ */
+export function useSetupChoices(environmentId: EnvironmentId, projectId: ProjectId) {
+  const registry = useContext(RegistryContext);
+  const snapshot = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  );
+  const runs = projectSetupRuns(snapshot.data ?? { runs: [] }, projectId);
+  const answer = useEnvironmentQuery(
+    runs.proposal === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: runs.proposal.runId } }),
+  );
+  const atom = projectSetupDraftAtom(scopedProjectKey({ environmentId, projectId }));
+  const draft = settledSetupDraft(useAtomValue(atom), runs);
+  const proposal = answer.data === null ? null : readProposal(answer.data.run);
+  return proposal === null
+    ? null
+    : {
+        proposal,
+        values: draft.setup?.choices ?? setupValues(proposal, draft),
+        locked: draft.setup !== null,
+        edit: (change: Partial<ProjectSetupValues>) =>
+          registry.set(atom, withSetupEdit(settledSetupDraft(registry.get(atom), runs), change)),
+      };
+}

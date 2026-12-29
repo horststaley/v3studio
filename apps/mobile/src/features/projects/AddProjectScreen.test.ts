@@ -94,6 +94,7 @@ vi.mock("@react-navigation/native", () => ({
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+    popTo: (name: string, params: unknown) => ({ type: "POP_TO", payload: { name, params } }),
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -289,6 +290,7 @@ function mountProjectFlow(
   withChooser = true,
   withPullRequest = false,
   screenName = "AddProjectLocal",
+  forSetup = false,
 ) {
   const { StackRouter, StackActions, CommonActions } = loadRouters();
   const base = StackRouter({});
@@ -305,6 +307,7 @@ function mountProjectFlow(
       "AddProjectLocal",
       "AddProjectNew",
       "AddProjectDestination",
+      "WorkflowSettingsSetup",
     ],
     routeParamList: {},
     routeGetIdList: {},
@@ -321,6 +324,7 @@ function mountProjectFlow(
     apply(StackActions.push("PullRequest", { number: 123 }));
     apply(StackActions.push("PullRequestFile", { path: "file.ts" }));
   }
+  if (forSetup) apply(StackActions.push("WorkflowSettingsSetup", { environmentId: "environment" }));
   const underlyingRoutes = current.routes;
   if (withDraft) {
     apply(StackActions.push("Thread", { draft: { projectId: "previous-project" } }));
@@ -332,7 +336,7 @@ function mountProjectFlow(
   state.navigationState = current;
   state.dispatch.mockImplementation((action) =>
     apply(
-      action.type === "PUSH" || action.type === "SELECT_WORKSPACE_DETAIL"
+      ["PUSH", "POP_TO", "SELECT_WORKSPACE_DETAIL"].includes(action.type)
         ? action
         : CommonActions.reset(action),
     ),
@@ -490,4 +494,18 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+
+  it("goes back to the setup that opened it, with the new project picked", async () => {
+    const { created, projected, submit } = setup();
+    const navigation = mountProjectFlow(false, false, false, "AddProjectLocal", true);
+    const opener = navigation.getState().routes[1]!;
+    const submission = submit();
+    created.resolve(AsyncResult.success(undefined));
+    projected.resolve({ environmentId: "environment", id: "project" });
+    await submission;
+    expect(navigation.getState().routes).toEqual([
+      navigation.home,
+      { ...opener, params: { environmentId: "environment", projectId: "project" } },
+    ]);
+  });
 });

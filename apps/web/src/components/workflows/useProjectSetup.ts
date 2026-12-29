@@ -27,6 +27,7 @@ import { randomUUID } from "../../lib/utils";
 import { useProjectClone } from "../../state/projectClones";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /** The projects this server's workflows are set up for; undefined until known, null when unread. */
@@ -86,6 +87,7 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
   const setup = useEnvironmentQuery(detailOf(runs.setup?.runId), m);
   const settings = useProjectsSetUp(environmentId);
   const clone = useProjectClone({ environmentId, projectId });
+  const clones = useAtomValue(sourceControlEnvironment.projectClones({ environmentId, input: {} }));
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
   const start = useAtomCommand(serverEnvironment.startWorkflowRun, {
     label: "project setup start",
@@ -106,7 +108,7 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
       proposal: { data: proposal.data, problem: proposal.error },
       setup: { data: setup.data, problem: setup.error },
     },
-    clone,
+    clone: clones._tag === "Initial" ? "pending" : clone,
     canStart,
     openedMs,
     again,

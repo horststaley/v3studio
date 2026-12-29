@@ -299,6 +299,7 @@ describe("where a project stands", () => {
   it.each<[string, ReadonlyArray<WorkflowRun>, Partial<ProjectSetupSources>, object]>([
     ["an older server", [], { snapshot: { workflows: [], runs: [] } }, { kind: "old-server" }],
     ["never set up", [], {}, { kind: "looking", ask: true }],
+    ["maybe still being copied", [], { clone: "pending" }, { kind: "loading" }],
     ["no rights", [], { canStart: false }, { kind: "no-rights" }],
     ["set up before", [], inSettings, { kind: "ready", settings: garden }],
     ["set up before, looked at again", [], { ...inSettings, again: true }, { kind: "looking" }],

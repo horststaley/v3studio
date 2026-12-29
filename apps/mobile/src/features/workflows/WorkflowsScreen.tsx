@@ -1,3 +1,4 @@
+import { canSetUpProjects } from "@t3tools/client-runtime/project-setup";
 import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
 import {
   workflowList,
@@ -14,6 +15,7 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -43,6 +45,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { reportFailure } from "./WorkflowStepCard";
+import { useProjectsSetUp } from "./setup/useProjectSetup";
 import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { workflowStartSections } from "./workflowStart.logic";
@@ -85,6 +88,7 @@ function RunRow(props: {
   const words = workflowListWords(row, props.workflows, m, { locale, nowMs });
   const openRun = () => navigation.navigate("WorkflowRun", { environmentId, runId: run.runId });
   const question = workflowFirstQuestion(node);
+  const { unfinishedSetup } = row;
   const openChat =
     row.kind === "dispatcher" && !workflowNeedsPerson(node) && run.thread !== undefined
       ? threadOpener(run.thread)
@@ -133,6 +137,21 @@ function RunRow(props: {
           </Text>
         )}
       </Pressable>
+      {unfinishedSetup === undefined ? null : (
+        <View className="pr-4">
+          <Button
+            size="compact"
+            label={gt({ context: "continue a project's setup that isn't finished" })`Go on`}
+            accessibilityLabel={gt`${{ run: words.title }}: go on`}
+            onPress={() =>
+              navigation.navigate("WorkflowSettingsSetup", {
+                environmentId,
+                projectId: unfinishedSetup,
+              })
+            }
+          />
+        </View>
+      )}
       {openChat === null ? null : (
         <View className="pr-4">
           <Button
@@ -301,14 +320,22 @@ export function WorkflowsScreen(props: { readonly headerTrailing?: ReactNode }) 
   const openSettings = useWorkflowSettingsOpener((environmentId) =>
     navigation.navigate("WorkflowSettings", { environmentId }),
   );
+  const openSetup = useWorkflowSettingsOpener((environmentId) =>
+    navigation.navigate("WorkflowSettingsSetup", { environmentId }),
+  );
   return (
     <View collapsable={false} className="flex-1">
       <AppBar
         title={gt`Workflows`}
         actions={
-          openSettings === null
+          openSettings === null || openSetup === null
             ? undefined
             : [
+                {
+                  accessibilityLabel: gt`Set up a project`,
+                  icon: "plus",
+                  onPress: openSetup,
+                },
                 {
                   accessibilityLabel: gt`Workflow settings`,
                   icon: "slider.horizontal.3",
@@ -321,6 +348,32 @@ export function WorkflowsScreen(props: { readonly headerTrailing?: ReactNode }) 
       />
       <ScreenContent surface="screen">{headerOnly ? null : <WorkflowRuns />}</ScreenContent>
     </View>
+  );
+}
+
+/** The one big button of a server that can set projects up and has none; else what else there is. */
+function FirstSetup(props: {
+  readonly environmentId: EnvironmentId;
+  /** The server's name, when there are several. */
+  readonly label: string | null;
+  readonly children?: ReactNode;
+}) {
+  const { environmentId } = props;
+  const gt = useGT();
+  const navigation = useNavigation();
+  if (useProjectsSetUp(environmentId)?.size !== 0) return props.children;
+  return (
+    <EmptyState
+      variant="plain"
+      title={gt`Set up a project`}
+      detail={gt`Agents work on its tickets while you decide what matters.`}
+      actionLabel={
+        props.label === null
+          ? gt`Set up a project`
+          : gt`Set up a project on ${{ environment: props.label }}`
+      }
+      onAction={() => navigation.navigate("WorkflowSettingsSetup", { environmentId })}
+    />
   );
 }
 
@@ -385,6 +438,14 @@ function WorkflowRuns() {
       workflows={workflows}
     />
   ));
+  // A server whose list has a setup under way has that to show instead.
+  const firstSetups = sections.flatMap(({ environment, snapshot }) =>
+    snapshot !== null &&
+    canSetUpProjects(snapshot) &&
+    !snapshot.runs.some((run) => run.workflow === PROJECT_SETUP_WORKFLOW)
+      ? [environment]
+      : [],
+  );
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
   const opening = withRuns.some(({ snapshot }) => workflowListOpensOn(snapshot) === "running")
     ? "running"
@@ -434,8 +495,15 @@ function WorkflowRuns() {
               ]
             : [],
       )}
+      {firstSetups.map(({ environmentId, label }) => (
+        <FirstSetup
+          key={`setup:${environmentId}`}
+          environmentId={environmentId}
+          label={environments.length > 1 ? label : null}
+        />
+      ))}
       {withRuns.length === 0 ? (
-        starts.length > 0 ? null : settled ? (
+        starts.length > 0 || firstSetups.length > 0 ? null : settled ? (
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}

@@ -47,6 +47,9 @@ import { environmentShell } from "../../../state/shell";
 import { vcsEnvironment } from "../../../state/vcs";
 import { FormField, PickerRow, SelectRow } from "../../settings/components/SettingsRows";
 
+/** The `name` of a target that is a choice of a project's setup, whose `entry` is the project. */
+export const PROJECT_SETUP_FORM = "project-setup";
+
 /** Where a field's value lives: the screens a field opens change it there. */
 export type FieldTarget = {
   readonly environmentId: EnvironmentId;
@@ -75,6 +78,8 @@ interface ControlProps {
   /** What the server found it can be, for a field that says it does. */
   readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
   readonly disabled: boolean;
+  /** Whether a reviewer's own switch for looking at pictures shows; a setup has none. */
+  readonly asksPictures?: boolean;
   readonly onChange: (value: Json | undefined) => void;
 }
 
@@ -570,17 +575,19 @@ function ModelSlots(props: ControlProps) {
             />
             {fixed ? null : (
               <>
-                <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
-                  <Text textRole="body" className="min-w-0 flex-1 text-foreground">
-                    <T>Looks at pictures</T>
-                  </Text>
-                  <ThemedSwitch
-                    accessibilityLabel={gt`Reviewer ${{ number }} looks at pictures`}
-                    value={slot.images === true}
-                    disabled={disabled}
-                    onValueChange={(images) => onChange(withSlot(slots, slot.name, { images }))}
-                  />
-                </View>
+                {props.asksPictures === false ? null : (
+                  <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+                    <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                      <T>Looks at pictures</T>
+                    </Text>
+                    <ThemedSwitch
+                      accessibilityLabel={gt`Reviewer ${{ number }} looks at pictures`}
+                      value={slot.images === true}
+                      disabled={disabled}
+                      onValueChange={(images) => onChange(withSlot(slots, slot.name, { images }))}
+                    />
+                  </View>
+                )}
                 {disabled || slots.length <= fewest ? null : (
                   <Pressable
                     accessibilityRole="button"

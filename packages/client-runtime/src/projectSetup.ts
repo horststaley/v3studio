@@ -84,6 +84,10 @@ export const projectSetupRuns = (
 const decodeProposal = Schema.decodeUnknownOption(ProjectProposal);
 const decodeResult = Schema.decodeUnknownOption(ProjectSetupResult);
 
+/** What the server proposes for a project; null while its run has no result, or one unreadable. */
+export const readProposal = (run: Pick<WorkflowRun, "result">): ProjectProposal | null =>
+  Option.getOrNull(decodeProposal(run.result));
+
 /** What a setup's run came to; null while it has no result, or for one the list cut short. */
 export const readSetupResult = (run: Pick<WorkflowRun, "result">): ProjectSetupResult | null =>
   Option.getOrNull(decodeResult(run.result));
@@ -363,7 +367,8 @@ export interface ProjectSetupSources {
       readonly problem: string | null;
     };
   };
-  readonly clone: ProjectCloneSnapshot | null;
+  /** `pending` until the server has said what it is copying. */
+  readonly clone: ProjectCloneSnapshot | "pending" | null;
   readonly canStart: boolean;
   /** When the page was opened, by the server's clock. */
   readonly openedMs: number;
@@ -399,6 +404,7 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
   const { project, snapshot, details, clone } = sources;
   if (snapshot === undefined) return { kind: "loading" };
   if (!canSetUpProjects(snapshot)) return { kind: "old-server" };
+  if (clone === "pending") return { kind: "loading" };
   if (clone !== null && clone.phase !== "done") return { kind: "cloning", clone };
   const listed = projectSetupRuns(snapshot, project);
   // Read again on each change, so for a moment a run just ended is there as it was under way.
@@ -437,7 +443,7 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
     const { problem } = details.proposal;
     return problem === null ? { kind: "loading" } : { kind: "no-proposal", why: problem };
   }
-  const proposal = Option.getOrNull(decodeProposal(answer.result));
+  const proposal = readProposal(answer);
   if (proposal === null) return { kind: "no-proposal", why: null };
   return {
     kind: "choose",
