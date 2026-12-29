@@ -50,6 +50,7 @@ const begun = (s: Setup) =>
     Effect.fn(function* (workflows) {
       const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
       yield* s.answer(workflows, run, "Set up");
+      yield* s.written(1);
       return run;
     }),
   );

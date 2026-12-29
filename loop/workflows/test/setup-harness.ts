@@ -80,6 +80,8 @@ const start = () => ({
     letsIn: false,
     noRules: false,
     signedOut: false,
+    /** What GitHub answers to all this sign-in asks, when it can't say: 403 for too many calls. */
+    fails: 0,
     account: "owner",
   },
   server: {
@@ -361,8 +363,13 @@ export const setup = async (
   return {
     ...w,
     at,
-    /** Waits until the setup is in its change number `nth` outside V3 Studio. */
-    written: (nth: number) => until(() => writes().length >= nth),
+    /** Waits until the setup is in its change number `nth` outside V3 Studio, and held there. */
+    written: (nth: number) =>
+      until(
+        () =>
+          writes().length >= nth &&
+          (!NodeFS.existsSync(at("hold")) || NodeFS.existsSync(at("held"))),
+      ),
     /** Lets the change go on that the test held, and waits until it has ended. */
     letGo: Effect.suspend(() => {
       NodeFS.rmSync(at("hold"));

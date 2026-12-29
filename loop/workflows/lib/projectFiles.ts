@@ -49,6 +49,16 @@ const briefsFolder = (name: string) => {
   );
 };
 
+const placeOf = (folder: string) =>
+  NodeFS.existsSync(folder) ? NodeFS.realpathSync(folder) : NodePath.resolve(folder);
+/** Whether another project in the list has its briefs where this one's would go. */
+export const folderIsTaken = (name: string) => {
+  const folder = placeOf(briefsFolder(name));
+  return Object.entries(loadMachine()?.projects ?? {}).some(
+    ([one, { briefs }]) => one !== name && placeOf(briefs) === folder,
+  );
+};
+
 /** Puts a whole file in place at once, so nobody reads half of one. */
 const put = (path: string, text: string, mode?: number) => {
   const next = `${path}.new`;
@@ -68,14 +78,14 @@ export const othersBriefs = (name: string) =>
   briefsAt(name).some(({ text }) => text !== null && instructionsIn(text) === undefined);
 
 /**
- * Makes the worktrees' folder and the briefs; false when it has briefs that no setup wrote. Those of
+ * Makes the worktrees' folder and the briefs; false when others are in its folder. Those of
  * a project in the list stay. Of one that isn't they are an unfinished setup's, which nobody reads
  * yet: other ones are put aside.
  */
 export const addFiles = (settings: ProjectSettings) => {
   NodeFS.mkdirSync(settings.worktrees, { recursive: true });
   const listed = inList(settings.name);
-  if (!listed && othersBriefs(settings.name)) return false;
+  if (!listed && (folderIsTaken(settings.name) || othersBriefs(settings.name))) return false;
   const wanted = briefsFor(settings.instructions);
   NodeFS.mkdirSync(briefsFolder(settings.name), { recursive: true });
   for (const { role, path, text } of briefsAt(settings.name)) {

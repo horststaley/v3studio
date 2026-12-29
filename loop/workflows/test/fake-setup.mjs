@@ -97,6 +97,8 @@ if (method === "PUT" && where.startsWith("user/installations/")) {
   });
   end(0);
 }
+if (github.fails === 403) refuse(403, "API rate limit exceeded");
+if (github.fails !== 0) refuse(github.fails, "Server Error");
 if (where === repo) answer(github.repo);
 if (!where.startsWith(`${repo}/`)) refuse(404, "Not Found");
 const rest = where.slice(repo.length + 1);

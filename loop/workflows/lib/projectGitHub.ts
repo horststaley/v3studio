@@ -140,13 +140,15 @@ const does = (set: Ruleset) =>
 export const addRules = async (to: RulesFor): Promise<"added" | "refused" | "others"> => {
   const at = `repos/${to.repo}/rulesets`;
   const listed = await programs.gh("GET", `${at}?includes_parents=false&per_page=100`);
-  if (listed.status !== 200) return "refused";
+  if (programs.refused(listed)) return "refused";
+  if (listed.status !== 200) throw programs.failed(listed);
   const there = listed.json as ReadonlyArray<{ readonly id: number; readonly name: string }>;
   for (const wanted of rulesets(to)) {
     const same = there.find(({ name }) => name === wanted.name);
     if (same === undefined) {
-      const { status } = await programs.gh("POST", at, wanted);
-      if (status >= 300) return "refused";
+      const answer = await programs.gh("POST", at, wanted);
+      if (programs.refused(answer)) return "refused";
+      if (answer.status >= 300) throw programs.failed(answer);
     } else if (does(await programs.read<Ruleset>(`${at}/${Number(same.id)}`)) !== does(wanted)) {
       return "others";
     }

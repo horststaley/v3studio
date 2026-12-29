@@ -517,8 +517,8 @@ const theRest = Effect.fn("theRest")(function* (
         files.addFiles(settings)
           ? done("Folders and instructions are in place.")
           : missing(
-              "It has instructions on the server already that no setup wrote, and they stay.",
-              "Move them out of the folder of its briefs, and start the setup again.",
+              "The folder for its instructions has others in it by now, and they stay.",
+              "Start the setup again. If it says so again, move them out of there first.",
             ),
       ),
     ),

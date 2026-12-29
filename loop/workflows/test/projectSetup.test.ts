@@ -491,6 +491,67 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "doesn't say that this sign-in may not set rules when GitHub only fails",
+    async () => {
+      const s = await setup();
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            NodeFS.writeFileSync(s.at("hold"), "1");
+            yield* s.answer(workflows, run, "Set up");
+            yield* s.written(1);
+            s.say((world) => {
+              world.github.fails = 500;
+            });
+            yield* s.letGo;
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      expect(missingIn(result)).toEqual({
+        "GitHub's branch rules":
+          "It couldn't be done. GitHub answered with 500, which says nothing of the project.",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "never writes into the folder where another project has its briefs",
+    async () => {
+      const s = await setup();
+      const file = s.list();
+      const example = file.projects["example"]!;
+      const old = String(example["briefs"]);
+      const folder = NodePath.join(NodePath.dirname(old), "engine");
+      const cut =
+        "Build.\n\nWhat this project's owner says about it, for every agent:\n\nIts words.\n";
+      NodeFS.cpSync(old, folder, { recursive: true });
+      for (const role of ["dispatch", "builder", "reviewer"]) {
+        NodeFS.writeFileSync(NodePath.join(folder, `${role}.md`), cut);
+      }
+      example["briefs"] = folder;
+      NodeFS.writeFileSync(s.projects, JSON.stringify(file));
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const { result, proposal } = yield* whole(s, workflows);
+            expect(missingIn(result)).toEqual({});
+            expect(proposal.name).toBe("engine-2");
+            const { projects } = s.list();
+            expect(projects["engine-2"]?.["briefs"]).toBe(`${folder}-2`);
+            expect(projects["example"]?.["briefs"]).toBe(folder);
+            expect(NodeFS.readFileSync(NodePath.join(folder, "builder.md"), "utf8")).toBe(cut);
+            expect(NodeFS.existsSync(NodePath.join(folder, "builder.md.old"))).toBe(false);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "goes by the first ticket's own states, which a list may not show yet",
     async () => {
       const s = await setup((world) => {

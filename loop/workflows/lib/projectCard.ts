@@ -242,7 +242,7 @@ export const cardBody = (settings: ProjectSettings) =>
           ...block(`${settings.firstTicket.title}\n\n${settings.firstTicket.body}`),
         ]),
     "",
-    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The setup doesn't turn the project on; you do that in the workflows' settings.",
+    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",
     "",
     "The exact names, for the record:",
     "",
