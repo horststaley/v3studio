@@ -14,7 +14,7 @@ import * as files from "./projectFiles.ts";
 import * as github from "./projectGitHub.ts";
 import { appOn } from "./github.ts";
 import * as programs from "./projectPrograms.ts";
-import { lastSetup } from "./projectProposal.ts";
+import { LastSetup, lastSetup } from "./projectProposal.ts";
 import {
   blockedIn,
   githubOf,
@@ -505,19 +505,28 @@ const theRest = Effect.fn("theRest")(function* (
       ? notStarted("files")
       : yield* part(
           "settings",
-          "Adding it to the settings, turned off",
+          "Adding it to the workflows' settings",
           Effect.gen(function* () {
             const takeBack = yield* asked(async () =>
               files.addToList(settings, repository.mergeMethod),
             );
+            let on = false;
             yield* loop
               .save(
-                (now) => files.withProject(now, settings, repository.mergeMethod),
+                (now) => {
+                  const next = files.withProject(now, settings, repository.mergeMethod);
+                  on = next.entries[settings.name]?.on === true;
+                  return next;
+                },
                 answer,
                 `Set up ${repo}`,
               )
               .pipe(Effect.tapError(() => Effect.sync(() => takeBack?.())));
-            return done("The settings are in place, turned off.");
+            return done(
+              on
+                ? "The settings are in place, and you have it on already."
+                : "The settings are in place, turned off.",
+            );
           }),
         ),
   );
@@ -699,25 +708,33 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
       }
 
       const last = lastSetup(project);
-      yield* step(
+      const before = yield* step(
         "keep",
-        { returns: Schema.Void, label: { title: "Keeping what you chose", bookkeeping: true } },
-        last.set({ run: run.id, choices }),
+        {
+          returns: Schema.NullOr(LastSetup),
+          label: { title: "Keeping what you chose", bookkeeping: true },
+        },
+        Effect.gen(function* () {
+          const had = Option.getOrNull(yield* last.get);
+          yield* last.set({ run: run.id, choices });
+          return had?.run === run.id ? null : had;
+        }),
       );
-      const forget = (name: string) =>
+      const forget = (name: string, instead?: typeof LastSetup.Type) =>
         step(
           name,
           { returns: Schema.Void, label: { title: "Closing the setup", bookkeeping: true } },
           Effect.asVoid(
             last.update((now) =>
-              Option.isSome(now) && now.value.run !== run.id ? now.value : undefined,
+              Option.isSome(now) && now.value.run !== run.id ? now.value : instead,
             ),
           ),
         );
 
       const server = yield* onServer(run, checked, times);
       if (server === undefined) {
-        yield* forget("forget");
+        // A Yes that doesn't count leaves what the last one that did was for.
+        yield* forget("forget", before ?? undefined);
         return declined(
           "your Yes has to come from a device that the server's owner has confirmed.",
         );

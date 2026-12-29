@@ -245,7 +245,7 @@ describe("a setup that can't do all of it", () => {
     "starts nothing else when a service won't start, and goes on when it is started again",
     async () => {
       const s = await setup((world) => {
-        world.server.add = ["broken"];
+        world.server.add = ["broken", "no yes"];
       });
       const before = s.list();
       await s.run(
@@ -258,6 +258,9 @@ describe("a setup that can't do all of it", () => {
             );
             expect(s.list()).toEqual(before);
             expect(s.writes()).toHaveLength(1);
+            // A Yes that doesn't count takes nothing from what the last one was for.
+            const refused = yield* whole(s, workflows, { base: "main" });
+            expect(refused.result.state).toBe("declined");
 
             const second = yield* whole(s, workflows);
             expect(second.proposal.choices).toMatchObject({
@@ -294,6 +297,66 @@ describe("a setup that can't do all of it", () => {
           }),
         ),
       );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "refuses for what couldn't be read alone, and says nothing false of a choice",
+    async () => {
+      const s = await setup();
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep(yield* s.propose(workflows), { labels: ["far down"] });
+            const problems = Effect.fn(function* () {
+              const { result } = yield* s.result(workflows, yield* s.begin(workflows, choices));
+              return "problems" in result ? result.problems : [];
+            });
+            const labels = [{ value: "loop", label: "loop" }];
+            s.track({ labels: { choices: labels, problem: "There are more." } });
+            expect(yield* problems()).toEqual([
+              {
+                choice: "labels",
+                text: "Not all of the tracker's labels could be read, and this isn't one of those read.",
+              },
+            ]);
+            s.track({
+              labels: { choices: [], problem: "No tracker" },
+              states: { choices: [], problem: "No tracker" },
+            });
+            s.say((world) => {
+              world.server.list = null;
+              world.github.signedOut = true;
+            });
+            const said = yield* problems();
+            // The server, GitHub and the tracker, once each.
+            expect(said).toHaveLength(3);
+            expect(said.every(({ choice }) => choice === null)).toBe(true);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves a project on that you turned on, and says so",
+    async () => {
+      const s = await setup((world) => {
+        world.github.noRules = true;
+      });
+      const text = await s.run(
+        Effect.gen(function* () {
+          yield* s.serve((workflows) => whole(s, workflows));
+          yield* s.change({}, "engine", true);
+          const { result } = yield* s.serve((workflows) => whole(s, workflows));
+          expect((yield* s.settings)[0]?.values.entries["engine"]?.on).toBe(true);
+          const parts = "parts" in result ? result.parts : [];
+          return parts.find(({ title }) => title === "The workflows' settings")?.text;
+        }),
+      );
+      expect(text).toBe("The settings are in place, and you have it on already.");
     },
     TIMEOUT,
   );
