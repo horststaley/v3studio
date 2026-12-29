@@ -28,8 +28,7 @@ fail() {
 trap 'fail "line $LINENO"' ERR
 test_() { echo "- $*"; }
 as_studio() { sudo -u studio -H -- "$@"; }
-# Through a pipe, as the setup reads it: that ends only once all that writes to it has.
-project() { as_studio sudo -n v3studio-project "$@" 2>&1 | cat >"$out"; }
+project() { as_studio sudo -n v3studio-project "$@" >"$out" 2>&1; }
 says() { grep -q -- "$1" "$out" || fail "it didn't say '$1'"; }
 sql() { as_studio node --no-warnings -e \
   'new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }).exec(process.argv[2])' "$database" "$1"; }
@@ -355,7 +354,7 @@ says "only adds"
 # --- After a power cut ---
 
 # As a cut leaves it once the files are in place: all of them, or with one the owner has edited since.
-cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
+power_cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
 work() {
   install -d "$state/work/new"
   cp "/srv${settings[0]}" "$state/work/warden" && cp "${settings[0]}" "$state/work/new/warden"
@@ -365,7 +364,7 @@ work() {
 }
 test_ "after a power cut it waits for agents, then puts all back but what someone changed since"
 work
-cut
+power_cut
 echo >>"${settings[2]}"
 sql "UPDATE workflow_steps SET status = 'running'"
 status=0
@@ -482,7 +481,7 @@ project images || fail "the list of images"
 # Those of the workspace before this one can be gone back to.
 for image in $second; do ! grep -qF "$image" "$out" || fail "it lists one to go back to"; done
 gone=$(cut -d ' ' -f 1 "$out")
-[[ -n $gone ]] || fail "it lists none in $(stat -c '%s bytes' "$out")"
+[[ -n $gone ]] || fail "it lists none"
 project images --remove || fail "the removal"
 for image in $gone; do ! grep -qxF "$image" "$builds/images" || fail "$image is still there"; done
 for image in $second; do grep -qxF "$image" "$builds/images" || fail "it removed one to go back to"; done
