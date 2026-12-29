@@ -1233,6 +1233,9 @@ export const ticket = workflow(
               who: reviewerWord.get(reviewer) ?? reviewer,
               verdict,
             })),
+            unasked: p.reviewers
+              .slice(verdicts.length)
+              .map((reviewer) => reviewerWord.get(reviewer.name) ?? reviewer.name),
           }),
         );
       }

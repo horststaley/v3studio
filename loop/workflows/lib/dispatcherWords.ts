@@ -69,7 +69,7 @@ const whyOf = (line: string): string | undefined => {
   }
   if (what.startsWith("paused ")) return `${name} paused: a step failed`;
   if (what.startsWith("asks ")) return `${name} asks you a question`;
-  if (what.startsWith("has all the reviews ")) return `${name}'s reviews are in`;
+  if (/^has (all )?the reviews /.test(what)) return `${name}'s reviews are in`;
   return what.startsWith("'s review ") ? `${name}'s review isn't settling` : undefined;
 };
 

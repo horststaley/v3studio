@@ -310,6 +310,33 @@ describe("waking a project's dispatcher", () => {
     });
   });
 
+  it("says whose turn didn't come in a round that a finding ended", () => {
+    const text = (unasked?: ReadonlyArray<string>) => {
+      const reviews = {
+        round: 2,
+        found: [{ said: "Reviewer 1 (GLM) asked for 1 change", points: ["Rounds twice"] }],
+        ...(unasked === undefined ? {} : { unasked }),
+      };
+      const reviewed: WakeEvent = {
+        id: "r1/reviewed/2",
+        kind: "reviewed",
+        runId: "r1",
+        title: "GEN-1 A made-up ticket",
+        detail: null,
+        status: null,
+        pauses: 0,
+        reviews,
+      };
+      return wakeText("example", [reviewed], { going: 1, number: 2 });
+    };
+    expect(text(["Reviewer 2 (Kimi)", "Reviewer 3 (GPT)"])).toContain(
+      ' has the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". That ended the round before the turn of Reviewer 2 (Kimi), Reviewer 3 (GPT), who didn\'t review this version. The run takes it from here.',
+    );
+    expect(text()).toContain(
+      ' has all the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". The run takes it from here.',
+    );
+  });
+
   it("keeps a round's reviews within a message, however many points its reviewers found", () => {
     const reviewed = (reviewers: number): WakeEvent => ({
       id: "r1/reviewed/1",

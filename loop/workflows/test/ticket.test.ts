@@ -434,6 +434,25 @@ describe("the ticket run", () => {
     expect(ended.steps.find((step) => step.name === "told/1")?.bookkeeping).toBe(true);
   });
 
+  it("tells its dispatcher who wasn't asked in a round that a finding ended", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) =>
+          turn.step === "review/1/reviewer-1" ? reviews(world, turn, "changes") : base(turn, world),
+        project: DISPATCHED,
+        rewrites: () => undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      ended.world.news.map(({ reviews }) => [reviews?.found.length, reviews?.unasked]),
+    ).toEqual([
+      [1, ["Reviewer 2 (GPT)"]],
+      [2, undefined],
+    ]);
+  });
+
   it("reads in plain words: titles and outcomes, a round under its heading, bookkeeping marked", async () => {
     const ended = await runTicket(scenario({}));
     const read = (name: string) => {
