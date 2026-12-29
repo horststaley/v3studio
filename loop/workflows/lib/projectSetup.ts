@@ -71,6 +71,9 @@ const PARTS = {
   check: "Reading it all back",
 } as const;
 type PartName = keyof typeof PARTS;
+/** The line of a step whose part is missing: the list shows a tick beside it all the same. */
+const missed = (name: PartName) =>
+  `Missing: ${PARTS[name].replace(/^(The|Its|Reading) /, (word) => word.toLowerCase())}`;
 
 const Ready = Schema.Struct({
   settings: Settings,
@@ -145,7 +148,7 @@ const part = <E>(
           title: doing,
           ...GROUP,
           outcome: (end) =>
-            end.outcome === "done" ? end.value.note.text : "This couldn't be done",
+            end.outcome === "done" && end.value.done ? end.value.note.text : missed(name),
         },
       },
       code,
@@ -252,9 +255,15 @@ const onServer = Effect.fn("onServer")(function* (
           // The tries that only waited are no news.
           bookkeeping: { onceDone: (end) => end.outcome === "done" && end.value.end === "busy" },
           outcome: (end) =>
-            end.outcome === "done" && end.value.end === "done"
-              ? "The server has it in its settings"
-              : "The server doesn't have it yet",
+            end.outcome === "failed"
+              ? missed("server")
+              : end.value.end === "done"
+                ? end.value.app.lacks.length > 0
+                  ? "Missing: permissions of the server's GitHub App"
+                  : "The server has it in its settings"
+                : end.value.end === "no access"
+                  ? "Missing so far: access for the server's GitHub App"
+                  : missed("server"),
         },
       },
       asked(() => programs.add(run.id)),
@@ -334,6 +343,17 @@ const reaches = async (repo: string) => {
   return machine !== undefined && (await appOn(machine.github, repo)).reaches ? true : undefined;
 };
 
+const firstTicketOf = (project: string) =>
+  store.entry(projectFirstTicket(project), Schema.Struct({ url: Schema.String }));
+/** The tracker's states as the first ticket has them: a list may not show a new one yet. */
+const statesOf = Effect.fn("statesOf")(function* ({ project, states }: Facts) {
+  const filed = Option.getOrUndefined(yield* firstTicketOf(project).get);
+  if (filed === undefined) return states;
+  const ticket = yield* Effect.option(issues.read({ project, url: filed.url }));
+  const values = Option.isSome(ticket) ? ticket.value.states.map(({ name }) => name) : [];
+  return values.length === 0 ? states : { values, problem: null, typed: false };
+});
+
 const READ_BACK = ["server", "app", "files", "settings", "states", "rules"] as const;
 /** The parts whose effect is no longer to be seen, read again from where each is kept. */
 const readBack = Effect.fn("readBack")(function* (
@@ -362,8 +382,7 @@ const readBack = Effect.fn("readBack")(function* (
   ) {
     wrong.push("settings");
   }
-  // Some trackers name all their states only once there is a ticket, as the first one now is.
-  if (facts !== null && !hasStates(facts, choices)) wrong.push("states");
+  if (facts !== null && !hasStates(yield* statesOf(facts), choices)) wrong.push("states");
   if (rules !== undefined && !(yield* asked(() => github.rulesHold(rules)))) wrong.push("rules");
   return wrong;
 });
@@ -377,7 +396,7 @@ const notStarted = (first: "server" | "app" | "commit" | "files" | "settings") =
 /** The first ticket, filed once: also by a run cut short between filing it and noting so. */
 const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings) {
   const { project, firstTicket: ticket, labels } = settings;
-  const filed = store.entry(projectFirstTicket(project), Schema.Struct({ url: Schema.String }));
+  const filed = firstTicketOf(project);
   const before = Option.getOrUndefined(yield* filed.get);
   if (before !== undefined) return done("The first ticket is filed already.", before.url);
   if (ticket === null) return done("No first ticket is wanted.");
@@ -416,9 +435,13 @@ const theRest = Effect.fn("theRest")(function* (
         title: "Letting the GitHub App in",
         ...GROUP,
         outcome: (end) =>
-          end.outcome === "done" && end.value.reaches
-            ? "The App can work in the repository"
-            : "The App can't reach it yet",
+          end.outcome === "failed"
+            ? missed("app")
+            : !end.value.reaches
+              ? `Missing so far: ${PARTS.app}`
+              : end.value.lacks.length > 0
+                ? "Missing: permissions of the workflows' GitHub App"
+                : "The App can work in the repository",
       },
     },
     asked(async () => {
@@ -551,9 +574,13 @@ const theRest = Effect.fn("theRest")(function* (
         title: "Reading it all back",
         ...GROUP,
         outcome: (end) =>
-          end.outcome === "done" && end.value.length === 0
-            ? "Everything is as you chose it"
-            : "Something isn't as you chose it",
+          end.outcome === "failed"
+            ? missed("check")
+            : end.value.length > 0
+              ? "Missing: something you chose isn't there"
+              : [...came.values()].every((part) => part.done)
+                ? "Everything is as you chose it"
+                : "What is set up is as you chose it",
       },
     },
     readBack(loop, ready, isDone("rules") ? rules : undefined),
@@ -622,9 +649,11 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
           label: {
             title: "Checking every choice",
             outcome: (value) =>
-              value !== null && "problems" in value
-                ? "Some choices don't fit"
-                : "Every choice fits",
+              value === null
+                ? "V3 Studio has no such project any more"
+                : "problems" in value
+                  ? "Some choices don't fit"
+                  : "Every choice fits",
           },
         },
         Effect.gen(function* () {

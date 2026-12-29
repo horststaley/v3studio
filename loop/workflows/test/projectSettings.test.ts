@@ -224,6 +224,18 @@ describe("the server's settings with a project added", () => {
     });
   });
 
+  it("lists a workspace once, so that a project's own is the one that was picked", () => {
+    const on = server();
+    on.box.workspaces.push({ ...on.box.workspaces[0], name: "twin" });
+    on.box.projects[0].images = on.box.workspaces[0].images;
+    const folder = folderOf(on, agreed());
+    const paths = ["warden", "box", "proxy"].map((name) => NodePath.join(folder, name));
+    expect(JSON.parse(run("list", ...paths).stdout)).toMatchObject({
+      workspaces: [{ name: "node" }],
+      projects: [{ workspace: "node" }],
+    });
+  });
+
   it("lists what a project can pick, and no path, key or image", () => {
     const folder = folderOf(server(), agreed());
     const { stdout } = run(

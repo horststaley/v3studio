@@ -161,7 +161,7 @@ export const appOn = async (config: GitHubConfig, repo: string) => {
         }
       | undefined
     ),
-    { readonly id: number } | undefined,
+    { readonly id: number; readonly suspended_at?: string | null } | undefined,
   ];
   if (app === undefined || at === undefined) {
     throw new Error("GitHub doesn't know the loop's own App, or where it is installed");
@@ -170,7 +170,8 @@ export const appOn = async (config: GitHubConfig, repo: string) => {
     id: app.id,
     slug: app.slug,
     account: at.account.login.toLowerCase(),
-    reaches: on?.id === installation,
+    // GitHub names a suspended installation too, which gets no token.
+    reaches: on?.id === installation && (on.suspended_at ?? null) === null,
     lacks: Object.entries(NEEDS).flatMap(([name, level]) => {
       const has = at.permissions[name];
       return has === "write" || has === level ? [] : [`${name}: ${level}`];

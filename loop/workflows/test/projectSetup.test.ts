@@ -304,13 +304,33 @@ describe("a setup that can't do all of it", () => {
       const s = await setup((world) => {
         world.github.noRules = true;
       });
-      const { result, run } = await served(s);
+      const { result, run, steps } = await served(s);
       expect(run.detail).toBe("One thing is missing.");
+      const lines = steps.map(({ outcome }) => outcome);
+      expect(lines).toContain("Missing: GitHub's branch rules");
+      expect(lines.at(-1)).toBe("What is set up is as you chose it");
       expect("parts" in result && result.parts.at(-1)).toMatchObject({
         title: "GitHub's branch rules",
         todo: expect.stringContaining("set the rules by hand"),
         url: `https://github.com/${REPO}/settings/rules`,
       });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says which permissions the server's GitHub App lacks",
+    async () => {
+      const s = await setup((world) => {
+        world.server.lacks = ["checks: write"];
+      });
+      const { result, steps } = await served(s);
+      expect(missingIn(result)).toEqual({
+        "The server's settings":
+          "The GitHub App gate-app lacks permissions it needs: checks: write.",
+      });
+      const lines = steps.map(({ outcome }) => outcome);
+      expect(lines).toContain("Missing: permissions of the server's GitHub App");
     },
     TIMEOUT,
   );
@@ -370,6 +390,29 @@ describe("a setup that can't do all of it", () => {
           todo: "Pick one that it has in the workflows' settings, before you turn the project on.",
         },
       ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes by the first ticket's own states, which a list may not show yet",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {} });
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const proposal = yield* s.propose(workflows);
+            const { title, body } = proposal.choices.firstTicket.value!;
+            s.file({ key: "GEN-1", title, body, states: [{ category: "open", name: "Doing" }] });
+            const run = yield* s.begin(workflows, keep(proposal));
+            yield* s.answer(workflows, run, "Set up");
+            const { result } = yield* s.result(workflows, run);
+            expect(Object.keys(missingIn(result))).toEqual(["The workflows' settings"]);
+          }),
+        ),
+      );
     },
     TIMEOUT,
   );
@@ -519,7 +562,8 @@ describe("a setup that has to wait", () => {
       expect(steps.filter(({ kind }) => kind === "ask")).toHaveLength(1);
 
       const t = await setup((world) => {
-        world.github.loopIn = false;
+        // GitHub names the installation, which it holds back.
+        world.github.suspended = true;
       });
       await t.run(
         t.serve(

@@ -308,6 +308,19 @@ describe("proposing a project's setup", () => {
   );
 
   it(
+    "doesn't say that a label is missing when only some were read",
+    async () => {
+      const some = { choices: [{ value: "bug", label: "bug" }], problem: "There are more." };
+      const { choices } = await proposed(undefined, { project: { labels: some } });
+      expect(choices.labels).toMatchObject({
+        value: null,
+        why: "Not all of the tracker's labels could be read, and none of those read is named loop.",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
     "says what GitHub won't do, and leaves out a check a card can't show",
     async () => {
       const { choices, proposal } = await proposed(

@@ -179,7 +179,7 @@ const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 /** Whether a list of the tracker's couldn't be read at all. */
 const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
 /** Whether its tracker has the states chosen for its tickets, as far as can be told. */
-export const hasStates = ({ states }: Facts, { started, done }: Choices) =>
+export const hasStates = (states: Facts["states"], { started, done }: Choices) =>
   states.typed ||
   unread(states) ||
   [started, done].every((state) => state === null || states.values.includes(state));
@@ -505,7 +505,9 @@ const rulesPick = (facts: Facts): Proposed => {
       label === null
         ? unread(facts.labels)
           ? why
-          : "The tracker has no label named loop. Add one there, or pick another."
+          : facts.labels.problem === null
+            ? "The tracker has no label named loop. Add one there, or pick another."
+            : "Not all of the tracker's labels could be read, and none of those read is named loop."
         : "Only tickets with this label are worked on.",
     ),
     started: byRules(

@@ -23,11 +23,12 @@ const keyOf = (record, name) =>
 /** Whether one of two folders is the other, or lies in it. */
 const overlap = (a, b) => `${a}/`.startsWith(`${b}/`) || `${b}/`.startsWith(`${a}/`);
 
-/** Every workspace: those the box's settings name, then each project's images no other has. */
+/** Every workspace once: those the box's settings name, then each project's images. */
 const workspacesOf = (box) => {
-  const found = (box.workspaces ?? []).map(({ name, images }) => ({ name, images }));
-  for (const { repo, images } of box.projects)
-    if (!found.some((one) => same(one.images, images))) found.push({ name: repo, images });
+  const found = [];
+  const projects = box.projects.map(({ repo, images }) => ({ name: repo, images }));
+  for (const { name, images } of [...(box.workspaces ?? []), ...projects])
+    if (!found.some((one) => same(one.images, images))) found.push({ name, images });
   return found;
 };
 
