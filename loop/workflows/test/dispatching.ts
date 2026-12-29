@@ -3,6 +3,7 @@
 import { dispatcherWorkflow } from "../lib/dispatcher.ts";
 import { dispatcherActions } from "../lib/dispatcherActions.ts";
 import * as messages from "../lib/messages.ts";
+import { paidExperiments, TIMES } from "../lib/paidExperiment.ts";
 import { LOOP } from "../lib/projects.ts";
 import { reviewsIn } from "../lib/tellDispatcher.ts";
 
@@ -158,3 +159,8 @@ T3.workflow(
     return yield* Effect.succeed("ran");
   }),
 );
+// The paid experiments themselves, their waits as short as the test says.
+paidExperiments({
+  ...TIMES,
+  ...(JSON.parse(process.env["LOOP_TEST_PAID"] ?? "{}") as Partial<typeof TIMES>),
+});

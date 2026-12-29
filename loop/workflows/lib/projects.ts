@@ -91,6 +91,36 @@ const Entry = Schema.Struct({
   prove: Schema.optional(Schema.Struct({ wait: Span, watch: Schema.optional(Span) })),
 });
 
+// Absolute: a program runs in a folder of its own, where a relative path would mean another one.
+const Absolute = Schema.String.check(Schema.isPattern(/^\//));
+const Commit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
+
+/**
+ * A project's own program for paid experiments: the owner's clone of it, which no box mounts, the
+ * commit it is built at, the folder for its builds and the runs' folders, and all that a proposal
+ * may set.
+ */
+const Paid = Schema.Struct({
+  checkout: Absolute,
+  commit: Commit,
+  data: Absolute,
+  settings: Schema.Record(
+    Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/)),
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literals(["whole", "number"]),
+        min: Schema.Number.check(Schema.isFinite()),
+        max: Schema.Number.check(Schema.isFinite()),
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("choice"),
+        of: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+      }),
+    ]),
+  ),
+});
+export type Paid = typeof Paid.Type;
+
 /**
  * A project's entry in the file. What moved to the app is read once, as its first settings, and
  * may then be left out. Read as it is here: the settings' declaration checks it where it counts
@@ -119,6 +149,8 @@ const FileEntry = Schema.Struct({
    * name. Stays here, out of the app; without it, none.
    */
   experiments: Schema.optional(Schema.Array(Schema.String)),
+  /** The project's program for paid experiments; without it, it has none. */
+  paid: Schema.optional(Paid),
   /** Read once into the app's settings: `{ runs, wakes }` turns the project's dispatcher on. */
   dispatcher: Moved,
 });
@@ -128,8 +160,6 @@ type FileEntry = typeof FileEntry.Type;
  * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
  * the run passes the folder, never the key.
  */
-// Absolute: the CLI runs in the login folder, where a relative path would mean another one.
-const Absolute = Schema.String.check(Schema.isPattern(/^\//));
 const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 
 /**
@@ -138,7 +168,7 @@ const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
  */
 const Archimedes = Schema.Struct({
   checkout: Absolute,
-  commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
+  commit: Commit,
   data: Absolute,
 });
 export type Archimedes = typeof Archimedes.Type;

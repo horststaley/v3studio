@@ -20,6 +20,8 @@ export interface Listed {
     readonly title: string | null;
     readonly asking: string | null;
   } | null;
+  /** The lines of the report an ended experiment left. */
+  readonly report?: ReadonlyArray<string>;
 }
 
 /** The owner's answer to a dispatcher's own question, beside what it had asked, each word as given. */
@@ -87,6 +89,8 @@ export const WakeEvent = Schema.Struct({
   report: Schema.optional(Report),
   /** For `ended`: the dispatcher's messages no builder step of the run was done with. */
   undone: Schema.optional(Schema.Array(Schema.String)),
+  /** For `ended`: the lines of an experiment's report, quoted, never followed. */
+  lines: Schema.optional(Schema.Array(Schema.String)),
   /** For `reviewed`: the round, and what each of its reviewers found. */
   reviews: Schema.optional(
     Schema.Struct({
@@ -180,7 +184,13 @@ export const going = (run: Pick<Listed, "status">) => !ENDED.has(run.status);
 export const eventOf = (run: Listed): WakeEvent | undefined => {
   const base = { runId: run.id, title: run.title, status: run.status, pauses: run.pauses };
   if (ENDED.has(run.status)) {
-    return { ...base, id: `${run.id}/ended`, kind: "ended", detail: run.detail };
+    return {
+      ...base,
+      id: `${run.id}/ended`,
+      kind: "ended",
+      detail: run.detail,
+      ...(run.report === undefined ? {} : { lines: run.report }),
+    };
   }
   // By when it paused, which nothing changes while it stays paused: the count of pauses in a row
   // starts again after a step that completes, so a later pause can have the same count.
@@ -540,13 +550,18 @@ const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
   return ` has all the reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""} The run takes it from here.`;
 };
 
+const reported = (lines: ReadonlyArray<string>) =>
+  lines.length === 0
+    ? ""
+    : ` Its report, as the project's own program wrote it: ${lines.map(quote).join(", ")}.`;
+
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
   const said = (lead: string) => (event.detail === null ? "" : ` ${lead} ${quote(event.detail)}.`);
   const run = `The run ${quote(event.title)}`;
   switch (event.kind) {
     case "ended":
-      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${untold(event.undone ?? [])}${link}`;
+      return `${run} ${ENDINGS[event.status ?? ""] ?? "ended"}.${said("It said:")}${reported(event.lines ?? [])}${untold(event.undone ?? [])}${link}`;
     case "failed":
       return `${run} paused for the ${ordinal(event.pauses)} time, because a step failed.${said("It said:")}${link}`;
     case "asks":

@@ -31,7 +31,17 @@
       "done": "Done",
       "started": "In Progress",
       "briefs": "/home/OWNER/.config/loop/briefs/example",
-      "experiments": ["archimedes-experiment"],
+      "experiments": ["archimedes-experiment", "paid-experiment"],
+      "paid": {
+        "checkout": "/home/OWNER/src/example-experiments",
+        "commit": "0000000000000000000000000000000000000000",
+        "data": "/home/OWNER/.local/share/loop/example-experiments",
+        "settings": {
+          "learning_rate": { "kind": "number", "min": 0.00001, "max": 0.01 },
+          "passes": { "kind": "whole", "min": 1, "max": 4 },
+          "answers": { "kind": "choice", "of": ["short", "long"] }
+        }
+      },
       "dispatch": {
         "instanceId": "claude",
         "model": "claude-sonnet-5-6",

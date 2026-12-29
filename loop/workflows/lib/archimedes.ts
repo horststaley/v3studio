@@ -16,16 +16,22 @@ export interface Exit {
 
 const OUTPUT_MAX = 1 << 20;
 
-/** Runs `file` with `args` in `cwd`, with only a PATH, a language and `HOME` set to `cwd`. */
-export const exec = (file: string, args: ReadonlyArray<string>, cwd: string, ms: number) =>
+/** Runs `file` with `args` in `cwd`, with only a PATH, a language and `HOME`, by default `cwd`. */
+export const exec = (
+  file: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  ms: number,
+  { home = cwd, outputMax = OUTPUT_MAX } = {},
+) =>
   new Promise<Exit>((resolve, reject) => {
     NodeChildProcess.execFile(
       file,
       args,
       {
-        env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: cwd, LANG: "C.UTF-8" },
+        env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" },
         cwd,
-        maxBuffer: OUTPUT_MAX,
+        maxBuffer: outputMax,
         timeout: ms,
         killSignal: "SIGKILL",
         windowsHide: true,

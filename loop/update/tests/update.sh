@@ -263,6 +263,15 @@ runs "$second"
 
 behave '{"migrations":2}'
 third=$(commit third)
+test_ "it waits for a paid experiment until that has stopped, also one whose run was cancelled"
+sql "INSERT INTO workflow_runs VALUES ('run-paid', 'Paid experiment: made up', 'cancelled', '2026-01-01')"
+sql "INSERT INTO workflow_store VALUES ('at-work/paid-experiment/run-paid', '{\"run\":\"run-paid\"}')"
+sql "INSERT INTO workflow_store VALUES ('at-work0/not-one', '{\"run\":\"run-paid\"}')"
+refused 'still at work' --wait 0 "$third"
+says 'run "Paid experiment: made up"'
+[[ $(pid v3studio) == "$before" ]] || fail "it touched the server"
+sql "DELETE FROM workflow_store WHERE key LIKE 'at-work/%'"
+
 test_ "it waits for agents, names them, and lets no second update in"
 sql "INSERT INTO workflow_steps VALUES ('run-1', 'build', 'agent', 'running')"
 sql "INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'A made-up thread')"

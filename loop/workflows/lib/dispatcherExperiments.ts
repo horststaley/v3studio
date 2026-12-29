@@ -52,6 +52,10 @@ const same = (a: Card, b: Card) => {
   return all(a) === all(b);
 };
 
+/** How a proposal ends whose Yes started run `id`: a run can check by it that one did. */
+export const startedText = (micros: number, id: string) =>
+  `Started, to spend at most ${dollars(micros)}. You get a message when it ends, pauses or asks: run ${id}`;
+
 /** A line of the experiment's own workflow, kept to one line. */
 const line = (text: string) => spelled(text).replace(/\s+/g, " ").trim();
 
@@ -245,7 +249,7 @@ export const dispatcherExperiments = (
         text:
           "refused" in done
             ? `Not started: ${done.refused}`
-            : `Started, to spend at most ${dollars(card.micros)}. You get a message when it ends, pauses or asks: run ${done.started}`,
+            : startedText(card.micros, done.started),
       };
     }),
   );
