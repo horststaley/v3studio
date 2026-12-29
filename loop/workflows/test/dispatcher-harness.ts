@@ -41,6 +41,8 @@ export interface Ticket {
   /** The state it is in, by the tracker's name for it: Done or Todo by default. */
   state?: string;
   labels: ReadonlyArray<string>;
+  /** The states it can have, where they aren't the usual ones. */
+  readonly states?: typeof STATES;
   /** Another V3 Studio project's ticket, as its link resolves. */
   readonly projectId?: string;
   /** In a team the project's account reaches but no binding of the project names. */
@@ -70,6 +72,7 @@ export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 /** The tracker's states, as Linear's: one it calls closed isn't always done or cancelled. */
 const STATES = [
   { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
   { category: "closed", name: "Duplicate" },
   { category: "closed", name: "Canceled" },
   { category: "closed", name: "Done" },
@@ -89,7 +92,7 @@ const detailOf = (ticket: Ticket) =>
       : { category: "open", name: ticket.state ?? "Todo" },
     labels: ticket.labels.map((name) => ({ name, color: null })),
     writable: true,
-    states: STATES,
+    states: ticket.states ?? STATES,
     comments: [],
   }) as unknown as IssueDetail;
 

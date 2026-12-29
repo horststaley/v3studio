@@ -199,7 +199,9 @@ const listProblem = (machine: Machine | undefined): Note | null => {
   };
   if (machine === undefined)
     return { text: "The workflows aren't set up on this server.", ...todo };
-  if (/^https:/.test(machine.github.api) && machine.github.api !== "https://api.github.com") {
+  // Plain HTTP is a stand-in on this machine, never a GitHub (`checkApi` in `github.ts`).
+  const api = URL.parse(machine.github.api);
+  if (api?.protocol === "https:" && api.host !== "api.github.com") {
     return {
       text: "The workflows here use a GitHub of their own, and a setup only works with github.com.",
       todo: "Set the project up by hand.",
@@ -273,8 +275,8 @@ const noteOf = (error: unknown, todo: string): { readonly problem: Note } => ({
   problem: { text: `${error instanceof Error ? error.message : String(error)}.`, todo },
 });
 const NO_REPOSITORY: Note = {
-  text: "The project isn't on GitHub yet.",
-  todo: "Publish it there first, from the project's page.",
+  text: "The project's folder on this server has no remote on GitHub.",
+  todo: "Publish it there from the project's page. If it is there already, give its clone a remote at github.com.",
 };
 
 /** Reads all of it from outside V3 Studio, for the repository and the branch asked for. */
@@ -341,7 +343,8 @@ const readOutside = async (
     ownBriefs:
       entry === undefined
         ? machine !== undefined && !inList(called) && othersBriefs(called)
-        : instructionsIn(fieldsOf(entry).brief_builder) === undefined,
+        : fieldsOf(entry).brief_builder !== undefined &&
+          instructionsIn(fieldsOf(entry).brief_builder) === undefined,
     taken:
       Object.entries(entries).find(
         ([, one]) => fieldsOf(one).repo === repo && fieldsOf(one).project !== project.id,

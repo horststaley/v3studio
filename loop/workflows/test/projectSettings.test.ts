@@ -226,6 +226,18 @@ describe("the server's settings with a project added", () => {
     });
   });
 
+  it("lists a workspace once, so that a project's own is the one that was picked", () => {
+    const on = server();
+    on.box.workspaces.push({ ...on.box.workspaces[0], name: "twin" });
+    on.box.projects[0].images = on.box.workspaces[0].images;
+    const folder = folderOf(on, agreed());
+    const paths = ["warden", "box", "proxy", "saved"].map((name) => NodePath.join(folder, name));
+    expect(JSON.parse(run("list", ...paths).stdout)).toMatchObject({
+      workspaces: [{ name: "node" }],
+      projects: [{ workspace: "node" }],
+    });
+  });
+
   it("lists what a project can pick, and no path, key or image", () => {
     const folder = folderOf(server(), agreed());
     const { stdout } = run(
@@ -431,6 +443,34 @@ describe("a project's own workspace", () => {
       workspace: "example/other",
       packages: ["xvfb"],
     });
+  });
+
+  it("follows the standard one it was made from, also through another project's", () => {
+    const on = server();
+    on.box.workspaces = [];
+    const said = agreed({ workspace: "example/other", packages: ["xvfb"] });
+    const { now } = change(build(on, "7", undefined, said), ["plan"], said);
+    // The owner names the other project's images, under two names, and that project adds packages too.
+    const { images } = now.box.projects[0];
+    now.box.workspaces = ["gtk", "twin"].map((name) => ({ name, images }));
+    const other = agreed({
+      workspace: "gtk",
+      packages: ["g++"],
+      repo: "example/other",
+      checks: ["Check"],
+      worktrees: "/home/demo/.t3/worktrees/other",
+      checkout: "/home/demo/other",
+    });
+    const both = change(build(now, "8", undefined, other), ["plan"], other).now;
+    expect(digits(both, "example/other")).toEqual(["8", "8"]);
+    expect(change(both, ["wanted", "all"]).stdout).toBe("");
+    both.box.workspaces[0] = { name: "gtk", images: { ...images, builder: image("5") } };
+    expect(listed(both)).toMatchObject({
+      workspaces: [{ name: "gtk" }, { name: "twin" }],
+      projects: [{ workspace: "gtk" }, { workspace: "gtk" }],
+    });
+    const again = change(build(both, "9", ["wanted", "all"]), ["switch"]);
+    expect(again.stdout.split("\n").toSorted()).toEqual([repo, "example/other"].toSorted());
   });
 
   it("keeps each image that is in use or can be gone back to, and names the others", () => {

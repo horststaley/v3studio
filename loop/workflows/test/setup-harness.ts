@@ -89,6 +89,7 @@ const start = () => ({
     rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,
     /** Whether each GitHub App reaches the repository, and whether this sign-in can let them in. */
     loopIn: true,
+    suspended: false,
     gateIn: true,
     letsIn: false,
     noRules: false,
@@ -252,7 +253,14 @@ export const setup = async (
           actions: "read",
         },
       },
-      ...(github.loopIn ? { [`/repos/${REPO}/installation`]: { id: 42 } } : {}),
+      ...(github.loopIn
+        ? {
+            [`/repos/${REPO}/installation`]: {
+              id: 42,
+              suspended_at: github.suspended ? "2026-12-01T00:00:00Z" : null,
+            },
+          }
+        : {}),
     };
     const found = answers[request.url ?? ""];
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
@@ -411,6 +419,8 @@ export const setup = async (
     }),
     world: read,
     say,
+    /** Changes what the project's tracker says from now on. */
+    track: (change: Partial<WorkflowProject>) => void Object.assign(project, change),
     prompts,
     archiveReads,
     calls,

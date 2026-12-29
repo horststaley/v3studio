@@ -29,27 +29,30 @@ const madeOf = (saved, { repo, images }) => {
   return one !== undefined && same(one.images, images) ? one : undefined;
 };
 
-/** The standard workspace a project has, without the packages added to it for that project alone. */
-const standardOf = (box, saved, project) => {
+/**
+ * The standard workspace a project has, without the packages added to it for that project alone. It may be
+ * another project's, which may have packages of its own by now. `past` are the ones that led here.
+ */
+const standardOf = (box, saved, project, past = []) => {
   const made = madeOf(saved, project);
   const images = made?.from ?? project.images;
   if (made === undefined || made.workspace === project.repo) return { name: project.repo, images };
   const named = (box.workspaces ?? []).find(({ name }) => name === made.workspace);
   if (named !== undefined) return { name: named.name, images: named.images };
   const other = box.projects.find(({ repo }) => repo === made.workspace);
-  return other === undefined
+  return other === undefined || past.includes(other)
     ? { name: project.repo, images }
-    : { name: other.repo, images: madeOf(saved, other)?.from ?? other.images };
+    : standardOf(box, saved, other, [...past, project]);
 };
 
-/** Every standard workspace: those the box's settings name, then each project's no other has. */
+/** Every standard workspace once: those the box's settings name, then each project's. */
 const workspacesOf = (box, saved) => {
-  const found = (box.workspaces ?? []).map(({ name, images }) => ({ name, images }));
-  for (const project of box.projects) {
-    const { name, images } = standardOf(box, saved, project);
-    if (name === project.repo && !found.some((one) => same(one.images, images)))
-      found.push({ name, images });
-  }
+  const found = [];
+  const projects = box.projects
+    .map((project) => ({ ...standardOf(box, saved, project), repo: project.repo }))
+    .filter(({ name, repo }) => name === repo);
+  for (const { name, images } of [...(box.workspaces ?? []), ...projects])
+    if (!found.some((one) => same(one.images, images))) found.push({ name, images });
   return found;
 };
 const nameNow = (box, saved, project) => {

@@ -930,6 +930,9 @@ Known limits:
   workspace too.
 - A label the tracker doesn't have, and a standard workspace, are not made.
 - Packages come from Ubuntu's `main` and `universe` alone.
+- A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
+  are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the
+  settings; without one, look at them there yourself once there is an issue.
 - Only the base gets rules. If GitHub's default branch is another, the proposal says so.
 - GitHub has no rulesets for a private repository on its free plan. The setup says so, and the gate holds
   every merge until the rules are there.

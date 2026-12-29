@@ -262,7 +262,18 @@ describe("proposing a project's setup", () => {
           },
           { project: { root: "/nowhere" } },
         ],
-        [[/isn't on GitHub yet/], undefined, { project: { repos: none } }],
+        [[/has no remote on GitHub/], undefined, { project: { repos: none } }],
+        [
+          [/states its tickets can have/],
+          undefined,
+          { project: { states: { ...none, problem: "None" } } },
+        ],
+        // Only a part of its labels was read, which stops nothing.
+        [
+          [],
+          undefined,
+          { project: { labels: { choices: [{ value: "loop", label: "loop" }], problem: "More" } } },
+        ],
       ];
       for (const [says, ...given] of cases) {
         const { proposal } = await proposed(...given);
@@ -271,6 +282,41 @@ describe("proposing a project's setup", () => {
         expect(texts).toHaveLength(says.length);
         expect(proposal.blocked.every(({ todo }) => todo !== undefined)).toBe(true);
       }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says of what it couldn't read only that, and takes nothing for missing",
+    async () => {
+      const unread = { choices: [], problem: "It didn't answer." };
+      const { choices } = await proposed(
+        (world) => {
+          world.github.signedOut = true;
+        },
+        { project: { labels: unread, states: unread } },
+      );
+      const why = "Nothing could be read to pick it from.";
+      for (const name of ["checks", "labels", "started", "done", "firstTicket"] as const) {
+        expect(choices[name], name).toMatchObject({ value: null, why });
+      }
+      expect(choices.buildersChangeChecks).toMatchObject({
+        value: false,
+        why: "Builders shouldn't loosen a project's checks.",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "doesn't say that a label is missing when only some were read",
+    async () => {
+      const some = { choices: [{ value: "bug", label: "bug" }], problem: "There are more." };
+      const { choices } = await proposed(undefined, { project: { labels: some } });
+      expect(choices.labels).toMatchObject({
+        value: null,
+        why: "Not all of the tracker's labels could be read, and none of those read is named loop.",
+      });
     },
     TIMEOUT,
   );
@@ -288,6 +334,11 @@ describe("proposing a project's setup", () => {
       );
       expect(choices.base.value).toBe("dev");
       expect(proposal.lists.checks).toEqual([]);
+      // It has a check, so it isn't told to add its first.
+      expect(choices).toMatchObject({ checks: { value: null }, firstTicket: { value: null } });
+      expect(proposal.blocked.map(({ text }) => text)).toEqual([
+        "Its checks on GitHub all have names that a card can't show.",
+      ]);
       expect(proposal.lists.models.builder.allowed).toEqual(["claude-opus-*"]);
       expect(proposal.notYet[0]?.text).toContain("isn't an administrator");
     },
