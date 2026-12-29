@@ -703,6 +703,24 @@ describe("a setup that can't do all of it", () => {
             const { result, proposal } = yield* whole(s, workflows);
             expect(missingIn(result)["GitHub's branch rules"]).toContain("say something else");
             expect(s.world().github.rulesets).toHaveLength(1);
+            // Set up by hand in one of the server's files, and in no other yet.
+            const [{ sites, checks: _, ...rest }] = s.world().server.list!["projects"].slice(-1);
+            s.say((world) => {
+              world.server.list!["projects"] = [
+                { ...rest, sites, workspace: null, checks: ["Old"] },
+              ];
+            });
+            const half = yield* s.begin(workflows, keep(proposal));
+            expect((yield* s.result(workflows, half)).result).toMatchObject({
+              problems: [
+                { choice: "checks", text: expect.stringContaining("by hand on the server") },
+              ],
+            });
+            s.say((world) => {
+              world.server.list!["projects"] = [
+                { ...rest, sites, checks: proposal.choices.checks.value },
+              ];
+            });
             const change = { done: "Canceled", workspace: "c" };
             const run = yield* s.begin(workflows, keep(proposal, change));
             expect((yield* s.result(workflows, run)).result).toMatchObject({

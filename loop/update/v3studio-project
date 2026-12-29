@@ -218,7 +218,9 @@ inside() {
     say "Making the home of $repo's dispatcher"
     bash "$LIB/home.sh" "$at" "${HOME_GIB}GiB" || die "couldn't make the home"
   fi
-  for one in ${changed%home}; do stage "$one" "$WORK/new/$one"; done
+  for one in ${changed%home}; do
+    stage "$one" "$WORK/new/$one" || die "can't write $(path_of "$one").new; nothing changed"
+  done
   check_staged "$run"
   # Agents may have started since. While it waits for them the owner may stop the run, or change a file.
   until quiet; do

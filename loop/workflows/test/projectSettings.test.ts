@@ -245,6 +245,27 @@ describe("the server's settings with a project added", () => {
     });
   });
 
+  it("takes a repository without checks for one that has none yet, and adds them", () => {
+    for (const entry of [{}, { required_checks: [] }]) {
+      const on = server();
+      on.warden.gate.repos[repo] = entry;
+      expect(plan(on).files.warden.gate.repos[repo]).toEqual({ required_checks: ["Lint", "Test"] });
+    }
+  });
+
+  it("lists also a project that not all of the files have yet", () => {
+    const on = server();
+    on.warden.gate.repos["example/half"] = { required_checks: ["Old"] };
+    on.warden.gate.repos["example/none"] = {};
+    on.proxy.projects["Example/Half"] = "default";
+    const folder = folderOf(on, agreed());
+    const paths = ["warden", "box", "proxy"].map((name) => NodePath.join(folder, name));
+    expect(JSON.parse(run("list", ...paths).stdout).projects.slice(1)).toEqual([
+      { repo: "example/half", workspace: null, sites: "default", checks: ["Old"] },
+      { repo: "example/none", workspace: null, sites: null, checks: null },
+    ]);
+  });
+
   it("lists what a project can pick, and no path, key or image", () => {
     const folder = folderOf(server(), agreed());
     const { stdout } = run(

@@ -136,8 +136,8 @@ What it adds, all or nothing:
 | `/var/lib/loop-homes`                           | A home of 20 GiB for its dispatcher, when the workspace has an image for one and `homes` is set (`loop/boxes/README.md`)            |
 
 - **It only adds.** Another project's values and the shared ones stay as they are. A value of this project
-  that is there and differs is a refusal: change it by hand. The files come out with their JSON laid out
-  afresh.
+  that is there and differs is a refusal: change it by hand. A repository in `gate.repos` without checks
+  counts as having none yet. The files come out with their JSON laid out afresh.
 - **It restarts nothing while an agent works.** `add` looks every 5 seconds for a moment without one, for
   15 minutes, and reads the Yes and the files again after it. Then it ends with 4, and the workflow tries
   again later. Only the services whose files changed restart: the warden, the proxy or both.

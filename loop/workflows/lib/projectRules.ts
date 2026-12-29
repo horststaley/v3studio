@@ -298,7 +298,9 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       });
     }
     if ("problem" in facts.app) {
-      if (facts.app.problem.text !== facts.list?.text) found.push(facts.app.problem);
+      // An App isn't sent on to a repository's new name, so then the name is all there is to say.
+      const renamed = (githubOf(facts)?.name ?? repo) !== repo;
+      if (!renamed && facts.app.problem.text !== facts.list?.text) found.push(facts.app.problem);
     } else {
       const { account } = facts.app.found;
       stop(account !== accountOf(repo), {

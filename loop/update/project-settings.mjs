@@ -20,6 +20,12 @@ const own = (record, key) => (Object.hasOwn(record ?? {}, key) ? record[key] : u
 const keyOf = (record, name) =>
   Object.keys(record).find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
 
+/** The checks the gate wants of a repository; null for none, also when it is there without any. */
+const checksOf = (warden, repo) => {
+  const checks = own(warden.gate?.repos, repo)?.required_checks ?? [];
+  return checks.length === 0 ? null : checks;
+};
+
 /** Whether one of two folders is the other, or lies in it. */
 const overlap = (a, b) => `${a}/`.startsWith(`${b}/`) || `${b}/`.startsWith(`${a}/`);
 
@@ -89,9 +95,9 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
     `The App's installation for ${owner}`,
   );
   const checks = sorted(settings.checks);
-  const gate = own(warden.gate.repos, repo);
-  if (gate === undefined) next.warden.gate.repos[repo] = { required_checks: checks };
-  else if (!same(sorted(gate.required_checks ?? []), checks))
+  const gate = checksOf(warden, repo);
+  if (gate === null) next.warden.gate.repos[repo] = { required_checks: checks };
+  else if (!same(sorted(gate), checks))
     throw new Refusal(
       `The checks of ${repo} are set on the server already, and are others. This only adds, so nothing changed.`,
     );
@@ -191,13 +197,22 @@ const list = ({ warden, box, proxy }) => {
     confirmed: (warden.gate?.confirmed_sessions ?? []).length > 0,
     dailyUsdMicros: warden.daily_floors ?? {},
     buildersChangeChecks: warden.builders_change_ci ?? [],
-    projects: box.projects.map(({ repo, images }) => {
-      const key = repo.toLowerCase();
+    // Each that any of the files has: one set up by hand may not be in all of them yet.
+    projects: [
+      ...new Set(
+        [
+          ...box.projects.map(({ repo }) => repo),
+          ...Object.keys(warden.gate?.repos ?? {}),
+          ...Object.keys(proxy.projects),
+        ].map((repo) => repo.toLowerCase()),
+      ),
+    ].map((repo) => {
+      const images = box.projects.find((one) => one.repo.toLowerCase() === repo)?.images;
       return {
-        repo: key,
-        workspace: workspaces.find((one) => same(one.images, images)).name,
+        repo,
+        workspace: workspaces.find((one) => same(one.images, images))?.name ?? null,
         sites: own(proxy.projects, keyOf(proxy.projects, repo)) ?? null,
-        checks: own(warden.gate?.repos, key)?.required_checks ?? null,
+        checks: checksOf(warden, repo),
       };
     }),
   };

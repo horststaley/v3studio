@@ -154,7 +154,7 @@ export const Server = Schema.Struct({
   projects: Schema.Array(
     Schema.Struct({
       repo: Text,
-      workspace: Text,
+      workspace: Schema.NullOr(Text),
       sites: Schema.NullOr(Text),
       checks: Schema.NullOr(Texts),
     }),

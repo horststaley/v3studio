@@ -265,7 +265,7 @@ const heldIn = (
     dailyUsdMicros: server?.dailyUsdMicros[id],
     checks: at?.checks ?? undefined,
     buildersChangeChecks: server?.buildersChangeChecks.includes(id) === true ? true : undefined,
-    workspace: at?.workspace,
+    workspace: at?.workspace ?? undefined,
     sites: at?.sites ?? undefined,
   });
 };
