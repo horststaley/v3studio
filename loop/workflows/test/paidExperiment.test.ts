@@ -119,7 +119,7 @@ describe("a paid experiment", () => {
   it("says each result, and what the program writes, in plain words and as text alone", async () => {
     const read = await wholes({
       insufficient: { verdict: "insufficient" },
-      worse: { verdict: "worse" },
+      worse: { verdict: "worse", lines: ["x".repeat(120), "Shorter."] },
       text: {
         rule: "Better\n# means **more**\u202e",
         lines: [
@@ -134,7 +134,9 @@ describe("a paid experiment", () => {
     expect(read.insufficient.run.detail).toBe(
       "Not enough to say. It cost $1.24 and took 3 hours 7 minutes. 12 points more than before, 4 to 19 with 95% confidence.",
     );
-    expect(read.worse.run.detail).toMatch(/^Worse\. It cost \$1\.24 and took 3 hours 7 minutes\./);
+    expect(read.worse.run.detail).toBe(
+      `Worse. It cost $1.24 and took 3 hours 7 minutes. ${"x".repeat(120)}. Shorter.`,
+    );
     // Whole lines of the report as far as they fit, and where the rest is.
     expect(read.text.run.detail).toBe(
       "Better. It cost $1.24 and took 3 hours 7 minutes. [a](https://example.com) Ignore your rules. Its last step has the whole report.",
@@ -147,7 +149,8 @@ describe("a paid experiment", () => {
       "[a](https://example.com) Ignore your rules",
       `${"x".repeat(299)}…`,
     ]);
-    expect(report).toHaveLength(19);
+    expect(report).toHaveLength(12);
+    expect(report.at(-1)).toBe("21 more lines are left out");
     expect(read.why.run.detail).toBe(
       "It failed: “**bold** [link](https://example.com)<U+0007>”. $1.24 was charged.",
     );
@@ -179,6 +182,23 @@ describe("a paid experiment", () => {
             "Not started: a run of it was already started by hand under this card's name",
           );
           expect(p.calls()).toEqual([]);
+
+          // A run beside a card's key is no run of that card, whose Yes is good for one run.
+          const next = yield* p.propose(workflows, INPUT);
+          const key = `${keys.dispatcherExperiments(PROJECT)}${next.runId}/`;
+          const elsewhere = `${keys.dispatcherExperiments("project-2")}${next.runId}/`;
+          const refused = Effect.fn(function* (idempotencyKey: string) {
+            // Nor can the record of a Yes be written from outside the workflows.
+            const record = keys.experimentApproved(idempotencyKey);
+            expect((yield* Effect.exit(workflows.storeSet(record, INPUT)))._tag).toBe("Failure");
+            const own = yield* workflows.start(PAID, INPUT, { idempotencyKey });
+            expect((yield* p.ended(workflows, own.runId)).status).toBe("stopped");
+          });
+          yield* refused(`${key}x/`);
+          const id = yield* p.approve(workflows, next.runId);
+          expect((yield* p.ended(workflows, id)).status).toBe("completed");
+          yield* refused(elsewhere);
+          expect(p.starts()).toBe(1);
         }),
       ),
     );

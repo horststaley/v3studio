@@ -249,8 +249,8 @@ export const dispatcherExperiments = (
         Effect.gen(function* () {
           // Keyed by this proposal, whose card is answered once: one Yes is one run.
           const key = `${keys.dispatcherExperiments(asked.projectId)}${run.id}/`;
-          const before = (yield* T3.runs({ keyPrefix: key, limit: 1 }))[0];
-          const approved = store.entry(keys.experimentApproved(run.id), Schema.Json);
+          const before = (yield* T3.runs({ keyPrefix: key })).find((one) => one.key === key);
+          const approved = store.entry(keys.experimentApproved(key), Schema.Json);
           if (before !== undefined) {
             // Started by this step before a restart, or else by hand, which no Yes covers.
             return Option.isSome(yield* approved.get)

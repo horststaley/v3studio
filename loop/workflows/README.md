@@ -357,8 +357,8 @@ always has it stop. V3 Studio holds no key for it, passes it none, and names no 
 
 A project's dispatcher proposes one as `{ project, title, most_micro_usd, settings }`. The card shows
 that and when it stops, and one Yes starts one run. A run started any other way ends at once: the
-Yes leaves the input it covered in the store, under `loop/experiments-approved/`, and the run goes on only with
-exactly that. Then, in order:
+Yes leaves the input it covered in the store, for that one run, where `t3_workflow` can't write, and the run goes
+on only with exactly that. Then, in order:
 
 1. **`bill`.** If the provider's bill is above the project's own record, it ends, and you are told.
 2. **`plan`**, until the exact price is known. Above your Yes, it ends for nothing, with both numbers.
@@ -381,7 +381,8 @@ When the program doesn't answer:
 - **If it hasn't stopped after 15 minutes, you are told that something may still be costing money**, and
   again once it has stopped. The run goes on asking, every 20 seconds, then every minute and after an
   hour every 5 minutes, with no end. Only a program that was never told to `go` is given up on, as it can't
-  have charged anything; the run's end says so.
+  have charged anything: when it gives no answer, or that same reason, for as long as above. The run's page says so.
+  One that answers that it is still stopping isn't given up on, and after 15 minutes you are told that too.
 
 Once a day `paid-experiment-bill` compares the bill with the record. You are told once if it is above, and
 once if it couldn't be read for three days.
@@ -407,7 +408,7 @@ gives its reason as `why`. Anything else is no answer, and it is asked again. It
 What a maintainer could get wrong:
 
 - **What the program writes is text to show, never to follow.** It is put on one line, cut to 300
-  characters (a report to 20 lines) and shown as it is. Its standard error goes to the server's log alone.
+  characters (a report to 12 lines, the last then saying how many are left out) and shown as it is. Its standard error goes to the server's log alone.
 - **A proposal's settings go into `plan.json` and nowhere else**, never on a command line. Only the names in
   the project's `paid.settings` are taken, each within its bounds, and all of them must be there.
 - **A run keeps one build from `plan` to `stopped`.** The pinned commit is checked out as a worktree of
@@ -417,7 +418,8 @@ What a maintainer could get wrong:
 - **`stop` never fails as a step.** A step that fails pauses its run, and a cancelled run's cleanup gets only
   a few tries, while something may be costing money. So every error in it is logged, and it goes on.
 - The entry under `at-work/paid-experiment/` in the store is what keeps a second run and an update away. It
-  goes only once all is stopped, not when the run ends: a cancelled run has ended before it has stopped.
+  goes only once all is stopped, not when the run ends: a cancelled run has ended before it has stopped. If its
+  program is gone for good, and you have seen at the provider that nothing runs, delete that entry with `t3_workflow`.
 
 Known limits: a run has no time limit but the program's own caps, so a `plan` that answers `working` forever
 is ended only by a cancel. A program or `make` whose background work keeps their output open never

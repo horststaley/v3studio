@@ -120,6 +120,32 @@ describe("a paid experiment that is cut into", () => {
     );
   });
 
+  it("tells the owner too when one that never started goes on stopping", async () => {
+    const p = paid({ plans: 1000, stops: 100_000 });
+    await p.run(
+      p.first((workflows) =>
+        Effect.gen(function* () {
+          const id = yield* p.begin(workflows);
+          yield* p.until((calls) => count(calls, "plan") >= 2);
+          yield* Effect.forkChild(workflows.cancel(id, "The owner cancelled it"));
+          yield* p.told(workflows, 1);
+          // Told, the owner gets word of its stop, however long it can't be asked meanwhile.
+          p.say({ faults: { stop: ["broken: no key here"] }, lasts: ["stop"] });
+          const asked = count(p.calls(), "stop");
+          yield* p.until((calls) => count(calls, "stop") > asked + 15);
+          expect(yield* workflows.stored("at-work/")).toHaveLength(1);
+          p.say({});
+          yield* p.left(workflows, id);
+          expect((yield* p.notices(workflows)).map((one) => [one.title, one.open])).toEqual([
+            ["A paid experiment that never started hasn't finished stopping", false],
+            ["The paid experiment that didn't stop has stopped now", true],
+          ]);
+          expect(p.starts()).toBe(0);
+        }),
+      ),
+    );
+  });
+
   it("tells the owner once when it doesn't stop, and again when it has", async () => {
     const p = paid({ faults: { stop: ["garbage"] }, lasts: ["stop"] });
     await p.run(
@@ -144,12 +170,19 @@ describe("a paid experiment that is cut into", () => {
           }),
         );
         // Told of it once, over a restart too.
-        yield* p.again((workflows) =>
+        const mark = yield* p.again((workflows) =>
           Effect.gen(function* () {
             const asked = count(p.calls(), "stop");
             yield* p.until((calls) => count(calls, "stop") > asked + 5);
             expect(yield* p.notices(workflows)).toHaveLength(1);
-            p.say({});
+            return (yield* workflows.stored("at-work/"))[0]!;
+          }),
+        );
+        // Killed between that word and the note that it was given: the next one still comes.
+        yield* p.store(mark.key, JSON.stringify({ ...(mark.value as object), told: false }));
+        p.say({});
+        yield* p.again((workflows) =>
+          Effect.gen(function* () {
             yield* p.ended(workflows, id);
             yield* p.left(workflows, id);
             const told = yield* p.notices(workflows);

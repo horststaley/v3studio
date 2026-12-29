@@ -139,15 +139,11 @@ export const dispatcherExperiments = (projectId: string) => `${EXPERIMENT_RUNS}$
 /** Whether a run's `key` is one of those. */
 export const isExperiment = (key: string) => key.startsWith(EXPERIMENT_RUNS);
 
-/** The V3 Studio project and the proposal's run in the `key` of one of those. */
-export const experimentOf = (key: string) => {
-  const [, projectId, proposal] =
-    /^([^/]+)\/([^/]+)\/$/.exec(isExperiment(key) ? key.slice(EXPERIMENT_RUNS.length) : "") ?? [];
-  return projectId === undefined || proposal === undefined ? undefined : { projectId, proposal };
-};
-
-/** The input the owner's Yes to a proposal covered, by the proposal's run, from just before its start. */
-export const experimentApproved = (proposal: string) => `loop/experiments-approved/${proposal}/`;
+/**
+ * The input the owner's Yes to a proposal covered, by the key of the one run it starts, from just
+ * before that. Under the engine's own prefix, where `t3_workflow` can't write: only a workflow can.
+ */
+export const experimentApproved = (key: string) => `engine/experiment-approved/${key}`;
 
 /** The lines of an ended experiment's report, by its run, for the dispatcher that proposed it. */
 export const experimentReport = (runId: string) => `loop/experiment-reports/${runId}/`;

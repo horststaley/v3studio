@@ -380,7 +380,8 @@ export const world = (
   const store = (key: string, valueJson: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE workflow_store SET value_json = ${valueJson} WHERE key = ${key}`;
+      yield* sql`INSERT INTO workflow_store (key, value_json, updated_at) VALUES (${key}, ${valueJson}, '')
+        ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json`;
     }).pipe(Effect.provide(database), Effect.orDie);
   const state = NodePath.join(folder, "state.sqlite");
   /** Takes the database as a server killed right now would leave it. */

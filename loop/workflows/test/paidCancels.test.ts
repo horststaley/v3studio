@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as keys from "../lib/keys.ts";
-import { count, INPUT, PAID, paid, PROJECT } from "./paid-harness.ts";
+import { count, INPUT, PAID, paid } from "./paid-harness.ts";
 
 describe("a paid experiment that is cancelled", () => {
   it("is stopped to the end, whatever it was at", async () => {
@@ -136,10 +136,9 @@ describe("a paid experiment that paused", () => {
             .pipe(Effect.timeout("40 seconds"));
           // As another project's dispatcher would have it started, with the owner's Yes.
           const input = { ...INPUT, title: "Another" };
-          yield* workflows.storeSet(keys.experimentApproved("another"), input);
-          const { runId: second } = yield* workflows.start(PAID, input, {
-            idempotencyKey: `${keys.dispatcherExperiments(PROJECT)}another/`,
-          });
+          const idempotencyKey = `${keys.dispatcherExperiments("project-2")}another/`;
+          yield* p.store(keys.experimentApproved(idempotencyKey), JSON.stringify(input));
+          const { runId: second } = yield* workflows.start(PAID, input, { idempotencyKey });
           yield* workflows
             .waitFor(
               second,

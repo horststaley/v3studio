@@ -145,14 +145,16 @@ const ending = (ended: {
   readonly time: string;
   readonly report: ReadonlyArray<string>;
 }) => {
-  let text = `${ended.result}. It cost ${ended.cost} and took ${ended.time}.`;
-  for (const [index, said] of ended.report.entries()) {
-    const next = `${text} ${said.replace(/[.\s]+$/, "")}.`;
-    const last = index === ended.report.length - 1;
-    if (next.length + (last ? 0 : MORE.length) > ENDING_MOST) return `${text}${MORE}`;
-    text = next;
+  const start = `${ended.result}. It cost ${ended.cost} and took ${ended.time}.`;
+  const lines = ended.report.map((said) => ` ${said.replace(/[.\s]+$/, "")}.`);
+  const all = start + lines.join("");
+  if (all.length <= ENDING_MOST) return all;
+  let text = start;
+  for (const said of lines) {
+    if (text.length + said.length + MORE.length > ENDING_MOST) break;
+    text += said;
   }
-  return text;
+  return text + MORE;
 };
 
 type Working = Extract<program.Go, { state: "working" }>;
@@ -176,12 +178,13 @@ const mayAsk = Effect.fn("paidExperiment.mayAsk")(function* (id: string) {
 
 const NOTICES = {
   running: "A paid experiment hasn't stopped and may still be costing money",
+  stopping: "A paid experiment that never started hasn't finished stopping",
   stopped: "The paid experiment that didn't stop has stopped now",
   above: "The training provider's bill is above the project's own record",
   unread: "The training provider's bill couldn't be read for three days",
 } as const;
 const Notice = Schema.Struct({
-  kind: Schema.Literals(["running", "stopped", "above", "unread"]),
+  kind: Schema.Literals(["running", "stopping", "stopped", "above", "unread"]),
   project: Schema.String,
   /** The experiment it is about, by its title. */
   experiment: Schema.optional(Schema.String),
@@ -203,6 +206,7 @@ const noticeBody = (notice: Notice, times: Times) => {
   const said = sums(notice);
   const text = {
     running: `Its program was asked to stop, and for ${lasting(times.alarm / 1000)} it hasn't said that everything is stopped and unloaded. V3 Studio goes on asking, and tells you once it has stopped. To be sure sooner, look at the training provider's own page and end there what still runs.`,
+    stopping: `Its program was never told to start, so nothing was charged. But for ${lasting(times.alarm / 1000)} it has said that it is still stopping, and until it is done no other paid experiment starts and V3 Studio can't be updated. V3 Studio goes on asking, and tells you once it has stopped.`,
     stopped: `Its program says that everything is stopped and unloaded, so it costs nothing more.${notice.charged === undefined ? "" : ` ${cents(notice.charged)} was charged in all.`}`,
     above: `${said === undefined ? "It bills more than the project has on record" : `${said[0]!.toUpperCase()}${said.slice(1)}`}, so something was charged that the project doesn't know of. No paid experiment of this project starts until the two agree again.`,
     unread:
@@ -306,6 +310,7 @@ export const paidExperiments = (times: Times = TIMES) => {
     const began = performance.now();
     let why: string | null = null;
     let whySince = began;
+    let heard = began;
     const once = Effect.gen(function* () {
       const found = yield* mark.get;
       if (Option.isNone(found)) return yield* before;
@@ -323,29 +328,32 @@ export const paidExperiments = (times: Times = TIMES) => {
       const about = { project: own.project, experiment: own.title };
       if (got !== undefined && "answer" in got && got.answer.state === "stopped") {
         const charged = got.answer.charged_micro_usd;
-        if (own.told) {
-          for (const card of yield* runs({ keyPrefix: keys.paidNotice(`${id}/running`) })) {
+        // By the notice itself: a kill can come after it and before the mark says so.
+        const cards = yield* runs({ keyPrefix: keys.paidNotice(`${id}/running`) });
+        if (cards.length > 0) {
+          for (const card of cards) {
             yield* withdraw({ run: card.id, name: NOTICE, reason: "It has stopped" });
           }
           yield* tell(`${id}/stopped`, { kind: "stopped", ...about, charged });
         }
         return yield* settle({ charged, sure: true });
       }
-      const now = performance.now();
-      if (!own.went) {
-        // Nothing can have been charged, so a program that can't run holds nothing up for long.
-        const said = got !== undefined && "broken" in got ? got.broken : null;
-        if (said !== why) whySince = now;
-        why = said;
-        if (got !== undefined && "answer" in got) return undefined;
-        if ((why !== null && now - whySince >= times.same) || now - began >= times.silent) {
-          return yield* settle({ charged: null, sure: false });
-        }
-      } else if (!own.told && clock() - own.stopping! >= times.alarm) {
-        yield* tell(`${id}/running`, { kind: "running", ...about });
+      const working = got !== undefined && "answer" in got;
+      if ((own.went || working) && !own.told && clock() - own.stopping! >= times.alarm) {
+        yield* tell(`${id}/running`, { kind: own.went ? "running" : "stopping", ...about });
         yield* mark.set({ ...own, told: true });
       }
-      return undefined;
+      const now = performance.now();
+      if (working) heard = now;
+      const said = got !== undefined && "broken" in got ? got.broken : null;
+      if (said !== why) whySince = now;
+      why = said;
+      // Never told to start, it can't have charged anything, so one that can't run holds nothing up
+      // for long; but the owner was promised word of its stop once told of it.
+      const over = (why !== null && now - whySince >= times.same) || now - heard >= times.silent;
+      return over && !own.went && !own.told
+        ? yield* settle({ charged: null, sure: false })
+        : undefined;
     });
     for (;;) {
       const stopped = yield* safely(once);
@@ -478,10 +486,8 @@ export const paidExperiments = (times: Times = TIMES) => {
           const own = (yield* runs({ workflow: program.PAID, status: GOING })).find(
             (one) => one.id === run.id,
           );
-          const from = own === undefined ? undefined : keys.experimentOf(own.key);
-          if (from === undefined) return false;
-          const yes = yield* store.entry(keys.experimentApproved(from.proposal), program.PaidRun)
-            .get;
+          if (own === undefined) return false;
+          const yes = yield* store.entry(keys.experimentApproved(own.key), program.PaidRun).get;
           return Option.isSome(yes) && NodeUtil.isDeepStrictEqual(yes.value, payload);
         }),
       );

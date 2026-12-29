@@ -79,17 +79,19 @@ export const Stop = Schema.Union([
 const Reason = Schema.Struct({ why: Schema.String });
 
 const TEXT_MOST = 300;
-const LINES_MOST = 20;
+/** The server keeps no more points of a step. */
+const LINES_MOST = 12;
 /** The program's text as it is shown: on one line, cut to length, nothing in it unseen. */
 export const shown = (text: string) => {
   const line = spelled(text.toWellFormed()).replace(/\s+/g, " ").trim();
   return line.length <= TEXT_MOST ? line : `${line.slice(0, TEXT_MOST - 1).toWellFormed()}…`;
 };
-export const shownLines = (lines: ReadonlyArray<string>) =>
-  lines
-    .slice(0, LINES_MOST)
-    .map(shown)
-    .filter((line) => line !== "");
+export const shownLines = (lines: ReadonlyArray<string>) => {
+  const said = lines.map(shown).filter((line) => line !== "");
+  if (said.length <= LINES_MOST) return said;
+  const kept = said.slice(0, LINES_MOST - 1);
+  return [...kept, `${said.length - kept.length} more lines are left out`];
+};
 
 export const failure = (error: unknown) =>
   error instanceof Error ? error : new Error(String(error));
