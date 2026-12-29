@@ -19,6 +19,7 @@ import {
   type WorkflowStepPicture,
   readableWorkflowStepName,
   workflowPausedBy,
+  workflowStepWaiting,
   workflowResultCut,
   workflowStepShown,
 } from "@t3tools/contracts/workflow";
@@ -1254,19 +1255,10 @@ export function buildWorkflowTimeline(input: {
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group,
       together: workflowText(step.together, GROUP_SHOWN),
-      waiting:
-        input.run.endedAt === null &&
-        (step.status === "running" ||
-          (step.status === "failed" &&
-            input.run.status === "paused" &&
-            workflowPausedBy(input.run.detail, step.name, step.detail)))
-          ? (step.waiting ?? []).flatMap((one) => {
-              const title = workflowText(one.title, TITLE_SHOWN);
-              return title === null
-                ? []
-                : [{ title, note: workflowText(one.note, TITLE_SHOWN) ?? "" }];
-            })
-          : [],
+      waiting: workflowStepWaiting(input.run, step).flatMap((one) => {
+        const title = workflowText(one.title, TITLE_SHOWN);
+        return title === null ? [] : [{ title, note: workflowText(one.note, TITLE_SHOWN) ?? "" }];
+      }),
       section: label === null ? null : section.name,
       bookkeeping,
       status: step.status,

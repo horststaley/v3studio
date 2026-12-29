@@ -257,6 +257,19 @@ export const workflowPausedBy = (
   reason: string | null,
 ): boolean => detail !== null && reason !== null && detail === `${name}: ${reason}`;
 
+/** What waits for `step` now: only while it runs, or while its run is paused at it. */
+export const workflowStepWaiting = (
+  run: Pick<WorkflowRun, "status" | "detail" | "endedAt">,
+  step: Pick<WorkflowStep, "name" | "status" | "detail" | "waiting">,
+): NonNullable<WorkflowStep["waiting"]> =>
+  run.endedAt === null &&
+  (step.status === "running" ||
+    (step.status === "failed" &&
+      run.status === "paused" &&
+      workflowPausedBy(run.detail, step.name, step.detail)))
+    ? (step.waiting ?? [])
+    : [];
+
 /**
  * A result too large to keep or list whole, which the server sent as a string of its JSON cut
  * short: data, not words, though it is a string. It starts as JSON does and ends with "…".

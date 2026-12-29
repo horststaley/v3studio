@@ -57,7 +57,6 @@ const verdict =
       group: "Round 1", // the heading it sits under
       task: "Review commit 0c1d2e3, round 1", // what it was asked to do, from its start
       together: "2 reviews", // what it and the steps beside it are called while they run at once
-      waiting: [{ title: "GLM", note: "Waits for Kimi" }], // what comes after it, a row each until it is done
       section: "Reviewing the fix", // the part of the run it folds into, as one row
       outcome: (v) =>
         v.approved ? "Kimi approved" : { text: "Kimi asked for 2 changes", points: v.findings },
@@ -68,7 +67,7 @@ yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookk
 
 - `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
 - Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
-- What a step lists in `waiting` shows under it, in grey, while the step runs, and while the run is paused at it. Nothing there can be opened: it has no step of its own yet.
+- What a step lists in `waiting`, such as `[{ title: "GLM", note: "Waits for Kimi" }]`, shows under it, in grey, while the step runs, and while the run is paused at it. Nothing there can be opened: it has no step of its own yet. Steps that share a row, and a section that is folded, don't show it.
 - Steps in a row with the same `section`, under the same heading, are one row, folded until someone opens it. While it goes on, the row says its `section`, what its latest step says and how long it has taken; a question in it says it needs you, and the question itself still shows outside the fold. Give `{ text, stopped }` instead of a line to say what the row reads as once it failed, or the run stopped partway through it, such as "The check of the release stopped". Once it ends, it says what the last step shown in it came to and how long it took, and a failure shows on it too. A step shown between them, without that `section`, starts a new row. **Show all steps** lists every step on its own.
 - On `step.try` and `agent.try`, `outcome` and a `bookkeeping` function are given the attempt, `{ outcome: "done", value }` or `{ outcome: "failed", reason }`: a failure the workflow takes as an answer reads by what its label says it came to.
 - `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway. `bookkeeping: { onceDone: true }` (or a function there) shows the step while it runs and keeps it out once it's done, such as one long wait of many.
