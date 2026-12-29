@@ -57,8 +57,9 @@ pub struct Settings {
 pub struct Model {
     pub instance_id: String,
     pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<ModelOption>>,
+    /// None and an empty list are one setting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ModelOption>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -95,14 +96,20 @@ fn all(text: &str, allowed: fn(u8) -> bool) -> bool {
     !text.is_empty() && text.bytes().all(allowed)
 }
 
-/// Whether a `_` in `text` could open or close emphasis: one not between letters or digits.
-fn loose_underscore(text: &str) -> bool {
+/// Whether an app could show `text` as something else than it is: a `_` not between letters or
+/// digits can open or close emphasis, and a `/` that starts a path or a URL makes a link, which may
+/// show its end alone.
+fn loose(text: &str) -> bool {
     let bytes = text.as_bytes();
-    let word = |at: Option<usize>| {
-        at.and_then(|at| bytes.get(at))
-            .is_some_and(u8::is_ascii_alphanumeric)
-    };
-    (0..bytes.len()).any(|at| bytes[at] == b'_' && !(word(at.checked_sub(1)) && word(Some(at + 1))))
+    let at = |at: Option<usize>| at.and_then(|at| bytes.get(at)).copied().unwrap_or(b' ');
+    (0..bytes.len()).any(|i| {
+        let (before, after) = (at(i.checked_sub(1)), at(Some(i + 1)));
+        match bytes[i] {
+            b'_' => !(before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric()),
+            b'/' => after != b' ' && !(before.is_ascii_alphanumeric() || b"._-".contains(&before)),
+            _ => false,
+        }
+    })
 }
 
 /// One line both apps show as written: the signs no Markdown reads, and single spaces.
@@ -113,7 +120,7 @@ fn line(text: &str, most: usize) -> bool {
                 b.is_ascii_alphanumeric() || b"./#,():+@='&_-".contains(&b)
             })
         })
-        && !loose_underscore(text)
+        && !loose(text)
 }
 
 /// Text a fenced block shows as written, as `answer::permit_body` takes a policy.
@@ -160,7 +167,7 @@ fn folder(text: &str) -> bool {
 fn word(text: &str) -> bool {
     text.len() <= LINE
         && all(text, |b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        && !loose_underscore(text)
+        && !loose(text)
 }
 
 /// 1 to `most` of them, no two the same.
@@ -172,7 +179,7 @@ fn some_unlike<'a>(texts: impl IntoIterator<Item = &'a String>, most: usize) -> 
 
 impl Model {
     fn shows(&self) -> bool {
-        let options = self.options.as_deref().unwrap_or_default();
+        let options = &self.options;
         let ids: BTreeSet<&str> = options.iter().map(|option| option.id.as_str()).collect();
         word(&self.instance_id)
             && self.model.len() <= LINE
@@ -180,7 +187,7 @@ impl Model {
             && all(&self.model, |b| {
                 b.is_ascii_alphanumeric() || b"._/:@[]-".contains(&b)
             })
-            && !loose_underscore(&self.model)
+            && !loose(&self.model)
             && options.len() <= 10
             && ids.len() == options.len()
             && options.iter().all(|option| {
@@ -194,7 +201,7 @@ impl Model {
 
     fn words(&self) -> String {
         let mut words = format!("{} on {}", self.model, self.instance_id);
-        for ModelOption { id, value } in self.options.as_deref().unwrap_or_default() {
+        for ModelOption { id, value } in &self.options {
             words.push_str(&match value {
                 OptionValue::Word(value) => format!(", {id}={value}"),
                 OptionValue::Switch(on) => format!(", {id} {}", if *on { "on" } else { "off" }),
@@ -337,6 +344,17 @@ impl Settings {
     }
 }
 
+/// The settings `value` holds, if it is a project's and a card can show each as written.
+pub fn parse(value: &Value) -> Result<Settings, String> {
+    // Never serde's words: they quote what the question holds.
+    let settings = Settings::deserialize(value)
+        .map_err(|_| "the question's settings aren't a project's".to_owned())?;
+    match settings.problem() {
+        Some(name) => Err(format!("the question's {name} isn't one a card can show")),
+        None => Ok(settings),
+    }
+}
+
 /// The settings the owner said Yes to in `run`, a live run of the setup workflow, or why there
 /// are none. `reviewers` is the fewest the gate takes.
 pub fn agreed(
@@ -363,14 +381,7 @@ pub fn agreed(
         .as_object()
         .filter(|data| data.len() == 2)
         .ok_or("the question holds something else than settings and a body")?;
-    // Never serde's words: they quote what the question holds.
-    let settings: Settings = data
-        .get("settings")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .ok_or("the question's settings aren't a project's")?;
-    if let Some(name) = settings.problem() {
-        return Err(format!("the question's {name} isn't one a card can show"));
-    }
+    let settings = parse(data.get("settings").unwrap_or(&Value::Null))?;
     if data.get("body").and_then(Value::as_str) != Some(settings.body().as_str()) {
         return Err("the question didn't show the owner exactly its settings".into());
     }
@@ -467,6 +478,14 @@ mod tests {
         let cards = cards();
         let take = |value: Value| serde_json::from_value::<Settings>(value).is_ok();
         assert!(take(cards["settings"].clone()));
+        let builder = |options| {
+            let model = json!({"instanceId": "a", "model": "b", "options": options});
+            parse(&changed(&cards, &json!({"builder": model}))).unwrap()
+        };
+        assert_eq!(builder(json!([])), {
+            let model = json!({"instanceId": "a", "model": "b"});
+            parse(&changed(&cards, &json!({"builder": model}))).unwrap()
+        });
         for change in [
             json!({"command": "x"}),
             json!({"dailyUsdMicros": 1.5}),

@@ -29,14 +29,17 @@ const CENT = 10_000;
 /** The gate's own status, which can't wait for itself. */
 const GATE = "loop/gate";
 
-/** `_` opens or closes emphasis but between two letters or digits. */
-const looseUnderscore = /(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/;
+/**
+ * What an app could show as something else: a `_` not between letters or digits can open or close
+ * emphasis, and a `/` that starts a path or a URL makes a link, which may show its end alone.
+ */
+const loose = /(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|(?<![A-Za-z0-9._-])\/(?=[^ ])/;
 
 /** One line both apps show as written, whatever stands in it: the characters no Markdown reads. */
 export const showsAsWritten = (text: string, most: number = MOST.line) =>
   text.length <= most &&
   /^[A-Za-z0-9./#,():+@='&_-]+(?: [A-Za-z0-9./#,():+@='&_-]+)*$/.test(text) &&
-  !looseUnderscore.test(text);
+  !loose.test(text);
 
 /** Text a fenced block shows as written: nothing in it ends the block or hides a part. */
 export const fencedAsWritten = (text: string, most: number) =>
@@ -70,11 +73,9 @@ const isId = (text: string) => /^[A-Za-z0-9-]{1,100}$/.test(text);
 export const isEntryName = (text: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(text);
 
 export const isModelName = (text: string) =>
-  text.length <= MOST.line &&
-  /^[A-Za-z0-9][A-Za-z0-9._/:@[\]-]*$/.test(text) &&
-  !looseUnderscore.test(text);
+  text.length <= MOST.line && /^[A-Za-z0-9][A-Za-z0-9._/:@[\]-]*$/.test(text) && !loose.test(text);
 const isWord = (text: string) =>
-  text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !looseUnderscore.test(text);
+  text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !loose.test(text);
 
 const modelProblem = (model: ProjectSetupModel) =>
   !isWord(model.instanceId) || !isModelName(model.model)

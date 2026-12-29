@@ -102,7 +102,7 @@
         "repo": "example/new.repo_1",
         "base": "release/v1.2",
         "dailyUsdMicros": 1050000,
-        "checks": ["Test (linux, 3.12) + a=b @c's & d"],
+        "checks": ["Test (linux, 3.12) + a=b @c's & d", "Build / ./a.ts /"],
         "buildersChangeChecks": true,
         "builder": {
           "instanceId": "builder",
@@ -128,6 +128,7 @@
         "- Finished changes merge into: release/v1.2",
         "- Its agents may spend each day: 1.05 US dollars",
         "- Must pass before a merge: Test (linux, 3.12) + a=b @c's & d",
+        "- Must pass before a merge: Build / ./a.ts /",
         "- Its builders may change the files that define the checks, so look at such a change before you say Yes to it",
         "- Planner: model-a on planner, effort=high",
         "- Builder: model-b on builder, fast on",
@@ -416,6 +417,42 @@
     {
       "choice": "checks",
       "change": {
+        "checks": ["a,/x"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["https://example.com/a"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["a//b"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["(/etc/x.ts)"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["x /etc/x.ts"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
+        "checks": ["/etc/x.ts"]
+      }
+    },
+    {
+      "choice": "checks",
+      "change": {
         "checks": []
       }
     },
@@ -537,6 +574,15 @@
       "choice": "checks",
       "change": {
         "checks": [""]
+      }
+    },
+    {
+      "choice": "planner",
+      "change": {
+        "planner": {
+          "instanceId": "a",
+          "model": "m:/x.ts"
+        }
       }
     },
     {
