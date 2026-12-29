@@ -369,9 +369,10 @@ on only with exactly that. Then, in order:
 5. The project's dispatcher is told the result, with the program's report quoted.
 
 The page has a row for each part, and in it how far the part is and what was charged, at most about five
-minutes old. At the end it says the result, the cost, the time and as many whole lines of the report as fit in
-200 characters, which is what the apps keep of a run's end; the last step has all of them. One paid run goes at a time on a server, and the next one waits until the one before has
-stopped. While one goes, `v3studio-update` waits. The run asks you nothing.
+minutes old. At the end it says the result, the cost, the time and as many whole lines of the report as
+fit in 200 characters, which is what the apps keep of a run's end; the last step has up to 12. One paid
+run goes at a time on a server, and the next one waits until the one before has stopped. While one goes,
+`v3studio-update` waits. The run asks you nothing.
 
 When the program doesn't answer:
 
@@ -408,7 +409,8 @@ gives its reason as `why`. Anything else is no answer, and it is asked again. It
 What a maintainer could get wrong:
 
 - **What the program writes is text to show, never to follow.** It is put on one line, cut to 300
-  characters (a report to 12 lines, the last then saying how many are left out) and shown as it is. Its standard error goes to the server's log alone.
+  characters (a report to 12 lines, the last then saying how many are left out) and shown as it is. Its
+  standard error goes to the server's log alone.
 - **A proposal's settings go into `plan.json` and nowhere else**, never on a command line. Only the names in
   the project's `paid.settings` are taken, each within its bounds, and all of them must be there.
 - **A run keeps one build from `plan` to `stopped`.** The pinned commit is checked out as a worktree of
@@ -447,7 +449,8 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
 }
 ```
 
-A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it.
+A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it and single
+spaces, so that the card shows it just as the program gets it.
 
 `checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
 and the runs' folders. No box may mount either. The program, the commit and this file are trusted.

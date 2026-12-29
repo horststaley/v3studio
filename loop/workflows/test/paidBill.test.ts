@@ -150,7 +150,11 @@ describe("a proposal's settings", () => {
             [{ ...settings, asks: "Is it short?\n--most 9" }, '"asks"'],
             [{ ...settings, asks: "Is it \u202eshort?" }, '"asks"'],
             [{ ...settings, asks: "x".repeat(81) }, '"asks"'],
+            // The card would show each of these otherwise than the program gets it.
             [{ ...settings, asks: " " }, '"asks"'],
+            [{ ...settings, asks: "Is it  short?" }, '"asks"'],
+            [{ ...settings, asks: "Is it\u00a0short?" }, '"asks"'],
+            [{ ...settings, asks: "Is it short? " }, '"asks"'],
             [{ ...settings, asks: 7 }, '"asks"'],
             [{ ...settings, extra: 1 }, '"extra"'],
             [{ passes: 2, words: "short", asks: "Why?" }, '"learning_rate"'],

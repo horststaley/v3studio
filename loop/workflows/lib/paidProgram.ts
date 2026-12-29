@@ -164,11 +164,14 @@ const takes = (setting: Paid["settings"][string]) =>
   setting.kind === "choice"
     ? `one of ${setting.of.map((one) => JSON.stringify(one)).join(", ")}`
     : setting.kind === "text"
-      ? `one line of text, 1 to ${setting.most} characters, all of them visible`
+      ? `one line of text, 1 to ${setting.most} characters, nothing invisible, single spaces`
       : `a ${setting.kind === "whole" ? "whole number" : "number"} from ${setting.min} to ${setting.max}`;
-/** Text on one line that shows all it holds: no break, no control, nothing invisible. */
+/** Text that a card shows just as it is: on one line, nothing invisible, no space but single ones. */
 const isLine = (text: string) =>
-  text.trim() !== "" && !/[\t\n\r]/.test(text) && text.isWellFormed() && spelled(text) === text;
+  text !== "" &&
+  text.isWellFormed() &&
+  spelled(text) === text &&
+  text.replace(/\s+/g, " ").trim() === text;
 const fits = (setting: Paid["settings"][string], value: unknown) =>
   setting.kind === "choice"
     ? typeof value === "string" && setting.of.includes(value)

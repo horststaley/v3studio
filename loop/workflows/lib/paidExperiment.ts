@@ -137,7 +137,7 @@ const RESULTS = {
 
 /** The apps keep this much of what a run came to. */
 const ENDING_MOST = 200;
-const MORE = " Its last step has the whole report.";
+const MORE = " Its last step has more of the report.";
 /** What a run came to, with its report as far as whole lines of it fit. */
 const ending = (ended: {
   readonly result: string;
