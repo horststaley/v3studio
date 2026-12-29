@@ -887,7 +887,7 @@ const CLAUDE_CODE_PRESET_TOOLS = {
  * What a workflow's reviewer step may not call, so one review stays one: helper agents, workflows,
  * and Claude Code's review commands, which run a review of their own even without the Agent tool.
  */
-export const REVIEWER_DISALLOWED_TOOLS = [
+const REVIEWER_DISALLOWED_TOOLS = [
   "Agent",
   "Workflow",
   "Skill(code-review)",
