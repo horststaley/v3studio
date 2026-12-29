@@ -257,6 +257,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       text: "The remotes of the project's folder on this server couldn't be read.",
       todo: "Check that the folder is there and is a git repository. Then look again.",
     });
+  } else if (repo === null && facts.repos.values.length > 0) {
+    stop(true, {
+      text: "The repository has a name on GitHub that a card can't show.",
+      todo: "Rename it there to letters, digits, dots and dashes, and change the address of the clone's remote to that.",
+    });
   } else if (repo === null) {
     stop(true, {
       text: "The project's folder on this server has no remote on GitHub.",
@@ -271,8 +276,10 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
         todo: "Take it out of the archive first.",
         url: `https://github.com/${repo}/settings`,
       });
-      stop(github.name !== repo && showsAsWritten(github.name, 140), {
-        text: `GitHub calls the repository ${github.name} now.`,
+      stop(github.name !== repo, {
+        text: showsAsWritten(github.name, 140)
+          ? `GitHub calls the repository ${github.name} now.`
+          : "The repository has another name on GitHub now, one that a card can't show.",
         todo: "Change the address of the clone's remote on the server to the new name.",
       });
       stop(github.branches.length === 0, {
@@ -377,7 +384,11 @@ export const notYetIn = (
     ...(workspace !== undefined && !workspace.roles.includes("dispatcher")
       ? [{ text: `It can't have a dispatcher: ${workspace.name} has no box for one.` }]
       : workspace !== undefined && server?.homes === false
-        ? [{ text: "It can't have a dispatcher: the server has no homes for them." }]
+        ? [
+            {
+              text: "A dispatcher of it would keep no files from one run to the next: the server has no homes for them.",
+            },
+          ]
         : []),
     { text: "Nothing here checks it on a phone or a Mac." },
   ];

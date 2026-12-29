@@ -349,7 +349,7 @@ impl Settings {
             None => lines.extend(["", "This files no first ticket."].map(String::from)),
         }
         lines.push(String::new());
-        lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.".into());
+        lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.".into());
         lines.extend(["", "The exact names, for the record:", ""].map(String::from));
         lines.push(format!("- Planner: {}", self.planner.exactly()));
         lines.push(format!("- Builder: {}", self.builder.exactly()));

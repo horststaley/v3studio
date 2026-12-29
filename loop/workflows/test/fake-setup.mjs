@@ -88,7 +88,7 @@ const answer = (json) => end(0, JSON.stringify(json));
 const refuse = (status, message) =>
   end(1, JSON.stringify({ message }), `gh: ${message} (HTTP ${status})`);
 if (github.signedOut) end(4, "", "To get started with GitHub CLI, please run: gh auth login");
-const repo = `repos/${github.repo.full_name}`;
+const repo = `repos/${github.was ?? github.repo.full_name}`;
 const [where, query = ""] = path.split("?");
 if (method === "PUT" && where.startsWith("user/installations/")) {
   if (!github.letsIn) refuse(403, "Resource not accessible");

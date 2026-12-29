@@ -70,6 +70,8 @@ const start = () => ({
       ".github/workflows/ci.yml": "jobs:\n  test:\n    name: Test",
       "src/index.ts": "export const nothing = 1;",
     }) as Record<string, ReturnType<typeof file>>,
+    /** The name GitHub still answers to, once the repository has another. */
+    was: null as string | null,
     rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,
     /** Whether each GitHub App reaches the repository, and whether this sign-in can let them in. */
     loopIn: true,
