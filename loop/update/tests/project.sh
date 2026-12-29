@@ -174,7 +174,7 @@ unchanged 1 "didn't show the owner exactly" add run-1
 test_ "it ends with 3 for an App without access, and with 4 while an agent works"
 ask 0
 mv /srv/loop/installation.json /srv/loop/away
-unchanged 3 'RESULT {"app":{.*"slug":"loop-app"},"home":null}' add run-1
+unchanged 3 'RESULT {"app":{.*"slug":"loop-app","installation":null,"lacks":\[\]},"home":null}' add run-1
 mv /srv/loop/away /srv/loop/installation.json
 sql "INSERT INTO workflow_runs VALUES ('r', 'A made-up ticket', 'running', NULL)"
 sql "INSERT INTO workflow_steps VALUES ('r', 'build', 'agent', 'running')"
