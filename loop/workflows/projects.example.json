@@ -65,6 +65,7 @@
         { "name": "second", "model": { "instanceId": "codex", "model": "gpt-5" } }
       ],
       "pictures": { "paths": ["apps/web/**"], "phone": ["apps/mobile/**"], "seeing": ["first"] },
+      "review_order": "turns",
       "rounds": 3,
       "merge_method": "squash",
       "timeouts": {

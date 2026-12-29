@@ -895,7 +895,7 @@ it.effect("a question takes an answer only to the asking it names, by signal or 
   ),
 );
 
-it.effect("a database whose labels are from before sections gets them, and keeps its words", () =>
+it.effect("a database whose labels are from before a column gets it, and keeps its words", () =>
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
@@ -906,6 +906,7 @@ it.effect("a database whose labels are from before sections gets them, and keeps
         task: null,
         taskPoints: [],
         together: null,
+        waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
         section: "Checking the release",
         sectionStopped: "The check stopped",
         bookkeeping: false,
@@ -914,14 +915,27 @@ it.effect("a database whose labels are from before sections gets them, and keeps
       yield* store.stepStarted("r1", "before", "step", label);
       yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section`;
       yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section_stopped`;
+      yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN waiting_json`;
       const again = yield* WorkflowStore.make;
       yield* again.stepStarted("r1", "after", "step", label);
       const steps = yield* again.steps("r1");
       assert.deepStrictEqual(
-        steps.map((step) => [step.name, step.title, step.section, step.section_stopped]),
+        steps.map((step) => [
+          step.name,
+          step.title,
+          step.section,
+          step.section_stopped,
+          step.waiting_json,
+        ]),
         [
-          ["before", "Building it", null, null],
-          ["after", "Building it", "Checking the release", "The check stopped"],
+          ["before", "Building it", null, null, null],
+          [
+            "after",
+            "Building it",
+            "Checking the release",
+            "The check stopped",
+            JSON.stringify(label.waiting),
+          ],
         ],
       );
     }),

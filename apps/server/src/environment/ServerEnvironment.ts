@@ -334,6 +334,7 @@ export const make = Effect.gen(function* () {
       runScopedThreadWait: true,
       workflowRoles: true,
       workflowStepContinue: true,
+      workflowReviewerAlone: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,
       mcpHostedApproval: true,

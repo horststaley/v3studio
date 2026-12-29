@@ -122,7 +122,7 @@ describe("a change to the ticket the owner approved during its run", () => {
       { "review/2/reviewer-1": [{ body: NEW }] },
       {
         project: { rounds: 1 },
-        changes: ["review/1/reviewer-1", "review/2/reviewer-1"],
+        changes: ["review/1/reviewer-1", "review/2/reviewer-2"],
         answer: (name) =>
           name === "stuck/2"
             ? { choice: "Go on with an instruction", reason: "Keep the helper." }
@@ -321,7 +321,13 @@ describe("a ticket whose text no one approved anew", () => {
     expect(step(ended, "ticket/1")?.outcome).toContain("edited without your Yes");
     // The later looks find the same edit and have nothing new to say.
     expect(step(ended, "ticket/2")?.bookkeeping).toBe(true);
-    expect(ended.world.agentStarts).toHaveLength(7);
+    expect(ended.world.agentStarts).toEqual([
+      "dispatch",
+      "build",
+      "review/1/reviewer-1",
+      "fix/1",
+      ...REVIEWS(2),
+    ]);
     expect(merged(ended.world)).toEqual([H2]);
   });
 

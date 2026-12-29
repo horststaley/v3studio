@@ -3,6 +3,7 @@ import {
   WorkflowRunStatus,
   workflowResultCut,
   workflowStepShown,
+  workflowStepWaiting,
   workflowStepWords,
 } from "@t3tools/contracts/workflow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -86,6 +87,9 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
     if (step.status === "running" && step.task !== undefined) {
       yield* Console.log(`             asked to: ${step.task}`);
       for (const point of step.taskPoints ?? []) yield* Console.log(`             - ${point}`);
+    }
+    for (const one of workflowStepWaiting(result.run, step)) {
+      yield* Console.log(`             ${one.title}: ${one.note}`);
     }
     for (const point of step.status === "running" ? [] : (step.points ?? [])) {
       yield* Console.log(`             - ${point}`);

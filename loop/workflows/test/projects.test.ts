@@ -570,6 +570,34 @@ describe("reviewers in the app", () => {
     }),
   );
 
+  it.effect("review in the order the app has them, one after another unless it says at once", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const store = WorkflowSettings.memoryStore();
+      const { shared, entries } = declared().now();
+      const { on, values } = entries["example"]!;
+      // Saved before there was a choice.
+      const { review_order: _, ...old } = values;
+      yield* store.insert(
+        "loop",
+        0,
+        { shared, entries: { example: { on, values: old } } },
+        owner,
+        null,
+      );
+      const app = yield* inApp(store);
+      expect((yield* app.project).review_order).toBe("turns");
+      const [first, second] = yield* app.slots;
+      yield* app.save([second!, first!]);
+      expect((yield* app.project).reviewers.map((each) => each.model.model)).toEqual([
+        second!.model.model,
+        first!.model.model,
+      ]);
+      const atOnce = savedAs((now) => ({ ...now, review_order: "together" }));
+      expect((yield* readProject(atOnce, "example")).review_order).toBe("together");
+    }),
+  );
+
   it.effect("are never fewer than two, two on one model, or silent about pictures", () =>
     Effect.gen(function* () {
       settingsWith({});

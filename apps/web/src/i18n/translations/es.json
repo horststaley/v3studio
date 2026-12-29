@@ -13095,6 +13095,8 @@
   "ac3140520860ff19": "semanas",
   "420d6223a90d1083": "Unidad",
   "81d6edcfb8f05e58": "Elige primero el proyecto.",
+  "e44ced980f101b79": ["Subir el revisor ", ["number"]],
+  "0b95ffd7915a3ab4": ["Bajar el revisor ", ["number"]],
   "73c9cd1de8c1ccb8": ["Revisor ", ["number"]],
   "ef60038b86663ca0": ["Revisor ", ["number"], " (ahora ", ["moved"], ")"],
   "f11cf2d377a54037": [["where"], ["who"], ": ahora mira las imágenes"],

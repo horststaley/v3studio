@@ -13360,6 +13360,8 @@
   "ac3140520860ff19": "Wochen",
   "420d6223a90d1083": "Einheit",
   "81d6edcfb8f05e58": "Wähle zuerst das Projekt.",
+  "e44ced980f101b79": ["Reviewer ", ["number"], " nach oben"],
+  "0b95ffd7915a3ab4": ["Reviewer ", ["number"], " nach unten"],
   "73c9cd1de8c1ccb8": ["Reviewer ", ["number"]],
   "ef60038b86663ca0": ["Reviewer ", ["number"], " (jetzt ", ["moved"], ")"],
   "f11cf2d377a54037": [["where"], ["who"], ": sieht sich jetzt Bilder an"],

@@ -22,6 +22,7 @@ import {
 import * as cards from "./lib/cards.ts";
 import {
   afterReviews,
+  approves,
   asksSooner,
   branchesOf,
   branchOf,
@@ -1121,53 +1122,73 @@ export const ticket = workflow(
       }
       // Once for all of the round's reviewers, so they judge by one text.
       yield* ticketChanged(`ticket/${round}`, round);
-      const verdicts = yield* Effect.forEach(
-        p.reviewers,
-        (reviewer) =>
-          Effect.gen(function* () {
-            const who = reviewerWord.get(reviewer.name) ?? reviewer.name;
-            const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
-              role: "reviewer",
-              project: p.project,
-              ...(p.environment === undefined ? {} : { environment: p.environment }),
-              model: reviewer.model,
-              workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-              brief: reviewerBrief(
-                p.templates,
-                ticketText,
-                {
-                  ...at,
-                  branch,
-                  pr: number,
-                  head,
-                  round,
-                  screens: p.pictures?.paths,
-                  seesImages: p.pictures?.seeing?.includes(reviewer.name),
-                },
-                earlier,
-                instructions,
-              ),
-              returns: Verdict,
-              timeout: span(p.timeouts.review),
-              label: {
-                title: `${who} is reviewing`,
-                task: words.reviewTask(number, head, round),
-                together: words.reviewsTogether(p.reviewers.length),
-                group: words.round(round),
-                outcome: words.verdictOutcome(who, head),
-              },
-            });
-            // Kept as each review returns, so a sibling that fails can't lose it. Not under
-            // `review/`: the warden reads every step there as a review.
-            yield* step(
-              `kept/review/${round}/${reviewer.name}`,
-              { returns: Schema.Void, label: saved },
-              remember(run.id, reviewed.thread),
-            );
-            return { reviewer: reviewer.name, verdict: reviewed.value };
-          }),
-        { concurrency: "unbounded" },
-      );
+      const turns = p.review_order === "turns";
+      const reviewing = Effect.fn("reviewing")(function* (
+        reviewer: Project["reviewers"][number],
+        index: number,
+      ) {
+        const who = reviewerWord.get(reviewer.name) ?? reviewer.name;
+        const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
+          role: "reviewer",
+          project: p.project,
+          ...(p.environment === undefined ? {} : { environment: p.environment }),
+          model: reviewer.model,
+          workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
+          brief: reviewerBrief(
+            p.templates,
+            ticketText,
+            {
+              ...at,
+              branch,
+              pr: number,
+              head,
+              round,
+              screens: p.pictures?.paths,
+              seesImages: p.pictures?.seeing?.includes(reviewer.name),
+            },
+            earlier,
+            instructions,
+          ),
+          returns: Verdict,
+          timeout: span(p.timeouts.review),
+          label: {
+            title: `${who} is reviewing`,
+            task: words.reviewTask(number, head, round),
+            ...(turns
+              ? {
+                  waiting: words.reviewsWaiting(
+                    p.reviewers,
+                    index,
+                    (name) => reviewerWord.get(name) ?? name,
+                  ),
+                }
+              : { together: words.reviewsTogether(p.reviewers.length) }),
+            group: words.round(round),
+            outcome: words.verdictOutcome(who, head),
+          },
+        });
+        // Kept as each review returns, so a sibling that fails can't lose it. Not under
+        // `review/`: the warden reads every step there as a review.
+        yield* step(
+          `kept/review/${round}/${reviewer.name}`,
+          { returns: Schema.Void, label: saved },
+          remember(run.id, reviewed.thread),
+        );
+        return { reviewer: reviewer.name, verdict: reviewed.value };
+      });
+      const verdicts: Array<{ reviewer: string; verdict: Verdict }> = [];
+      if (turns) {
+        for (const [index, reviewer] of p.reviewers.entries()) {
+          const review = yield* reviewing(reviewer, index);
+          verdicts.push(review);
+          // The builder gets it at once, and the next version starts with the first reviewer again.
+          if (!approves(head, review.verdict)) break;
+        }
+      } else {
+        verdicts.push(
+          ...(yield* Effect.forEach(p.reviewers, reviewing, { concurrency: "unbounded" })),
+        );
+      }
       const now = yield* step(
         `head/${round}`,
         {
@@ -1214,6 +1235,9 @@ export const ticket = workflow(
               who: reviewerWord.get(reviewer) ?? reviewer,
               verdict,
             })),
+            unasked: p.reviewers
+              .slice(verdicts.length)
+              .map((reviewer) => reviewerWord.get(reviewer.name) ?? reviewer.name),
           }),
         );
       }
