@@ -32,6 +32,7 @@ import {
 } from "@t3tools/client-runtime/workflow-list";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
   type WorkflowRunReference,
   type WorkflowRunSubject,
@@ -49,6 +50,7 @@ import {
   FileCode2Icon,
   Maximize2Icon,
   PanelsTopLeftIcon,
+  PlusIcon,
 } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -73,6 +75,7 @@ import { Kbd } from "../ui/kbd";
 import { ScrollArea } from "../ui/scroll-area";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
+import { useProjectsSetUp } from "./useProjectSetup";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import {
   useOpenReferencePage,
@@ -215,6 +218,7 @@ export function WorkflowInbox({
   onCloseLinked,
   onOpenThread,
   onOpenDefinitions,
+  onSetUpProject,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: WorkflowListTab;
@@ -238,6 +242,8 @@ export function WorkflowInbox({
   /** Shows an agent step's thread in place of the detail, on the environment it runs in. */
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
   readonly onOpenDefinitions: () => void;
+  /** Goes to a project's setup: the one named, or one to pick. */
+  readonly onSetUpProject: (projectId: string | null) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -335,6 +341,7 @@ export function WorkflowInbox({
   };
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const projects = useProjects();
+  const projectsSetUp = useProjectsSetUp(environmentId);
   const threadByKey = new Map(
     threads.map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
   );
@@ -1021,6 +1028,15 @@ export function WorkflowInbox({
       }
     />
   );
+  // A list whose one entry is a setup under way has it to show instead.
+  const setsUp = snapshot?.runs.some((run) => run.workflow === PROJECT_SETUP_WORKFLOW) === true;
+  const noneSetUp = projectsSetUp?.size === 0 && !setsUp;
+  const setUpButton = (
+    <Button size="lg" onClick={() => onSetUpProject(null)}>
+      <PlusIcon />
+      <T>Set up a project</T>
+    </Button>
+  );
   if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
     // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
     if (viewer !== null) {
@@ -1054,7 +1070,9 @@ export function WorkflowInbox({
               </a>
             </T>
           }
-        />
+        >
+          {setUpButton}
+        </WorkflowsEmpty>
       </div>
     );
   }
@@ -1133,6 +1151,15 @@ export function WorkflowInbox({
                   />
                 </div>
               ))}
+            </div>
+          ) : items.length === 0 && noneSetUp && filter === "" ? (
+            <div className="flex flex-1 flex-col items-center gap-4 px-6 py-10 text-center text-sm text-muted-foreground">
+              <p>
+                <T>
+                  Set up a project, and agents work on its tickets while you decide what matters.
+                </T>
+              </p>
+              {setUpButton}
             </div>
           ) : items.length === 0 ? (
             <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
@@ -1214,6 +1241,7 @@ export function WorkflowInbox({
                       pending={pending.get(askKey) ?? null}
                       failed={errors.has(askKey)}
                       onPick={() => pick(row.key)}
+                      onSetUpProject={onSetUpProject}
                     />
                   );
                 }}
@@ -1390,6 +1418,7 @@ function InboxRowItem({
   pending,
   failed,
   onPick,
+  onSetUpProject,
 }: {
   readonly row: WorkflowInboxRow;
   /** The project's name, on a row that stands under no heading of it. */
@@ -1403,10 +1432,12 @@ function InboxRowItem({
   readonly pending: string | null;
   readonly failed: boolean;
   readonly onPick: () => void;
+  readonly onSetUpProject: (projectId: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const { unfinishedSetup } = row;
   const words = workflowListWords(row, workflows, m, { locale, nowMs });
   return (
     <div
@@ -1458,6 +1489,20 @@ function InboxRowItem({
           <span dir="auto" className="max-w-32 shrink-0 truncate">
             {project}
           </span>
+        )}
+        {unfinishedSetup === undefined ? null : (
+          // The keyboard has the same button on the run's own page: the list's keys pick rows.
+          <Button
+            size="xs"
+            variant="outline"
+            tabIndex={-1}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSetUpProject(unfinishedSetup);
+            }}
+          >
+            <T context="continue a project's setup that isn't finished">Go on</T>
+          </Button>
         )}
       </span>
     </div>

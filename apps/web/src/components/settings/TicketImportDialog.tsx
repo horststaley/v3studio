@@ -37,6 +37,24 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { SettingsRow } from "./settingsLayout";
 
+export function TicketImportDialog({
+  environmentId,
+  open,
+  onOpenChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-xl">
+        {open ? <TicketImportSession environmentId={environmentId} /> : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 /** Opens the page that brings a Linear project's tickets over to V3 Studio's tracker. */
 export function TicketImportRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -52,11 +70,7 @@ export function TicketImportRow({ environmentId }: { readonly environmentId: Env
           </Button>
         }
       />
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="max-w-xl">
-          {open ? <TicketImportSession environmentId={environmentId} /> : null}
-        </DialogPopup>
-      </Dialog>
+      <TicketImportDialog environmentId={environmentId} open={open} onOpenChange={setOpen} />
     </>
   );
 }

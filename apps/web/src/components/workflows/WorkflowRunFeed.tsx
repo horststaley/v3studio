@@ -7,7 +7,13 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  projectSetupUnfinished,
+  readSetupResult,
+  setupProjectOf,
+} from "@t3tools/client-runtime/project-setup";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type {
   WorkflowQuestion,
   WorkflowRun,
@@ -112,6 +118,7 @@ import {
   workflowPicturedSteps,
   type WorkflowFeedSection,
 } from "@t3tools/client-runtime/workflows";
+import { ProjectSetupOutcome } from "./ProjectSetupOutcome";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { hasWorkflowLinkText } from "./workflowInbox.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
@@ -340,6 +347,7 @@ export function WorkflowRunFeed({
     reportFailure(gt`Could not cancel the run`, result);
   };
   const ended = run.endedAt !== null;
+  const setupProject = run.workflow === PROJECT_SETUP_WORKFLOW ? setupProjectOf(run) : null;
   const ranMs = ended
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
@@ -474,7 +482,7 @@ export function WorkflowRunFeed({
     beats.filter((beat) => beat.kind === "agent" && beat.status === "completed"),
   );
   const finishedFocus =
-    run.status !== "completed" || resultSaysMore || lastAgent === undefined
+    setupProject !== null || run.status !== "completed" || resultSaysMore || lastAgent === undefined
       ? "end"
       : `step:${lastAgent.name}`;
   const focus =
@@ -500,8 +508,10 @@ export function WorkflowRunFeed({
     // question is answered where it is, so the page stays put.
     if (!asks) panel.current?.scrollIntoView({ block: "nearest" });
   };
-  const endWord =
-    run.status === "completed"
+  const unfinished = projectSetupUnfinished(run);
+  const endWord = unfinished
+    ? gt({ context: "a project's setup that is still to go on" })`Not finished`
+    : run.status === "completed"
       ? gt({ context: "how a workflow run ended" })`Finished`
       : run.status === "stopped"
         ? gt({ context: "how a workflow run ended" })`Stopped`
@@ -788,10 +798,10 @@ export function WorkflowRunFeed({
               ) : asking ? null : focus === "pause" ? (
                 pause(workflowPausedStepLabel(run), run.pauses, workflowPauseDetail(run))
               ) : focus === "end" ? (
-                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
+                <FeedCard tone={run.status === "completed" && !unfinished ? "done" : "plain"}>
                   <CardHead
                     mark={
-                      run.status === "completed" ? (
+                      run.status === "completed" && !unfinished ? (
                         <CheckIcon className="size-3.5 text-success-foreground" />
                       ) : null
                     }
@@ -802,10 +812,22 @@ export function WorkflowRunFeed({
                   {endDetail ? (
                     <p className="mt-3 text-sm break-words whitespace-pre-wrap">{endDetail}</p>
                   ) : null}
-                  <ResultLines lines={resultLines} />
-                  {workflowResultBeyondWords(result) ? (
-                    <WorkflowDetails lines={workflowResultLines(result, m)} />
-                  ) : null}
+                  {setupProject !== null ? (
+                    <div className="mt-4">
+                      <ProjectSetupOutcome
+                        environmentId={environmentId}
+                        projectId={ProjectId.make(setupProject)}
+                        result={readSetupResult(detail.data?.run ?? run)}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <ResultLines lines={resultLines} />
+                      {workflowResultBeyondWords(result) ? (
+                        <WorkflowDetails lines={workflowResultLines(result, m)} />
+                      ) : null}
+                    </>
+                  )}
                 </FeedCard>
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -968,7 +990,7 @@ function TimelineRow({
       type="button"
       aria-current={selected}
       className={cn(
-        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-left",
+        "group/row relative flex w-full min-w-0 cursor-pointer items-start gap-2.5 pe-2 text-left",
         sub ? "py-1 ps-1" : "py-1.5",
         enters ? "motion-safe:animate-step-in" : null,
       )}
@@ -1016,7 +1038,7 @@ function TimelineRow({
           <span
             dir="auto"
             className={cn(
-              "min-w-0 truncate text-sm",
+              "min-w-0 text-sm break-words",
               live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
             )}
           >
@@ -1036,15 +1058,23 @@ function TimelineRow({
         ) : null}
       </span>
       {verb ? (
-        <span className={cn("relative max-w-[40%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
+        <span
+          className={cn(
+            "relative max-w-[40%] shrink-0 truncate text-xs leading-5",
+            VERB_TONE[verbTone],
+          )}
+        >
           {verb}
         </span>
       ) : null}
-      <span className="relative min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+      <span className="relative min-w-12 shrink-0 text-right text-xs leading-5 text-muted-foreground tabular-nums">
         {duration ?? ""}
       </span>
       {/* Points at the pane beside the timeline; no background moves on its own. */}
-      <span aria-hidden className="relative hidden w-3 shrink-0 place-items-center @2xl/feed:grid">
+      <span
+        aria-hidden
+        className="relative hidden h-5 w-3 shrink-0 place-items-center @2xl/feed:grid"
+      >
         {selected || current ? (
           <ChevronRightIcon
             className={cn("size-3", selected ? "text-foreground" : "text-muted-foreground")}

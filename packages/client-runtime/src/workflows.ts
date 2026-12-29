@@ -28,6 +28,7 @@ import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { projectSetupUnfinished } from "./projectSetup.ts";
 import { oldGateRefusal, oldGateWords } from "./workflowGate.ts";
 
 export interface WorkflowQuestionChoice {
@@ -580,7 +581,8 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: {
-    readonly run: Pick<WorkflowRun, "status" | "detail">;
+    readonly run: Pick<WorkflowRun, "status" | "detail"> &
+      Partial<Pick<WorkflowRun, "workflow" | "result">>;
     readonly questions: ReadonlyArray<unknown>;
     readonly children: ReadonlyArray<WorkflowRunNode>;
   },
@@ -627,7 +629,14 @@ export function workflowRunState(
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
-      return { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
+      return projectSetupUnfinished(run)
+        ? {
+            word: resolve(
+              msg({ context: "a project's setup that is still to go on" })`Not finished`,
+            ),
+            tone: "quiet",
+          }
+        : { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
     case "stopped":
       return { word: resolve(msg({ context: "workflow run status" })`Stopped`), tone: "quiet" };
     case "skipped":

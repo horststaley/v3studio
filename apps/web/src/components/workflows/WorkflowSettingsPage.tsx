@@ -45,6 +45,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, type RefObject, type SetStateAction, useRef, useState } from "react";
 
+import { PROJECT_SETTINGS } from "@t3tools/client-runtime/project-setup";
+
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
@@ -169,6 +171,7 @@ export function WorkflowSettingsPage({
   away,
   onPickEntry,
   onOpenBrief,
+  onSetUpProject,
 }: {
   readonly environmentId: EnvironmentId;
   readonly entry: string | null;
@@ -178,6 +181,7 @@ export function WorkflowSettingsPage({
   readonly away: string | null;
   readonly onPickEntry: (entry: string | null) => void;
   readonly onOpenBrief: (entry: string, brief: string | null) => void;
+  readonly onSetUpProject: () => void;
 }) {
   const gt = useGT();
   // Held above the forms, which start again whenever the server has new values.
@@ -268,6 +272,7 @@ export function WorkflowSettingsPage({
           failedRef={failedRef}
           returnToRef={returnToRef}
           onPickEntry={onPickEntry}
+          onSetUpProject={onSetUpProject}
           onOpenBrief={(at, opened) => {
             // An edit nothing was typed in doesn't wait for the next visit.
             if (edit?.made === null && !unsaved) setEdit(null);
@@ -297,6 +302,7 @@ function GroupEditor({
   returnToRef,
   onPickEntry,
   onOpenBrief,
+  onSetUpProject,
 }: {
   readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
@@ -320,6 +326,7 @@ function GroupEditor({
   readonly returnToRef: RefObject<string | null>;
   readonly onPickEntry: (entry: string | null) => void;
   readonly onOpenBrief: (entry: string, brief: string | null) => void;
+  readonly onSetUpProject: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -465,19 +472,25 @@ function GroupEditor({
     }));
     onPickEntry(name);
   };
+  // A project of the loop needs more than its settings, so its setup makes the entry.
+  const setsUp = declaration.name === PROJECT_SETTINGS;
   const addButton =
     declaration.entryNoun === undefined ? null : (
       <Button
         size="sm"
         variant="ghost"
         className="w-full justify-start"
-        disabled={!canSave || busy}
-        onClick={() => setAdding(true)}
+        disabled={!setsUp && (!canSave || busy)}
+        onClick={() => (setsUp ? onSetUpProject() : setAdding(true))}
       >
         <PlusIcon />
-        <T>
-          Add <Var>{declaration.entryNoun}</Var>
-        </T>
+        {setsUp ? (
+          <T>Set up a project</T>
+        ) : (
+          <T>
+            Add <Var>{declaration.entryNoun}</Var>
+          </T>
+        )}
       </Button>
     );
   const removeEntry = (name: string) => {
@@ -1136,7 +1149,7 @@ function BriefRow({
   );
 }
 
-function FieldRow({
+export function FieldRow({
   field,
   value,
   saved,
@@ -1198,12 +1211,13 @@ function FieldRow({
   );
 }
 
-function FieldControl({
+export function FieldControl({
   environmentId,
   field,
   value,
   project,
   found,
+  asksPictures = true,
   disabled,
   onChange,
 }: {
@@ -1212,7 +1226,9 @@ function FieldControl({
   readonly value: Json | undefined;
   readonly project: ProjectId | null;
   /** What the server found it can be, for a field that says it does. */
-  readonly found: ReadonlyArray<WorkflowSettingsFound> | undefined;
+  readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
+  /** Whether a reviewer's switch for pictures shows. */
+  readonly asksPictures?: boolean;
   readonly disabled: boolean;
   readonly onChange: (value: Json | undefined) => void;
 }) {
@@ -1346,6 +1362,7 @@ function FieldControl({
     case "model-slots":
       return (
         <ModelSlots
+          asksPictures={asksPictures}
           environmentId={environmentId}
           field={field}
           value={value}
@@ -1871,7 +1888,15 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
 }
 
 /** The reviewers: each its number, its model, its reasoning and whether it looks at pictures. */
-function ModelSlots({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+function ModelSlots({
+  environmentId,
+  field,
+  value,
+  project,
+  asksPictures,
+  disabled,
+  onChange,
+}: SourceProps & { readonly asksPictures: boolean }) {
   const gt = useGT();
   const slots = modelSlots(value);
   // A server from before reviewers were set here holds which there are in its files.
@@ -1912,7 +1937,7 @@ function ModelSlots({ environmentId, field, value, project, disabled, onChange }
                 if (model !== undefined) onChange(withSlot(slots, slot.name, { model }));
               }}
             />
-            {fixed ? null : (
+            {fixed || !asksPictures ? null : (
               <label className="flex items-center justify-between gap-3 text-sm">
                 <T>Looks at pictures</T>
                 <Switch

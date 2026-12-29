@@ -1,11 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { workflowListOpensOn, type WorkflowListTab } from "@t3tools/client-runtime/workflow-list";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -34,6 +34,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { ProjectSetupPage } from "./ProjectSetupPage";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
 import {
@@ -59,6 +60,9 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** Show the workflows' settings instead of the runs, at `entry` when it names one. */
   readonly settings?: boolean;
   readonly entry?: string | undefined;
+  /** Set up a project instead: the one `project` names, or one to pick. */
+  readonly setup?: boolean;
+  readonly project?: string | undefined;
   /** One of the settings' long texts, open on a page of its own. */
   readonly brief?: string | undefined;
   /** The work under way, or every run; without it, the first while there is any. */
@@ -111,7 +115,9 @@ export function WorkflowsPage() {
       : null;
   const run = search.run === undefined || allServers ? {} : { run: search.run };
   const settingsOpen = search.settings === true && !search.definitions;
-  const editing = Boolean(search.definitions) || search.file !== undefined || settingsOpen;
+  const setupOpen = search.setup === true && !search.definitions && !settingsOpen;
+  const editing =
+    Boolean(search.definitions) || search.file !== undefined || settingsOpen || setupOpen;
   const live = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.workflowsLive({ environmentId, input: {} }),
   );
@@ -229,6 +235,12 @@ export function WorkflowsPage() {
       environments.find((environment) => environment.environmentId === (environmentId ?? asked))
         ?.label ??
       environmentId);
+  const openSetup = (project: string | null) =>
+    (search.setup === true ? select : go)({
+      ...env,
+      setup: true,
+      ...(project === null ? {} : { project }),
+    });
   const openSettings = (entry: string | null) =>
     (search.settings === true ? select : go)({
       ...env,
@@ -310,6 +322,10 @@ export function WorkflowsPage() {
                           <T context="a workflow's settings">Settings</T>
                         </WorkspaceBreadcrumbText>
                       </button>
+                    ) : setupOpen ? (
+                      <h1 className="truncate">
+                        <T>Set up a project</T>
+                      </h1>
                     ) : settingsOpen ? (
                       <h1 className="truncate">
                         <T context="a workflow's settings">Settings</T>
@@ -357,6 +373,7 @@ export function WorkflowsPage() {
                   if (value === null) return;
                   if (value === "") select({ definitions: "all" });
                   else if (settingsOpen) select({ env: value, settings: true });
+                  else if (setupOpen) select({ env: value, setup: true });
                   else
                     select(
                       editing ? { env: value, definitions: true } : { env: value, ...scopeView },
@@ -371,7 +388,10 @@ export function WorkflowsPage() {
                   <SelectValue>{serverLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {editing && !settingsOpen && (allServers || connected.length > 1) ? (
+                  {editing &&
+                  !settingsOpen &&
+                  !setupOpen &&
+                  (allServers || connected.length > 1) ? (
                     <SelectItem value="">{gt`All servers`}</SelectItem>
                   ) : null}
                   {connected.map((environment) => (
@@ -405,6 +425,7 @@ export function WorkflowsPage() {
             {environmentId === null ||
             allServers ||
             settingsOpen ||
+            setupOpen ||
             search.file !== undefined ? null : (
               <WorkflowStartMenu
                 key={environmentId}
@@ -412,6 +433,19 @@ export function WorkflowsPage() {
                 every={editing}
                 onStarted={(runId) => go({ ...env, run: runId })}
               />
+            )}
+            {environmentId === null || editing ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={gt`Set up a project`}
+                onClick={() => openSetup(null)}
+              >
+                <PlusIcon />
+                <span className="hidden lg:inline">
+                  <T>Set up a project</T>
+                </span>
+              </Button>
             )}
             {environmentId === null || editing ? null : (
               <Button
@@ -436,8 +470,17 @@ export function WorkflowsPage() {
               away={away}
               onPickEntry={openSettings}
               onOpenBrief={openBrief}
+              onSetUpProject={() => openSetup(null)}
             />
-          ) : editing && !settingsOpen && fileEnvironmentId !== null ? (
+          ) : setupOpen && environmentId !== null ? (
+            <ProjectSetupPage
+              key={environmentId}
+              environmentId={environmentId}
+              projectId={search.project === undefined ? null : ProjectId.make(search.project)}
+              onPick={openSetup}
+              onOpenRun={(runId) => go({ ...env, run: runId })}
+            />
+          ) : editing && !settingsOpen && !setupOpen && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
                 <p className="p-6 text-sm text-muted-foreground" role="status">
@@ -524,6 +567,7 @@ export function WorkflowsPage() {
                 })
               }
               onOpenDefinitions={() => openDefinitions(null)}
+              onSetUpProject={openSetup}
             />
           )}
         </div>

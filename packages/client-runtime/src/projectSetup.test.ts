@@ -1,0 +1,438 @@
+import {
+  PROJECT_PROPOSAL_WORKFLOW,
+  PROJECT_SETUP_WORKFLOW,
+  type ProjectProposal,
+  type ProjectSetupResult,
+} from "@t3tools/contracts/projectSetup";
+import { WorkflowRequestError, type WorkflowRun } from "@t3tools/contracts/workflow";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-i18n";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  completeSetupChoices,
+  dailyAmounts,
+  projectSetupDraftAtom,
+  projectSetupForm,
+  projectSetupRuns,
+  type ProjectSetupSources,
+  type ProjectSetupStarter,
+  projectSetupState,
+  projectSetupView,
+  projectsSetUp,
+  projectTurnedOn,
+  settledSetupDraft,
+  setupChoicesLeft,
+  setupEdit,
+  setupModelsText,
+  setupProblemsAt,
+  setupValues,
+  startProjectSetup,
+  startProposal,
+  typedUsdMicros,
+  unfinishedSetupOf,
+  withSetupEdit,
+} from "./projectSetup.ts";
+import { modelSlots, withNewSlot, withSlot } from "./workflowSettings.ts";
+
+const model = (name: string) => ({ instanceId: "claude", model: name });
+const picked = <A>(value: A) => ({ value, why: "Because.", by: "rules" as const });
+const proposal: ProjectProposal = {
+  project: "p1",
+  name: "garden",
+  already: false,
+  choices: {
+    repo: picked("sam/garden"),
+    base: picked("main"),
+    dailyUsdMicros: picked(20_000_000),
+    checks: picked(["Test"]),
+    buildersChangeChecks: picked(false),
+    planner: picked(model("a")),
+    builder: picked(model("b")),
+    reviewers: picked([model("a"), model("b")]),
+    workspace: picked("sam/shop"),
+    sites: picked("none"),
+    labels: picked(["Build"]),
+    started: picked(null),
+    done: picked("Done"),
+    instructions: picked("A garden planner."),
+    firstTicket: picked(null),
+  },
+  lists: {
+    repos: ["sam/garden"],
+    branches: ["main", "next"],
+    checks: ["Test", "Lint"],
+    models: {
+      planner: { known: [], allowed: null },
+      builder: { known: [], allowed: null },
+      reviewers: { known: [], allowed: null },
+    },
+    fewestReviewers: 2,
+    dailyUsdMicros: { min: 10_000_000, max: 100_000_000 },
+    workspaces: [],
+    sites: [],
+    labels: [],
+    states: [],
+  },
+  blocked: [],
+  notYet: [],
+};
+
+const at = (minute: number) => `2026-01-01T09:${String(minute).padStart(2, "0")}:00.000Z`;
+const run = (
+  runId: string,
+  workflow: string,
+  minute: number,
+  more: Partial<WorkflowRun> = {},
+): WorkflowRun => ({
+  runId,
+  workflow,
+  version: 1,
+  title: "Set up garden",
+  status: "completed",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  tags: ["project:p1"],
+  startedAt: at(minute),
+  updatedAt: at(minute),
+  endedAt: at(minute),
+  ...more,
+});
+const setup = (minute: number, result: ProjectSetupResult | string) =>
+  run(`setup-${minute}`, PROJECT_SETUP_WORKFLOW, minute, {
+    result: result as WorkflowRun["result"],
+  });
+const asked = (minute: number) => run(`asked-${minute}`, PROJECT_PROPOSAL_WORKFLOW, minute);
+const under = { status: "waiting", endedAt: null } as const;
+const incomplete: ProjectSetupResult = {
+  state: "incomplete",
+  parts: [{ title: "The key", state: "missing", text: "It has no key." }],
+};
+
+const choicesOf = (edit: Parameters<typeof withSetupEdit>[1] = {}) =>
+  completeSetupChoices(setupValues(proposal, { edits: edit }))!;
+
+function starting(
+  replies: ReadonlyArray<Awaited<ReturnType<ProjectSetupStarter["start"]>>>,
+  key: string,
+) {
+  const registry = AtomRegistry.make();
+  const draft = projectSetupDraftAtom(key);
+  const sent: Array<Parameters<ProjectSetupStarter["start"]>[0]> = [];
+  let keys = 0;
+  const starter: ProjectSetupStarter = {
+    registry,
+    draft,
+    project: "p1",
+    runs: { proposal: null, setup: null },
+    newKey: () => `key-${++keys}`,
+    start: (input) => Promise.resolve(replies[sent.push(input) - 1]!),
+    cancel: () => Promise.resolve(),
+    resolve: mSource,
+  };
+  return { starter, sent, draft: () => registry.get(draft) };
+}
+const lostReply = AsyncResult.failure<never, unknown>(Cause.interrupt());
+const refusal = AsyncResult.failure<never, unknown>(
+  Cause.fail(new WorkflowRequestError({ message: "Not now." })),
+);
+
+describe("the choices sent", () => {
+  it("are the proposed ones with the owner's on top, each as shown", async () => {
+    const { starter, sent } = starting([AsyncResult.success({ runId: "r1" })], "sent");
+    const edits = { base: "next", dailyUsdMicros: 7_500_000, checks: ["Lint"], started: "Doing" };
+    expect(await startProjectSetup(starter, choicesOf(edits))).toBe("r1");
+    expect(sent).toEqual([
+      {
+        workflow: PROJECT_SETUP_WORKFLOW,
+        idempotencyKey: "key-1",
+        payload: {
+          project: "p1",
+          choices: {
+            ...Object.fromEntries(
+              Object.entries(proposal.choices).map(([key, { value }]) => [key, value]),
+            ),
+            ...edits,
+          },
+        },
+      },
+    ]);
+  });
+
+  it("wait for the ones only the owner can make", () => {
+    const open: ProjectProposal = {
+      ...proposal,
+      choices: { ...proposal.choices, workspace: picked(null), checks: picked([]) },
+    };
+    expect(setupChoicesLeft(setupValues(open, { edits: {} }))).toEqual(["checks", "workspace"]);
+    expect(completeSetupChoices(setupValues(open, { edits: {} }))).toBeNull();
+    const edits = { workspace: "sam/shop", checks: ["Test"] };
+    expect(completeSetupChoices(setupValues(open, { edits }))).toMatchObject(edits);
+  });
+});
+
+describe("a row's control", () => {
+  const form = (values = setupValues(proposal, { edits: {} })) => {
+    const { first, models, more } = projectSetupForm(proposal, values, mSource);
+    return [...first, ...models, ...more];
+  };
+
+  it("set to what it shows changes nothing, whichever choice it is", () => {
+    const values = setupValues(proposal, { edits: {} });
+    for (const { choice, value } of form()) {
+      expect({ ...values, ...setupEdit(proposal, choice, value) }).toEqual(values);
+    }
+  });
+
+  it("holds the setup while a reviewer just added has no model", () => {
+    const reviewers = form().find((row) => row.choice === "reviewers")!.value;
+    const edits = setupEdit(proposal, "reviewers", withNewSlot(modelSlots(reviewers)));
+    const values = setupValues(proposal, { edits });
+    expect(setupChoicesLeft(values)).toEqual(["reviewers"]);
+    const shown = form(values).find((row) => row.choice === "reviewers")!.value;
+    const picked = setupEdit(
+      proposal,
+      "reviewers",
+      withSlot(modelSlots(shown), "3", { model: model("c") }),
+    );
+    expect(completeSetupChoices(setupValues(proposal, { edits: picked }))?.reviewers).toEqual(
+      ["a", "b", "c"].map(model),
+    );
+  });
+});
+
+describe("one setup at a time", () => {
+  it("does nothing on a second press", async () => {
+    const { starter, sent } = starting([AsyncResult.success({ runId: "r1" })], "twice");
+    const first = startProjectSetup(starter, choicesOf());
+    expect(await startProjectSetup(starter, choicesOf())).toBeNull();
+    expect(await first).toBe("r1");
+    // The reply came, and the list doesn't have the run yet.
+    expect(await startProjectSetup(starter, choicesOf())).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("sends the same start again after a lost reply, even with other choices", async () => {
+    const { starter, sent, draft } = starting(
+      [lostReply, AsyncResult.success({ runId: "r1" })],
+      "lost",
+    );
+    expect(await startProjectSetup(starter, choicesOf())).toBeNull();
+    expect(draft().setup?.lost).toBe(true);
+    expect(await startProjectSetup(starter, choicesOf({ base: "next" }))).toBe("r1");
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("lets the owner change the choices once the server refused", async () => {
+    const { starter, sent, draft } = starting([refusal, refusal], "refused");
+    await startProjectSetup(starter, choicesOf());
+    expect(draft()).toMatchObject({ setup: null, setupProblem: "Not now." });
+    await startProjectSetup(starter, choicesOf({ base: "next" }));
+    expect(sent[1]!.idempotencyKey).not.toBe(sent[0]!.idempotencyKey);
+  });
+
+  it("finds the run a lost reply started among the runs", async () => {
+    const { starter, draft } = starting([lostReply], "found");
+    await startProjectSetup(starter, choicesOf());
+    const none = { proposal: null, setup: null };
+    expect(settledSetupDraft(draft(), none).setup).not.toBeNull();
+    const runs = { proposal: null, setup: setup(5, incomplete) };
+    expect(settledSetupDraft(draft(), runs)).toMatchObject({ setup: null, setupProblem: null });
+  });
+
+  it("asks for one proposal, and again after a failure", async () => {
+    const { starter, sent, draft } = starting(
+      [refusal, AsyncResult.success({ runId: "r1" })],
+      "ask",
+    );
+    await Promise.all([startProposal(starter), startProposal(starter)]);
+    expect(sent).toHaveLength(1);
+    expect(draft()).toMatchObject({ proposal: null, proposalProblem: "Not now." });
+    await startProposal(starter);
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe("where a project stands", () => {
+  const draft = AtomRegistry.make().get(projectSetupDraftAtom("view"));
+  const garden = { entry: "garden", on: false };
+  const ready: ProjectSetupResult = { state: "ready", parts: [] };
+  const refused: ProjectSetupResult = { state: "refused", problems: [] };
+  const both = [PROJECT_PROPOSAL_WORKFLOW, PROJECT_SETUP_WORKFLOW].map((name) => ({
+    name,
+    version: 1,
+    triggers: [],
+  }));
+  const view = (runs: ReadonlyArray<WorkflowRun>, more: Partial<ProjectSetupSources> = {}) => {
+    const read = (workflow: string) => {
+      const last = projectSetupRuns({ runs }, "p1")[
+        workflow === PROJECT_SETUP_WORKFLOW ? "setup" : "proposal"
+      ];
+      return { data: last === null ? null : { run: last, steps: [] }, problem: null };
+    };
+    return projectSetupView({
+      project: "p1",
+      snapshot: { workflows: both, runs },
+      settings: new Map(),
+      draft,
+      details: {
+        proposal: read(PROJECT_PROPOSAL_WORKFLOW),
+        setup: read(PROJECT_SETUP_WORKFLOW),
+      } as ProjectSetupSources["details"],
+      clone: null,
+      canStart: true,
+      openedMs: Date.parse(at(10)),
+      again: false,
+      ...more,
+    });
+  };
+  const inSettings = { settings: new Map([["p1", garden]]) };
+  const proposed = { ...asked(2), result: proposal as unknown as WorkflowRun["result"] };
+
+  it.each<[string, ReadonlyArray<WorkflowRun>, Partial<ProjectSetupSources>, object]>([
+    ["an older server", [], { snapshot: { workflows: [], runs: [] } }, { kind: "old-server" }],
+    ["never set up", [], {}, { kind: "looking", ask: true }],
+    ["no rights", [], { canStart: false }, { kind: "no-rights" }],
+    ["set up before", [], inSettings, { kind: "ready", settings: garden }],
+    ["set up before, looked at again", [], { ...inSettings, again: true }, { kind: "looking" }],
+    ["under way", [{ ...setup(1, ""), ...under }], {}, { kind: "running" }],
+    ["ready", [setup(1, ready)], inSettings, { kind: "ready", settings: garden }],
+    ["ready, then taken away", [setup(1, ready)], {}, { kind: "looking", ask: true }],
+    ["the settings not read yet", [], { settings: undefined }, { kind: "loading" }],
+    ["a proposal under way", [{ ...asked(2), ...under }], {}, { kind: "looking", ask: false }],
+    [
+      "a proposal that stopped",
+      [{ ...asked(2), status: "stopped", detail: "It has no README." }],
+      {},
+      { kind: "no-proposal", why: "It has no README." },
+    ],
+    ["a proposal no one can read", [asked(2)], {}, { kind: "no-proposal", why: null }],
+    ["a proposal", [proposed], {}, { kind: "choose", before: null, stopped: null }],
+    [
+      "an old proposal",
+      [proposed],
+      { openedMs: Date.parse(at(10)) + 3_600_000 },
+      { kind: "looking", ask: true },
+    ],
+    ["refused", [proposed, setup(5, refused)], {}, { kind: "choose", before: refused }],
+    ["half done", [proposed, setup(5, incomplete)], inSettings, { kind: "looking", ask: true }],
+    [
+      "half done, and proposed again",
+      [proposed, setup(1, incomplete)],
+      inSettings,
+      { kind: "choose", before: incomplete },
+    ],
+    [
+      "cancelled",
+      [proposed, { ...setup(1, ""), status: "cancelled", detail: "Cancelled." }],
+      {},
+      { kind: "choose", before: null, stopped: "Cancelled." },
+    ],
+  ])("%s", (_, runs, more, shown) => {
+    expect(view(runs, more)).toMatchObject(shown);
+  });
+
+  it("shows the choices as they were sent while no one knows whether they arrived", () => {
+    const choices = choicesOf({ base: "next" });
+    const lost = { ...draft, setup: { key: "k", before: null, choices, lost: true } };
+    expect(view([proposed], { draft: lost })).toMatchObject({ locked: true, values: choices });
+    expect(view([proposed, setup(5, refused)], { draft: lost })).toMatchObject({ locked: false });
+  });
+
+  it("reads the state of a result the list cut short", () => {
+    const cut = `${JSON.stringify(incomplete).slice(0, 40)}…`;
+    expect(projectSetupState(setup(1, cut))).toBe("incomplete");
+    expect(projectSetupState(setup(1, '{"parts":[{"title":"The…'))).toBeNull();
+  });
+
+  it("takes the latest runs of that project alone", () => {
+    const other = run("other", PROJECT_SETUP_WORKFLOW, 9, { tags: ["project:p2"] });
+    const runs = [other, setup(3, ready), setup(1, incomplete), asked(2)];
+    expect(projectSetupRuns({ runs }, "p1")).toEqual({ proposal: asked(2), setup: runs[1] });
+    expect(unfinishedSetupOf(setup(1, incomplete), runs)).toBeNull();
+    expect(unfinishedSetupOf(setup(1, incomplete), [setup(1, incomplete)])).toBe("p1");
+  });
+});
+
+it("says what was wrong beside each choice until it is changed", () => {
+  const before: ProjectSetupResult = {
+    state: "refused",
+    problems: [
+      { choice: "base", text: "That branch is gone." },
+      { choice: "somethingNew", text: "This doesn't fit." },
+    ],
+  };
+  expect(setupProblemsAt({ before, proposal }, "base", [])).toEqual(["That branch is gone."]);
+  expect(setupProblemsAt({ before, proposal }, "base", ["base"])).toEqual([]);
+  expect(setupProblemsAt({ before, proposal }, null, [])).toEqual(["This doesn't fit."]);
+});
+
+it("reads an amount typed in dollars, and offers those the server takes", () => {
+  expect(["25", " $7.5 ", "7,05", "0.001", "1e3", "-4", ""].map(typedUsdMicros)).toEqual([
+    25_000_000,
+    7_500_000,
+    7_050_000,
+    null,
+    null,
+    null,
+    null,
+  ]);
+  expect(dailyAmounts(proposal)).toEqual([10, 20, 50, 100].map((usd) => usd * 1_000_000));
+});
+
+it("counts a project as on only with its runs and its dispatcher on, and turns on both", () => {
+  const settings = (on: boolean, values: Record<string, boolean | string>) => {
+    const entries = { garden: { on, values: { repo_of: "p1", ...values } }, shop: other };
+    return [
+      {
+        version: 7,
+        declaration: {
+          name: "loop",
+          title: "Loop",
+          shared: [],
+          fields: [
+            {
+              key: "repo_of",
+              kind: "choice" as const,
+              title: "Project",
+              help: "",
+              optional: false,
+              confirm: false,
+              from: "projects" as const,
+            },
+          ],
+        },
+        values: { shared: {}, entries },
+      },
+    ];
+  };
+  const other = { on: false, values: { repo_of: "p2" } };
+  const isOn = (groups: ReturnType<typeof settings>) => projectsSetUp(groups).get("p1")?.on;
+  expect(isOn(settings(true, {}))).toBe(false);
+  expect(isOn(settings(false, { dispatcher: true }))).toBe(false);
+  const save = projectTurnedOn(settings(false, { base: "next" }), "p1");
+  expect(save).toEqual({
+    name: "loop",
+    baseVersion: 7,
+    values: settings(true, { base: "next", dispatcher: true })[0]?.values,
+  });
+  expect(isOn(settings(true, { dispatcher: true }))).toBe(true);
+  expect(projectTurnedOn(settings(false, {}), "p3")).toBeNull();
+});
+
+it("names who builds and who reviews once every model is picked", () => {
+  const providers = [
+    { instanceId: "claude", models: [{ slug: "a", name: "Model A", shortName: "A" }] },
+  ] as unknown as Parameters<typeof setupModelsText>[1];
+  const said = (change: Parameters<typeof withSetupEdit>[1]) =>
+    setupModelsText(setupValues(proposal, { edits: change }), providers, "en", mSource);
+  expect(said({})).toBe("b builds. Reviewed by A and b.");
+  expect(said({ reviewers: [model("a"), model("")] })).toBeNull();
+});

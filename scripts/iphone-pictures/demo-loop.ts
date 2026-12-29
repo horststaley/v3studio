@@ -166,7 +166,9 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
     }),
   );
-  const runs = yield* fs.readFileString(path.join(import.meta.dirname, "demo-workflow.js"));
+  const runs = yield* Effect.forEach(["demo-workflow.js", "demo-setup.js"], (file) =>
+    fs.readFileString(path.join(import.meta.dirname, file)),
+  );
   yield* fs.writeFileString(
     path.join(baseDir, "workflows", "demo.ts"),
     [
@@ -174,7 +176,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
       `T3.settings("loop", LOOP);`,
-      runs,
+      ...runs,
     ].join("\n"),
   );
 
@@ -216,7 +218,12 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   // One with no tracker and no dispatcher.
   const glass = path.join(baseDir, "workspace", "greenhouse");
   yield* fs.makeDirectory(glass);
-  return { garden: project, greenhouse: yield* addProject("Greenhouse", glass) };
+  return {
+    garden: project,
+    workshop,
+    attic,
+    greenhouse: yield* addProject("Greenhouse", glass),
+  };
 });
 
 /** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */
