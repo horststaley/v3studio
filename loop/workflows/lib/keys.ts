@@ -59,6 +59,24 @@ export const proofLooks = (runId: string) => `loop/proof-looks/${runId}/`;
 /** The trainer jobs an experiment run recorded before submitting them, which its cleanup ends. */
 export const experimentJobs = (runId: string) => `archimedes/jobs/${runId}/`;
 
+/**
+ * What a restart mustn't cut into though no agent works: `v3studio-update` waits while there is an
+ * entry, as it does for agents. Its value's `run` is the run it names.
+ */
+const AT_WORK = "at-work/";
+/** The paid experiment that is going, from before its program is asked anything until it stopped. */
+export const PAID_AT_WORK = `${AT_WORK}paid-experiment/`;
+export const paidAtWork = (runId: string) => `${PAID_AT_WORK}${runId}`;
+
+/** What a paid experiment had cost once its program had stopped, by its run. */
+export const paidCharged = (runId: string) => `paid-experiment/charged/${runId}/`;
+
+/** What the last looks at the bill of a project entry's training provider came to. */
+export const paidBill = (project: string) => `paid-experiment/bill/${project}/`;
+
+/** The notices to the owner of paid experiments, each once by what it is about. */
+export const paidNotice = (about: string) => `paid-experiment/notices/${about}/`;
+
 /** A project's dispatcher runs, one per generation: `<prefix><generation>/`. */
 export const dispatcherRuns = (project: string) => `loop/dispatcher/${project}/runs/`;
 
@@ -129,6 +147,15 @@ const EXPERIMENT_RUNS = "loop/dispatcher-experiments/";
 export const dispatcherExperiments = (projectId: string) => `${EXPERIMENT_RUNS}${projectId}/`;
 /** Whether a run's `key` is one of those. */
 export const isExperiment = (key: string) => key.startsWith(EXPERIMENT_RUNS);
+
+/**
+ * The input the owner's Yes to a proposal covered, by the key of the one run it starts, from just
+ * before that. Under the engine's own prefix, where `t3_workflow` can't write: only a workflow can.
+ */
+export const experimentApproved = (key: string) => `engine/experiment-approved/${key}`;
+
+/** The lines of an ended experiment's report, by its run, for the dispatcher that proposed it. */
+export const experimentReport = (runId: string) => `loop/experiment-reports/${runId}/`;
 
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;

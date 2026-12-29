@@ -139,6 +139,8 @@ export const world = (
     readonly experiments?: ReadonlyArray<string>;
     /** The project's labels; the example's by default. */
     readonly labels?: ReadonlyArray<string>;
+    /** The project's own program for paid experiments; none by default. */
+    readonly paid?: unknown;
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
     /** What the dispatcher replies to a message; "Noted." by default. */
@@ -185,6 +187,7 @@ export const world = (
                 }),
             experiments: options.experiments,
             ...(options.labels === undefined ? {} : { labels: options.labels }),
+            paid: options.paid,
             ...(on === undefined ? {} : { dispatcher: on }),
           },
         },
@@ -382,6 +385,33 @@ export const world = (
       WHERE deliver_at > ${now} AND deliver_at <= ${now + 90_000}`;
     while ((yield* kept).length === 0) yield* Effect.sleep("50 millis");
   }).pipe(Effect.provide(database), Effect.orDie, Effect.timeout("30 seconds"));
+  /** All that is kept for the pages, cards and messages, and between runs, as one text. */
+  const kept = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_master
+      WHERE type = 'table' AND name LIKE 'workflow%'`;
+    const all = yield* Effect.forEach(tables, ({ name }) => sql`SELECT * FROM ${sql(name)}`);
+    return all.flatMap((rows) => rows.flatMap((row) => Object.values(row).map(String))).join("\n");
+  }).pipe(Effect.provide(database), Effect.orDie);
+  /** Changes what the workflows' store holds at `key`, as time or another run would. */
+  const store = (key: string, valueJson: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO workflow_store (key, value_json, updated_at) VALUES (${key}, ${valueJson}, '')
+        ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json`;
+    }).pipe(Effect.provide(database), Effect.orDie);
+  const state = NodePath.join(folder, "state.sqlite");
+  /** Takes the database as a server killed right now would leave it. */
+  const snapshot = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    NodeFS.rmSync(`${state}.killed`, { force: true });
+    yield* sql`VACUUM INTO ${`${state}.killed`}`;
+  }).pipe(Effect.provide(database), Effect.orDie);
+  /** Puts that back once no server runs, so all it kept since is gone. */
+  const killed = Effect.sync(() => {
+    for (const end of ["", "-wal", "-shm"]) NodeFS.rmSync(`${state}${end}`, { force: true });
+    NodeFS.renameSync(`${state}.killed`, state);
+  });
   /** Makes every sleep and time limit that is waited for due, for the test server's next life. */
   const wakeSleepers = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -513,6 +543,10 @@ export const world = (
     /** The versions of the loop's settings saved, newest first. */
     settings: settings.versions("loop", 50),
     change,
+    kept,
+    snapshot,
+    killed,
+    store,
     minuteKept,
     wakeSleepers,
     ticket,

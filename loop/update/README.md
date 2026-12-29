@@ -5,7 +5,7 @@ One command puts a new version of V3 Studio on its server, and keeps a way back:
 ```sh
 sudo v3studio-update COMMIT                       # put a commit of main on the server
 sudo v3studio-update --dry-run COMMIT             # name each step and do none
-sudo v3studio-update --wait 240 COMMIT            # wait up to 4 hours for agents to finish, not 1
+sudo v3studio-update --wait 240 COMMIT            # wait up to 4 hours for what is at work, not 1
 sudo v3studio-update --back COMMIT                # go back to the copy of an earlier version
 sudo v3studio-update --back --old-database COMMIT # and to that copy's database and settings
 sudo v3studio-update --recover                    # finish what a power cut interrupted
@@ -36,17 +36,17 @@ Not trusted:
 
 ## What an update does
 
-| Step                                                                                                                                                                                                 | If it fails                                                                                            |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 1. Asks GitHub whether the commit is on `main`, newer than what runs, and has every check green                                                                                                      | Nothing changed                                                                                        |
-| 2. Fetches and builds it as `v3studio-build`                                                                                                                                                         | Nothing changed                                                                                        |
-| 3. Checks that it changes no unit or `sudo` file, and that the disk has room                                                                                                                         | Nothing changed                                                                                        |
-| 4. Waits until no agent works: no workflow step of an agent, no thread's turn, no box                                                                                                                | Nothing changed; it names what is at work                                                              |
-| 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                                              | The server starts again                                                                                |
-| 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                                         | The server starts again                                                                                |
-| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed, or if one had failed | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
-| 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                                                     | The old programs, database and settings go back, and the server starts. It prints what the server said |
-| 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                                            | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
+| Step                                                                                                                                                                                                       | If it fails                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 1. Asks GitHub whether the commit is on `main`, newer than what runs, and has every check green                                                                                                            | Nothing changed                                                                                        |
+| 2. Fetches and builds it as `v3studio-build`                                                                                                                                                               | Nothing changed                                                                                        |
+| 3. Checks that it changes no unit or `sudo` file, and that the disk has room                                                                                                                               | Nothing changed                                                                                        |
+| 4. Waits until no agent works (no workflow step of an agent, no thread's turn, no box) and no paid experiment is going: one is until its program says that all is stopped, also when its run was cancelled | Nothing changed; it names what is at work                                                              |
+| 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                                                    | The server starts again                                                                                |
+| 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                                               | The server starts again                                                                                |
+| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed, or if one had failed       | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
+| 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                                                           | The old programs, database and settings go back, and the server starts. It prints what the server said |
+| 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                                                  | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
 
 A skipped check counts as green, since Fork CI skips some jobs on every commit; a commit with no check that
 succeeded is refused.
@@ -109,6 +109,8 @@ change you made there by hand doesn't stop an update, and isn't looked at.
 
 ## Known limits
 
+- A paid experiment can hold an update up for hours, and one that doesn't stop holds it up until it does:
+  the owner is told of that.
 - A busy loop may leave no moment without an agent. Then the wait runs out and nothing changes. A thread
   that waits for an answer counts as at work.
 - After a power cut in the middle, the server starts with the version it was at. The next run, or
@@ -125,6 +127,6 @@ change you made there by hand doesn't stop an update, and isn't looked at.
 `tests/container.sh` runs `tests/update.sh` in a container with a systemd of its own, by rootful podman
 (Fork CI's Loop Box job): the setup and the real command, against a stand-in GitHub, server and build tools.
 It covers each refusal, a hostile caller, a changed lockfile, a build that fails or leaves odd files,
-agents at work, a second update, a version that crashes, an update killed midway, a warden that doesn't
+agents and a paid experiment at work, a second update, a version that crashes, an update killed midway, a warden that doesn't
 start, planted links, going back with and without the old database, the three copies, an empty workflow
 list, a changed unit file, and a recovery from what a power cut leaves.

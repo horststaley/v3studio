@@ -170,6 +170,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* fs.writeFileString(
     path.join(baseDir, "workflows", "demo.ts"),
     [
+      `import { experimentBody } from "./loop/lib/dispatcherExperiments.ts";`,
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
       `T3.settings("loop", LOOP);`,

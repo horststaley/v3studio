@@ -44,7 +44,7 @@ usage() {
 usage: sudo $NAME [--dry-run] [--wait MINUTES] COMMIT
        sudo $NAME [--dry-run] [--wait MINUTES] [--old-database] --back COMMIT
        sudo $NAME --recover
-COMMIT is all 40 hex digits. --wait is the longest to wait for agents to finish: 60 if left out.
+COMMIT is all 40 hex digits. --wait is the longest to wait for what is at work to finish: 60 if left out.
 END
   exit 2
 }
@@ -255,14 +255,19 @@ query() {
   ' "$DATA/statev2.sqlite" "$1" </dev/null
 }
 
-# Names each agent at work, a line each. Fails when it can't tell.
+# Names each agent at work, a line each, and each run that says a stop would cut into it, as a paid
+# experiment does: its entry under `at-work/`, one character before `at-work0`, names it. Fails when
+# it can't tell.
 at_work() {
   query "SELECT 'workflow step ' || s.name || ' of \"' || r.title || '\"' FROM workflow_steps s
     JOIN workflow_runs r USING (run_id)
     WHERE s.kind = 'agent' AND s.status = 'running' AND r.ended_at IS NULL
     UNION SELECT 'thread \"' || coalesce(t.title, r.thread_id) || '\"' FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_threads t USING (thread_id)
-    WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')" || return 1
+    WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')
+    UNION SELECT 'run \"' || coalesce(r.title, k.key) || '\"' FROM workflow_store k
+    LEFT JOIN workflow_runs r ON r.run_id = json_extract(k.value_json, '\$.run')
+    WHERE k.key >= 'at-work/' AND k.key < 'at-work0'" || return 1
   [[ -n $BOX_USER ]] || return 0
   runuser -u "$BOX_USER" -- env -i HOME="$(getent passwd "$BOX_USER" | cut -d: -f6)" PATH="$PATH" \
     XDG_RUNTIME_DIR="/run/user/$(id -u "$BOX_USER")" podman ps --format 'box {{.Names}}' </dev/null 9>&-
@@ -271,10 +276,10 @@ at_work() {
 wait_idle() {
   local names last=''
   while :; do
-    names=$(at_work) || die "can't tell whether an agent is at work; nothing changed"
+    names=$(at_work) || die "can't tell whether anything is at work; nothing changed"
     [[ -n $names ]] || return 0
     ((!dry)) || break
-    ((SECONDS < deadline)) || die "agents are still at work after $wait minutes; nothing changed:"$'\n'"$names"
+    ((SECONDS < deadline)) || die "these are still at work after $wait minutes; nothing changed:"$'\n'"$names"
     [[ $names == "$last" ]] || say "Waiting for:"$'\n'"$names"
     last=$names
     sleep 5
