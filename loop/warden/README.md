@@ -324,6 +324,10 @@ owner's answers"), and only when all of these hold:
 - `body` is, to the letter, the text the warden writes for those settings;
 - they name at least `gate.reviewers` reviewers.
 
+One field may be left out, as apps from before it do: `packages`, the Ubuntu packages added to the project's
+workspace. Each is a package's name of 2 to 100 small letters, digits, `+`, `.` and `-`, the first a letter or
+digit, so none is an option. There are at most 100, no two the same, and the text names every one.
+
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.
 

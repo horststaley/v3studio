@@ -562,6 +562,38 @@ podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
   store of its own on the machine that runs the boxes, and runs it in a box with the launcher's
   options, as the boxes' user, then removes everything it made.
 
+### A project's own packages
+
+A project can have a workspace of its own: a standard one, whose images are built as above, with packages
+from Ubuntu's archive added. You pick them in the project's setup in V3 Studio, and the card you say Yes to
+names them. `v3studio-project` (`loop/update/README.md`) then runs `packages.sh` as the user that owns the
+boxes, never as root, once for each image the project's roles have:
+
+```sh
+./packages.sh build STANDARD NAME <list   # STANDARD with the listed packages, as localhost/NAME
+./packages.sh installed IMAGE             # the packages an image has
+./packages.sh images                      # the images built here
+./packages.sh remove IMAGE...             # removes images built here
+```
+
+- **Names only.** The list is 1 to 100 names of packages, one a line, and nothing else: no version, option,
+  address or command. `image/packages/add-packages` looks each up in Ubuntu's index to the letter before
+  it is a word of apt's, since apt takes `gcc-` or `xvfb+` for an order to remove or add.
+- **Where they come from:** `main` and `universe` of Ubuntu 24.04, as the archive was at
+  `UBUNTU_SNAPSHOT` in `image/browser/pins`. apt checks each package against Ubuntu's signed index. Other
+  archives, npm, pip, downloads and services that run as root are not for this.
+- **Two stages.** The first has a network, which isn't limited to Ubuntu's archive, and only downloads. The
+  second installs, which runs the packages' own scripts as root of the build's container, and has no
+  network.
+- **Tried before it counts.** The new image is started as a box is, with no network, and must have every
+  package of the list. Only then it gets its name, `localhost/v3studio-project/<project>`, and the config
+  names it by its digest. A build that fails or is cut off leaves no such image.
+- A build needs 6 GiB of free disk and an hour at most. It says which package it failed at and why. The same
+  list on the same image isn't built twice.
+
+The images take `loop-agent`'s disk, so look now and then for those no project uses:
+`sudo v3studio-project images`, and with `--remove` they go.
+
 ## The box's checkout
 
 V3 Studio's worktrees are linked `git worktree`s, whose `.git` names a folder in the project's
@@ -866,6 +898,11 @@ config in a test folder:
   the proxy's folder, no ticket in its environment or its init's), a signal, the checkout gone
   with its box, the time limit, `clean` (the checkout too), a box started from a folder its user
   can't enter, and an image podman can't get.
+- `tests/packages.sh`, by itself: `packages.sh` with rootless podman and Ubuntu's real archive. Names that
+  aren't packages, a package Ubuntu lacks, packages that shut each other out, a full disk (a stand-in
+  `df`), a build killed midway, the same list again, and removal. Then the workspace of `tests/gtk-app`, a
+  small app in C with GTK, whose tests run in it as in a box: no network, an X server and a session bus of
+  its own, and the address and leak sanitizers. With an image named by its digest it does so on that one.
 - `relay`: the image's entrypoint makes the box's checkout (the branch or a detached HEAD at the
   commit, `origin` the project's repo on GitHub), where the box commits while the project's
   `.git` stays as it was, and runs no program when the folder isn't empty or a name is wrong;
