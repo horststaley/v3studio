@@ -57,6 +57,8 @@ const drafts =
   };
 
 const merges = (world: World) => world.github.merges;
+/** A project whose dispatcher is on, which hears of its runs. */
+const DISPATCHED = { dispatcher: { runs: 2, wakes: 6 } };
 const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
 
@@ -375,9 +377,13 @@ describe("the ticket run", () => {
           if (turn.step === "review/1/reviewer-2") world.github.push(7, H2);
           return output;
         },
+        project: DISPATCHED,
+        rewrites: () => undefined,
       }),
     );
     expect(ended.run.status).toBe("completed");
+    // The dispatcher hears nothing of the round the push cancelled.
+    expect(ended.world.news.map((event) => event.reviews?.round)).toEqual([2]);
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
     expect(steps(ended).filter((name) => /^(review|fix|gate)\//.test(name))).toEqual([
       "review/1/reviewer-1",
@@ -386,6 +392,46 @@ describe("the ticket run", () => {
       "review/2/reviewer-2",
       "gate/2/1",
     ]);
+  });
+
+  it("tells its dispatcher once a round what every reviewer found, when all are in", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) =>
+          turn.step === "review/1/reviewer-2" ? reviews(world, turn, "changes") : base(turn, world),
+        project: DISPATCHED,
+        rewrites: () => undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.news.map(({ kind, reviews }) => [kind, reviews])).toEqual([
+      [
+        "reviewed",
+        {
+          round: 1,
+          found: [
+            { said: "Reviewer 1 (Sonnet) approved", points: [] },
+            {
+              said: "Reviewer 2 (GPT) asked for 1 change",
+              points: ["a.ts:1: review/1/reviewer-2 found a problem"],
+            },
+          ],
+        },
+      ],
+      [
+        "reviewed",
+        {
+          round: 2,
+          found: [
+            { said: "Reviewer 1 (Sonnet) approved", points: [] },
+            { said: "Reviewer 2 (GPT) approved", points: [] },
+          ],
+        },
+      ],
+    ]);
+    // Only news to the dispatcher: the run's own page needs no line for it.
+    expect(ended.steps.find((step) => step.name === "told/1")?.bookkeeping).toBe(true);
   });
 
   it("reads in plain words: titles and outcomes, a round under its heading, bookkeeping marked", async () => {
@@ -2075,7 +2121,8 @@ const beforeSooner = () => {
     if (next === source) throw new Error(`${file} no longer has ${String(from)}.`);
     NodeFS.writeFileSync(path, next);
   };
-  edit("ticket.ts", "sooner: true as const,", "");
+  // Nor did it tell the dispatcher what a round's reviews found.
+  edit("ticket.ts", /sooner: true as const,\s*tells: true as const,/, "");
   edit(
     NodePath.join("lib", "cards.ts"),
     /\n {8}\{\n {10}value: INSTRUCT,[\s\S]*?requireReason: true,\n {8}\},/,
@@ -2091,13 +2138,16 @@ describe("a run past round 5 when asking sooner lands", () => {
       const ended = await runTicket(
         scenario({
           heads: many,
-          project: { rounds: 6 },
+          project: { rounds: 6, ...DISPATCHED },
           agent: pointing((round) => (round <= 6 ? 1 : 0)),
           upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/7" },
           answer: (name) => (name === "stuck/7" ? "More rounds" : undefined),
+          rewrites: () => undefined,
         }),
       );
       expect(ended.run.status).toBe("completed");
+      // Its dispatcher isn't told of them now either.
+      expect(ended.world.news.map((event) => event.reviews?.round)).toEqual([7]);
       // Rounds 5 and 6, whose points didn't fall, replayed without a question.
       expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/7"]);
       expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));

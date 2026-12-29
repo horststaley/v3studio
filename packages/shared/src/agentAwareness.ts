@@ -132,6 +132,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "lineage"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
+    | "latestRunAsksNothing"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -158,10 +159,13 @@ export function projectThreadAwarenessV2(
   }
   // A side chat only announces its result; its waits reach the user through its parent.
   if (sideChat && phase !== "completed" && phase !== "failed") return null;
-  // A stopped run, or a scheduled check that said nothing, has no result to announce.
+  // A stopped run, a scheduled check that said nothing, or a dispatcher's message that asks
+  // nothing of the owner has no result to announce.
   if (
     phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
+    (thread.latestRunStopRequested === true ||
+      thread.latestRunQuiet === true ||
+      thread.latestRunAsksNothing === true)
   ) {
     return null;
   }

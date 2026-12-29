@@ -90,11 +90,13 @@ export type JobLog = typeof JobLog.Type;
 
 /**
  * The PR as read after a round's reviews. `sooner` marks a read by the version that asks when the
- * points stop falling, so a round a run in flight read before it never asks on its replay.
+ * points stop falling, so a round a run in flight read before it never asks on its replay; `tells`,
+ * likewise, one by the version that tells the project's dispatcher what the reviews found.
  */
 export const Reviewed = Schema.Struct({
   ...Pull.fields,
   sooner: Schema.optional(Schema.Literal(true)),
+  tells: Schema.optional(Schema.Literal(true)),
 });
 
 /** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */

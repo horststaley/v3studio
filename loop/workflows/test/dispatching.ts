@@ -4,6 +4,7 @@ import { dispatcherWorkflow } from "../lib/dispatcher.ts";
 import { dispatcherActions } from "../lib/dispatcherActions.ts";
 import * as messages from "../lib/messages.ts";
 import { LOOP } from "../lib/projects.ts";
+import { reviewsIn } from "../lib/tellDispatcher.ts";
 
 const loop = T3.settings("loop", LOOP);
 
@@ -12,7 +13,7 @@ T3.workflow(
   {
     version: 1,
     payload: Schema.Struct({
-      how: Schema.Literals(["end", "fail", "ask", "keep", "unsettled"]),
+      how: Schema.Literals(["end", "fail", "ask", "keep", "unsettled", "reviewed"]),
       title: Schema.String,
     }),
     asks: { merge: "Merge?", stuck: "Go on?" },
@@ -29,6 +30,29 @@ T3.workflow(
     }
     // As a ticket's run lets its dispatcher's messages be kept.
     if (how === "keep") yield* T3.step("kept", { returns: Schema.Void }, messages.open(id));
+    // As a ticket's run whose round of reviews came back, before it asks whether to go on.
+    if (how === "reviewed") {
+      const head = "3f2a9c1".padEnd(40, "0");
+      yield* T3.step(
+        "told/1",
+        { returns: Schema.Void },
+        reviewsIn({
+          loop,
+          name: "example",
+          projectId: "project-1",
+          run: { id, title },
+          round: 1,
+          head,
+          verdicts: [
+            { who: "Reviewer 1 (GLM)", verdict: { verdict: "approve", head, findings: [] } },
+            {
+              who: "Reviewer 2 (Kimi)",
+              verdict: { verdict: "changes", head, findings: [{ summary: "Rounds twice" }] },
+            },
+          ],
+        }),
+      );
+    }
     yield* T3.ask(how === "ask" ? "merge/3f2a9c1" : "unsettled/5", {
       title: how === "ask" ? "Merge example/shop#91 into main at 3f2a9c1?" : "Go on past round 5?",
       choices: ["Go on", "Stop"],

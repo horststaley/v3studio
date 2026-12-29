@@ -22,9 +22,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
+import {
+  latestResultCompletedAt,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -46,6 +47,7 @@ import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import { NOTHING_TO_DO } from "./dispatcherReply.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -581,6 +583,102 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a dispatcher's wake with nothing to report keeps an earlier message unread", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const environmentId = EnvironmentId.make("environment:dispatcher-unread");
+    const start = yield* DateTime.now;
+    /** Wakes the thread, ends its run with `reply`, and returns when the thread's last result came. */
+    const wake = Effect.fn(function* (threadId: ThreadId, minute: number, reply: string) {
+      const messageId = MessageId.make(`${threadId}:wake:${minute}`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(messageId),
+        threadId,
+        messageId,
+        text: "Three reviews are in.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const run = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+      const at = DateTime.add(start, { minutes: minute });
+      yield* projections.apply({
+        id: EventId.make(`${messageId}:reply`),
+        type: "message.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: at,
+        payload: {
+          createdBy: "agent",
+          creationSource: "server",
+          id: MessageId.make(`${messageId}:reply`),
+          threadId,
+          runId: run.id,
+          nodeId: null,
+          role: "assistant",
+          text: reply,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`${messageId}:done`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: at,
+        payload: { ...run, status: "completed", completedAt: at },
+      });
+      const shell = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
+        (candidate) => candidate.id === threadId,
+      )!;
+      const last = latestResultCompletedAt(shell);
+      return last === null
+        ? null
+        : (DateTime.toEpochMillis(last) - DateTime.toEpochMillis(start)) / 60_000;
+    });
+    const threadOf = Effect.fn(function* (role: "dispatcher" | "reviewer") {
+      const threadId = ThreadId.make(`thread:unread:${role}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: ProjectId.make("project:dispatcher-unread"),
+        title: "Dispatcher",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        workflowRun: {
+          environmentId,
+          runId: "run",
+          workflow: "loop-dispatcher",
+          step: "wake",
+          role,
+        },
+      });
+      return threadId;
+    });
+    const dispatcher = yield* threadOf("dispatcher");
+    assert.equal(yield* wake(dispatcher, 1, "Answer the card on GEN-7."), 1);
+    // However many quiet wakes follow, the thread is as new as what it last told the owner.
+    assert.equal(yield* wake(dispatcher, 2, NOTHING_TO_DO), 1);
+    assert.equal(yield* wake(dispatcher, 3, NOTHING_TO_DO), 1);
+    assert.equal(yield* wake(dispatcher, 4, `${NOTHING_TO_DO} GEN-7 merged.`), 4);
+    assert.equal(yield* wake(dispatcher, 5, NOTHING_TO_DO), 4);
+    // The same words end any other step's turn as they always did.
+    assert.equal(yield* wake(yield* threadOf("reviewer"), 1, NOTHING_TO_DO), 1);
   }).pipe(Effect.provide(layerTest)),
 );
 

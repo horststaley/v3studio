@@ -134,6 +134,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
+import { readDispatcherReply } from "./dispatcherReply.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
@@ -1924,6 +1925,7 @@ type ShellThreadRow = {
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
   readonly latest_run_quiet_tools_json: string | null;
+  readonly latest_run_dispatcher_reply_json: string | null;
   readonly latest_run_permission_denied: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2302,7 +2304,8 @@ function sortMessagesByTurnItemOrder(
       return leftCreatedAt - rightCreatedAt;
     }
 
-    return left.id.localeCompare(right.id);
+    // As SQLite orders ids, so the reads that pick a message in SQL pick the same one.
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   });
 }
 
@@ -2761,6 +2764,8 @@ export function threadShellFromProjection(
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     latestRunQuiet: latestRun != null && isQuietRunForShell(latestRun, projection),
+    latestRunAsksNothing:
+      latestRun != null && dispatcherReplyForShell(latestRun, projection)?.asksNothing === true,
     latestRunPermissionDenied:
       latestRun?.status === "completed" && latestRun.permissionDenied === true,
     activeRunId: activeRun?.id ?? null,
@@ -2896,14 +2901,51 @@ function isBackgroundWakeRunForShell(
   );
 }
 
+type ShellReplyRecords = Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems"> & {
+  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "workflowRun">;
+};
+
+/**
+ * What the last words of a completed run in a dispatcher's thread say of the owner; undefined for
+ * any other run, for one that gave its reply by a tool, and for one whose tool calls were blocked.
+ */
+function dispatcherReplyForShell(
+  run: OrchestrationV2ThreadProjection["runs"][number],
+  projection: ShellReplyRecords,
+) {
+  if (
+    projection.thread.workflowRun?.role !== "dispatcher" ||
+    run.status !== "completed" ||
+    run.permissionDenied === true ||
+    run.output !== undefined ||
+    projection.turnItems.some(
+      (item) =>
+        item.runId === run.id &&
+        item.type === "dynamic_tool" &&
+        item.status === "completed" &&
+        isToolReply(item),
+    )
+  ) {
+    return undefined;
+  }
+  const reply = projection.messages.findLast(
+    (message) =>
+      message.runId === run.id &&
+      message.role === "assistant" &&
+      (message.text.trim() !== "" || message.attachments.length > 0),
+  );
+  return readDispatcherReply(reply?.text ?? "", (reply?.attachments.length ?? 0) > 0);
+}
+
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
- * sent message or rendered page.
+ * sent message or rendered page. In a dispatcher's thread, a run that reported nothing.
  */
 export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
+  projection: ShellReplyRecords,
 ): boolean {
+  if (dispatcherReplyForShell(run, projection)?.quiet === true) return true;
   return (
     run.status === "completed" &&
     run.output === undefined &&
@@ -2948,6 +2990,23 @@ const quietRunFromToolsJson = (json: string | null) =>
           Effect.orElseSucceed(() => false),
         );
 
+const decodeDispatcherReply = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      reply: Schema.NullOr(Schema.Struct({ text: Schema.String, attached: Schema.Number })),
+      tools: Schema.String,
+    }),
+  ),
+);
+
+/** Finishes the SQL read of a dispatcher's reply, as `dispatcherReplyForShell`. */
+const dispatcherReplyFromJson = Effect.fnUntraced(function* (json: string | null) {
+  if (json === null) return undefined;
+  const row = yield* decodeDispatcherReply(json).pipe(Effect.orElseSucceed(() => undefined));
+  if (row === undefined || !(yield* quietRunFromToolsJson(row.tools))) return undefined;
+  return readDispatcherReply(row.reply?.text ?? "", (row.reply?.attached ?? 0) > 0);
+});
+
 function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
@@ -2972,6 +3031,7 @@ type ShellThreadState = {
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly latestRunQuiet: boolean;
+  readonly latestRunAsksNothing: boolean;
   readonly latestRunPermissionDenied: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -3067,6 +3127,7 @@ function shellFromState(input: {
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     latestRunQuiet: input.state.latestRunQuiet,
+    latestRunAsksNothing: input.state.latestRunAsksNothing,
     latestRunPermissionDenied: input.state.latestRunPermissionDenied,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -13338,10 +13399,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
-    // Mirrors isQuietRunForShell up to the tool check, which quietRunFromToolsJson finishes.
-    // NULL when the run is not a quiet candidate, else a JSON array of its possible tool replies.
-    // A sent message or rendered page always sets inline_work_output, and the markers keep
-    // ordinary tool bodies off this path.
+    // A JSON array of the run's possible tool replies, which quietRunFromToolsJson decides. A sent
+    // message or rendered page always sets inline_work_output, and the markers keep ordinary tool
+    // bodies off this path.
+    const shellRunReplyTools = (alias: string) => sql`(
+          SELECT json_group_array(json_object(
+            'toolName', json_extract(shown.payload_json, '$.toolName'),
+            'output', json(shown.payload_json -> '$.output')
+          ))
+          FROM orchestration_v2_projection_turn_items shown
+          WHERE shown.run_id = ${sql.literal(alias)}.run_id
+            AND shown.inline_work_output = 1
+            AND shown.type = 'dynamic_tool'
+            AND shown.status = 'completed'
+            AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
+        )`;
+
+    // Mirrors isQuietRunForShell up to the tool check. NULL when the run is not a quiet candidate.
     const quietShellRunTools = (alias: string) => {
       const run = sql.literal(alias);
       return sql`CASE
@@ -13363,17 +13437,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
             )
         ) THEN NULL
-        ELSE (
-          SELECT json_group_array(json_object(
-            'toolName', json_extract(shown.payload_json, '$.toolName'),
-            'output', json(shown.payload_json -> '$.output')
-          ))
-          FROM orchestration_v2_projection_turn_items shown
-          WHERE shown.run_id = ${run}.run_id
-            AND shown.inline_work_output = 1
-            AND shown.type = 'dynamic_tool'
-            AND shown.status = 'completed'
-            AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
+        ELSE ${shellRunReplyTools(alias)}
+      END`;
+    };
+
+    // Mirrors dispatcherReplyForShell up to the tool check. NULL for any other run. The last message
+    // is the last by sortMessagesByTurnItemOrder; its ordinal is read by the index of migration 94.
+    const dispatcherShellReply = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`CASE
+        WHEN ${run}.status = 'completed'
+          AND json_extract(t.payload_json, '$.workflowRun.role') = 'dispatcher'
+          AND json_extract(${run}.payload_json, '$.permissionDenied') IS NOT 1
+          AND json_extract(${run}.payload_json, '$.output') IS NULL
+        THEN json_object(
+          'reply', json((
+            SELECT json_object(
+              'text', ${trimmedMessageText("said")},
+              'attached', coalesce(json_array_length(said.payload_json, '$.attachments'), 0)
+            )
+            FROM orchestration_v2_projection_messages said
+            WHERE said.run_id = ${run}.run_id AND said.role = 'assistant'
+              AND (
+                ${trimmedMessageText("said")} <> ''
+                OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
+              )
+            ORDER BY coalesce((
+              SELECT MIN(item.ordinal)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = said.thread_id
+                AND item.type IN ('user_message', 'assistant_message')
+                AND json_valid(item.payload_json)
+                AND json_extract(item.payload_json, '$.messageId') = said.message_id
+            ), ${Number.MAX_SAFE_INTEGER}) DESC, said.created_at DESC, said.message_id DESC
+            LIMIT 1
+          )),
+          'tools', ${shellRunReplyTools(alias)}
         )
       END`;
     };
@@ -13483,6 +13582,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
+              ${dispatcherShellReply("presented")} AS latest_run_dispatcher_reply_json,
               ${permissionDeniedShellRun("presented")} AS latest_run_permission_denied,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -14374,7 +14474,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
-        let latestRunQuiet = yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json);
+        const dispatcherReply = yield* dispatcherReplyFromJson(
+          row.latest_run_dispatcher_reply_json,
+        );
+        let latestRunQuiet =
+          dispatcherReply?.quiet === true ||
+          (yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json));
+        let latestRunAsksNothing = dispatcherReply?.asksNothing === true;
         let latestRunPermissionDenied = row.latest_run_permission_denied === 1;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
@@ -14391,6 +14497,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
             latestRunQuiet = false;
+            latestRunAsksNothing = false;
             latestRunPermissionDenied = false;
             latestRunStatus = "failed";
             latestRunRequestedAt =
@@ -14443,6 +14550,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunStopRequested,
           latestRunBackgroundWake,
           latestRunQuiet,
+          latestRunAsksNothing,
           latestRunPermissionDenied,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
@@ -14874,6 +14982,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
               latestRunQuiet: state.latestRunQuiet,
+              latestRunAsksNothing: state.latestRunAsksNothing,
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
               runningSubagentCount: state.runningSubagentCount,

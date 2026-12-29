@@ -11,6 +11,7 @@ import {
   sentAt,
   take,
   wakeText,
+  type WakeEvent,
   watch,
 } from "../lib/wakes.ts";
 
@@ -298,5 +299,35 @@ describe("waking a project's dispatcher", () => {
       kind: "ready",
       detail: "0 of 2 going, 1 waiting",
     });
+  });
+
+  it("keeps a round's reviews within a message, however many points its reviewers found", () => {
+    const reviewed = (reviewers: number): WakeEvent => ({
+      id: "r1/reviewed/1",
+      kind: "reviewed",
+      runId: "r1",
+      title: "GEN-1 A made-up ticket",
+      detail: null,
+      status: null,
+      pauses: 0,
+      reviews: {
+        round: 1,
+        found: Array.from({ length: reviewers }, (_, at) => ({
+          said: `Reviewer ${at + 1} asked for 30 changes`,
+          points: Array.from({ length: 30 }, () => '"'.repeat(400)),
+        })),
+      },
+    });
+    const text = (reviewers: number) =>
+      wakeText("example", [reviewed(reviewers)], { going: 1, number: 2 });
+    expect(text(5).match(/, and 20 more\./g)).toHaveLength(5);
+    expect(text(5)).not.toContain("more reviewed it");
+    // Reviewers are told whole or not at all, and the rest are counted.
+    const told = text(5_000).match(/, and 20 more\./g)?.length ?? 0;
+    expect(told).toBeGreaterThan(5);
+    expect(text(5_000)).toContain(
+      `, and 20 more. ${5_000 - told} more reviewed it: the run's page has what they found. The run`,
+    );
+    expect(text(5_000).length).toBeLessThan(60_000);
   });
 });

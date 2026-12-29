@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -35,6 +36,7 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { NOTHING_TO_DO } from "./dispatcherReply.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
@@ -372,6 +374,166 @@ it.effect(
         "ProjectionStoreThreadNotFoundError",
       );
     }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const says = Effect.fn(function* (
+      name: string,
+      replies: ReadonlyArray<string>,
+      {
+        role = "dispatcher" as "dispatcher" | "builder",
+        status = "completed" as "completed" | "failed",
+        tool = false,
+        attached = false,
+        denied = false,
+        /** All in one millisecond, with ids that sort against the order they were said in. */
+        together = false,
+        /** All in one millisecond and without turn items, so only these ids order them. */
+        ids = undefined as ReadonlyArray<string> | undefined,
+      } = {},
+    ) {
+      const threadId = yield* createThread(`says-${name}`, {
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment-1"),
+          runId: "run-1",
+          workflow: "loop-dispatcher",
+          step: "wake/1/0",
+          role,
+        },
+      });
+      const runId = yield* createRun(threadId, status, 1, denied ? { permissionDenied: true } : {});
+      for (const [index, text] of ["Three reviews are in.", ...replies].entries()) {
+        const at = together || ids ? old : DateTime.add(old, { seconds: index });
+        const last = ids?.[index - 1] ?? (together ? 9 - index : index);
+        const id = `message:${runId}${index === 0 ? "" : `:${last}`}`;
+        yield* store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            createdBy: index === 0 ? "system" : "agent",
+            creationSource: "server",
+            id: MessageId.make(id),
+            threadId,
+            runId,
+            nodeId: null,
+            role: index === 0 ? "user" : "assistant",
+            text,
+            attachments:
+              attached && index === replies.length
+                ? [
+                    {
+                      type: "image",
+                      id: `picture-${name}`,
+                      name: "cart.png",
+                      mimeType: "image/png",
+                      sizeBytes: 1,
+                    },
+                  ]
+                : [],
+            streaming: false,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        if (index === 0 || ids) continue;
+        yield* store.apply({
+          id: EventId.make(`event:item:${id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: TurnItemId.make(`item:${id}`),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index,
+            status: "completed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "assistant_message",
+            messageId: MessageId.make(id),
+            text,
+            streaming: false,
+          },
+        });
+      }
+      if (tool) {
+        yield* store.apply({
+          id: EventId.make(`event:tool:${runId}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: old,
+          payload: {
+            id: TurnItemId.make(`item:tool:${runId}`),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 9,
+            status: "completed",
+            title: null,
+            startedAt: old,
+            completedAt: old,
+            updatedAt: old,
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__send_to_user",
+            input: {},
+            output: { sentMessage: "The disk is full: free some space." },
+          },
+        });
+      }
+      const shells = [
+        (yield* store.getShellSnapshot({ location: "active" })).threads.find(
+          (thread) => thread.id === threadId,
+        )!,
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      const marks = shells.map((shell) => [shell.latestRunQuiet, shell.latestRunAsksNothing]);
+      assert.deepEqual(marks[0], marks[1], name);
+      // It is the owner's to find: nothing to report doesn't put it away, as it does a check.
+      const [candidate] = yield* store.getSettlementCandidates(threadId);
+      assert.isFalse(candidate?.latestRunQuiet, name);
+      return marks[0];
+    });
+    const nothing = [true, true];
+    const news = [false, true];
+    const asks = [false, false];
+    assert.deepEqual(yield* says("alone", [NOTHING_TO_DO]), nothing);
+    assert.deepEqual(yield* says("bold", ["Let me look.", `**${NOTHING_TO_DO}**\n`]), nothing);
+    assert.deepEqual(yield* says("merged", [`${NOTHING_TO_DO} GEN-7 merged.`]), news);
+    assert.deepEqual(yield* says("asks", ["Answer the card on GEN-7."]), asks);
+    // Only the last words count, only as they were given, and only of a turn that worked.
+    assert.deepEqual(yield* says("later", [NOTHING_TO_DO, "GEN-7 paused: free the disk."]), asks);
+    const inOrder = [NOTHING_TO_DO, "Answer the card on GEN-7."];
+    assert.deepEqual(yield* says("together", inOrder, { together: true }), asks);
+    const spaced = `${NOTHING_TO_DO}${" ".repeat(200)}GEN-7 merged.`;
+    assert.deepEqual(yield* says("spaced", [spaced]), news);
+    assert.deepEqual(yield* says("picture", [""], { attached: true }), asks);
+    assert.deepEqual(yield* says("shown", [NOTHING_TO_DO], { attached: true }), news);
+    assert.deepEqual(yield* says("ids", inOrder, { ids: ["B", "a"] }), asks);
+    assert.deepEqual(yield* says("blocked", [NOTHING_TO_DO], { denied: true }), asks);
+    // A turn without words may have gone wrong, as a compaction that failed.
+    assert.deepEqual(yield* says("silent", ["  \n"]), asks);
+    assert.deepEqual(yield* says("wordless", []), asks);
+    assert.deepEqual(yield* says("within", [`GEN-7 paused. ${NOTHING_TO_DO}`]), asks);
+    assert.deepEqual(yield* says("other", ["Nothing for you to do until Friday."]), asks);
+    assert.deepEqual(yield* says("tool", [NOTHING_TO_DO], { tool: true }), asks);
+    assert.deepEqual(yield* says("failed", [NOTHING_TO_DO], { status: "failed" }), asks);
+    assert.deepEqual(yield* says("builder", [NOTHING_TO_DO], { role: "builder" }), asks);
+  }).pipe(Effect.provide(layerSql)),
 );
 
 // regression: #18386

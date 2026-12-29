@@ -2867,8 +2867,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
-  /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
+  /** The latest run is a completed scheduled task run with no reply, or a dispatcher's with nothing to report. Absent from older servers. */
   latestRunQuiet: Schema.optional(Schema.Boolean),
+  /** The latest run is a dispatcher's that says the owner has nothing to do: it is shown, but notifies no one. Absent from older servers. */
+  latestRunAsksNothing: Schema.optional(Schema.Boolean),
   /** The latest run ended on tool calls the provider blocked itself. Absent from older servers. */
   latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
@@ -2980,6 +2982,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
   latestRunQuiet: OrchestrationV2ThreadShell.fields.latestRunQuiet,
+  latestRunAsksNothing: OrchestrationV2ThreadShell.fields.latestRunAsksNothing,
   latestRunPermissionDenied: OrchestrationV2ThreadShell.fields.latestRunPermissionDenied,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,

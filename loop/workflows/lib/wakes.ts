@@ -72,6 +72,7 @@ export const WakeEvent = Schema.Struct({
     "report",
     "edited",
     "again",
+    "reviewed",
   ]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
@@ -86,6 +87,19 @@ export const WakeEvent = Schema.Struct({
   report: Schema.optional(Report),
   /** For `ended`: the dispatcher's messages no builder step of the run was done with. */
   undone: Schema.optional(Schema.Array(Schema.String)),
+  /** For `reviewed`: the round, and what each of its reviewers found. */
+  reviews: Schema.optional(
+    Schema.Struct({
+      round: Schema.Number,
+      found: Schema.Array(
+        Schema.Struct({
+          /** The reviewer and what it decided, in the loop's own words. */
+          said: Schema.String,
+          points: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+  ),
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
@@ -381,9 +395,10 @@ export const markReport = (
 };
 
 /**
- * The most events one message tells. A line is at most about 1,400 characters (two quotes of 300,
- * each escaped at worst to double), so a batch stays well under the server's 120,000 a message:
- * one over it would be refused every time, and its events never told.
+ * The most events one message tells. Most lines are at most about 1,400 characters (two quotes of
+ * 300, each escaped at worst to double) and `MESSAGE_MOST` counts the longer ones, so a batch stays
+ * under the server's 120,000 a message: one over it would be refused every time, and its events
+ * never told.
  */
 export const BATCH_MOST = 50;
 /** The most characters of events in one message: some text is told whole, however long. */
@@ -509,6 +524,22 @@ const untold = (messages: ReadonlyArray<string>) =>
     ? ""
     : ` It ended before its builder was done with a step that had ${messages.length === 1 ? "this message" : `these ${messages.length} messages`} of yours: ${exactly(messages.join("\n\n"))}.`;
 
+/** The most of one reviewer's points a message tells. The run's page has them all. */
+const POINTS_MOST = 10;
+const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
+  // Reviewers whole while they fit: one event over the server's limit would never go, nor any after.
+  let room = WORDS_MOST;
+  const told = found
+    .map(({ said, points }) => {
+      const some = points.slice(0, POINTS_MOST).map(quote).join(", ");
+      const more = points.length - POINTS_MOST;
+      return ` ${said}${some === "" ? "" : `: ${some}`}${more > 0 ? `, and ${more} more` : ""}.`;
+    })
+    .filter((one) => (room -= one.length) >= 0);
+  const left = found.length - told.length;
+  return ` has all the reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""} The run takes it from here.`;
+};
+
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
   const said = (lead: string) => (event.detail === null ? "" : ` ${lead} ${quote(event.detail)}.`);
@@ -532,12 +563,24 @@ const line = (event: WakeEvent) => {
       return `The ticket of the run ${quote(event.title)} was edited in its tracker, and the owner hasn't approved it as it reads now. The run goes on with the text it has. If the edit should count, propose the ticket as it reads now: on the owner's Yes the run takes it.${link}`;
     case "again":
       return `The owner said to merge the pull request of the run ${quote(event.title)}, but had changed its ticket meanwhile, so it isn't merged yet. The same version is reviewed once more, against the new text, and merges if every reviewer approves it.${link}`;
+    case "reviewed":
+      return event.reviews === undefined ? "" : `${run}${found(event.reviews)}${link}`;
     case "report":
       return "";
     case "idle":
       return `Fewer runs are going (${event.detail ?? ""}) than the owner's number, and no ready ticket is left.`;
   }
 };
+
+/**
+ * What a dispatcher's message begins with when the owner has nothing to do; alone, it is the whole
+ * reply of a turn with no news. The server holds back the notification of one that begins so, by
+ * the same words (`dispatcherReply.ts`).
+ */
+export const NOTHING_TO_DO = "Nothing for you to do.";
+
+/** When a dispatcher writes to the owner, and how its message begins. */
+export const WHEN_TO_WRITE = `Write to the owner only when something changed for them: a card that just went up for them, a merge, a failure they should know of, or an answer to what they wrote. Your first sentence then says what they have to do, or is exactly "${NOTHING_TO_DO}" when that is nothing. Don't bring up a card again that was open before: Needs you lists it. With no such news, your whole reply is "${NOTHING_TO_DO}" and nothing else.`;
 
 /** The message one batch sends: what happened, in plain words, each run's text quoted. */
 export const wakeText = (
@@ -551,4 +594,6 @@ export const wakeText = (
     ...events.map((event, index) => `${index + 1}. ${line(event)}`),
     "",
     `Runs going: ${now.going} of ${now.number}.`,
+    "",
+    WHEN_TO_WRITE,
   ].join("\n");

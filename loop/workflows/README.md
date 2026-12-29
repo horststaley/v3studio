@@ -546,8 +546,8 @@ timer otherwise, so a server that uses none runs nothing new. It reads a project
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
-without the owner's Yes, or changed before a merge they said yes to), and once each time fewer runs
-than "Tickets at a time"
+without the owner's Yes, or changed before a merge they said yes to), when all reviews of a round
+are in, with what each reviewer found, and once each time fewer runs than "Tickets at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
@@ -556,6 +556,27 @@ same store key). The tracker is read for that at most every five minutes, and at
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
 neither. Its first look at a project only notes the runs as they are, telling none of their events
 but messages left with one, though it tells whether ready tickets wait or none is left.
+
+A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
+`lib/tellDispatcher.ts`) once every reviewer is done and the PR is read again: a round whose head was
+pushed over meanwhile is reviewed again and never told. The run doesn't signal the dispatcher; the
+watcher's next look does, within a minute, so a question the run asks before that look comes in the
+same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
+of its own to look.
+
+It writes to you only when something changed for you: a card that just went up, a merge, a failure
+you should know of, or an answer to what you wrote. Its first sentence says what you have to do, or
+is "Nothing for you to do." when that is nothing. A wake without such news ends with that line alone,
+so its chat shows that it looked. A card that was open before isn't brought up again: Needs you lists
+it, and the digest names it once. These are words in its brief and at the end of each wake
+(`WHEN_TO_WRITE` in `lib/wakes.ts`), not a rule code holds it to.
+
+What code does is hold back the notice that its thread is done: none comes when its reply begins with
+that line, and with the line alone the thread isn't marked unread either. The server reads it by the
+same words (`apps/server/src/orchestration-v2/dispatcherReply.ts`; a test keeps the two the same), so
+any other reply, a turn that failed and a message sent with a tool notify as before. New cards notify
+by themselves, whatever it writes.
+
 A project can also have a daily digest and a weekly report from its dispatcher, each off until you
 turn it on in its settings, at the times and in the time zone you give there. V3 Studio writes the
 facts (`factsOf` in `lib/reports.ts`): the open questions, what merged or ended since the last one,

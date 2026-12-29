@@ -426,7 +426,7 @@ export const world = (
     });
   let tickets = 0;
   /** Starts a stand-in ticket run and waits until it is where `how` leaves it. */
-  const ticket = (how: "end" | "fail" | "ask" | "keep" | "unsettled", title: string) =>
+  const ticket = (how: "end" | "fail" | "ask" | "keep" | "unsettled" | "reviewed", title: string) =>
     Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       const { runId } = yield* workflows.start(

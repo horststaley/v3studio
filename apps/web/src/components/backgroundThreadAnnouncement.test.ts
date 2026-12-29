@@ -5,6 +5,7 @@ import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRunStatus,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -98,5 +99,19 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveBackgroundThreadRunStatus", () => {
+  it("says nothing of a finished run that asks nothing of the owner, as no notification does", () => {
+    const status = (latestRunAsksNothing: boolean, run: "completed" | "failed" = "completed") =>
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status: run },
+        pendingBackgroundTasks: [],
+        source: { latestRunAsksNothing, pendingBackgroundTasks: [] },
+      });
+    expect(status(true)).toBeNull();
+    expect(status(false)).toBe("completed");
+    expect(status(true, "failed")).toBe("failed");
   });
 });

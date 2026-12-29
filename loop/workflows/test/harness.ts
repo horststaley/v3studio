@@ -46,6 +46,7 @@ import {
 } from "../../../apps/server/src/workflows/WorkflowPictures.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as keys from "../lib/keys.ts";
+import type { WakeEvent } from "../lib/wakes.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
@@ -404,7 +405,7 @@ export interface World {
   ticketBody: string;
   ticketTitle: string;
   /** What waits for the project's dispatcher at the run's end, when a scenario rewrites the ticket. */
-  news: ReadonlyArray<{ readonly id: string; readonly kind: string }>;
+  news: ReadonlyArray<WakeEvent>;
   /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
   /** Moves the tracker refused. */

@@ -27,6 +27,7 @@ describe("projectThreadAwarenessV2", () => {
         | "activityRunStatus"
         | "latestRunBackgroundWake"
         | "latestRunStopRequested"
+        | "latestRunAsksNothing"
         | "status"
         | "pendingBackgroundTasks"
         | "pendingRuntimeRequest"
@@ -70,6 +71,18 @@ describe("projectThreadAwarenessV2", () => {
         }),
       })?.phase,
     ).toBe(phase);
+  });
+
+  it("announces no dispatcher's message that asks nothing of the owner, but any other end", () => {
+    const phase = (overrides: Parameters<typeof v2Thread>[0]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ latestRunAsksNothing: true, ...overrides }),
+      })?.phase;
+    expect(phase({ status: "completed" })).toBeUndefined();
+    expect(phase({ status: "completed", latestRunAsksNothing: false })).toBe("completed");
+    expect(phase({ status: "failed" })).toBe("failed");
   });
 
   it.each([

@@ -3,10 +3,10 @@
 // that no one approved is only told to the project's dispatcher. Inside steps only.
 import { approvalOf, reads } from "./dispatcherActions.ts";
 import * as keys from "./keys.ts";
-import { dispatchersOf, type Loop } from "./projects.ts";
-import { queueOnce, type WakeEvent, Watched } from "./wakes.ts";
+import type { Loop } from "./projects.ts";
+import { dispatcherOn, tell } from "./tellDispatcher.ts";
 
-const { store, issues, signal } = T3;
+const { issues } = T3;
 type Issue = typeof T3.Issue.Type;
 
 /** The text a run works to. */
@@ -41,45 +41,6 @@ const addressOf = (url: string, key: string) => {
   const end = `${url}/`.lastIndexOf(`/${key}/`);
   return end === -1 ? url : url.slice(0, end);
 };
-
-/** Queues `event` once for the dispatcher of project entry `name`; whether it did. */
-const tell = Effect.fn("ticketChange.tell")(function* (
-  name: string,
-  projectId: string,
-  event: WakeEvent,
-) {
-  let queued = false;
-  let waits = false;
-  yield* store.entry(keys.dispatcherWatched(name), Watched).update((state) => {
-    // Before the watcher's first look there is nowhere to queue it: a later look tells it.
-    if (Option.isNone(state) || state.value.project !== projectId) {
-      return Option.getOrUndefined(state);
-    }
-    const next = queueOnce(state.value, event);
-    queued = next !== state.value;
-    waits = next.queue.some((one) => one.event.id === event.id);
-    return next;
-  });
-  // Also for one queued before that still waits: the run can have died before its signal. Its id
-  // wakes the dispatcher once.
-  if (waits) {
-    yield* signal({ workflow: "loop-dispatcher", channel: `events/${name}` }, null, {
-      id: `${name}/${projectId}/${event.id}`,
-    });
-  }
-  return queued;
-});
-
-/** Settings that can't be read now count as no dispatcher. */
-const dispatcherOn = (loop: Loop, name: string, projectId: string) =>
-  Effect.sync(() => {
-    try {
-      const entry = dispatchersOf(loop)[name];
-      return entry?.on === true && entry.project === projectId;
-    } catch {
-      return false;
-    }
-  });
 
 /**
  * The text the owner approved since `known`, the last Yes the run knows of; undefined without one,
