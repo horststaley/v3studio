@@ -91,6 +91,8 @@ describe("setting a project up", () => {
         on: false,
         values: { project: PROJECT, repo: REPO, labels: ["loop"], started: "In Progress" },
       });
+      // The project dispatcher's switch is off unless it is set.
+      expect(now?.values.entries["engine"]?.values["dispatcher"] ?? false).toBe(false);
 
       // Two rulesets: whoever may update the branch waits for the gate and the checks all the same.
       const [add, ...posts] = s.writes();
