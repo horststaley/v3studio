@@ -2304,7 +2304,8 @@ function sortMessagesByTurnItemOrder(
       return leftCreatedAt - rightCreatedAt;
     }
 
-    return left.id.localeCompare(right.id);
+    // As SQLite orders ids, so the reads that pick a message in SQL pick the same one.
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   });
 }
 

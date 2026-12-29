@@ -390,6 +390,8 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
         denied = false,
         /** All in one millisecond, with ids that sort against the order they were said in. */
         together = false,
+        /** All in one millisecond and without turn items, so only these ids order them. */
+        ids = undefined as ReadonlyArray<string> | undefined,
       } = {},
     ) {
       const threadId = yield* createThread(`says-${name}`, {
@@ -403,8 +405,9 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
       });
       const runId = yield* createRun(threadId, status, 1, denied ? { permissionDenied: true } : {});
       for (const [index, text] of ["Three reviews are in.", ...replies].entries()) {
-        const at = together ? old : DateTime.add(old, { seconds: index });
-        const id = `message:${runId}${index === 0 ? "" : `:${together ? 9 - index : index}`}`;
+        const at = together || ids ? old : DateTime.add(old, { seconds: index });
+        const last = ids?.[index - 1] ?? (together ? 9 - index : index);
+        const id = `message:${runId}${index === 0 ? "" : `:${last}`}`;
         yield* store.apply({
           id: EventId.make(`event:${id}`),
           type: "message.updated",
@@ -436,7 +439,7 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
             updatedAt: at,
           },
         });
-        if (index === 0) continue;
+        if (index === 0 || ids) continue;
         yield* store.apply({
           id: EventId.make(`event:item:${id}`),
           type: "turn-item.updated",
@@ -510,7 +513,6 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
     const asks = [false, false];
     assert.deepEqual(yield* says("alone", [NOTHING_TO_DO]), nothing);
     assert.deepEqual(yield* says("bold", ["Let me look.", `**${NOTHING_TO_DO}**\n`]), nothing);
-    assert.deepEqual(yield* says("silent", ["  \n"]), nothing);
     assert.deepEqual(yield* says("merged", [`${NOTHING_TO_DO} GEN-7 merged.`]), news);
     assert.deepEqual(yield* says("asks", ["Answer the card on GEN-7."]), asks);
     // Only the last words count, only as they were given, and only of a turn that worked.
@@ -521,7 +523,11 @@ it.effect("a dispatcher's reply decides its thread's marks, in SQL as in memory"
     assert.deepEqual(yield* says("spaced", [spaced]), news);
     assert.deepEqual(yield* says("picture", [""], { attached: true }), asks);
     assert.deepEqual(yield* says("shown", [NOTHING_TO_DO], { attached: true }), news);
-    assert.deepEqual(yield* says("blocked", [], { denied: true }), asks);
+    assert.deepEqual(yield* says("ids", inOrder, { ids: ["B", "a"] }), asks);
+    assert.deepEqual(yield* says("blocked", [NOTHING_TO_DO], { denied: true }), asks);
+    // A turn without words may have gone wrong, as a compaction that failed.
+    assert.deepEqual(yield* says("silent", ["  \n"]), asks);
+    assert.deepEqual(yield* says("wordless", []), asks);
     assert.deepEqual(yield* says("within", [`GEN-7 paused. ${NOTHING_TO_DO}`]), asks);
     assert.deepEqual(yield* says("other", ["Nothing for you to do until Friday."]), asks);
     assert.deepEqual(yield* says("tool", [NOTHING_TO_DO], { tool: true }), asks);

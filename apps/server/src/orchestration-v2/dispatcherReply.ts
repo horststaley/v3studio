@@ -7,13 +7,13 @@ export const NOTHING_TO_DO = "Nothing for you to do.";
 
 /**
  * Whether a dispatcher's reply is no report (`quiet`), and whether it asks nothing of the owner.
- * Only those exact words, or nothing at all, say so: any other reply counts as one that asks
- * something, and what is `attached` as something to see.
+ * Only those exact words say so: any other reply counts as one that asks something, a blank one
+ * too, as a turn can end without words because it went wrong. What is `attached` is something to see.
  */
 export const readDispatcherReply = (reply: string, attached: boolean) => {
   // Bold or a quote mark around the words doesn't change them.
   const said = reply.replace(/^[\s*_>]+/, "");
-  const asksNothing = said === "" ? !attached : said.startsWith(NOTHING_TO_DO);
+  const asksNothing = said.startsWith(NOTHING_TO_DO);
   return {
     asksNothing,
     quiet:
