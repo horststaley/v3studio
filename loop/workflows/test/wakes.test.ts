@@ -330,7 +330,7 @@ describe("waking a project's dispatcher", () => {
       return wakeText("example", [reviewed], { going: 1, number: 2 });
     };
     expect(text(["Reviewer 2 (Kimi)", "Reviewer 3 (GPT)"])).toContain(
-      ' has the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". That ended the round before the turn of Reviewer 2 (Kimi), Reviewer 3 (GPT), who didn\'t review this version. The run takes it from here.',
+      ' has the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". That ended the round before the turn of Reviewer 2 (Kimi), Reviewer 3 (GPT). The run takes it from here.',
     );
     expect(text()).toContain(
       ' has all the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". The run takes it from here.',

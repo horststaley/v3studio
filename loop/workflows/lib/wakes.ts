@@ -562,9 +562,7 @@ const found = ({ round, found, unasked = [] }: NonNullable<WakeEvent["reviews"]>
     .filter((one) => (room -= one.length) >= 0);
   const left = found.length - told.length;
   const rest =
-    unasked.length === 0
-      ? ""
-      : ` That ended the round before the turn of ${unasked.join(", ")}, who didn't review this version.`;
+    unasked.length === 0 ? "" : ` That ended the round before the turn of ${unasked.join(", ")}.`;
   return ` has ${rest === "" ? "all the" : "the"} reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""}${rest} The run takes it from here.`;
 };
 
