@@ -39,17 +39,20 @@ import { SettingsRow } from "./settingsLayout";
 
 export function TicketImportDialog({
   environmentId,
+  into,
   open,
   onOpenChange,
 }: {
   readonly environmentId: EnvironmentId;
+  /** The project it opens on; null for the one looked at last. */
+  readonly into: ProjectId | null;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-xl">
-        {open ? <TicketImportSession environmentId={environmentId} /> : null}
+        {open ? <TicketImportSession environmentId={environmentId} into={into} /> : null}
       </DialogPopup>
     </Dialog>
   );
@@ -70,15 +73,26 @@ export function TicketImportRow({ environmentId }: { readonly environmentId: Env
           </Button>
         }
       />
-      <TicketImportDialog environmentId={environmentId} open={open} onOpenChange={setOpen} />
+      <TicketImportDialog
+        environmentId={environmentId}
+        into={null}
+        open={open}
+        onOpenChange={setOpen}
+      />
     </>
   );
 }
 
-function TicketImportSession({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function TicketImportSession({
+  environmentId,
+  into,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly into: ProjectId | null;
+}) {
   const messages = useMessages();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [picked, setPicked] = useState<ProjectId | null>(null);
+  const [picked, setPicked] = useState(into);
   // Without a pick, the page opens on what was looked at last.
   const status = useEnvironmentQuery(
     issueTrackerEnvironment.importStatus({

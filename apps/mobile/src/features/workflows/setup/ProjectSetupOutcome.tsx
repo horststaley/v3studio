@@ -141,7 +141,7 @@ export function ProjectSetupNext({
           {
             title: gt`Bring its tickets over from Linear`,
             why: gt`Copies them here with their numbers and comments. Nothing in Linear changes.`,
-            open: () => navigation.navigate("SettingsTicketImport", { environmentId }),
+            open: () => navigation.navigate("SettingsTicketImport", { environmentId, projectId }),
           },
         ]
       : []),

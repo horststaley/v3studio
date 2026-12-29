@@ -178,6 +178,7 @@ export function ProjectSetupNext({
       </SettingsGroup>
       <TicketImportDialog
         environmentId={environmentId}
+        into={projectId}
         open={importing}
         onOpenChange={setImporting}
       />
