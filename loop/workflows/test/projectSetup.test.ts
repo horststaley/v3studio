@@ -309,13 +309,15 @@ describe("a setup that can't do all of it", () => {
         s.serve(
           Effect.fn(function* (workflows) {
             const choices = keep(yield* s.propose(workflows), { labels: ["far down"] });
-            const problems = Effect.fn(function* () {
-              const { result } = yield* s.result(workflows, yield* s.begin(workflows, choices));
+            const problems = Effect.fn(function* (detail: string) {
+              const run = yield* s.begin(workflows, choices);
+              const { result, run: ended } = yield* s.result(workflows, run);
+              expect(ended.detail).toBe(`Nothing was set up: ${detail}`);
               return "problems" in result ? result.problems : [];
             });
             const labels = [{ value: "loop", label: "loop" }];
             s.track({ labels: { choices: labels, problem: "There are more." } });
-            expect(yield* problems()).toEqual([
+            expect(yield* problems("one choice doesn't fit.")).toEqual([
               {
                 choice: "labels",
                 text: "Not all of the tracker's labels could be read, and this isn't one of those read.",
@@ -329,7 +331,7 @@ describe("a setup that can't do all of it", () => {
               world.server.list = null;
               world.github.signedOut = true;
             });
-            const said = yield* problems();
+            const said = yield* problems("something has to be put right first.");
             // The server, GitHub and the tracker, once each.
             expect(said).toHaveLength(3);
             expect(said.every(({ choice }) => choice === null)).toBe(true);
@@ -453,6 +455,37 @@ describe("a setup that can't do all of it", () => {
           todo: "Pick one that it has in the workflows' settings, before you turn the project on.",
         },
       ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["the server", "The server's settings couldn't be read."],
+    ["the App", "GitHub couldn't be asked as the workflows' own GitHub App."],
+  ])(
+    "doesn't take %s for gone when it can't be read back",
+    async (which, why) => {
+      const s = await setup();
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            // The second ruleset is the last thing it writes.
+            NodeFS.writeFileSync(s.at("hold"), "3");
+            yield* s.answer(workflows, run, "Set up");
+            yield* s.written(3);
+            s.say((world) => {
+              if (which === "the App") world.github.appDown = true;
+              else world.server.list = null;
+            });
+            yield* s.letGo;
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      expect(missingIn(result)).toEqual({
+        "Reading it all back": `It couldn't be read back. ${why}`,
+      });
     },
     TIMEOUT,
   );

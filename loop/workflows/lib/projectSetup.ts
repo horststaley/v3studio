@@ -91,6 +91,8 @@ type Ready = typeof Ready.Type;
 const asJson = (settings: ProjectSettings) =>
   JSON.parse(JSON.stringify(settings)) as typeof Schema.Json.Type;
 
+/** Whether something stands in the way that is no choice's fault. */
+const stands = (problems: ReadonlyArray<Problem>) => problems.some(({ choice }) => choice === null);
 const count = (missing: number) => (missing === 1 ? "One thing is" : `${missing} things are`);
 /** A completed run in one plain line. */
 export const setupLine = (result: Result) => {
@@ -102,6 +104,9 @@ export const setupLine = (result: Result) => {
     case "declined":
       return `Nothing was set up: ${result.text}`;
     case "refused":
+      if (stands(result.problems)) {
+        return "Nothing was set up: something has to be put right first.";
+      }
       return `Nothing was set up: ${
         result.problems.length === 1
           ? "one choice doesn't"
@@ -362,11 +367,21 @@ const readBack = Effect.fn("readBack")(function* (
   rules: github.RulesFor | undefined,
 ) {
   const { settings, choices } = ready;
-  const facts: Facts | null = yield* readFacts(loop, settings.project, choices);
-  const held = facts?.held ?? {};
+  const facts = yield* readFacts(loop, settings.project, choices);
+  // What can't be read says nothing of a part, so then this step fails with why.
+  const unread =
+    facts === null
+      ? "V3 Studio has no such project any more"
+      : "problem" in facts.server
+        ? "The server's settings couldn't be read"
+        : "problem" in facts.app
+          ? facts.app.problem.text
+          : undefined;
+  if (facts === null || unread !== undefined) return yield* Effect.fail(new Error(unread));
+  const { held } = facts;
   // By what is set alone: a list to pick from may have changed since the Yes.
   const right = (names: ReadonlyArray<keyof typeof held>) =>
-    facts !== null && names.every((name) => isHeld(facts, choices, name));
+    names.every((name) => isHeld(facts, choices, name));
   const wrong: Array<(typeof READ_BACK)[number]> = [];
   if (
     !right(["dailyUsdMicros", "checks", "workspace", "sites"]) ||
@@ -374,15 +389,25 @@ const readBack = Effect.fn("readBack")(function* (
   ) {
     wrong.push("server");
   }
-  if (facts === null || !("found" in facts.app) || !facts.app.found.reaches) wrong.push("app");
+  if (!("found" in facts.app) || !facts.app.found.reaches) wrong.push("app");
   if (!files.filesThere(settings)) wrong.push("files");
   if (
     !files.inList(settings.name) ||
-    !right(["repo", "base", "planner", "builder", "reviewers", "labels", "done", "instructions"])
+    !right([
+      "repo",
+      "base",
+      "planner",
+      "builder",
+      "reviewers",
+      "labels",
+      "started",
+      "done",
+      "instructions",
+    ])
   ) {
     wrong.push("settings");
   }
-  if (facts !== null && !hasStates(yield* statesOf(facts), choices)) wrong.push("states");
+  if (!hasStates(yield* statesOf(facts), choices)) wrong.push("states");
   if (rules !== undefined && !(yield* asked(() => github.rulesHold(rules)))) wrong.push("rules");
   return wrong;
 });
@@ -661,7 +686,9 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
               value === null
                 ? "V3 Studio has no such project any more"
                 : "problems" in value
-                  ? "Some choices don't fit"
+                  ? stands(value.problems)
+                    ? "Something has to be put right first"
+                    : "Some choices don't fit"
                   : "Every choice fits",
           },
         },
