@@ -236,7 +236,7 @@ export const projectProposal = (loop: Loop) =>
             outcome: (end) =>
               end.outcome === "done"
                 ? "Drafted what its agents are told"
-                : "No model could draft it, so the rules filled it in",
+                : "No model drafted it; the rules did",
           },
         },
         Effect.gen(function* () {

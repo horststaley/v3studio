@@ -245,7 +245,7 @@ const onServer = Effect.fn("onServer")(function* (
           outcome: (end) =>
             end.outcome === "done" && end.value.end === "done"
               ? "The server has it in its settings"
-              : "The server doesn't have it in its settings yet",
+              : "The server doesn't have it yet",
         },
       },
       asked(() => programs.add(run.id)),
@@ -433,7 +433,7 @@ const theRest = Effect.fn("theRest")(function* (
         ? notIn(app.value.slug, repo)
         : app.value.lacks.length > 0
           ? lacks(app.value.slug, app.value.lacks)
-          : done("Both GitHub Apps can work in the repository."),
+          : done("Both GitHub Apps have access."),
   );
 
   if (ready.bare) {
@@ -485,7 +485,7 @@ const theRest = Effect.fn("theRest")(function* (
                 `Set up ${repo}`,
               )
               .pipe(Effect.tapError(() => Effect.sync(() => takeBack?.())));
-            return done("It is there, turned off until you turn it on.");
+            return done("It is there, turned off for now.");
           }),
         ),
   );
@@ -509,7 +509,7 @@ const theRest = Effect.fn("theRest")(function* (
             asked(() => github.addRules(rules)),
             (added) =>
               added === "added"
-                ? done(`Only the workflows and the repository's administrators can change ${base}.`)
+                ? done(`The rules for ${base} are set.`)
                 : added === "others"
                   ? missing(
                       `GitHub has rules of the same name for ${base}, which say something else and stay.`,
