@@ -187,7 +187,7 @@ checks '{"suite":null,"runs":[["Build","success"]]}'
 refused "github-actions is in_progress" "$second"
 checks '{"runs":[["Build","success"],["Test",null]]}'
 refused "in_progress Test" "$second"
-many=$(printf '["Build","success"],%.0s' {1..200})
+many=$(printf '["Build","success"],%.0s' {1..1000})
 checks "{\"runs\":[${many}[\"Last\",\"failure\"]]}"
 refused "failure Last" "$second"
 checks '{"runs":[]}'
@@ -399,6 +399,15 @@ runs "$unit"
 cut_at() { printf 'STAGE=%s\nCOPY=%s\n' "$1" "$2" >"$state/journal"; }
 newest=$(copies | tail -n 1)
 
+test_ "cut before the server's link moved, it leaves the database, and nothing half unpacked"
+as_studio mkdir "$data/.update-restore"
+sql "INSERT INTO notes VALUES ('before the link')"
+cut_at switching "20200101T000000Z-$unit"
+update --recover || fail "the recovery"
+runs "$unit"
+[[ $(sql "SELECT count(*) FROM notes WHERE note = 'before the link'") == 1 ]] || fail "the database changed"
+[[ ! -e $data/.update-restore ]] || fail "it left what it had unpacked"
+
 test_ "cut while the server's link moved, it puts back the old version, with the old database"
 sql "INSERT INTO notes VALUES ('after the cut')"
 systemctl stop v3studio
@@ -437,9 +446,11 @@ systemctl stop v3studio
 mv "$state/copies/$newest" /srv/copy
 as_studio mkdir "$data/away"
 as_studio bash -c "mv $data/statev2.sqlite* $data/away/"
-cut_at restoring "$newest"
-refused "begin an empty one" --recover
-[[ ! -e $data/statev2.sqlite ]] || fail "it began an empty database"
+for stage in stopping switching restoring; do
+  cut_at "$stage" "$newest"
+  refused "begin an empty one" --recover
+  [[ ! -e $data/statev2.sqlite ]] || fail "it began an empty database"
+done
 mv /srv/copy "$state/copies/$newest"
 update --recover || fail "the recovery"
 runs "$fifth"

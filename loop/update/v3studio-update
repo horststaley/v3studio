@@ -96,7 +96,7 @@ list_copies() {
 # Removes a copy or a version. Cut short, it leaves no part of one under its name.
 discard() {
   [[ -e $1 ]] || return 0
-  mv -T -- "$1" "$1.partial" && rm -rf "${1:?}.partial"
+  mv -T -- "$1" "$1.partial" && sync "${1%/*}" && rm -rf "${1:?}.partial"
 }
 
 # --- Before anything stops ---
@@ -431,13 +431,17 @@ undo() {
         put_version "$old" "$copy"; } || ok=0
       ;;
   esac
-  if ((ok)); then
-    [[ $STAGE == stopping ]] || { journal undone || true; restart_services || ok=0; }
-    start_server || ok=0
-  elif as_server test -e "$DATA/statev2.sqlite" </dev/null; then
-    systemctl start "$SERVICE" || true
-  else
+  if ! as_server test -e "$DATA/statev2.sqlite" </dev/null; then
+    ok=0
     say "$NAME: the server stays stopped: without its database it would begin an empty one" >&2
+  elif ((ok)); then
+    [[ $STAGE == stopping ]] || {
+      journal undone || true
+      restart_services || ok=0
+    }
+    start_server || ok=0
+  else
+    systemctl start "$SERVICE" || true
   fi
   if ((ok)); then
     say "The server runs $(installed_commit) again, with its database as it was"
