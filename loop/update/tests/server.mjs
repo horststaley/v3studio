@@ -21,6 +21,7 @@ db.exec(`PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT);
   CREATE TABLE IF NOT EXISTS workflow_runs (run_id TEXT, title TEXT, status TEXT, ended_at TEXT);
   CREATE TABLE IF NOT EXISTS workflow_steps (run_id TEXT, name TEXT, kind TEXT, status TEXT);
+  CREATE TABLE IF NOT EXISTS workflow_store (key TEXT PRIMARY KEY, value_json TEXT);
   CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runs (thread_id TEXT, status TEXT);
   CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (thread_id TEXT, title TEXT);
   CREATE TABLE IF NOT EXISTS notes (note TEXT);`);

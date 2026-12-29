@@ -24,7 +24,7 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and five
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and six
  * questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
@@ -105,6 +105,10 @@ export const startDemo = Effect.fn("startDemo")(
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
     yield* serve;
     yield* linear.bringOver(port);
+    // First, so they stand below what the other pictures look for.
+    for (const kind of ["done", "going", "card"]) {
+      yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
+    }
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);

@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, dispatcherSteps */
+/* global T3, Effect, Schema, dispatcherSteps, experimentBody */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -226,5 +226,99 @@ export const watcher = workflow(
   Effect.fn(function* () {
     yield* title("Watching the garden's tickets");
     yield* forever("news", { title: "Waiting for news" });
+  }),
+);
+
+/** The card of a paid experiment, one that is going and one that is done, in the loop's own words. */
+export const paid = workflow(
+  "demo-paid",
+  {
+    version: 1,
+    title: "Paid experiment",
+    payload: Demo,
+    asks: { experiment: "Approve an experiment" },
+    outcome: ({ report }) =>
+      `Better. It cost $1.24 and took 3 hours 7 minutes. ${report.join(". ")}.`,
+  },
+  Effect.fn(function* ({ kind }) {
+    yield* subject({ threadId: "garden-dispatcher" });
+    if (kind === "card") {
+      yield* title("Experiment: Try shorter answers");
+      return yield* ask("experiment", {
+        kind: "experiment",
+        title: "Spend at most $2.00 on this experiment? Try shorter answers",
+        choices: [
+          { value: "Yes", description: "Start it once, exactly as written." },
+          { value: "No", description: "Leave it; nothing starts." },
+        ],
+        data: {
+          body: experimentBody(
+            {
+              workflow: "paid-experiment",
+              title: "Try shorter answers",
+              body: "People stop reading long answers about their beds. This trains on the short ones alone and compares it with what we have, on the 200 questions kept aside.",
+            },
+            {
+              version: 1,
+              title: "Paid experiment",
+              micros: 2_000_000,
+              note: "This is real money, paid to the training provider the project uses.",
+              stops: [
+                "once training and scoring are done",
+                "if its exact price turns out above $2.00, before anything is charged",
+                "before it would cost more than $2.00",
+                "when the project's own program refuses it or fails",
+                "after 30 minutes without a usable answer from that program",
+              ],
+              input: {
+                project: "garden",
+                title: "Try shorter answers",
+                most_micro_usd: 2_000_000,
+                settings: {
+                  question: "Do short answers about a bed help as much as long ones?",
+                  answers: "short",
+                  learning_rate: 0.0002,
+                  passes: 2,
+                },
+              },
+            },
+          ),
+        },
+      });
+    }
+    const did = (name, title, outcome, points = []) =>
+      step(
+        name,
+        { returns: Schema.Void, label: { title, outcome: () => ({ text: outcome, points }) } },
+        Effect.void,
+      );
+    yield* title(
+      kind === "going"
+        ? "Paid experiment: Train on questions by season"
+        : "Paid experiment: Try twice as many examples",
+    );
+    yield* did(
+      "bill/1",
+      "Comparing the training provider's bill with the project's record",
+      "The bill fits the project's record",
+    );
+    yield* did("plan/1", "Working out the exact price", "It costs at most $1.90", [
+      "How it is judged: Better means at least two points more on the 200 questions kept aside.",
+    ]);
+    if (kind === "going") {
+      return yield* forever("go/2", { title: "Training: 240 of 400, $0.62 so far" });
+    }
+    yield* did("go/2", "Training: 380 of 400, $0.98 so far", "Trained, $1.04 so far");
+    yield* did("go/3", "Loading the model, $1.04 so far", "Loaded, $1.05 so far");
+    yield* did("go/4", "Scoring: 180 of 200, $1.21 so far", "Scored, $1.24 so far");
+    yield* did("go/5", "Unloading the model, $1.24 so far", "Unloaded, $1.24 so far");
+    yield* did("stop", "Stopping and unloading", "Stopped and unloaded, $1.24 in all");
+    const report = [
+      "12 points more than before, 4 to 19 with 95% confidence",
+      "74 of 200 questions right, 50 before",
+      "The longest answers are half as long",
+    ];
+    yield* did("report", "Keeping the report", "Better, for $1.24", report);
+    return { result: "Better", cost: "$1.24", time: "3 hours 7 minutes", report };
   }),
 );

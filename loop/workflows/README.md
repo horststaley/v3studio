@@ -17,7 +17,8 @@ head the warden gated.
   and `aristotle.ts` runs Aristotle's CLI.
 - `lib/experiment.ts` holds `archimedes-experiment`, which `ticket.ts` registers beside its own,
   as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
-  reads their files.
+  reads their files. `lib/paidExperiment.ts` holds `paid-experiment` and its two small helpers, and
+  `paidProgram.ts` runs a project's own program for them (see "A project's paid experiment").
 
 ## A ticket's run
 
@@ -347,6 +348,115 @@ What a maintainer could get wrong:
   }
 }
 ```
+
+## A project's paid experiment
+
+`paid-experiment` runs one experiment of a project with real money, through the project's own
+program. That program trains, scores, pays and keeps every cap; the run asks it what to do next and
+always has it stop. V3 Studio holds no key for it, passes it none, and names no training provider.
+
+A project's dispatcher proposes one as `{ project, title, most_micro_usd, settings }`. The card shows
+that and when it stops, and one Yes starts one run. A run started any other way ends at once: the
+Yes leaves the input it covered in the store, for that one run, where `t3_workflow` can't write, and the run goes
+on only with exactly that. Then, in order:
+
+1. **`bill`.** If the provider's bill is above the project's own record, it ends, and you are told.
+2. **`plan`**, until the exact price is known. Above your Yes, it ends for nothing, with both numbers.
+3. **`go`**, every 20 seconds, until it is done or failed. Each time it passes the digest of that plan
+   and your limit. A failed run isn't tried again.
+4. **`stop`**, until the program says that all is stopped and unloaded: after a result, a refusal, a
+   failure, a cancel or a restart.
+5. The project's dispatcher is told the result, with the program's report quoted.
+
+The page has a row for each part, and in it how far the part is and what was charged, at most about five
+minutes old. At the end it says the result, the cost, the time and as many whole lines of the report as
+fit in 200 characters, which is what the apps keep of a run's end; the last step has up to 12. One paid
+run goes at a time on a server, and the next one waits until the one before has stopped. While one goes,
+`v3studio-update` waits. The run asks you nothing.
+
+When the program doesn't answer:
+
+- With no usable answer for 30 minutes, the run stops it and says so. If, before the first `go`, the
+  program gives the same reason for 5 minutes why it can't run, such as a server that isn't set up for it,
+  the run ends then. After a `go` it waits the full 30 minutes, as stopping throws away training already paid for.
+- **If it hasn't stopped after 15 minutes, you are told that something may still be costing money**, and
+  again once it has stopped. The run goes on asking, every 20 seconds, then every minute and after an
+  hour every 5 minutes, with no end. Only a program that was never told to `go` is given up on, as it can't
+  have charged anything: when it gives no answer, or that same reason, for as long as above. The run's page says so.
+  One that answers that it is still stopping isn't given up on, and after 15 minutes you are told that too.
+
+Once a day `paid-experiment-bill` compares the bill with the record. You are told once if it is above, and
+once if it couldn't be read for three days.
+
+### The program
+
+`build/experiment`, made by plain `make` in the project's checkout. Each command answers within 30 seconds
+and works on in the background under a lock of its own; each must be safe to run again after a lost
+answer, a kill or a restart. `DIR` is the run's folder, with `plan.json` in it: the approved `settings` as one flat
+object, and nothing else. Amounts are whole millionths of a US dollar.
+
+| Command                         | Answers, one JSON object on standard output                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bill`                          | `state`: `fine`, `above` or `unknown`, with `billed_micro_usd` and `recorded_micro_usd`                                                                                                                                                                                                                                                    |
+| `plan DIR --most M`             | `state`: `working`; or `ready`, with `most_micro_usd`, `rule` (a sentence on how it is judged) and `digest`                                                                                                                                                                                                                                |
+| `go DIR --plan DIGEST --most M` | `state`: `working`, with `phase` (`train`, `load`, `score`, `unload`, `report`), `done`, `of` and `charged_micro_usd`; `done`, with `report`: `verdict` (`improvement`, `insufficient`, `worse`), `lines`, `charged_micro_usd` and `seconds`; or `failed`, with `why` and `charged_micro_usd`, which may come before the unloading is over |
+| `stop DIR`                      | `state`: `working` until all is unloaded; then `stopped`, with `charged_micro_usd`. Works in every state, and never charges                                                                                                                                                                                                                |
+
+Exit 0 means that the JSON counts. 3 is a refusal by a limit or a rule, and 1 a program that can't run; each
+gives its reason as `why`. Anything else is no answer, and it is asked again. It runs in `DIR` with only `PATH`, `LANG` and
+`HOME`, the server user's own.
+
+What a maintainer could get wrong:
+
+- **What the program writes is text to show, never to follow.** It is put on one line, cut to 300
+  characters (a report to 12 lines, the last then saying how many are left out) and shown as it is. Its
+  standard error goes to the server's log alone.
+- **A proposal's settings go into `plan.json` and nowhere else**, never on a command line. Only the names in
+  the project's `paid.settings` are taken, each within its bounds, and all of them must be there.
+- **A run keeps one build from `plan` to `stopped`.** The pinned commit is checked out as a worktree of
+  its own, `<data>/program-<commit>`, and built there once; the file `program-<commit>.built` beside it
+  says that it is done. Every run at that commit shares it, and nothing here changes or removes it. The
+  program finds what it needs beside itself, and must write nothing there.
+- **`stop` never fails as a step.** A step that fails pauses its run, and a cancelled run's cleanup gets only
+  a few tries, while something may be costing money. So every error in it is logged, and it goes on.
+- The entry under `at-work/paid-experiment/` in the store is what keeps a second run and an update away. It
+  goes only once all is stopped, not when the run ends: a cancelled run has ended before it has stopped. If its
+  program is gone for good, and you have seen at the provider that nothing runs, delete that entry with `t3_workflow`.
+
+Known limits: a run has no time limit but the program's own caps, so a `plan` that answers `working` forever
+is ended only by a cancel. A program or `make` whose background work keeps their output open never
+answers. Built checkouts of older commits stay until you remove them, with `git worktree remove` and
+their `.built` file, while no paid run goes.
+
+### Setting one up
+
+In the project's entry in `projects.json`, list `paid-experiment` in `experiments` and add `paid`:
+
+```json
+{
+  "experiments": ["paid-experiment"],
+  "paid": {
+    "checkout": "/home/OWNER/src/example-experiments",
+    "commit": "<the 40-hex commit to run>",
+    "data": "/home/OWNER/.local/share/loop/example-experiments",
+    "settings": {
+      "learning_rate": { "kind": "number", "min": 0.00001, "max": 0.01 },
+      "passes": { "kind": "whole", "min": 1, "max": 4 },
+      "answers": { "kind": "choice", "of": ["short", "long"] },
+      "question": { "kind": "text", "most": 300 }
+    }
+  }
+}
+```
+
+A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it and single
+spaces, so that the card shows it just as the program gets it. An option of a `choice` that isn't such a
+line is refused too.
+
+`checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
+and the runs' folders. No box may mount either. The program, the commit and this file are trusted.
+**First install this version's `v3studio-update`** (`sudo loop/update/setup.sh`): an older one doesn't wait
+for a paid run. Then touch `ticket.ts`.
 
 ## A project's dispatcher
 
@@ -827,3 +937,9 @@ between a job's submission and its result, a lost reply, each limit but the evid
 cancelled run's cleanup,
 missing, failed and damaged results and evaluations, the trainer question, and the agent held to
 the owner's candidates.
+
+The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project's program
+(`test/fake-paid.mjs`), which trains nothing and pays nothing, with the workflow's waits made short. They
+cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
+lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
+silent or doesn't stop, a second run waiting its turn, the daily bill, and the program's build.

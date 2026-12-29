@@ -771,7 +771,7 @@ export const dispatcherWorkflow = (
                 ),
             )).flat();
             const listed: ReadonlyArray<Listed> = [...followed, ...others];
-            const proposals = [
+            const cards = [
               ...proposalsNow,
               ...ended.filter((one) => ownOf(one.key) !== undefined),
               // A wake-up taken back wakes no one, nor does a card the dispatcher took back itself.
@@ -779,6 +779,14 @@ export const dispatcherWorkflow = (
               (one) =>
                 !tookBack(one) &&
                 (one.status !== "cancelled" || ownOf(one.key)?.workflow !== WAKES),
+            );
+            const proposals = yield* Effect.forEach(cards, (one) =>
+              going(one) || !keys.isExperiment(one.key)
+                ? Effect.succeed(one)
+                : Effect.map(
+                    store.entry(keys.experimentReport(one.id), Schema.Array(Schema.String)).get,
+                    (report) => (Option.isNone(report) ? one : { ...one, report: report.value }),
+                  ),
             );
             const answers = new Map<string, Answered>();
             for (const one of proposals) {

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "paid-card",
+    "press": ["control:Needs you", "Spend at most $2.00"],
+    "shows": "learning rate: 0.0002"
+  },
+  {
+    "name": "paid-going",
+    "press": ["control:Workflows", "Paid experiment: Train on questions by season"],
+    "shows": "Training: 240 of 400"
+  },
+  {
+    "name": "paid-done",
+    "press": ["control:Workflows", "control:All", "Paid experiment: Try twice as many examples"],
+    "shows": "74 of 200 questions right"
+  }
+]

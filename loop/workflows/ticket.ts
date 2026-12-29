@@ -42,6 +42,7 @@ import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as messages from "./lib/messages.ts";
+import { paidExperiments } from "./lib/paidExperiment.ts";
 import * as proving from "./lib/proving.ts";
 import {
   LOOP,
@@ -1548,6 +1549,8 @@ workflow(
 
 // The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
 experimentWorkflow(loop);
+// A project's paid experiments, also with none set up: one still going is always stopped.
+paidExperiments();
 
 // A project's dispatcher reads its ticket runs, so it is registered where they are, beside what
 // it proposes and starts.

@@ -4,6 +4,7 @@ import type * as api from "../../../apps/server/src/workflows/api.ts";
 import type * as DurationTypes from "effect/Duration";
 import type * as EffectTypes from "effect/Effect";
 import type * as OptionTypes from "effect/Option";
+import type * as SchemaTypes from "effect/Schema";
 
 declare global {
   const T3: Omit<typeof api, "Duration" | "Effect" | "Option" | "Schedule" | "Schema">;
@@ -21,4 +22,6 @@ declare global {
   namespace Option {
     type Option<A> = OptionTypes.Option<A>;
   }
+  /** What `Schema.Codec` is as a type; not a namespace, which would hide the value's types. */
+  type Codec<A, I = A> = SchemaTypes.Codec<A, I>;
 }
