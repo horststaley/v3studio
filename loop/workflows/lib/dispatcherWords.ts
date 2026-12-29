@@ -116,6 +116,7 @@ const KEPT: ReadonlyArray<readonly [RegExp, string]> = [
   [/^thread\/kept$/, "Keeping its chat for later runs"],
   [/^events\/\d+$/, "Waiting for news"],
   [/^batch\/\d+$/, "Gathering the news"],
+  [/\/news$/, "Leaving out questions it has advised on"],
   [/(^|\/)sent(\/\d+)?$/, "Counting the message sent"],
   [/(^|\/)still(\/\d+)?$/, "Checking that it is still on"],
   [/\/clock$/, "Counting the last hour's messages"],
@@ -131,8 +132,10 @@ export const dispatcherSteps = (step: StepToName): StepWords => {
     // Never sent: the next try is a step of its own.
     const unsent = step.status === "failed" && BUSY.test(step.detail ?? "");
     const outcome = answerOf(step.resultOf(step.name));
+    // As it went, when that left out some of its batch.
+    const news = step.resultOf(`${step.name}/news`);
     return {
-      title: wake === null ? "Started" : whyWoken(step.resultOf(`batch/${wake[1]}`)),
+      title: wake === null ? "Started" : whyWoken(news ?? step.resultOf(`batch/${wake[1]}`)),
       bookkeeping: unsent,
       ...(outcome === undefined ? {} : { outcome }),
     };

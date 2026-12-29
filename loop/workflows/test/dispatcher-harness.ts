@@ -251,6 +251,8 @@ export const world = (
   let unreadable = false;
   /** Whether the tracker refuses changes. */
   let unwritable = false;
+  /** How the tracker takes a change of labels, when not as asked. */
+  let labelling: "refuses" | "drops" | (() => void) | undefined;
   /** Set while the tracker answers no read, as when a server is about to go down: told of each. */
   let held: (() => void) | undefined;
   /** What the tracker waits for before it moves a ticket, and what it calls once it waits. */
@@ -310,6 +312,14 @@ export const world = (
       update: (address, change) =>
         Effect.flatMap(found(address), (ticket) => {
           if (unwritable) return Effect.fail(new WorkflowForgeError({ reason: "Read only." }));
+          if (change.labels !== undefined && labelling !== undefined) {
+            if (labelling === "refuses") {
+              return Effect.fail(new WorkflowForgeError({ reason: "No such label." }));
+            }
+            if (labelling === "drops") return Effect.void;
+            labelling();
+            return Effect.never;
+          }
           if (change.title !== undefined) ticket.title = change.title;
           if (change.body !== undefined) ticket.body = (options.keeps ?? String)(change.body);
           if (change.labels !== undefined) ticket.labels = change.labels;
@@ -426,7 +436,10 @@ export const world = (
     });
   let tickets = 0;
   /** Starts a stand-in ticket run and waits until it is where `how` leaves it. */
-  const ticket = (how: "end" | "fail" | "ask" | "keep" | "unsettled" | "reviewed", title: string) =>
+  const ticket = (
+    how: "end" | "fail" | "ask" | "twice" | "keep" | "unsettled" | "reviewed",
+    title: string,
+  ) =>
     Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       const { runId } = yield* workflows.start(
@@ -458,6 +471,15 @@ export const world = (
     readOnly: (now: boolean) => {
       unwritable = now;
     },
+    /** Makes the tracker refuse a change of labels, drop it silently, or take it again. */
+    labels: (how: "refuses" | "drops" | "takes") => {
+      labelling = how === "takes" ? undefined : how;
+    },
+    /** Makes the tracker answer no change of labels; resolves once one waits. */
+    hangLabels: () =>
+      new Promise<void>((resolve) => {
+        labelling = resolve;
+      }),
     /** Makes the tracker wait with every move of a ticket until `go`; `begun` once one waits. */
     holdMoves: () => {
       const begun = Promise.withResolvers<void>();

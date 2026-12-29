@@ -116,6 +116,10 @@ describe("a dispatcher's run, in words", () => {
       outcome: "Two things",
       bookkeeping: false,
     });
+    // One that left out a question it had advised on is named by what it told.
+    results["wake/3/1/news"] = batch(event("ended", { status: "stopped" }));
+    expect(words("wake/3/1")?.title).toBe("GEN-249 stopped");
+    delete results["wake/3/1/news"];
     // Only a heading's or list's mark goes, not a ticket's or a number's.
     for (const [said, kept] of [
       ["#42 is merged", "#42 is merged"],
@@ -149,6 +153,7 @@ describe("a dispatcher's run, in words", () => {
       "held/9/clock",
       "batch/9",
       "wake/9/0/still",
+      "wake/9/0/news",
       "wake/9/rest",
       "sent/9",
     ]) {

@@ -292,6 +292,104 @@ describe("a project's dispatcher", () => {
     expect(last?.prompt).toContain('"GEN-1232 Fix the CSV export" paused for the 1st time');
   });
 
+  /** The dispatcher's advice under the question `runId` asks now. */
+  const advise = Effect.fn("advise")(function* (runId: string) {
+    const workflows = yield* Workflows.Workflows;
+    const question = (yield* workflows.get(runId)).questions[0];
+    const { name = "", asking = "" } = question ?? {};
+    expect(yield* workflows.advise(runId, name, asking, "I'd merge it.")).toBe("advised");
+  });
+  const answerIt = Effect.fn("answerIt")(function* (runId: string) {
+    const workflows = yield* Workflows.Workflows;
+    const question = (yield* workflows.get(runId)).questions[0];
+    const { name = "", asking = "" } = question ?? {};
+    yield* workflows.answer(runId, name, { choice: "Go on", asking });
+    return name;
+  });
+
+  it("isn't woken by a question it has advised on, but by its next one, its answer and others", async () => {
+    const w = world({ runs: 4, wakes: 60 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            // Advised on before the watcher looks: no message, and the run waits for news again.
+            const { runId } = yield* w.ticket("twice", "GEN-1240 Show prices with tax");
+            yield* advise(runId);
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            expect(wakes(w.turns)).toHaveLength(1);
+            // The same run asks anew, beside a question of another it did advise on.
+            const first = yield* answerIt(runId);
+            yield* workflows.waitFor(
+              runId,
+              (run) => run.status === "waiting" && run.detail !== first,
+            );
+            const other = yield* w.ticket("unsettled", "GEN-1241 Sort the orders");
+            yield* advise(other.runId);
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+            // The end each answer brings is told, advised on or not.
+            for (const id of [runId, other.runId]) {
+              yield* answerIt(id);
+              yield* workflows.waitFor(id, (run) => run.endedAt !== null);
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/5");
+          }),
+        );
+      }),
+    );
+    const [, asked, ended, ...more] = wakes(w.turns).map((turn) => turn.prompt);
+    expect(more).toEqual([]);
+    expect(asked).toContain(
+      '1. The run "GEN-1240 Show prices with tax" asks the owner a question. It reads: "Merge example/shop#92 into main at 8b1d0e4?"',
+    );
+    expect(asked).not.toContain("GEN-1241");
+    expect(asked).not.toContain("3f2a9c1");
+    expect(ended).toContain('The run "GEN-1240 Show prices with tax" ended.');
+    expect(ended).toContain('The run "GEN-1241 Sort the orders" ended.');
+  });
+
+  it("isn't woken by a question it advised on in the turn the news waited for", async () => {
+    const w = world({ runs: 2, wakes: 60 }, { busy: new Set(["wake/2/0"]) });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const { runId } = yield* w.ticket("ask", "GEN-1242 Show prices with tax");
+            yield* w.watch;
+            yield* w.restsAt("sleep wake/2/0/busy");
+            yield* advise(runId);
+            yield* w.minuteKept;
+          }),
+        );
+        yield* w.wakeSleepers;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.restsAt("events/3");
+            // Counted as told: a later look brings it back no more.
+            yield* w.watch;
+            yield* w.ticket("end", "GEN-1243 Tidy the footer");
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+      }),
+    );
+    const prompts = wakes(w.turns).map((turn) => turn.prompt);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("GEN-1243 Tidy the footer");
+    expect(prompts.some((prompt) => prompt.includes("GEN-1242"))).toBe(false);
+  });
+
   it("is told when to write the owner, in its brief and with every wake", async () => {
     const w = world({ runs: 1, wakes: 6 });
     await w.run(Effect.andThen(w.migrate, w.serve(Effect.andThen(w.watch, w.restsAt("events/2")))));

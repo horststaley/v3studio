@@ -33,6 +33,7 @@ import {
   Report,
   sentAt,
   take,
+  takenBy,
   type WakeEvent,
   Watched,
   wakeText,
@@ -119,6 +120,8 @@ const Batch = Schema.Struct({
   report: Schema.optional(Schema.Struct({ asked: Report, facts: Schema.String })),
   /** The runs whose messages left it tells of, which are kept until it is sent. */
   undone: Schema.optional(Schema.Array(Schema.String)),
+  /** Whether it tells of an open question, which advice given before it goes makes no news. */
+  asks: Schema.optional(Schema.Boolean),
 });
 /** What `PushNotifier.ts` reads to tell the owner's phones. */
 const PhoneNotice = Schema.Struct({
@@ -436,6 +439,40 @@ export const dispatcherWorkflow = (
         ),
       );
 
+      /**
+       * Batch `n` as it goes out now, without the questions the dispatcher has put its advice on:
+       * null when that leaves out none, and a count of 0, the batch counted as told, when it leaves
+       * nothing. Looked at before each try, as the turn that kept its thread busy may have advised.
+       */
+      const newsNow = (stepName: string, n: number, batch: typeof Batch.Type) =>
+        step(
+          stepName,
+          { returns: Schema.NullOr(Batch), label: kept },
+          Effect.gen(function* () {
+            const state = Option.getOrUndefined(yield* watched.get);
+            const events = state === undefined ? [] : takenBy(state, run.id, n);
+            const news = yield* Effect.filter(events, ({ runId, question }) =>
+              runId === null || question === undefined
+                ? Effect.succeed(true)
+                : Effect.map(
+                    store.entry(keys.questionAdvice(runId, question), Schema.Unknown).get,
+                    Option.isNone,
+                  ),
+            );
+            if (news.length === events.length) return null;
+            if (news.length === 0) {
+              yield* dropBatch;
+              return { ...batch, count: 0, text: "" };
+            }
+            const listed = yield* ticketRunsOf(name, d.project);
+            const text = wakeText(name, news, {
+              going: listed.filter(going).length,
+              number: d.runs,
+            });
+            return { ...batch, count: news.length, text };
+          }),
+        );
+
       const hereNow = Effect.sync(() => {
         const entry = dispatchersOf(loop)[name];
         if (entry?.on !== true) return "off" as const;
@@ -599,6 +636,7 @@ export const dispatcherWorkflow = (
               undone: events.flatMap((event) =>
                 event.undone === undefined || event.runId === null ? [] : [event.runId],
               ),
+              ...(events.some((event) => event.question !== undefined) ? { asks: true } : {}),
             };
           }),
         );
@@ -616,11 +654,16 @@ export const dispatcherWorkflow = (
             break;
           }
           if (now !== "on") return { threadId, ended: now };
+          const news = batch.asks === true ? yield* newsNow(`wake/${n}/${k}/news`, n, batch) : null;
+          if (news?.count === 0) {
+            dropped = true;
+            break;
+          }
           // Each step that continues the thread names the role: without one it gets every tool.
           const tried = yield* agent.try(`wake/${n}/${k}`, {
             role,
             thread: { threadId },
-            brief: batch.text,
+            brief: (news ?? batch).text,
             label: { title: "Waking the dispatcher", ...kept },
           });
           // A turn that started, then failed or was stopped, left the message in the thread: it

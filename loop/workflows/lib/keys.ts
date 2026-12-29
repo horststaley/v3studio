@@ -90,6 +90,15 @@ export const dispatcherQuestions = (projectId: string) => `loop/dispatcher-quest
 /** The owner's answer to a dispatcher's question, whole, by the run that asked it. */
 export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${runId}/`;
 
+/**
+ * The dispatcher's advice under one asking of a run's question. The engine writes it, and keeps it
+ * once the question closed (`ADVICE` in `WorkflowEngine.ts`).
+ */
+export const questionAdvice = (
+  runId: string,
+  { name, asking }: { readonly name: string; readonly asking: string },
+) => `engine/question-advice/${JSON.stringify([runId, name, asking])}`;
+
 /** The cards a dispatcher asked for internet sites on: the watcher tells it how each ends. */
 export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${projectId}/`;
 

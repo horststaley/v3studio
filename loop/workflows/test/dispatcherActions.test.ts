@@ -840,6 +840,172 @@ describe("a project's dispatcher proposing and starting", () => {
     );
   });
 
+  const MARKS = "Yes also marks it for the workflows, so it can be started.";
+  /** Proposes a change to the ticket at `url`; its run, and what the card shows. */
+  const change = (workflows: Service, url: string) =>
+    Effect.gen(function* () {
+      const { runId } = yield* act(workflows, PROPOSALS, {
+        ...mine,
+        title: "Fix the cart",
+        body: "It drops the last item.",
+        ticket: url,
+      });
+      const request = (yield* workflows.get(runId)).questions[0]?.request;
+      return { runId, body: (request as { data: { body: string } }).data.body };
+    });
+
+  it("gives a changed ticket the project's labels it lacks on the owner's Yes, and starts it", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const lacks = w.file({ key: "GEN-1", title: "Cart", body: "", labels: ["bug"] });
+            const has = w.file({ key: "GEN-2", title: "Cart", body: "", labels: ["loop", "ui"] });
+            for (const url of [lacks, has]) {
+              const { runId, body } = yield* change(workflows, url);
+              expect(body.startsWith(`${MARKS}\n\n`)).toBe(url === lacks);
+              expect(body.includes("marks it")).toBe(url === lacks);
+              told.push((yield* answer(workflows, runId, "Yes")).detail);
+              const start = { ...mine, ticket: url };
+              told.push((yield* act(workflows, "loop-dispatcher-start", start)).detail);
+            }
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Changed GEN-1, approved",
+      "Started GEN-1",
+      "Changed GEN-2, approved",
+      "Started GEN-2",
+    ]);
+    expect([...w.tickets.values()].map(({ labels }) => labels)).toEqual([
+      ["bug", "loop"],
+      ["loop", "ui"],
+    ]);
+  });
+
+  it("leaves a ticket's labels as they were without a Yes that changed it", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    const file = (key: string) => w.file({ key, title: "Cart", body: "", labels: ["bug"] });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const no = yield* change(workflows, file("GEN-1"));
+            told.push((yield* answer(workflows, no.runId, "No")).detail);
+            const unsigned = yield* change(workflows, file("GEN-2"));
+            told.push((yield* answer(workflows, unsigned.runId, "Yes", true)).detail);
+            const closed = yield* change(workflows, file("GEN-3"));
+            w.tickets.get(urlOf("GEN-3"))!.closed = true;
+            told.push((yield* answer(workflows, closed.runId, "Yes")).detail);
+            const edited = yield* change(workflows, file("GEN-4"));
+            w.tickets.get(urlOf("GEN-4"))!.body = "Someone wrote this meanwhile.";
+            told.push((yield* answer(workflows, edited.runId, "Yes")).detail);
+            // Gone without an answer.
+            const { runId } = yield* change(workflows, file("GEN-5"));
+            yield* workflows.withdraw(runId, "proposal", { by: "t3 CLI" });
+            const ended = workflows.waitFor(runId, (run) => ENDED.includes(run.status));
+            told.push((yield* Effect.timeout(ended, "30 seconds")).detail);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "The owner said no",
+      "Not changed: the Yes came from no app the owner signed in to",
+      "Not changed: GEN-3 is closed",
+      "Not changed: GEN-4 was edited while the card waited: propose it again",
+      "It was taken back before the owner answered, so nothing was changed",
+    ]);
+    expect([...w.tickets.values()].map(({ labels }) => labels)).toEqual(told.map(() => ["bug"]));
+  });
+
+  it("says when the tracker can't give a changed ticket the labels, and keeps the change", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            for (const [key, how] of [
+              ["GEN-1", "refuses"],
+              ["GEN-2", "drops"],
+            ] as const) {
+              const url = w.file({ key, title: "Cart", body: "", labels: ["bug"] });
+              const { runId } = yield* change(workflows, url);
+              w.labels(how);
+              told.push((yield* answer(workflows, runId, "Yes")).detail);
+              // The Yes to its text stands: with the label set by hand, it starts.
+              w.tickets.get(url)!.labels = ["bug", "loop"];
+              const start = { ...mine, ticket: url };
+              told.push((yield* act(workflows, "loop-dispatcher-start", start)).detail);
+            }
+          }),
+        );
+      }),
+    );
+    const without = (key: string, why: string) =>
+      expect.stringMatching(
+        `^Changed ${key}, approved\\. It wasn't given your project's labels \\(loop\\), so it can't be started until it has them: ${why}`,
+      );
+    expect(told).toEqual([
+      without("GEN-1", "the tracker refused it: .*No such label\\."),
+      "Started GEN-1",
+      without("GEN-2", "the tracker didn't keep loop$"),
+      "Started GEN-2",
+    ]);
+  });
+
+  it("ends with the change and the label when the server restarts between the two", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        const url = w.file({ key: "GEN-1", title: "Cart", body: "", labels: ["bug"] });
+        const runId = yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* change(workflows, url);
+            const held = w.hangLabels();
+            yield* Effect.forkChild(answer(workflows, asked.runId, "Yes"));
+            yield* Effect.promise(() => held);
+            expect(w.tickets.get(url)).toMatchObject({ title: "Fix the cart", labels: ["bug"] });
+            return asked.runId;
+          }),
+        );
+        w.labels("takes");
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const ended = workflows.waitFor(runId, (run) => ENDED.includes(run.status));
+            told = (yield* Effect.timeout(ended, "30 seconds")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe("Changed GEN-1, approved");
+    expect(w.tickets.get(urlOf("GEN-1"))).toMatchObject({
+      title: "Fix the cart",
+      body: "It drops the last item.",
+      labels: ["bug", "loop"],
+    });
+  });
+
   it("starts a ticket's run once for a Yes: one that ended isn't started again on it", async () => {
     const w = world({ runs: 2, wakes: 6 });
     const told: Array<string | null> = [];

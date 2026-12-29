@@ -388,10 +388,16 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 
 - proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
   run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
-  changes it, with the project's labels; a change is made only if the ticket is still the
+  changes it; a change is made only if the ticket is still the
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
-  filed, and a change's title says in a few of the dispatcher's words what changes. The Yes is
+  filed, and a change's title says in a few of the dispatcher's words what changes. A new ticket
+  is filed with the project's labels, as the settings name them then. A changed one gets those it
+  lacks, in a step after the change (`labels`), and keeps every label it has; the card of a ticket
+  that lacks one says so: "Yes also marks it for the workflows, so it can be started." (without
+  the last half for one whose run merged, which starts no more). If the tracker can't set them,
+  the change and the Yes stand, and the run's outcome says that the ticket can't be started until
+  it has them, and why. The Yes is
   kept under `loop/dispatcher/<project>/approved/` with the ticket's address
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
@@ -545,7 +551,8 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
+review doesn't settle (`unsettled/<round>`; neither question is told once the dispatcher has put its
+advice under it, as below), what a look of a run's own queues (its ticket edited
 without the owner's Yes, or changed before a merge they said yes to), when all reviews of a round
 are in, with what each reviewer found, and once each time fewer runs than "Tickets at a time"
 are going and no open ticket of the project's labels is left without a run (or with an ended one
@@ -563,6 +570,12 @@ pushed over meanwhile is reviewed again and never told. The run doesn't signal t
 watcher's next look does, within a minute, so a question the run asks before that look comes in the
 same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
 of its own to look.
+
+That a question is open is no news to a dispatcher that has already put its advice under it. Just
+before each try to send a message (`wake/<n>/<k>/news`) the run leaves out the questions advised on
+since, also in the turn the message waited for, and sends nothing when none of its news is left.
+Advice counts for one asking of a question: the next one, or the same asked again, is told, and so
+is how the run ends once you answered.
 
 It writes to you only when something changed for you: a card that just went up, a merge, a failure
 you should know of, or an answer to what you wrote. Its first sentence says what you have to do, or
