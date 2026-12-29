@@ -416,9 +416,10 @@ export const withMovedSlot = (
   const from = slots.findIndex((slot) => slot.name === name);
   const to = way === "up" ? from - 1 : from + 1;
   const [moved, other] = [slots[from], slots[to]];
-  return (moved === undefined || other === undefined
-    ? slots
-    : slots.with(from, other).with(to, moved)) as unknown as WorkflowSettingsJson;
+  // Not `Array#with`, which the phone's JavaScript engine lacks.
+  const next = [...slots];
+  if (moved !== undefined && other !== undefined) [next[from], next[to]] = [other, moved];
+  return next as unknown as WorkflowSettingsJson;
 };
 
 /** `slots` as the field's value, and one more with no model yet. */

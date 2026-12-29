@@ -322,6 +322,15 @@ it.effect("starts a step with a role only where the machine holds it to the role
       helping.layer,
     );
     assert.include(refused.reason, "cannot keep a reviewer from starting helper agents");
+    // Nor is one that it already runs asked again for the result it owes.
+    const owing = { ...reviewer, project: undefined, thread: "thread-1", correction: true };
+    const unasked = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(owing, "env-b", "workflow:c", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      helping.layer,
+    );
+    assert.include(unasked.reason, "cannot keep a reviewer from starting helper agents");
     assert.deepStrictEqual(helping.calls, []);
     const builder = { ...reviewer, origin: { ...reviewer.origin, role: "builder" as const } };
     yield* Effect.provide(

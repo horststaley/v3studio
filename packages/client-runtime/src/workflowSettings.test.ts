@@ -6,7 +6,7 @@ import type {
   WorkflowSettingsGroup,
 } from "@t3tools/contracts/workflowSettings";
 import { mSource } from "gt-i18n";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   changedCount,
@@ -317,6 +317,11 @@ describe("model slots", () => {
   });
 
   it("move one place up or down, and stay as they are past either end", () => {
+    // As on the phone, whose JavaScript engine has none.
+    vi.spyOn(Array.prototype, "with").mockImplementation(() => {
+      throw new TypeError("undefined is not a function");
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
     const three = [...slots, { name: "c", images: false }];
     const names = (moved: unknown) => modelSlots(moved).map((slot) => slot.name);
     expect(names(withMovedSlot(three, "c", "up"))).toEqual(["a", "c", "b"]);

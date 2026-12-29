@@ -221,13 +221,8 @@ export const make = Effect.gen(function* () {
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     const step = { environmentId: here, ...input.origin };
-    // An older machine would let a reviewer start helper agents. The thread a correction goes to
-    // already runs there.
-    if (
-      input.origin.role === "reviewer" &&
-      input.correction !== true &&
-      !(yield* holds(environment, "workflowReviewerAlone"))
-    ) {
+    // An older machine would let a reviewer start helper agents, on a correction's turn too.
+    if (input.origin.role === "reviewer" && !(yield* holds(environment, "workflowReviewerAlone"))) {
       return yield* new WorkflowAgentError({
         reason: `Environment ${environment} runs a T3 Code version that cannot keep a reviewer from starting helper agents. Update it, or run the step here.`,
       });
