@@ -121,6 +121,7 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
     resolve: m,
   };
   const ask = () => void startProposal(starter);
+  const looked = proposal.data;
   const asks = view.kind === "looking" && view.ask;
   const askNow = useEffectEvent(ask);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page opened on a project with no proposal has the server look at it
@@ -131,7 +132,7 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
     view,
     draft,
     /** The steps of the proposal under way. */
-    steps: proposal.data?.run.runId === runs.proposal?.runId ? (proposal.data?.steps ?? []) : [],
+    steps: looked !== null && looked.run.runId === runs.proposal?.runId ? looked.steps : [],
     /** The server is reached; without it a list shown may be old. */
     problem: snapshot.data === null ? snapshot.error : null,
     look: ask,
