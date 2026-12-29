@@ -133,6 +133,7 @@ const does = (set: Ruleset) =>
       ),
     ),
     words((set.rules ?? []).map(({ type }) => type)),
+    (set.rules ?? []).some((one) => one.parameters?.strict_required_status_checks_policy === true),
     words(required(set.rules)),
   ]);
 
@@ -165,6 +166,6 @@ export const rulesHold = async (to: RulesFor) => {
   return (
     rules.some(({ type }) => type === "update") &&
     now.has(`${GATE} ${to.gateApp}`) &&
-    to.checks.every((check) => [...now].some((one) => one.startsWith(`${check} `)))
+    to.checks.every((check) => [...now].some((one) => one.slice(0, one.lastIndexOf(" ")) === check))
   );
 };

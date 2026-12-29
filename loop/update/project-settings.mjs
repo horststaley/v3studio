@@ -276,6 +276,8 @@ const plan = ({
     files,
     home: own(workspace.images, "dispatcher") === undefined ? null : box.homes === HOMES,
     changes,
+    // As the box's settings write it: the launcher looks for the home under that name.
+    at: known?.repo ?? repo,
   };
 };
 
@@ -429,10 +431,15 @@ const CHANGES = {
   },
   /**
    * The setup agreed to. It says whether the project's dispatcher has a home (null: it can have no
-   * dispatcher), and whether a project's workspace changes.
+   * dispatcher), whether a project's workspace changes, and the repository as the box's settings write it.
    */
   plan: ({ at, now, built, write }) => {
-    const { files, home, changes } = plan({
+    const {
+      files,
+      home,
+      changes,
+      at: place,
+    } = plan({
       ...now,
       agreed: read(at("agreed")),
       warden: read(at("warden")),
@@ -441,7 +448,7 @@ const CHANGES = {
       built: built(),
     });
     write(files);
-    return [`${home} ${changes}`];
+    return [`${home} ${changes} ${place}`];
   },
   /** Every project whose workspace was built again, by its repository. */
   switch: ({ now, built, write }) => {

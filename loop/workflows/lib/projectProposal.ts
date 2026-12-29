@@ -19,6 +19,7 @@ import {
   notYetIn,
   problemsOf,
   serverOf,
+  unread,
   WORKSPACE_GUIDE,
 } from "./projectRules.ts";
 import { Choices, Facts, type Note, Proposal, Tool } from "./projectSchemas.ts";
@@ -275,7 +276,12 @@ export const projectProposal = (loop: Loop, archive: string = ARCHIVE) =>
         },
         Effect.gen(function* () {
           const last = Option.getOrUndefined(yield* lastSetup(project).get)?.choices;
-          const facts = yield* readFacts(loop, project, last ?? {});
+          let facts = yield* readFacts(loop, project, last ?? {});
+          // The folder has another remote since: last time's repository isn't the project's any more.
+          if (facts !== null && last !== undefined && !unread(facts.repos)) {
+            if (!facts.repos.values.includes(last.repo))
+              facts = yield* readFacts(loop, project, {});
+          }
           return facts === null ? null : { facts, last: last ?? null };
         }),
       );

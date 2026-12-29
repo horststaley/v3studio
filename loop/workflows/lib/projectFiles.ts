@@ -59,11 +59,17 @@ export const folderIsTaken = (name: string) => {
   );
 };
 
-/** Puts a whole file in place at once, so nobody reads half of one. */
+/** Puts a whole file in place at once, so nobody reads half of one, also after a power cut. */
 const put = (path: string, text: string, mode?: number) => {
   const next = `${path}.new`;
-  NodeFS.writeFileSync(next, text, mode === undefined ? {} : { mode });
+  NodeFS.writeFileSync(next, text, { flush: true, ...(mode === undefined ? {} : { mode }) });
   NodeFS.renameSync(next, path);
+  const folder = NodeFS.openSync(NodePath.dirname(path), "r");
+  try {
+    NodeFS.fsyncSync(folder);
+  } finally {
+    NodeFS.closeSync(folder);
+  }
 };
 
 const briefsAt = (name: string) => {

@@ -138,7 +138,7 @@ sed -i -e 's#^REPO=.*#REPO=owner/studio#' -e 's#/home/OWNER#/home/studio#' -e 's
 # The real one makes a disk, which loop/boxes/tests/home.sh tries.
 cat >/usr/local/libexec/v3studio-project/home.sh <<'END'
 if [[ $1 == --remove ]]; then rm -r "/var/lib/loop-homes/${2:?}"; else
-  mkdir -p "/var/lib/loop-homes/$1" && echo "$2" >"/var/lib/loop-homes/$1/disk.img"; fi
+  mkdir -p "/var/lib/loop-homes/$1" && { [[ -e /var/lib/loop-homes/$1/disk.img ]] || echo "$2" >"/var/lib/loop-homes/$1/disk.img"; }; fi
 END
 sed -i 's/^HOME_GIB=20$/HOME_GIB=1/' /usr/local/sbin/v3studio-project
 
@@ -228,6 +228,7 @@ rm "$policy"
 # While a made-up agent works, starts `add` in the background and returns once it waits.
 add_while_busy() {
   sql "UPDATE workflow_steps SET status = 'running'"
+  : >"$out"
   as_studio sudo -n v3studio-project add run-1 >"$out" 2>&1 &
   caller=$!
   timeout 60 bash -c "until grep -qs 'Waiting for' $out; do sleep 0.1; done" || fail "it doesn't wait"
@@ -242,6 +243,15 @@ says "didn't say Yes"
 is_as_before "$before"
 [[ $(pids) == "$running" ]] || fail "it restarted a service"
 ask 0
+test_ "rules of the project's name that someone writes during the wait stay"
+add_while_busy
+as_warden tee "$policy" <<<"// Mine" >/dev/null
+sql "UPDATE workflow_steps SET status = 'completed'"
+! wait "$caller" || fail "it wrote over them"
+says "$policy was just changed by someone else"
+[[ $(<"$policy") == "// Mine" ]] || fail "they are gone"
+rm "$policy"
+is_as_before "$before"
 
 # --- The project ---
 
@@ -285,10 +295,12 @@ test_ "the warden lets its agents push their branches, and not the base"
 [[ $(may push Branch gen-1 example/other) == deny ]] || fail "it let agents into another repository"
 [[ $(may credentials Repo example/engine) == allow ]] || fail "no agent gets a token"
 
-test_ "run again, it finds all there and restarts nothing"
+test_ "run again, it finds all there and restarts nothing, and mounts the home that isn't"
 running=$(pids) now=$(kept)
 project add run-1 || fail "the second time"
+says "Mounting the home of example/engine's dispatcher"
 says "in its settings already"
+[[ $(<"$image") == 1GiB ]] || fail "it made the home again"
 says 'RESULT {'
 [[ $(pids) == "$running" && $(kept) == "$now" ]] || fail "it did something"
 
@@ -301,7 +313,7 @@ says "only adds"
 # --- After a power cut ---
 
 # As a cut leaves it once the files are in place: all of them, or with one the owner has edited since.
-cut() { printf 'project=engine\nrepo=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
+cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
 work() {
   install -d "$state/work/new"
   cp "/srv${settings[0]}" "$state/work/warden" && cp "${settings[0]}" "$state/work/new/warden"

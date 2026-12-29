@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -133,6 +134,14 @@ describe("setting a project up", () => {
         },
         { commits: false },
       );
+      // The clone gets GitHub's commit, although another remote of it is gone.
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", args, { stdio: "pipe" });
+      git("init", "-q", s.at("origin"));
+      const author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+      git("-C", s.at("origin"), ...author, "commit", "-q", "--allow-empty", "-m", "Add a README");
+      git("-C", s.at("engine"), "remote", "add", "origin", s.at("origin"));
+      git("-C", s.at("engine"), "remote", "add", "backup", s.at("nowhere"));
       // Tickets of the same title that aren't the one on the card.
       s.file({ key: "GEN-1", title: "Add the Test check", body: "Something else" });
       s.file({ key: "GEN-2", title: "Add the Test check", body: "Something else", labels: [] });
@@ -293,6 +302,19 @@ describe("a setup that can't do all of it", () => {
             expect(base).toMatchObject({
               value: "main",
               why: "What you chose last time isn't possible any more. GitHub's default branch.",
+            });
+            // Renamed on GitHub, and the clone's remote with it.
+            s.say((world) => {
+              world.github.repo.full_name = "owner/motor";
+            });
+            s.track({
+              repos: { choices: [{ value: "owner/motor", label: "owner/motor" }], problem: null },
+            });
+            const { blocked, choices } = yield* s.propose(workflows);
+            expect(blocked).toEqual([]);
+            expect(choices.repo).toMatchObject({
+              value: "owner/motor",
+              why: "What you chose last time isn't possible any more. The project's repository on GitHub.",
             });
           }),
         ),
@@ -518,6 +540,38 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "drops a first ticket chosen last time once the repository has checks",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {} });
+        world.server.add = ["broken"];
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const first = yield* whole(s, workflows);
+            expect(first.proposal.choices.checks.value).toEqual(["Test"]);
+            s.say((world) => {
+              world.github.pulls = [world.github.head];
+              world.github.checks = { [world.github.head]: { runs: ["Lint"], statuses: [] } };
+            });
+            const run = yield* s.begin(workflows, keep(first.proposal));
+            const { result } = yield* s.result(workflows, run);
+            expect("problems" in result && result.problems.map(({ choice }) => choice)).toEqual([
+              "checks",
+              "firstTicket",
+            ]);
+            const { choices } = yield* s.propose(workflows);
+            expect(choices.checks.value).toEqual(["Lint"]);
+            expect(choices.firstTicket.value).toBeNull();
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "never writes into the folder where another project has its briefs",
     async () => {
       const s = await setup();
@@ -611,6 +665,33 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "takes rules that ask for more than the card said for others",
+    async () => {
+      const s = await setup();
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep((yield* whole(s, workflows)).proposal);
+            s.say(({ github }) => {
+              github.rulesets = JSON.parse(
+                JSON.stringify(github.rulesets).replace(
+                  '"strict_required_status_checks_policy":false',
+                  '"strict_required_status_checks_policy":true',
+                ),
+              );
+            });
+            const run = yield* s.begin(workflows, choices);
+            yield* s.answer(workflows, run, "Set up");
+            const { result } = yield* s.result(workflows, run);
+            expect(missingIn(result)["GitHub's branch rules"]).toContain("say something else");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "leaves rules of the same name that say something else, and refuses other choices than are set",
     async () => {
       const s = await setup((world) => {
@@ -639,6 +720,30 @@ describe("a setup that can't do all of it", () => {
 });
 
 describe("a setup that has to wait", () => {
+  it(
+    "takes its turn after another of the same project, so nothing is there twice",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {} });
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep(yield* s.propose(workflows));
+            const runs = [yield* s.begin(workflows, choices), yield* s.begin(workflows, choices)];
+            for (const run of runs) yield* s.answer(workflows, run, "Set up");
+            for (const run of runs) {
+              expect((yield* s.result(workflows, run)).result.state).toBe("ready");
+            }
+          }),
+        ),
+      );
+      expect([...s.tickets.values()].map(({ title }) => title)).toEqual(["Add the Test check"]);
+      expect(s.world().github.rulesets).toHaveLength(2);
+    },
+    TIMEOUT,
+  );
+
   it(
     "waits while something is at work on the server",
     async () => {

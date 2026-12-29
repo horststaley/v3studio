@@ -69,7 +69,10 @@ place() {
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
   as_owner "$1" bash -c 'mv -Tf -- "$1.new" "$1" && sync "${1%/*}"' place "$(path_of "$1")" </dev/null
 }
-remove() { as_owner "$1" rm -f -- "$(path_of "$1")" </dev/null; }
+remove() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner "$1" bash -c 'rm -f -- "$1" && sync "${1%/*}"' remove "$(path_of "$1")" </dev/null
+}
 
 agreed() {
   as_owner warden /usr/local/bin/loop-warden project "$1" --config "$2" </dev/null
@@ -147,22 +150,26 @@ find_changed() {
 
 # What is about to change, for `put_back`, which runs in another process and maybe after a restart of
 # the machine. $1 is 1 once a file may be in its place. Each file as it was is in `work`, and as this
-# command leaves it in `work/new`. `by` is the unit's own run.
+# command leaves it in `work/new`. `at` is the repo as the box's settings write it, which names its
+# dispatcher's home, and `by` the unit's own run.
 journal() {
-  printf 'project=%s\nrepo=%s\nchanged="%s"\nplaced=%s\nby=%s\n' \
-    "$project" "$repo" "$changed" "$1" "${INVOCATION_ID:-}" >"$STATE/journal.new" &&
+  printf 'project=%s\nrepo=%s\nat=%s\nchanged="%s"\nplaced=%s\nby=%s\n' \
+    "$project" "$repo" "$at" "$changed" "$1" "${INVOCATION_ID:-}" >"$STATE/journal.new" &&
     sync "$STATE/journal.new" && mv -f "$STATE/journal.new" "$STATE/journal" && sync "$STATE"
 }
 
+# On the disk at once: a journal that a power cut brings back would undo what is done.
+end_journal() { rm -f "${STATE:?}/journal" && sync "$STATE"; }
+
 # Finishes what the journal says was cut short, the way back. A file someone changed since is theirs.
 put_back() {
-  local project='' repo='' changed='' placed=0 one ok=1
+  local project='' repo='' at='' changed='' placed=0 one ok=1
   # shellcheck source=/dev/null
   . "$STATE/journal"
   say "The setup of ${repo:-each workspace built again} stopped midway: putting the server's settings back"
   for one in $changed; do
     if [[ $one == home ]]; then
-      bash "$LIB/home.sh" --remove "$repo" || [[ ! -e $HOMES/$repo/disk.img ]] || ok=0
+      bash "$LIB/home.sh" --remove "$at" || [[ ! -e $HOMES/$at/disk.img ]] || ok=0
     elif ! ((placed)); then
       continue
     elif cmp -s "$WORK/new/$one" <(read_file "$one" 2>/dev/null); then
@@ -176,8 +183,8 @@ put_back() {
   ! ((placed)) || restart_changed || ok=0
   if ((ok)); then
     say "The server's settings are as they were"
-    rm -f "${STATE:?}/journal"
-    return 0
+    end_journal
+    return
   fi
   say "$NAME: NOT ALL IS BACK. The files from before are in $WORK;" \
     "sudo $NAME --recover tries again." >&2
@@ -186,7 +193,7 @@ put_back() {
 
 # One an earlier run left. Its services may have started with the new settings and serve agents now.
 finish_earlier() {
-  local project='' repo='' changed='' placed=0 moves=false
+  local project='' repo='' at='' changed='' placed=0 moves=false
   [[ -e $STATE/journal ]] || return 0
   # shellcheck source=/dev/null
   . "$STATE/journal"
@@ -197,7 +204,7 @@ finish_earlier() {
 # The work itself, in the unit `in_unit` starts. $1 is what to do, $2 the run or the repository, and $3
 # how many minutes to wait for a quiet moment.
 inside() {
-  local wait=$(($3 * 60)) deadline project='' repo='' changed='' moves=false names
+  local wait=$(($3 * 60)) deadline project='' repo='' at='' changed='' moves=false names
   deadline=$((SECONDS + wait))
   finish_earlier
   case $1 in
@@ -244,13 +251,18 @@ set_up() {
     return
   fi
   answer=$(settings plan "$WORK") || die "nothing changed"
-  read -r home moves <<<"$answer"
+  read -r home moves at <<<"$answer"
+  [[ ${at,,} == "$repo" ]] || die "the box's settings name another repo; nothing changed"
   find_changed
-  if [[ $home == true && ! -e $HOMES/$repo/disk.img ]]; then
+  if [[ $home == true && ! -e $HOMES/$at/disk.img ]]; then
     free=$(df --output=avail -B1G "${HOMES%/*}" | tail -n 1)
     ((free > HOME_GIB + 5)) ||
       die "a dispatcher's home takes $HOME_GIB GiB, and the disk has $((free)) left; nothing changed"
     changed+=home
+  elif [[ $home == true ]] && ! mountpoint -q "$HOMES/$at/home"; then
+    # One cut short, or from before. It keeps what is in it, so there is nothing to put back.
+    say "Mounting the home of $repo's dispatcher"
+    bash "$LIB/home.sh" "$at" || die "couldn't mount the home; the settings are as they were"
   fi
   if [[ -z $changed ]]; then
     say "The server has $repo in its settings already"
@@ -318,7 +330,7 @@ put_in() {
   journal 0
   if [[ $changed == *home ]]; then
     say "Making the home of $repo's dispatcher"
-    bash "$LIB/home.sh" "$repo" "${HOME_GIB}GiB" || die "couldn't make the home"
+    bash "$LIB/home.sh" "$at" "${HOME_GIB}GiB" || die "couldn't make the home"
   fi
   for one in ${changed%home}; do stage "$one" "$WORK/new/$one"; done
   check_staged "$1"
@@ -335,7 +347,7 @@ put_in() {
     place "$one"
   done
   restart_changed || die "a service of the loop didn't start with its new settings"
-  rm -f "${STATE:?}/journal"
+  end_journal
 }
 
 # Each program reads its new settings before they are in force, and the warden the Yes once more. What
@@ -354,7 +366,7 @@ check_staged() {
   [[ " $changed " != *" box "* ]] ||
     /usr/local/libexec/loop-box/loop-box check "${FILES[box]}.new" || die "the box launcher refuses the new settings"
   for one in ${changed%home}; do
-    [[ $one == policy ]] || cmp -s "$WORK/$one" <(read_file "$one") ||
+    cmp -s "$WORK/$one" <(read_file "$one" 2>/dev/null) ||
       die "$(path_of "$one") was just changed by someone else; run this again"
   done
 }

@@ -915,7 +915,8 @@ its folder.
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
 there. It never changes what is set already, so a choice that differs is refused before the card. The one
-exception is the packages: another proposal and setup of the same project change them.
+exception is the packages: another proposal and setup of the same project change them. Two setups of one project
+take turns from the first commit on, so nothing is added twice.
 
 Two more runs belong to it. `loop-package-search` looks in Ubuntu's list for the page: each search is a run
 that ends as skipped, with its answer in the step `search`, so the server keeps the newest 500 and deletes
@@ -939,7 +940,8 @@ Known limits:
 - GitHub lets only some sign-ins add a repository to an App (a classic token with the `repo` scope). With
   any other, you get the card.
 - If V3 Studio stops in the second between filing the first ticket and noting it, the next try finds the
-  ticket by its title, text and labels. One you changed in that second is filed again.
+  ticket by its title, text and labels. One you changed in that second is filed again, and so is one that
+  GitHub's search doesn't show yet.
 
 ### What a project needs on the server
 

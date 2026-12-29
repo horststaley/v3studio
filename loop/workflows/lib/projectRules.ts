@@ -1,7 +1,7 @@
 // What a project's setup may be, by rules: the choices there are, what is wrong with some, what
 // stands in the way of a setup, and what is picked with no model. No call to the world.
 import type { ProjectSettings } from "./projectCard.ts";
-import { cardProblems, DAILY, isFolder, showsAsWritten } from "./projectCard.ts";
+import { cardProblems, DAILY, isFolder, MOST, showsAsWritten } from "./projectCard.ts";
 import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
 import type {
   Choice,
@@ -113,7 +113,7 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     });
   }
   need(
-    lists.repos.includes(choices.repo),
+    unread(facts.repos) || lists.repos.includes(choices.repo),
     "repo",
     "The project's folder on this server has no remote for it.",
   );
@@ -126,12 +126,18 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
   const first =
     choices.checks.includes(FIRST_CHECK) &&
     choices.buildersChangeChecks &&
-    (choices.firstTicket !== null || facts.filed);
+    (choices.firstTicket !== null || facts.filed) &&
+    lacksFirst(facts);
   need(
     github === undefined ||
       choices.checks.every((check) => known.includes(check) || (check === FIRST_CHECK && first)),
     "checks",
     `Pick checks that ran here. Only one named ${FIRST_CHECK} may be new, when the builders may change the checks and a first ticket adds it.`,
+  );
+  need(
+    choices.firstTicket === null || facts.filed || github === undefined || lacksFirst(facts),
+    "firstTicket",
+    "The repository has checks already, so it needs no first ticket.",
   );
   for (const role of ["planner", "builder"] as const) {
     need(
@@ -193,8 +199,9 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
 
 const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
-/** Whether a list of the tracker's couldn't be read at all. */
-const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
+/** Whether a list couldn't be read at all. One that is `typed` was read, and has nothing in it. */
+export const unread = (list: Facts["labels"]) =>
+  !list.typed && list.problem !== null && list.values.length === 0;
 /** Whether the tracker has one of them, as far as can be told. */
 const has = (list: Facts["labels"], name: string) =>
   list.typed || unread(list) || list.values.includes(name);
@@ -203,6 +210,14 @@ export const hasStates = (states: Facts["states"], { started, done }: Choices) =
   [started, done].every((state) => state === null || has(states, state));
 
 const UNNAMED = "Its checks on GitHub all have names that a card can't show.";
+/** Whether the check that a first ticket adds is still to come. */
+const lacksFirst = (facts: Facts) => {
+  const ran = githubOf(facts)?.checks;
+  if (ran === undefined) return false;
+  return facts.held.checks === undefined
+    ? ran.length === 0 && !unnamed(facts)
+    : facts.held.checks.includes(FIRST_CHECK) && !ran.some(({ name }) => name === FIRST_CHECK);
+};
 /** Whether it has checks, and none that can be picked. */
 const unnamed = (facts: Facts) => {
   const github = githubOf(facts);
@@ -230,6 +245,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       todo: "Set merging up on the server first.",
       url: `${GUIDE}/warden/README.md#the-config`,
     });
+    stop((fewestReviewers ?? 0) > MOST.reviewers, {
+      text: `The server wants ${fewestReviewers} reviewers of each change, and a setup can have ${MOST.reviewers}.`,
+      todo: "Lower that number in the warden's settings on the server, or set the project up by hand.",
+      url: BY_HAND,
+    });
     stop(workspaces.length === 0, {
       text: "The server has no workspace for agents.",
       todo: "Build one and name it in the server's settings for boxes.",
@@ -241,7 +261,12 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       url: `${GUIDE}/boxes/README.md#the-proxys-config`,
     });
   }
-  if (repo === null) {
+  if (unread(facts.repos)) {
+    stop(true, {
+      text: "The remotes of the project's folder on this server couldn't be read.",
+      todo: "Check that the folder is there and is a git repository. Then look again.",
+    });
+  } else if (repo === null) {
     stop(true, {
       text: "The project's folder on this server has no remote on GitHub.",
       todo: "Publish it there from the project's page. If it is there already, give its clone a remote at github.com.",
@@ -258,6 +283,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       stop(github.name !== repo && showsAsWritten(github.name, 140), {
         text: `GitHub calls the repository ${github.name} now.`,
         todo: "Change the address of the clone's remote on the server to the new name.",
+      });
+      stop(github.branches.length === 0, {
+        text: "Its branches on GitHub all have names that a card can't show.",
+        todo: "Make one with a name of letters, digits, dots and dashes, or rename one to that.",
+        url: `https://github.com/${repo}/branches`,
       });
       stop(unnamed(facts), {
         text: UNNAMED,
@@ -364,7 +394,7 @@ export const notYetIn = (
 
 const firstTicket = (repo: string, empty: boolean) => ({
   title: `Add the ${FIRST_CHECK} check`,
-  body: `${repo} has no checks on GitHub yet, and nothing can merge until one passes.
+  body: `${repo} needs a check named ${FIRST_CHECK} on GitHub, and nothing can merge until it passes.
 
 Add a GitHub Actions workflow with one job named ${FIRST_CHECK}. It runs on every pull request, builds the project and runs its tests, and fails when either fails.
 ${
@@ -408,18 +438,18 @@ const rulesPick = (facts: Facts): Proposed => {
   const there = base !== null && lists.branches.includes(base);
 
   const others = Object.entries(server?.dailyUsdMicros ?? {}).filter(
-    ([id, micros]) => id !== facts.project && micros >= DAILY.min && micros <= DAILY.max,
+    ([id, micros]) =>
+      id !== facts.project && micros >= DAILY.min && micros <= DAILY.max && micros % 10_000 === 0,
   );
   const lowest = others.map(([, micros]) => micros).toSorted((a, b) => a - b)[0];
-  const daily = lowest === undefined || lowest % 10_000 !== 0 ? DAILY_USUAL : lowest;
+  const daily = lowest ?? DAILY_USUAL;
   const dollars = `$${(daily / 1_000_000).toFixed(2).replace(/\.00$/, "")} a day`;
 
   const ran = github?.checks ?? [];
   const always = ran.filter(({ everywhere }) => everywhere);
   const actions = always.filter((check) => check.actions);
   const pick = (actions.length > 0 ? actions : always).map(({ name }) => name).slice(0, 20);
-  const first =
-    github !== undefined && ran.length === 0 && facts.held.checks === undefined && !unnamed(facts);
+  const first = lacksFirst(facts);
   const checks = first ? [FIRST_CHECK] : pick;
   const many =
     github?.pulls === 1
@@ -489,7 +519,7 @@ const rulesPick = (facts: Facts): Proposed => {
             : byRules(
                 checks,
                 github.pulls === 0
-                  ? `They ran on ${github.base}. Look whether they run on pull requests too.`
+                  ? `They ran on ${there ? base : "GitHub's default branch"}. Look whether they run on pull requests too.`
                   : `They ran on ${many}.`,
               ),
     buildersChangeChecks: byRules(

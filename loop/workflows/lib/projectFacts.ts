@@ -110,25 +110,23 @@ const readRepository = async (
   const listed = await programs.read<ReadonlyArray<BranchJson>>(
     `repos/${repo}/branches?per_page=100`,
   );
-  const branches = listed.filter(({ name }) => isBranch(name));
+  const all = [...listed];
   // A repository with more has the ones that count read by name.
   for (const name of new Set([wanted ?? json.default_branch, json.default_branch])) {
-    if (listed.length < 100 || !isBranch(name) || branches.some((one) => one.name === name)) {
-      continue;
-    }
+    if (listed.length < 100 || all.some((one) => one.name === name)) continue;
+    if (name !== json.default_branch && !isBranch(name)) continue;
     const one = await programs.gh("GET", `repos/${repo}/branches/${encodeURIComponent(name)}`);
-    if (one.status === 200) branches.push(one.json as BranchJson);
+    if (one.status === 200) all.push(one.json as BranchJson);
     else if (!programs.refused(one)) throw programs.failed(one);
   }
   // One that is gone is read as none: the default branch says what there is instead.
-  const has = (name: string) => branches.find((one) => one.name === name);
-  const base = wanted !== undefined && has(wanted) ? wanted : json.default_branch;
+  const has = (name: string) => all.find((one) => one.name === name);
+  const base =
+    wanted !== undefined && isBranch(wanted) && has(wanted) ? wanted : json.default_branch;
   const head = has(base)?.commit.sha ?? null;
   const empty = listed.length === 0;
-  const seen =
-    empty || !isBranch(base)
-      ? { checks: [], pulls: 0, unshown: 0 }
-      : await readChecks(repo, base, head);
+  // Also for a default branch with a name that no card can show: its checks are there all the same.
+  const seen = empty ? { checks: [], pulls: 0, unshown: 0 } : await readChecks(repo, base, head);
   return {
     found: {
       id: json.id,
@@ -137,7 +135,7 @@ const readRepository = async (
       archived: json.archived === true,
       defaultBranch: json.default_branch,
       empty,
-      branches: empty ? [json.default_branch] : branches.map((one) => one.name),
+      branches: (empty ? [json.default_branch] : all.map((one) => one.name)).filter(isBranch),
       base,
       head,
       mergeMethod:
