@@ -563,6 +563,15 @@ export function WorkflowRunFeed({
     return step === undefined ? null : workflowStepTitle(step);
   };
 
+  const setupOutcome =
+    ended && setupProject !== null ? (
+      <ProjectSetupOutcome
+        environmentId={environmentId}
+        projectId={ProjectId.make(setupProject)}
+        result={setupRunResult(run, { data: detail.data, problem: detail.error })}
+      />
+    ) : null;
+
   const withoutSteps =
     Boolean(detail.error) ||
     feed === null ||
@@ -681,6 +690,13 @@ export function WorkflowRunFeed({
               <p className="mt-4 text-xs text-muted-foreground" role="status">
                 <T>Loading steps…</T>
               </p>
+            ) : null}
+            {/* What a setup came to can be gone on from without its steps. */}
+            {detail.error && setupOutcome !== null ? (
+              <div className="mt-4 max-w-2xl space-y-4 border-t border-border pt-4">
+                {endDetail ? <p className="text-sm break-words">{endDetail}</p> : null}
+                {setupOutcome}
+              </div>
             ) : null}
             {/* A question the run already asks is answerable without its step history. */}
             {run.status === "paused" ? (
@@ -812,14 +828,8 @@ export function WorkflowRunFeed({
                   {endDetail ? (
                     <p className="mt-3 text-sm break-words whitespace-pre-wrap">{endDetail}</p>
                   ) : null}
-                  {setupProject !== null ? (
-                    <div className="mt-4">
-                      <ProjectSetupOutcome
-                        environmentId={environmentId}
-                        projectId={ProjectId.make(setupProject)}
-                        result={setupRunResult(run, { data: detail.data, problem: detail.error })}
-                      />
-                    </div>
+                  {setupOutcome !== null ? (
+                    <div className="mt-4">{setupOutcome}</div>
                   ) : (
                     <>
                       <ResultLines lines={resultLines} />

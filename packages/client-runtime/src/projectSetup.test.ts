@@ -193,6 +193,23 @@ describe("a row's control", () => {
     }
   });
 
+  it("shows what is sent when a new proposal no longer has what the owner chose", () => {
+    const ticket = (title: string) => ({ title, body: "Add it." });
+    const offering = (title: string | null): ProjectProposal => ({
+      ...proposal,
+      choices: { ...proposal.choices, firstTicket: picked(title === null ? null : ticket(title)) },
+    });
+    const edits = { ...setupEdit(offering("Old"), "firstTicket", true), checks: ["Gone"] };
+    const values = setupValues(offering("New"), { edits });
+    expect(values.firstTicket).toEqual(ticket("New"));
+    expect(setupValues(offering(null), { edits }).firstTicket).toBeNull();
+    const none = setupEdit(offering("Old"), "firstTicket", false);
+    expect(setupValues(offering("New"), { edits: none }).firstTicket).toBeNull();
+    const checks = form(values).find((row) => row.choice === "checks")!;
+    expect(checks.value).toEqual(["Gone"]);
+    expect(checks.field.options?.map(({ value }) => value)).toEqual(["Test", "Lint", "Gone"]);
+  });
+
   it("holds the setup while a reviewer just added has no model", () => {
     const reviewers = form().find((row) => row.choice === "reviewers")!.value;
     const edits = setupEdit(proposal, "reviewers", withNewSlot(modelSlots(reviewers)));
@@ -270,6 +287,10 @@ describe("where a project stands", () => {
   const garden = { entry: "garden", on: false };
   const ready: ProjectSetupResult = { state: "ready", parts: [] };
   const refused: ProjectSetupResult = { state: "refused", problems: [] };
+  const gone: ProjectSetupResult = {
+    state: "refused",
+    problems: [{ choice: "base", text: "That branch is gone." }],
+  };
   const both = [PROJECT_PROPOSAL_WORKFLOW, PROJECT_SETUP_WORKFLOW].map((name) => ({
     name,
     version: 1,
@@ -334,6 +355,18 @@ describe("where a project stands", () => {
       { kind: "looking", ask: true },
     ],
     ["refused", [proposed, setup(5, refused)], {}, { kind: "choose", before: refused }],
+    [
+      "refused, and proposed again",
+      [proposed, setup(1, gone)],
+      {},
+      { kind: "choose", before: null },
+    ],
+    [
+      "refused for the owner's own choice, and proposed again",
+      [proposed, setup(1, gone)],
+      { draft: { ...draft, edits: { base: "next" } } },
+      { kind: "choose", before: gone },
+    ],
     ["half done", [proposed, setup(5, incomplete)], inSettings, { kind: "looking", ask: true }],
     [
       "half done, and proposed again",

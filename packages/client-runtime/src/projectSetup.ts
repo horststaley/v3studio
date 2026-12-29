@@ -486,10 +486,27 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
     kind: "choose",
     proposal,
     values: draft.setup?.choices ?? setupValues(proposal, draft),
-    before: setup === null || state === "ready" ? null : readSetupResult(setup),
+    before: setup === null || state === "ready" ? null : stillRefused(setup, asked, draft),
     stopped: setup !== null && state === "stopped" ? (setup.detail ?? "") : null,
     locked: draft.setup !== null,
   };
+}
+
+/**
+ * What is still wrong of what a setup was refused for: a newer proposal has read everything again,
+ * so then only with what the owner had chosen instead.
+ */
+function stillRefused(
+  setup: WorkflowRun,
+  proposal: WorkflowRun,
+  { edits }: ProjectSetupDraft,
+): ProjectSetupResult | null {
+  const result = readSetupResult(setup);
+  if (result?.state !== "refused" || proposal.startedAt < setup.startedAt) return result;
+  const problems = result.problems.filter(
+    ({ choice }) => choice !== null && Object.hasOwn(edits, choice),
+  );
+  return problems.length === 0 ? null : { ...result, problems };
 }
 
 /** The proposal's values with what the owner changed on top. */
@@ -500,7 +517,9 @@ export function setupValues(
   const proposed = Object.fromEntries(
     Object.entries(proposal.choices).map(([key, { value }]) => [key, value]),
   ) as ProjectSetupValues;
-  return { ...proposed, ...edits };
+  const values = { ...proposed, ...edits };
+  // The owner files the first ticket or not. Which one it is, the latest proposal says.
+  return values.firstTicket === null ? values : { ...values, firstTicket: proposed.firstTicket };
 }
 
 const MAY_BE_NULL: ReadonlyArray<string> = ["started", "firstTicket"];
@@ -608,35 +627,36 @@ export function projectSetupForm(
     },
     value: value as WorkflowSettingsJson | undefined,
   });
-  /** What can be picked, with what is proposed though the server's list doesn't have it. */
-  const options = (listed: ReadonlyArray<string>, ...proposed: ReadonlyArray<string | null>) =>
-    [...new Set([...listed, ...proposed])]
+  /** What can be picked, with what is proposed or chosen though the server's list doesn't have it. */
+  const options = (listed: ReadonlyArray<string>, ...others: ReadonlyArray<string | null>) =>
+    [...new Set([...listed, ...others])]
       .filter((value) => value !== null)
       .map((value) => ({ value, label: value }));
   const models = ({ allowed }: { readonly allowed: ReadonlyArray<string> | null }) =>
     allowed === null ? {} : { models: allowed };
-  const { firstTicket } = choices;
+  const ticket = values.firstTicket ?? choices.firstTicket.value;
   return {
     first: [
       row("repo", resolve(msg("Repository")), {
         kind: "choice",
-        options: options(lists.repos, choices.repo.value),
+        options: options(lists.repos, choices.repo.value, values.repo),
         empty: resolve(msg("Choose a repository")),
       }),
       row("base", resolve(msg({ context: "a git branch" })`Branch`), {
         kind: "choice",
-        options: options(lists.branches, choices.base.value),
+        options: options(lists.branches, choices.base.value, values.base),
         empty: resolve(msg("Choose a branch")),
       }),
       row("checks", resolve(msg("Checks that must pass")), {
         kind: "choices",
-        options: options(lists.checks, ...(choices.checks.value ?? [])),
+        options: options(lists.checks, ...(choices.checks.value ?? []), ...(values.checks ?? [])),
       }),
       row("workspace", resolve(msg("Workspace")), {
         kind: "choice",
         options: options(
           lists.workspaces.map(({ name }) => name),
           choices.workspace.value,
+          values.workspace,
         ),
         empty: resolve(msg("Choose a workspace")),
       }),
@@ -660,26 +680,27 @@ export function projectSetupForm(
         options: options(
           lists.sites.map(({ name }) => name),
           choices.sites.value,
+          values.sites,
         ),
       }),
       row("labels", resolve(msg("Labels a ticket needs")), {
         kind: "choices",
-        options: options(lists.labels, ...(choices.labels.value ?? [])),
+        options: options(lists.labels, ...(choices.labels.value ?? []), ...(values.labels ?? [])),
       }),
       row("started", resolve(msg("Ticket state when work starts")), {
         kind: "choice",
         optional: true,
-        options: options(lists.states, choices.started.value),
+        options: options(lists.states, choices.started.value, values.started),
         empty: resolve(msg("Leave it as it is")),
       }),
       row("done", resolve(msg("Ticket state once merged")), {
         kind: "choice",
-        options: options(lists.states, choices.done.value),
+        options: options(lists.states, choices.done.value, values.done),
       }),
       row("buildersChangeChecks", resolve(msg("Builders may change the checks")), {
         kind: "switch",
       }),
-      ...(firstTicket.value === null
+      ...(ticket === null
         ? []
         : [
             row(
@@ -688,7 +709,7 @@ export function projectSetupForm(
               {
                 kind: "switch",
                 help: resolve(
-                  msg`“${{ title: firstTicket.value.title }}”. ${{ why: firstTicket.why }}`,
+                  msg`“${{ title: ticket.title }}”. ${{ why: choices.firstTicket.why }}`,
                 ),
               },
               values.firstTicket !== null,

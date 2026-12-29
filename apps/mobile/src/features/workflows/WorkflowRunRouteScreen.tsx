@@ -238,6 +238,16 @@ function RunBody(props: {
   const result = detail.data?.run.result ?? run.result;
   // What a completed run came to, in its workflow's words, as the web's end card says it.
   const outcome = workflowRunOutcome(run);
+  const cameTo =
+    ended && outcome !== null ? <Text className="text-sm text-foreground">{outcome}</Text> : null;
+  const setupOutcome =
+    ended && setupProject !== null ? (
+      <ProjectSetupOutcome
+        environmentId={environmentId}
+        projectId={ProjectId.make(setupProject)}
+        result={setupRunResult(run, { data: detail.data, problem: detail.error })}
+      />
+    ) : null;
   // A result that is words shows as one plain line when the run gave no outcome, as on the web;
   // its fields only behind "Show details".
   const resultLines = workflowShownResult((run.detail?.trim() ?? "") === "" ? result : null);
@@ -296,6 +306,13 @@ function RunBody(props: {
           <Text className="px-1 text-sm text-foreground-muted">
             {detail.error ?? gt`Loading the run's steps…`}
           </Text>
+          {/* What a setup came to can be gone on from without its steps. */}
+          {detail.error !== null && setupOutcome !== null ? (
+            <View className="gap-4">
+              {cameTo}
+              {setupOutcome}
+            </View>
+          ) : null}
           {/* What waits on a person comes with the run, not its steps, so it stays answerable. */}
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
@@ -348,17 +365,8 @@ function RunBody(props: {
               onPress={() => setAll((shown) => !shown)}
             />
           ) : null}
-          {/* What a completed run came to, in its workflow's words. */}
-          {ended && outcome !== null ? (
-            <Text className="text-sm text-foreground">{outcome}</Text>
-          ) : null}
-          {ended && setupProject !== null ? (
-            <ProjectSetupOutcome
-              environmentId={environmentId}
-              projectId={ProjectId.make(setupProject)}
-              result={setupRunResult(run, { data: detail.data, problem: detail.error })}
-            />
-          ) : null}
+          {cameTo}
+          {setupOutcome}
           {/* A result's fields are the workflow's code: they show only behind "Show details". */}
           {ended && setupProject === null && run.status === "completed" && resultSaysMore ? (
             <View className="gap-2 border-t border-border pt-3">
