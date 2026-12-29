@@ -2,7 +2,7 @@
 // stands in the way of a setup, and what is picked with no model. No call to the world.
 import type { ProjectSettings } from "./projectCard.ts";
 import { cardProblems, DAILY, isFolder, showsAsWritten } from "./projectCard.ts";
-import { FIRST_CHECK } from "./projectFacts.ts";
+import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
 import type {
   Choice,
   Choices,
@@ -68,6 +68,8 @@ export const settingsOf = (facts: Facts, choices: Choices): ProjectSettings => (
   name: facts.name,
   checkout: facts.root,
   worktrees: facts.worktrees ?? "",
+  // One that is filed isn't filed again, so no card may say it is.
+  firstTicket: facts.filed ? null : choices.firstTicket,
 });
 
 /** Where a choice that is set already is changed. */
@@ -105,7 +107,7 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
   const first =
     choices.checks.includes(FIRST_CHECK) &&
     choices.buildersChangeChecks &&
-    choices.firstTicket !== null;
+    (choices.firstTicket !== null || facts.filed);
   need(
     choices.checks.every((check) => known.includes(check) || (check === FIRST_CHECK && first)),
     "checks",
@@ -215,8 +217,9 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
         todo: "Push them there first, from the project's page.",
       });
     }
-    if ("problem" in facts.app) found.push(facts.app.problem);
-    else {
+    if ("problem" in facts.app) {
+      if (facts.app.problem.text !== facts.list?.text) found.push(facts.app.problem);
+    } else {
       const { account } = facts.app.found;
       stop(account !== accountOf(repo), {
         text: `The workflows can only work in repositories of ${account} on GitHub.`,
@@ -229,6 +232,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       todo: "Pick that one, or take the repository out of its settings first.",
     });
   }
+  stop(facts.ownBriefs, {
+    text: "The project has instructions for its agents already that no setup wrote, and they stay.",
+    todo: "Set by hand what it still lacks.",
+    url: BY_HAND,
+  });
   stop(!facts.clone.there, {
     text: "The project's folder on this server isn't a clone of its repository.",
     todo: "Clone it and add that folder as the project.",
@@ -290,11 +298,11 @@ export const notYetIn = (
   ];
 };
 
-const firstTicket = (repo: string, base: string, empty: boolean) => ({
+const firstTicket = (repo: string, empty: boolean) => ({
   title: `Add the ${FIRST_CHECK} check`,
-  body: `${repo} has no checks on GitHub yet, and nothing can merge into ${base} until one passes.
+  body: `${repo} has no checks on GitHub yet, and nothing can merge until one passes.
 
-Add a GitHub Actions workflow with one job named ${FIRST_CHECK}. It runs on every pull request into ${base}, builds the project and runs its tests, and fails when either fails.
+Add a GitHub Actions workflow with one job named ${FIRST_CHECK}. It runs on every pull request, builds the project and runs its tests, and fails when either fails.
 ${
   empty
     ? "\nThe repository is empty but for its README. Until there is code, let the job check that the README is there.\n"
@@ -308,9 +316,13 @@ const instructionsFor = (repo: string, checks: ReadonlyArray<string>, first: boo
   [
     `This is ${repo}.`,
     "Before you change anything, read its README and its own instructions for agents, if it has some.",
-    first
-      ? `It has no checks on GitHub until the first ticket adds the one named ${FIRST_CHECK}.`
-      : `These checks on GitHub must pass before a merge: ${checks.join("; ")}. Run what they run before you push.`,
+    ...(first
+      ? [`It has no checks on GitHub until the first ticket adds the one named ${FIRST_CHECK}.`]
+      : checks.length === 0
+        ? []
+        : [
+            `These checks on GitHub must pass before a merge: ${checks.join("; ")}. Run what they run before you push.`,
+          ]),
   ].join("\n");
 
 const usual = (values: ReadonlyArray<string>, first: ReadonlyArray<RegExp>) => {
@@ -457,9 +469,7 @@ const rulesPick = (facts: Facts): Proposed => {
       "No model could draft them, so these only say where to look.",
     ),
     firstTicket: byRules(
-      first && repo !== null && base !== null && !facts.filed
-        ? firstTicket(repo, base, github?.empty === true)
-        : null,
+      first && repo !== null && !facts.filed ? firstTicket(repo, github?.empty === true) : null,
       facts.filed
         ? "It is filed already."
         : first
@@ -487,6 +497,7 @@ export const choicesFor = (
   return Object.fromEntries(
     Object.entries(fresh).map(([name, own]) => {
       const choice = name as Choice;
+      if (choice === "firstTicket" && facts.filed) return [name, own];
       const held = choice === "firstTicket" ? undefined : facts.held[choice];
       const last = kept?.[choice];
       if (held !== undefined) {

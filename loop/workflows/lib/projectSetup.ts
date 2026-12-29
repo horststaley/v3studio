@@ -254,7 +254,7 @@ const onServer = Effect.fn("onServer")(function* (
   for (let nth = 1; ; nth++) {
     const tried = yield* add(nth);
     let said: programs.Added =
-      tried.outcome === "done" ? tried.value : { end: "failed", why: tried.reason };
+      tried.outcome === "done" ? tried.value : { end: "failed", reached: false, why: tried.reason };
     if (said.end === "no access") {
       if (looked) return { came: notIn(said.app.slug, repo) };
       looked = true;
@@ -277,9 +277,7 @@ const onServer = Effect.fn("onServer")(function* (
       const seen = yield* letIn(run, "gate", repo, slug, times, programs.Added, async () => {
         // Without its wait, so that the question goes away as soon as the App is in.
         const next = await programs.add(run.id, true);
-        return next.end === "no access" || (next.end === "busy" && !next.reached)
-          ? undefined
-          : next;
+        return next.end === "no access" || ("reached" in next && !next.reached) ? undefined : next;
       });
       if (seen === undefined) return { came: notIn(slug, repo) };
       said = seen;
@@ -461,8 +459,8 @@ const theRest = Effect.fn("theRest")(function* (
         files.addFiles(settings)
           ? done("They are on the server.")
           : missing(
-              "It has other instructions on the server already, which stay.",
-              "Change them in the workflows' settings instead.",
+              "It has instructions on the server already that no setup wrote, and they stay.",
+              "Move them out of the folder of its briefs, and start the setup again.",
             ),
       ),
     ),

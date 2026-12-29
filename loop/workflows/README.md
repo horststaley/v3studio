@@ -912,6 +912,8 @@ there. It never changes what is set already, so a choice that differs is refused
 
 Known limits:
 
+- It works with github.com only, not with a GitHub of your own.
+- A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand.
 - A label the tracker doesn't have, and a workspace, are not made.
 - Only the base gets rules. If GitHub's default branch is another, the proposal says so.
 - GitHub has no rulesets for a private repository on its free plan. The setup says so, and the gate holds

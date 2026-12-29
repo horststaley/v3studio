@@ -235,7 +235,7 @@ export const cardBody = (settings: ProjectSettings) =>
     ...block(settings.instructions),
     "",
     ...(settings.firstTicket === null
-      ? ["No first ticket is filed."]
+      ? ["This files no first ticket."]
       : [
           "The first ticket, filed at the end:",
           "",

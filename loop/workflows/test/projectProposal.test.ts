@@ -194,6 +194,19 @@ describe("proposing a project's setup", () => {
         },
       });
       expect(choices.instructions.value).toContain("Lint; Test");
+
+      // Checks that ran, and none of them every time.
+      const some = await proposed(
+        (world) => {
+          world.github.checks = {
+            [sha("b")]: { runs: ["Lint"], statuses: [] },
+            [sha("c")]: { runs: ["Test"], statuses: [] },
+          };
+        },
+        { draft: undefined },
+      );
+      expect(some.choices.checks.value).toBeNull();
+      expect(some.choices.instructions.value).not.toContain("must pass");
     },
     TIMEOUT,
   );

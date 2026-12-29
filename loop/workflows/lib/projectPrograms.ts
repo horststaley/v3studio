@@ -134,7 +134,12 @@ export const Added = Schema.Union([
   Schema.Struct({ end: Schema.Literal("busy"), reached: Schema.Boolean }),
   /** The Yes came from no device that counts, so nothing changed. */
   Schema.Struct({ end: Schema.Literal("no yes") }),
-  Schema.Struct({ end: Schema.Literal("failed"), why: Schema.String }),
+  /** `reached` unless it was the warden that failed, before or while it looked at the App. */
+  Schema.Struct({
+    end: Schema.Literal("failed"),
+    reached: Schema.Boolean,
+    why: Schema.String,
+  }),
 ]);
 export type Added = typeof Added.Type;
 const decodeSaid = Schema.decodeUnknownOption(Said);
@@ -143,7 +148,7 @@ const decodeSaid = Schema.decodeUnknownOption(Said);
 const refusalIn = (lines: ReadonlyArray<string>) => {
   const at = lines.findIndex((line) => line.startsWith("v3studio-project: "));
   const said = lines[at]?.slice("v3studio-project: ".length) ?? "";
-  return said === "nothing changed" ? (lines[at - 1] ?? "").replace(/^loop-warden: /, "") : said;
+  return said === "nothing changed" ? (lines[at - 1] ?? "") : said;
 };
 
 /**
@@ -158,5 +163,7 @@ export const add = async (runId: string, now = false): Promise<Added> => {
   if (code === 3 && said !== undefined) return { end: "no access", ...said };
   if (code === 4) return { end: "busy", reached: all.includes("a restart would cut into") };
   if (/confirmed sessions|outside the owner's apps/.test(all)) return { end: "no yes" };
-  return { end: "failed", why: refusalIn(all.split("\n")) };
+  const refusal = refusalIn(all.split("\n"));
+  const why = refusal.replace(/^loop-warden: /, "");
+  return { end: "failed", reached: why === refusal, why };
 };

@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { appOn } from "./github.ts";
 import { projectFirstTicket } from "./keys.ts";
 import { showsAsWritten, isBranch, isRepo } from "./projectCard.ts";
+import { inList, instructionsIn, othersBriefs } from "./projectFiles.ts";
 import * as programs from "./projectPrograms.ts";
 import type { Choices, Facts, Held, Model, Note, Repository, Server } from "./projectSchemas.ts";
 import { loadMachine, type Loop, type Machine, settingsPath } from "./projects.ts";
@@ -14,21 +15,12 @@ import { loadMachine, type Loop, type Machine, settingsPath } from "./projects.t
 /** The gate's own status, which can't wait for itself. */
 const GATE = "loop/gate";
 const GUIDE = "https://github.com/horststaley/v3studio/blob/main/loop";
+/** Where doing it by hand is told. */
+export const BY_HAND = `${GUIDE}/workflows/README.md#what-a-project-needs-on-the-server`;
 /** The first check of a repository without any, which the first ticket adds. */
 export const FIRST_CHECK = "Test";
 /** How many recent pull requests say which checks there are. */
 const PULLS = 5;
-
-/** Where a brief from here on holds what the project's own instructions are. */
-const OWN = "\n\nWhat this project's owner says about it, for every agent:\n\n";
-export const withInstructions = (brief: string, instructions: string) =>
-  `${brief.trimEnd()}${OWN}${instructions}\n`;
-const instructionsIn = (brief: unknown) => {
-  if (typeof brief !== "string") return undefined;
-  // The first: the instructions may have the same words in them.
-  const at = brief.indexOf(OWN);
-  return at < 0 ? undefined : brief.slice(at + OWN.length).replace(/\n$/, "");
-};
 
 const lower = (text: string) => text.toLowerCase();
 const isSha = (text: unknown): text is string =>
@@ -207,6 +199,13 @@ const listProblem = (machine: Machine | undefined): Note | null => {
   };
   if (machine === undefined)
     return { text: "The workflows aren't set up on this server.", ...todo };
+  if (/^https:/.test(machine.github.api) && machine.github.api !== "https://api.github.com") {
+    return {
+      text: "The workflows here use a GitHub of their own, and a setup only works with github.com.",
+      todo: "Set the project up by hand.",
+      url: BY_HAND,
+    };
+  }
   try {
     const file = NodeFS.realpathSync(settingsPath());
     NodeFS.accessSync(file, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
@@ -297,6 +296,7 @@ const readOutside = async (
   const [name, entry] = entryOf(repo ?? undefined) ?? [undefined, undefined];
   const base = fieldsOf(entry).base ?? wanted.base;
   const none = Promise.resolve({ problem: NO_REPOSITORY });
+  const list = listProblem(machine);
   const [server, github, app, clone] = await Promise.all([
     programs.list(),
     repo === null
@@ -305,7 +305,7 @@ const readOutside = async (
           noteOf(error, "Look again in a moment. If it stays so, sign this server in to GitHub."),
         ),
     repo === null || machine === undefined
-      ? none
+      ? Promise.resolve({ problem: (repo === null ? null : list) ?? NO_REPOSITORY })
       : appOn(machine.github, repo).then(
           (found) => ({ found }),
           () => ({
@@ -317,7 +317,8 @@ const readOutside = async (
         ),
     programs.cloneAt(project.root),
   ]);
-  const file = Object.entries(machine?.projects ?? {});
+  const file = Object.keys(machine?.projects ?? {});
+  const called = name ?? nameFor(repo, new Set([...Object.keys(entries), ...file]));
   return {
     repo,
     clone,
@@ -331,11 +332,15 @@ const readOutside = async (
             },
           }
         : { found: server },
-    list: listProblem(machine),
+    list,
     github,
     app,
-    name: name ?? nameFor(repo, new Set([...Object.keys(entries), ...file.map(([key]) => key)])),
+    name: called,
     already: entry !== undefined,
+    ownBriefs:
+      entry === undefined
+        ? machine !== undefined && !inList(called) && othersBriefs(called)
+        : instructionsIn(fieldsOf(entry).brief_builder) === undefined,
     taken:
       Object.entries(entries).find(
         ([, one]) => fieldsOf(one).repo === repo && fieldsOf(one).project !== project.id,

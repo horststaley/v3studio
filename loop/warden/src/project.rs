@@ -346,7 +346,7 @@ impl Settings {
                 "The first ticket, filed at the end:",
                 &format!("{}\n\n{}", ticket.title, ticket.body),
             )),
-            None => lines.extend(["", "No first ticket is filed."].map(String::from)),
+            None => lines.extend(["", "This files no first ticket."].map(String::from)),
         }
         lines.push(String::new());
         lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.".into());

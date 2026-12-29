@@ -224,12 +224,14 @@ inside() {
 }
 
 # Each program reads its new settings before they are in force, and the warden the Yes once more. What
-# they were made from has to be there still.
+# they were made from has to be there still; what the App lacks may have changed.
 check_staged() {
-  local again one config=${FILES[warden]}
+  local one was now config=${FILES[warden]} counts='JSON.stringify([d.settings, d.app.id, d.app.installation])'
   [[ " $changed " != *" warden "* ]] || config+=.new
-  again=$(agreed "$1" "$config") || die "nothing changed"
-  [[ $again == "$(<"$WORK/agreed")" ]] || die "the owner's Yes changed meanwhile; nothing changed"
+  agreed "$1" "$config" >"$WORK/again" || die "nothing changed"
+  was=$(json "$counts" <"$WORK/agreed") now=$(json "$counts" <"$WORK/again")
+  [[ $now == "$was" ]] || die "the owner's Yes or the App's access changed meanwhile; nothing changed"
+  mv -f "$WORK/again" "$WORK/agreed"
   [[ " $changed " != *" proxy "* ]] ||
     as_owner proxy /usr/local/bin/loop-proxy --check "${FILES[proxy]}.new" </dev/null || die "the proxy refuses the new settings"
   [[ " $changed " != *" box "* ]] ||

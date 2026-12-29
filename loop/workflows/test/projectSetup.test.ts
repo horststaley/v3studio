@@ -316,6 +316,73 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "doesn't propose or show a first ticket that is filed already",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {}, noRules: true });
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const { result, proposal } = yield* whole(s, workflows);
+            expect(Object.keys(missingIn(result))).toEqual(["GitHub's branch rules"]);
+            const { firstTicket, checks } = (yield* s.propose(workflows)).choices;
+            expect(firstTicket).toMatchObject({ value: null, why: "It is filed already." });
+            expect(checks.value).toEqual(["Test"]);
+            s.say((world) => {
+              world.github.noRules = false;
+            });
+            // The same choices again, the ticket among them.
+            const run = yield* s.begin(workflows, keep(proposal));
+            const { request } = yield* s.asks(workflows, run, "setup");
+            expect(JSON.stringify(request)).toContain("This files no first ticket.");
+            yield* s.answer(workflows, run, "Set up");
+            expect(missingIn((yield* s.result(workflows, run)).result)).toEqual({});
+            expect(s.tickets.size).toBe(1);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes on over the briefs of a setup that was cut short, and never over anyone else's",
+    async () => {
+      const s = await setup();
+      const folder = NodePath.join(
+        NodePath.dirname(String(s.list().projects["example"]?.["briefs"])),
+        "engine",
+      );
+      const builder = NodePath.join(folder, "builder.md");
+      const cut =
+        "Build.\n\nWhat this project's owner says about it, for every agent:\n\nOld words.\n";
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            NodeFS.mkdirSync(folder, { recursive: true });
+            NodeFS.writeFileSync(builder, "My own brief.");
+            const first = yield* s.propose(workflows);
+            expect(first.blocked.map(({ text }) => text)).toEqual([
+              "The project has instructions for its agents already that no setup wrote, and they stay.",
+            ]);
+            const run = yield* s.begin(workflows, keep(first));
+            expect((yield* s.result(workflows, run)).result.state).toBe("refused");
+            expect(NodeFS.readFileSync(builder, "utf8")).toBe("My own brief.");
+
+            NodeFS.writeFileSync(builder, cut);
+            const { result } = yield* whole(s, workflows, { instructions: "New words." });
+            expect(missingIn(result)).toEqual({});
+            expect(NodeFS.readFileSync(builder, "utf8")).toContain("New words.");
+            expect(NodeFS.readFileSync(`${builder}.old`, "utf8")).toBe(cut);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "leaves rules of the same name that say something else, and refuses other choices than are set",
     async () => {
       const s = await setup((world) => {
@@ -394,6 +461,8 @@ describe("a setup that has to wait", () => {
               });
               expect((yield* workflows.get(run)).run.status).toBe("waiting");
               s.say((world) => {
+                // A look that fails says nothing about the App.
+                if (which === "gate") world.server.add = ["no GitHub"];
                 world.github[`${which}In`] = true;
               });
             }

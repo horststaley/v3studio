@@ -248,9 +248,11 @@ ask 0
 test_ "it waits for a quiet moment, then adds the project and changes nothing else"
 cp --parents "${settings[@]}" /srv
 add_while_busy
+# What the App may do can change meanwhile, which takes nothing from the Yes.
+echo '{"id":99,"app_id":1234,"suspended_at":null,"permissions":{"contents":"write","actions":"write"}}' >/srv/loop/installation.json
 sql "UPDATE workflow_steps SET status = 'completed'"
 wait "$caller" || fail "the project"
-says 'RESULT {"app":{"id":1234,"slug":"loop-app","installation":99,"lacks":\["actions: write".*\]},"home":true}'
+says 'RESULT {"app":{"id":1234,"slug":"loop-app","installation":99,"lacks":\["checks: read".*\]},"home":true}'
 [[ $(stat -c '%U %a' "${settings[@]}" "$policy" | xargs) == "loop-warden 600 loop-proxy 600 root 644 loop-warden 600" ]] || fail "a file has another owner or mode"
 [[ $(<"$image") == 1GiB ]] || fail "the dispatcher has no home"
 [[ $(pids) != "$running" ]] || fail "the services run with the old settings"
