@@ -352,6 +352,8 @@ describe("where a project stands", () => {
     });
   };
   const inSettings = { settings: new Map([["p1", garden]]) };
+  const on = { entry: "garden", on: true };
+  const turnedOn = { settings: new Map([["p1", on]]) };
   const proposed = { ...asked(2), result: proposal as unknown as WorkflowRun["result"] };
 
   it.each<[string, ReadonlyArray<WorkflowRun>, Partial<ProjectSetupSources>, object]>([
@@ -359,10 +361,11 @@ describe("where a project stands", () => {
     ["never set up", [], {}, { kind: "looking", ask: true }],
     ["maybe still being copied", [], { clone: "pending" }, { kind: "loading" }],
     ["no rights", [], { canStart: false }, { kind: "no-rights" }],
-    ["set up before", [], inSettings, { kind: "ready", settings: garden }],
-    ["set up before, looked at again", [], { ...inSettings, again: true }, { kind: "looking" }],
+    ["on, by a setup no one can see", [], turnedOn, { kind: "ready", settings: on, seen: false }],
+    ["on, and looked at again", [], { ...turnedOn, again: true }, { kind: "looking" }],
+    ["in the settings alone, turned off", [], inSettings, { kind: "looking", ask: true }],
     ["under way", [{ ...setup(1, ""), ...under }], {}, { kind: "running" }],
-    ["ready", [setup(1, ready)], inSettings, { kind: "ready", settings: garden }],
+    ["ready", [setup(1, ready)], inSettings, { kind: "ready", settings: garden, seen: true }],
     ["ready, then taken away", [setup(1, ready)], {}, { kind: "looking", ask: true }],
     ["the settings not read yet", [], { settings: undefined }, { kind: "loading" }],
     ["a proposal under way", [{ ...asked(2), ...under }], {}, { kind: "looking", ask: false }],

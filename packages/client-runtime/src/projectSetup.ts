@@ -169,7 +169,7 @@ export interface ProjectInSettings {
   readonly on: boolean;
 }
 
-/** Each project that is set up, by its id. */
+/** Each project the settings have, by its id: its setup may still miss something. */
 export function projectsSetUp(
   groups: ReadonlyArray<Pick<WorkflowSettingsGroup, "declaration" | "values">>,
 ): ReadonlyMap<string, ProjectInSettings> {
@@ -438,7 +438,8 @@ export type ProjectSetupView =
   | { readonly kind: "cloning"; readonly clone: ProjectCloneSnapshot }
   /** Sent, or under way: its run, once listed, shows the rest. */
   | { readonly kind: "running"; readonly run: WorkflowRun | null }
-  | { readonly kind: "ready"; readonly settings: ProjectInSettings | null }
+  /** `seen` when its setup is there and came to its end; else all that is known is that it is on. */
+  | { readonly kind: "ready"; readonly settings: ProjectInSettings | null; readonly seen: boolean }
   /** `ask` when no proposal was asked for yet. */
   | { readonly kind: "looking"; readonly ask: boolean }
   | { readonly kind: "no-proposal"; readonly why: string | null }
@@ -471,10 +472,12 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
   }
   const settings = sources.settings?.get(project) ?? null;
   const setUp = settings !== null || sources.settings == null;
-  const isSetUp = (state === "ready" && setUp) || (setup === null && settings !== null);
+  const isReady = state === "ready" && setUp;
+  // Settings alone don't say that all else is there: one that is off is looked at before it is on.
+  const isOn = setup === null && settings?.on === true;
   // A setup whose reply was lost may have started: only sending it again says.
-  if (isSetUp && !sources.again && draft.setup === null) {
-    return { kind: "ready", settings };
+  if ((isReady || isOn) && !sources.again && draft.setup === null) {
+    return { kind: "ready", settings, seen: isReady };
   }
   if (!sources.canStart) return { kind: "no-rights" };
   if (draft.proposal !== null) return { kind: "looking", ask: false };

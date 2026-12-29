@@ -129,8 +129,8 @@ function ProjectRow({
           <SelectPopup>
             {projects.map((project) => (
               <SelectItem key={project.id} value={project.id}>
-                {setUp?.has(project.id)
-                  ? gt`${{ project: project.title }} (set up)`
+                {setUp?.get(project.id)?.on
+                  ? gt`${{ project: project.title }} (on)`
                   : project.title}
               </SelectItem>
             ))}
@@ -245,8 +245,12 @@ function PickedProject({
       return (
         <>
           <Message
-            variant="success"
-            title={gt`${{ project: title }} is set up`}
+            variant={view.seen ? "success" : "default"}
+            title={
+              view.seen
+                ? gt`${{ project: title }} is set up`
+                : gt`This project is in the workflows already`
+            }
             text={view.settings?.on === true ? gt`It is on.` : gt`It is off until you turn it on.`}
           />
           <ProjectSetupNext environmentId={environmentId} projectId={projectId} />
@@ -494,7 +498,7 @@ function Choices({
         />
       ) : proposal.already ? (
         <Message
-          title={gt`This project is set up already`}
+          title={gt`This project is in the workflows already`}
           text={gt`Setting it up again puts in what is missing or changed.`}
         />
       ) : null}
