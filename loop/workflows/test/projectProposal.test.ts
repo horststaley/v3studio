@@ -277,6 +277,22 @@ describe("proposing a project's setup", () => {
           },
         ],
         [
+          [/has a name on GitHub that a card can't show/],
+          undefined,
+          {
+            project: {
+              repos: { ...none, choices: [{ value: "owner/my__app", label: "owner/my__app" }] },
+            },
+          },
+        ],
+        [
+          [/another name on GitHub now/],
+          (world) => {
+            world.github.was = world.github.repo.full_name;
+            world.github.repo.full_name = "owner/my__app";
+          },
+        ],
+        [
           [/wants 7 reviewers/],
           (world) => {
             world.server.list!["fewestReviewers"] = 7;
@@ -396,6 +412,7 @@ describe("proposing a project's setup", () => {
           world.github.repo.permissions.admin = false;
           world.github.repo.default_branch = "dev";
           world.github.checks = { [sha("b")]: { runs: ["odd`name"], statuses: [] } };
+          world.server.list!["homes"] = false;
         },
         { models: { builder: ["claude-opus-*"] } },
       );
@@ -408,6 +425,7 @@ describe("proposing a project's setup", () => {
       ]);
       expect(proposal.lists.models.builder.allowed).toEqual(["claude-opus-*"]);
       expect(proposal.notYet[0]?.text).toContain("isn't an administrator");
+      expect(proposal.notYet.map(({ text }) => text).join()).toContain("would keep no files");
     },
     TIMEOUT,
   );
