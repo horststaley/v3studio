@@ -16,6 +16,9 @@ class Refusal extends Error {}
 const same = (a, b) => NodeUtil.isDeepStrictEqual(a, b);
 const sorted = (texts) => [...texts].toSorted();
 const own = (record, key) => (Object.hasOwn(record ?? {}, key) ? record[key] : undefined);
+/** The key a record has for a GitHub name, whose letters' case says nothing; else the name. */
+const keyOf = (record, name) =>
+  Object.keys(record).find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
 
 /** Every workspace: those the box's settings name, then each project's images no other has. */
 const workspacesOf = (box) => {
@@ -75,12 +78,9 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
 
   if (warden.gate === undefined) throw new Refusal("The warden's settings have no gate.");
   const owner = repo.split("/")[0];
-  const account = Object.keys(warden.github.installations).find(
-    (key) => key.toLowerCase() === owner,
-  );
   add(
     next.warden.github.installations,
-    account ?? owner,
+    keyOf(warden.github.installations, owner),
     app.installation,
     `The App's installation for ${owner}`,
   );
@@ -131,7 +131,7 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
 
   if (own(proxy.allowlists, settings.sites) === undefined)
     throw new Refusal(`There is no site list ${settings.sites} on the server.`);
-  add(next.proxy.projects, repo, settings.sites, `The site list of ${repo}`);
+  add(next.proxy.projects, keyOf(proxy.projects, repo), settings.sites, `The site list of ${repo}`);
 
   const wanted = policy(settings);
   if (policyNow !== "" && policyNow !== wanted)
@@ -184,7 +184,7 @@ const list = ({ warden, box, proxy }) => {
       return {
         repo: key,
         workspace: workspaces.find((one) => same(one.images, images)).name,
-        sites: own(proxy.projects, repo) ?? own(proxy.projects, key) ?? null,
+        sites: own(proxy.projects, keyOf(proxy.projects, repo)) ?? null,
         checks: own(warden.gate?.repos, key)?.required_checks ?? null,
       };
     }),

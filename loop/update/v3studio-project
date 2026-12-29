@@ -164,7 +164,10 @@ inside() {
   for one in warden proxy box; do
     read_file "$one" >"$WORK/$one" || die "can't read $(path_of "$one"); nothing changed"
   done
-  read_file policy >"$WORK/policy" 2>/dev/null || true
+  : >"$WORK/policy"
+  if as_owner policy test -e "$(path_of policy)" </dev/null; then
+    read_file policy >"$WORK/policy" || die "can't read $(path_of policy); nothing changed"
+  fi
   home=$("$NODE" "$LIB/project-settings.mjs" plan "$WORK") || die "nothing changed"
   for one in warden policy proxy box; do
     [[ ! -e $WORK/new/$one ]] || changed+="$one "

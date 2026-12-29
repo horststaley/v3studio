@@ -217,6 +217,13 @@ mv /var/lib/loop-proxy/credentials/model /var/lib/loop-proxy/credentials/away
 unchanged 1 "the proxy refuses the new settings" add run-1
 mv /var/lib/loop-proxy/credentials/away /var/lib/loop-proxy/credentials/model
 
+test_ "rules it can't read stay"
+as_warden() { runuser -u loop-warden -- "$@"; }
+as_warden touch "$policy" && as_warden chmod 000 "$policy"
+project add run-1 && fail "it took rules it can't read for none"
+says "can't read $policy; nothing changed"
+rm "$policy"
+
 # --- The project ---
 
 test_ "it adds the project, and changes nothing else"

@@ -123,6 +123,16 @@ describe("the server's settings with a project added", () => {
     expect(plan({ ...server(), ...files } as Server)).toMatchObject({ status: 0, files: {} });
   });
 
+  it("knows a repository and an account written with capitals", () => {
+    const on = server();
+    const { files } = plan(on);
+    const { [cards.settings.repo]: sites, ...projects } = files.proxy.projects;
+    on.proxy = { ...files.proxy, projects: { ...projects, "Example/Engine": sites } };
+    expect(plan(on).files).not.toHaveProperty("proxy");
+    on.proxy.projects["Example/Engine"] = "wide";
+    expect(plan(on)).toMatchObject({ status: 1, files: {} });
+  });
+
   it("adds an account, the builders' right to change checks, and no home without a dispatcher", () => {
     const on = server();
     on.warden.github.installations = { someone: 3 };
