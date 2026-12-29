@@ -13,6 +13,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubIssueTracker from "./GitHubIssueTracker.ts";
+import { toIssueCandidates } from "./gitHubIssueJson.ts";
 
 const DETAIL_RESPONSE = JSON.stringify({
   data: {
@@ -640,6 +641,16 @@ describe("GitHubIssueTracker", () => {
       });
     }),
   );
+
+  it("names an issue's states for a repository without issues", () => {
+    const none = { nodes: [], pageInfo: { hasNextPage: false } };
+    expect(toIssueCandidates({ labels: none, assignableUsers: none }).states).toMatchObject([
+      { category: "open", name: "Open" },
+      { name: "Completed" },
+      { name: "Not planned" },
+      { name: "Duplicate" },
+    ]);
+  });
 
   it.effect("offers YAML issue forms when blank issues are disabled", () =>
     Effect.gen(function* () {

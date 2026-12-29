@@ -394,6 +394,8 @@ export function toIssueCandidates(
     assignees: toActors(assignableUsers.nodes).map((actor) => ({ ...actor, id: actor.login })),
     truncated:
       labels?.pageInfo.hasNextPage === true || assignableUsers.pageInfo.hasNextPage === true,
+    // For a repository without an issue to ask. One with statuses of its own names them on an issue.
+    states: ISSUE_STATES,
   };
 }
 
