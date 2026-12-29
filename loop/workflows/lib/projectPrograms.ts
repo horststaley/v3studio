@@ -82,6 +82,14 @@ export const gh = async (method: string, path: string, body?: object): Promise<A
   );
 };
 
+/** Whether GitHub says no to this sign-in; any other failure says nothing of what was asked. */
+export const refused = ({ status, json }: Answer) => {
+  const says = (json as { readonly message?: unknown } | null)?.message;
+  return status === 404 || (status === 403 && !/rate limit/i.test(String(says)));
+};
+export const failed = ({ status }: Answer) =>
+  new Error(`GitHub answered with ${status}, which says nothing of the project`);
+
 /** Reads one thing from GitHub that has to be there. */
 export const read = async <A>(path: string): Promise<A> => {
   const { status, json } = await gh("GET", path);

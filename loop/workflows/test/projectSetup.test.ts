@@ -245,7 +245,7 @@ describe("a setup that can't do all of it", () => {
     "starts nothing else when a service won't start, and goes on when it is started again",
     async () => {
       const s = await setup((world) => {
-        world.server.add = ["broken"];
+        world.server.add = ["broken", "no yes"];
       });
       const before = s.list();
       await s.run(
@@ -258,6 +258,9 @@ describe("a setup that can't do all of it", () => {
             );
             expect(s.list()).toEqual(before);
             expect(s.writes()).toHaveLength(1);
+            // A Yes that doesn't count takes nothing from what the last one was for.
+            const refused = yield* whole(s, workflows, { base: "main" });
+            expect(refused.result.state).toBe("declined");
 
             const second = yield* whole(s, workflows);
             expect(second.proposal.choices).toMatchObject({
@@ -294,6 +297,68 @@ describe("a setup that can't do all of it", () => {
           }),
         ),
       );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "refuses for what couldn't be read alone, and says nothing false of a choice",
+    async () => {
+      const s = await setup();
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep(yield* s.propose(workflows), { labels: ["far down"] });
+            const problems = Effect.fn(function* (detail: string) {
+              const run = yield* s.begin(workflows, choices);
+              const { result, run: ended } = yield* s.result(workflows, run);
+              expect(ended.detail).toBe(`Nothing was set up: ${detail}`);
+              return "problems" in result ? result.problems : [];
+            });
+            const labels = [{ value: "loop", label: "loop" }];
+            s.track({ labels: { choices: labels, problem: "There are more." } });
+            expect(yield* problems("one choice doesn't fit.")).toEqual([
+              {
+                choice: "labels",
+                text: "Not all of the tracker's labels could be read, and this isn't one of those read.",
+              },
+            ]);
+            s.track({
+              labels: { choices: [], problem: "No tracker" },
+              states: { choices: [], problem: "No tracker" },
+            });
+            s.say((world) => {
+              world.server.list = null;
+              world.github.signedOut = true;
+            });
+            const said = yield* problems("something has to be put right first.");
+            // The server, GitHub and the tracker, once each.
+            expect(said).toHaveLength(3);
+            expect(said.every(({ choice }) => choice === null)).toBe(true);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves a project on that you turned on, and says so",
+    async () => {
+      const s = await setup((world) => {
+        world.github.noRules = true;
+      });
+      const text = await s.run(
+        Effect.gen(function* () {
+          yield* s.serve((workflows) => whole(s, workflows));
+          yield* s.change({}, "engine", true);
+          const { result } = yield* s.serve((workflows) => whole(s, workflows));
+          expect((yield* s.settings)[0]?.values.entries["engine"]?.on).toBe(true);
+          const parts = "parts" in result ? result.parts : [];
+          return parts.find(({ title }) => title === "The workflows' settings")?.text;
+        }),
+      );
+      expect(text).toBe("The settings are in place, and you have it on already.");
     },
     TIMEOUT,
   );
@@ -390,6 +455,98 @@ describe("a setup that can't do all of it", () => {
           todo: "Pick one that it has in the workflows' settings, before you turn the project on.",
         },
       ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["the server", "The server's settings couldn't be read."],
+    ["the App", "GitHub couldn't be asked as the workflows' own GitHub App."],
+  ])(
+    "doesn't take %s for gone when it can't be read back",
+    async (which, why) => {
+      const s = await setup();
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            // The second ruleset is the last thing it writes.
+            NodeFS.writeFileSync(s.at("hold"), "3");
+            yield* s.answer(workflows, run, "Set up");
+            yield* s.written(3);
+            s.say((world) => {
+              if (which === "the App") world.github.appDown = true;
+              else world.server.list = null;
+            });
+            yield* s.letGo;
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      expect(missingIn(result)).toEqual({
+        "Reading it all back": `It couldn't be read back. ${why}`,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "doesn't say that this sign-in may not set rules when GitHub only fails",
+    async () => {
+      const s = await setup();
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            NodeFS.writeFileSync(s.at("hold"), "1");
+            yield* s.answer(workflows, run, "Set up");
+            yield* s.written(1);
+            s.say((world) => {
+              world.github.fails = 500;
+            });
+            yield* s.letGo;
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      expect(missingIn(result)).toEqual({
+        "GitHub's branch rules":
+          "It couldn't be done. GitHub answered with 500, which says nothing of the project.",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "never writes into the folder where another project has its briefs",
+    async () => {
+      const s = await setup();
+      const file = s.list();
+      const example = file.projects["example"]!;
+      const old = String(example["briefs"]);
+      const folder = NodePath.join(NodePath.dirname(old), "engine");
+      const cut =
+        "Build.\n\nWhat this project's owner says about it, for every agent:\n\nIts words.\n";
+      NodeFS.cpSync(old, folder, { recursive: true });
+      for (const role of ["dispatch", "builder", "reviewer"]) {
+        NodeFS.writeFileSync(NodePath.join(folder, `${role}.md`), cut);
+      }
+      example["briefs"] = folder;
+      NodeFS.writeFileSync(s.projects, JSON.stringify(file));
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const { result, proposal } = yield* whole(s, workflows);
+            expect(missingIn(result)).toEqual({});
+            expect(proposal.name).toBe("engine-2");
+            const { projects } = s.list();
+            expect(projects["engine-2"]?.["briefs"]).toBe(`${folder}-2`);
+            expect(projects["example"]?.["briefs"]).toBe(folder);
+            expect(NodeFS.readFileSync(NodePath.join(folder, "builder.md"), "utf8")).toBe(cut);
+            expect(NodeFS.existsSync(NodePath.join(folder, "builder.md.old"))).toBe(false);
+          }),
+        ),
+      );
     },
     TIMEOUT,
   );

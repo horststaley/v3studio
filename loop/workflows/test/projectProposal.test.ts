@@ -308,6 +308,19 @@ describe("proposing a project's setup", () => {
     TIMEOUT,
   );
 
+  it.each([500, 403])(
+    "doesn't say that GitHub hides a repository when it answers with %i",
+    async (status) => {
+      const { proposal } = await proposed((world) => {
+        world.github.fails = status;
+      });
+      expect(proposal.blocked.map(({ text }) => text)).toEqual([
+        `GitHub answered with ${status}, which says nothing of the project.`,
+      ]);
+    },
+    TIMEOUT,
+  );
+
   it(
     "doesn't say that a label is missing when only some were read",
     async () => {

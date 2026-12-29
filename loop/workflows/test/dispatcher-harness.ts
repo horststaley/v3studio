@@ -360,16 +360,16 @@ export const world = (
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
   /** The loop's settings saved in the app, kept across the test server's lives. */
   const settings = WorkflowSettings.memoryStore();
-  /** Changes the project's saved settings, for the test server's next life. */
-  const change = (fields: Record<string, Schema.Json>) =>
+  /** Changes a project's saved settings, or its switch, for the test server's next life. */
+  const change = (fields: Record<string, Schema.Json>, name = "example", on?: boolean) =>
     Effect.gen(function* () {
       const last = (yield* settings.latest).get("loop");
-      const entry = last?.values.entries["example"];
+      const entry = last?.values.entries[name];
       if (last === undefined || entry === undefined) {
         return yield* Effect.die(new Error("No settings are saved yet."));
       }
       const values = { ...entry.values, ...fields };
-      const entries = { ...last.values.entries, example: { ...entry, values } };
+      const entries = { ...last.values.entries, [name]: { on: on ?? entry.on, values } };
       yield* settings.insert(
         "loop",
         last.version,

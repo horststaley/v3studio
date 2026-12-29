@@ -94,6 +94,8 @@ const allows = (allowed: ReadonlyArray<string> | null, model: string) =>
 /** What is wrong with the choices, each with the choice it is about. */
 export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Problem> => {
   const lists = listsOf(facts);
+  // What couldn't be read at all is said once, by `blockedIn`, and refutes no choice.
+  const [github, server] = [githubOf(facts), serverOf(facts)];
   const found: Array<Problem> = [];
   const need = (right: boolean, choice: Choice, text: string) => {
     if (!right) found.push({ choice, text });
@@ -115,14 +117,19 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     "repo",
     "The project's folder on this server has no remote for it.",
   );
-  need(lists.branches.includes(choices.base), "base", "GitHub has no such branch.");
+  need(
+    github === undefined || lists.branches.includes(choices.base),
+    "base",
+    "GitHub has no such branch.",
+  );
   const known = choices.checks.filter((check) => lists.checks.includes(check));
   const first =
     choices.checks.includes(FIRST_CHECK) &&
     choices.buildersChangeChecks &&
     (choices.firstTicket !== null || facts.filed);
   need(
-    choices.checks.every((check) => known.includes(check) || (check === FIRST_CHECK && first)),
+    github === undefined ||
+      choices.checks.every((check) => known.includes(check) || (check === FIRST_CHECK && first)),
     "checks",
     `Pick checks that ran here. Only one named ${FIRST_CHECK} may be new, when the builders may change the checks and a first ticket adds it.`,
   );
@@ -146,29 +153,30 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     `Pick at least ${lists.fewestReviewers} reviewers.`,
   );
   need(
-    lists.workspaces.some(({ name }) => name === choices.workspace),
+    server === undefined || lists.workspaces.some(({ name }) => name === choices.workspace),
     "workspace",
     "This server has no such workspace.",
   );
   need(
-    (choices.packages ?? []).length === 0 || serverOf(facts)?.packages !== undefined,
+    (choices.packages ?? []).length === 0 || server === undefined || server.packages !== undefined,
     "packages",
     "This server can't add tools to a workspace yet. Run sudo loop/update/setup.sh once in its checkout.",
   );
   need(
-    lists.sites.some(({ name }) => name === choices.sites),
+    server === undefined || lists.sites.some(({ name }) => name === choices.sites),
     "sites",
     "This server has no such list of sites.",
   );
   need(
-    facts.labels.typed || choices.labels.every((label) => lists.labels.includes(label)),
+    choices.labels.every((label) => has(facts.labels, label)),
     "labels",
-    "The project's tracker has no such label.",
+    facts.labels.problem === null
+      ? "The project's tracker has no such label."
+      : "Not all of the tracker's labels could be read, and this isn't one of those read.",
   );
-  const isState = (state: string) => facts.states.typed || lists.states.includes(state);
-  need(isState(choices.done), "done", "The project's tracker has no such state.");
+  need(has(facts.states, choices.done), "done", "The project's tracker has no such state.");
   need(
-    choices.started === null || isState(choices.started),
+    choices.started === null || has(facts.states, choices.started),
     "started",
     "The project's tracker has no such state.",
   );
@@ -187,11 +195,12 @@ const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
 /** Whether a list of the tracker's couldn't be read at all. */
 const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
-/** Whether its tracker has the states chosen for its tickets, as far as can be told. */
+/** Whether the tracker has one of them, as far as can be told. */
+const has = (list: Facts["labels"], name: string) =>
+  list.typed || unread(list) || list.values.includes(name);
+/** Whether the tracker has the states chosen for its tickets, as far as can be told. */
 export const hasStates = (states: Facts["states"], { started, done }: Choices) =>
-  states.typed ||
-  unread(states) ||
-  [started, done].every((state) => state === null || states.values.includes(state));
+  [started, done].every((state) => state === null || has(states, state));
 
 const UNNAMED = "Its checks on GitHub all have names that a card can't show.";
 /** Whether it has checks, and none that can be picked. */

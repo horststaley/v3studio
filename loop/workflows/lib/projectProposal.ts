@@ -28,8 +28,8 @@ const { step, stop } = T3;
 const PROPOSAL: typeof PROJECT_PROPOSAL_WORKFLOW = "loop-project-proposal";
 
 /** What a setup was last given its Yes for, while a part of it is still missing. */
-export const lastSetup = (project: string) =>
-  T3.store.entry(projectSetup(project), Schema.Struct({ run: Schema.String, choices: Choices }));
+export const LastSetup = Schema.Struct({ run: Schema.String, choices: Choices });
+export const lastSetup = (project: string) => T3.store.entry(projectSetup(project), LastSetup);
 
 /** What the model answers with. All of it is checked before any is used. */
 export const Draft = Schema.Struct({

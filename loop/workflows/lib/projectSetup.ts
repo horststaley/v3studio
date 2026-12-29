@@ -15,7 +15,7 @@ import * as github from "./projectGitHub.ts";
 import { appOn } from "./github.ts";
 import { ARCHIVE, readIndex } from "./projectPackages.ts";
 import * as programs from "./projectPrograms.ts";
-import { lastSetup } from "./projectProposal.ts";
+import { LastSetup, lastSetup } from "./projectProposal.ts";
 import {
   blockedIn,
   githubOf,
@@ -93,6 +93,8 @@ type Ready = typeof Ready.Type;
 const asJson = (settings: ProjectSettings) =>
   JSON.parse(JSON.stringify(settings)) as typeof Schema.Json.Type;
 
+/** Whether something stands in the way that is no choice's fault. */
+const stands = (problems: ReadonlyArray<Problem>) => problems.some(({ choice }) => choice === null);
 const count = (missing: number) => (missing === 1 ? "One thing is" : `${missing} things are`);
 /** A completed run in one plain line. */
 export const setupLine = (result: Result) => {
@@ -104,6 +106,9 @@ export const setupLine = (result: Result) => {
     case "declined":
       return `Nothing was set up: ${result.text}`;
     case "refused":
+      if (stands(result.problems)) {
+        return "Nothing was set up: something has to be put right first.";
+      }
       return `Nothing was set up: ${
         result.problems.length === 1
           ? "one choice doesn't"
@@ -423,11 +428,21 @@ const readBack = Effect.fn("readBack")(function* (
   rules: github.RulesFor | undefined,
 ) {
   const { settings, choices } = ready;
-  const facts: Facts | null = yield* readFacts(loop, settings.project, choices);
-  const held = facts?.held ?? {};
+  const facts = yield* readFacts(loop, settings.project, choices);
+  // What can't be read says nothing of a part, so then this step fails with why.
+  const unread =
+    facts === null
+      ? "V3 Studio has no such project any more"
+      : "problem" in facts.server
+        ? "The server's settings couldn't be read"
+        : "problem" in facts.app
+          ? facts.app.problem.text
+          : undefined;
+  if (facts === null || unread !== undefined) return yield* Effect.fail(new Error(unread));
+  const { held } = facts;
   // By what is set alone: a list to pick from may have changed since the Yes.
   const right = (names: ReadonlyArray<keyof typeof held>) =>
-    facts !== null && names.every((name) => isHeld(facts, choices, name));
+    names.every((name) => isHeld(facts, choices, name));
   const wrong: Array<(typeof READ_BACK)[number]> = [];
   const tools = (names: ReadonlyArray<string> | undefined) => [...(names ?? [])].toSorted().join();
   if (
@@ -437,15 +452,25 @@ const readBack = Effect.fn("readBack")(function* (
   ) {
     wrong.push("server");
   }
-  if (facts === null || !("found" in facts.app) || !facts.app.found.reaches) wrong.push("app");
+  if (!("found" in facts.app) || !facts.app.found.reaches) wrong.push("app");
   if (!files.filesThere(settings)) wrong.push("files");
   if (
     !files.inList(settings.name) ||
-    !right(["repo", "base", "planner", "builder", "reviewers", "labels", "done", "instructions"])
+    !right([
+      "repo",
+      "base",
+      "planner",
+      "builder",
+      "reviewers",
+      "labels",
+      "started",
+      "done",
+      "instructions",
+    ])
   ) {
     wrong.push("settings");
   }
-  if (facts !== null && !hasStates(yield* statesOf(facts), choices)) wrong.push("states");
+  if (!hasStates(yield* statesOf(facts), choices)) wrong.push("states");
   if (rules !== undefined && !(yield* asked(() => github.rulesHold(rules)))) wrong.push("rules");
   return wrong;
 });
@@ -555,8 +580,8 @@ const theRest = Effect.fn("theRest")(function* (
         files.addFiles(settings)
           ? done("Folders and instructions are in place.")
           : missing(
-              "It has instructions on the server already that no setup wrote, and they stay.",
-              "Move them out of the folder of its briefs, and start the setup again.",
+              "The folder for its instructions has others in it by now, and they stay.",
+              "Start the setup again. If it says so again, move them out of there first.",
             ),
       ),
     ),
@@ -568,19 +593,28 @@ const theRest = Effect.fn("theRest")(function* (
       ? notStarted("files")
       : yield* part(
           "settings",
-          "Adding it to the settings, turned off",
+          "Adding it to the workflows' settings",
           Effect.gen(function* () {
             const takeBack = yield* asked(async () =>
               files.addToList(settings, repository.mergeMethod),
             );
+            let on = false;
             yield* loop
               .save(
-                (now) => files.withProject(now, settings, repository.mergeMethod),
+                (now) => {
+                  const next = files.withProject(now, settings, repository.mergeMethod);
+                  on = next.entries[settings.name]?.on === true;
+                  return next;
+                },
                 answer,
                 `Set up ${repo}`,
               )
               .pipe(Effect.tapError(() => Effect.sync(() => takeBack?.())));
-            return done("The settings are in place, turned off.");
+            return done(
+              on
+                ? "The settings are in place, and you have it on already."
+                : "The settings are in place, turned off.",
+            );
           }),
         ),
   );
@@ -739,7 +773,9 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
               value === null
                 ? "V3 Studio has no such project any more"
                 : "problems" in value
-                  ? "Some choices don't fit"
+                  ? stands(value.problems)
+                    ? "Something has to be put right first"
+                    : "Some choices don't fit"
                   : "Every choice fits",
           },
         },
@@ -790,18 +826,25 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
       }
 
       const last = lastSetup(project);
-      yield* step(
+      const before = yield* step(
         "keep",
-        { returns: Schema.Void, label: { title: "Keeping what you chose", bookkeeping: true } },
-        last.set({ run: run.id, choices }),
+        {
+          returns: Schema.NullOr(LastSetup),
+          label: { title: "Keeping what you chose", bookkeeping: true },
+        },
+        Effect.gen(function* () {
+          const had = Option.getOrNull(yield* last.get);
+          yield* last.set({ run: run.id, choices });
+          return had?.run === run.id ? null : had;
+        }),
       );
-      const forget = (name: string) =>
+      const forget = (name: string, instead?: typeof LastSetup.Type) =>
         step(
           name,
           { returns: Schema.Void, label: { title: "Closing the setup", bookkeeping: true } },
           Effect.asVoid(
             last.update((now) =>
-              Option.isSome(now) && now.value.run !== run.id ? now.value : undefined,
+              Option.isSome(now) && now.value.run !== run.id ? now.value : instead,
             ),
           ),
         );
@@ -815,7 +858,8 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
             ? yield* onServer(run, checked, times)
             : { came: notStarted("workspace") };
       if (built === undefined || server === undefined) {
-        yield* forget("forget");
+        // A Yes that doesn't count leaves what the last one that did was for.
+        yield* forget("forget", before ?? undefined);
         return declined(
           "your Yes has to come from a device that the server's owner has confirmed.",
         );

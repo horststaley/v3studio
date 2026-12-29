@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import { appOn } from "./github.ts";
 import { projectFirstTicket } from "./keys.ts";
 import { showsAsWritten, isBranch, isRepo } from "./projectCard.ts";
-import { inList, instructionsIn, othersBriefs } from "./projectFiles.ts";
+import { folderIsTaken, inList, instructionsIn, othersBriefs } from "./projectFiles.ts";
 import * as programs from "./projectPrograms.ts";
 import type { Choices, Facts, Held, Model, Note, Repository, Server } from "./projectSchemas.ts";
 import { loadMachine, type Loop, type Machine, settingsPath } from "./projects.ts";
@@ -97,6 +97,7 @@ const readRepository = async (
 ): Promise<{ readonly found: Repository } | { readonly problem: Note }> => {
   const answer = await programs.gh("GET", `repos/${repo}`);
   if (answer.status !== 200) {
+    if (!programs.refused(answer)) throw programs.failed(answer);
     return {
       problem: {
         text: `GitHub doesn't show ${repo} to this server.`,
@@ -117,6 +118,7 @@ const readRepository = async (
     }
     const one = await programs.gh("GET", `repos/${repo}/branches/${encodeURIComponent(name)}`);
     if (one.status === 200) branches.push(one.json as BranchJson);
+    else if (!programs.refused(one)) throw programs.failed(one);
   }
   // One that is gone is read as none: the default branch says what there is instead.
   const has = (name: string) => branches.find((one) => one.name === name);
@@ -222,16 +224,16 @@ const listProblem = (machine: Machine | undefined): Note | null => {
   }
 };
 
-/** A name for the project in the loop's settings that no other has. */
-const nameFor = (repo: string | null, taken: ReadonlySet<string>) => {
+/** A name for the project in the loop's settings that isn't taken. */
+const nameFor = (repo: string | null, taken: (name: string) => boolean) => {
   const start =
     lower(repo?.split("/")[1] ?? "")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-/, "")
       .slice(0, 36)
       .replace(/-$/, "") || "project";
-  if (!taken.has(start)) return start;
-  for (let n = 2; ; n++) if (!taken.has(`${start}-${n}`)) return `${start}-${n}`;
+  if (!taken(start)) return start;
+  for (let n = 2; ; n++) if (!taken(`${start}-${n}`)) return `${start}-${n}`;
 };
 
 const defined = <A extends object>(record: A) =>
@@ -321,7 +323,10 @@ const readOutside = async (
     programs.cloneAt(project.root),
   ]);
   const file = Object.keys(machine?.projects ?? {});
-  const called = name ?? nameFor(repo, new Set([...Object.keys(entries), ...file]));
+  const others = new Set([...Object.keys(entries), ...file]);
+  const called =
+    name ??
+    nameFor(repo, (one) => others.has(one) || (machine !== undefined && folderIsTaken(one)));
   return {
     repo,
     clone,

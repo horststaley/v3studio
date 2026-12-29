@@ -90,10 +90,14 @@ const start = () => ({
     /** Whether each GitHub App reaches the repository, and whether this sign-in can let them in. */
     loopIn: true,
     suspended: false,
+    /** Whether GitHub fails when the loop's own App asks it. */
+    appDown: false,
     gateIn: true,
     letsIn: false,
     noRules: false,
     signedOut: false,
+    /** What GitHub answers to all this sign-in asks, when it can't say: 403 for too many calls. */
+    fails: 0,
     account: "owner",
   },
   server: {
@@ -263,7 +267,9 @@ export const setup = async (
         : {}),
     };
     const found = answers[request.url ?? ""];
-    response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
+    response.writeHead(github.appDown ? 500 : found === undefined ? 404 : 200, {
+      "content-type": "application/json",
+    });
     response.end(JSON.stringify(found ?? { message: "Not Found" }));
   });
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
@@ -410,8 +416,13 @@ export const setup = async (
   return {
     ...w,
     at,
-    /** Waits until the setup is in its change number `nth` outside V3 Studio. */
-    written: (nth: number) => until(() => writes().length >= nth),
+    /** Waits until the setup is in its change number `nth` outside V3 Studio, and held there. */
+    written: (nth: number) =>
+      until(
+        () =>
+          writes().length >= nth &&
+          (!NodeFS.existsSync(at("hold")) || NodeFS.existsSync(at("held"))),
+      ),
     /** Lets the change go on that the test held, and waits until it has ended. */
     letGo: Effect.suspend(() => {
       NodeFS.rmSync(at("hold"));
