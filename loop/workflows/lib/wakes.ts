@@ -531,12 +531,12 @@ const untold = (messages: ReadonlyArray<string>) =>
 const POINTS_MOST = 10;
 const ROUND_POINTS_MOST = 60;
 const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
-  const most = Math.max(1, Math.min(POINTS_MOST, Math.floor(ROUND_POINTS_MOST / found.length)));
+  const most = Math.min(POINTS_MOST, Math.floor(ROUND_POINTS_MOST / found.length));
   return ` has all the reviews of round ${round}. ${found
     .map(({ said, points }) => {
       const told = points.slice(0, most).map(quote).join(", ");
       const more = points.length - most;
-      return `${said}${told === "" ? "" : `: ${told}`}${more > 0 ? `, and ${more} more` : ""}.`;
+      return told === "" ? `${said}.` : `${said}: ${told}${more > 0 ? `, and ${more} more` : ""}.`;
     })
     .join(" ")} The run takes it from here.`;
 };

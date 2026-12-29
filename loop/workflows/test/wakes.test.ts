@@ -323,5 +323,8 @@ describe("waking a project's dispatcher", () => {
     expect(text(2).match(/, and 20 more\./g)).toHaveLength(2);
     expect(text(20).match(/, and 27 more\./g)).toHaveLength(20);
     expect(text(60).length).toBeLessThan(100_000);
+    // Too many reviewers to tell a point of each: only what each decided.
+    expect(text(200)).toContain("Reviewer 200 asked for 30 changes. The run takes it from here.");
+    expect(text(200).length).toBeLessThan(100_000);
   });
 });
