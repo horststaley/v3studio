@@ -457,7 +457,7 @@ no_change 1 "no workspace from before" back example/other
 
 test_ "it is built again when the standard one changed, and stays when that fails"
 no_change 0 "is built on its standard one" rebuild
-sed -i "0,/$(digest 1)/s//$(digest 5)/" "${settings[2]}"
+sed -i "s#$(digest 1)#$(digest 5)#" "${settings[2]}"
 echo fail >/srv/loop/next
 no_change 1 "those projects keep the one they have" rebuild
 rm /srv/loop/next
