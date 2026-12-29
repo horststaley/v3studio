@@ -216,7 +216,7 @@ interface ProjectSetupSent {
 export interface ProjectSetupDraft {
   /** What the owner changed; null for one they are still choosing. */
   readonly edits: Partial<ProjectSetupValues>;
-  /** The choices changed since they were last sent, so what was wrong with them no longer holds. */
+  /** The choices changed since the last setup, so what it said is wrong with them no longer holds. */
   readonly changed: ReadonlyArray<ProjectSetupChoice>;
   /** `lost` once its reply was: it may have started, so it can only be sent again as it was. */
   readonly setup:
@@ -269,7 +269,7 @@ export function settledSetupDraft(
   return setup || proposal || over
     ? {
         ...draft,
-        ...(setup ? { setup: null, setupProblem: null } : {}),
+        ...(setup ? { setup: null, setupProblem: null, changed: [] } : {}),
         ...(proposal ? { proposal: null } : {}),
         ...(over ? { proposalProblem: null } : {}),
       }
@@ -350,7 +350,6 @@ export async function startProjectSetup(
   };
   registry.set(draft, {
     ...was,
-    changed: [],
     setup: sent,
     setupProblem: null,
     proposalProblem: null,
@@ -549,7 +548,10 @@ export const setupChoicesLeft = (values: ProjectSetupValues): ReadonlyArray<Proj
 export const completeSetupChoices = (values: ProjectSetupValues): ProjectSetupChoices | null =>
   setupChoicesLeft(values).length === 0 ? (values as ProjectSetupChoices) : null;
 
-/** What the last setup said is wrong with a choice, or with none in particular for null. */
+/**
+ * What the last setup said is wrong with a choice, or with none in particular for null: no change
+ * of a choice puts that right.
+ */
 export const setupProblemsAt = (
   { before, proposal }: Pick<ProjectSetupChoosing, "before" | "proposal">,
   choice: ProjectSetupChoice | null,
@@ -563,9 +565,7 @@ export const setupProblemsAt = (
           problem.choice !== null && Object.hasOwn(proposal.choices, problem.choice)
             ? (problem.choice as ProjectSetupChoice)
             : null;
-        return at === choice && (at === null ? changed.length === 0 : !changed.includes(at))
-          ? [problem.text]
-          : [];
+        return at === choice && (at === null || !changed.includes(at)) ? [problem.text] : [];
       });
 
 const MICROS = 1_000_000;

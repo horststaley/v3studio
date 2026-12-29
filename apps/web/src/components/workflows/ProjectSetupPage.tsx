@@ -474,7 +474,12 @@ function Choices({
         <Message
           variant="warning"
           title={gt`Nothing was set up`}
-          text={gt`Not every choice fits. Change what is marked, then set it up again.`}
+          // Nothing is marked for what isn't about one choice.
+          text={
+            before.problems.length === problemsOf(null).length
+              ? problemsOf(null).join(" ")
+              : gt`Not every choice fits. Change what is marked, then set it up again.`
+          }
         />
       ) : stopped !== null ? (
         <Message

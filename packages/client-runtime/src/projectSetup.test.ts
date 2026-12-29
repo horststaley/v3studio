@@ -257,6 +257,16 @@ describe("one setup at a time", () => {
     expect(sent[1]!.idempotencyKey).not.toBe(sent[0]!.idempotencyKey);
   });
 
+  it("counts a choice as changed until another setup is there to judge it", async () => {
+    const { starter, draft } = starting([refusal, lostReply], "judged");
+    const runs = { proposal: asked(1), setup: setup(2, { state: "refused", problems: [] }) };
+    starter.registry.set(starter.draft, withSetupEdit(draft(), { base: "next" }));
+    await startProjectSetup({ ...starter, runs }, choicesOf({ base: "next" }));
+    expect(settledSetupDraft(draft(), runs).changed).toEqual(["base"]);
+    await startProjectSetup({ ...starter, runs }, choicesOf({ base: "next" }));
+    expect(settledSetupDraft(draft(), { ...runs, setup: setup(5, "") }).changed).toEqual([]);
+  });
+
   it("finds the run a lost reply started among the runs", async () => {
     const { starter, draft } = starting([lostReply], "found");
     await startProjectSetup(starter, choicesOf());
@@ -474,7 +484,7 @@ it("says what was wrong beside each choice until it is changed", () => {
   };
   expect(setupProblemsAt({ before, proposal }, "base", [])).toEqual(["That branch is gone."]);
   expect(setupProblemsAt({ before, proposal }, "base", ["base"])).toEqual([]);
-  expect(setupProblemsAt({ before, proposal }, null, [])).toEqual(["This doesn't fit."]);
+  expect(setupProblemsAt({ before, proposal }, null, ["base"])).toEqual(["This doesn't fit."]);
 });
 
 it("reads an amount typed in dollars, and offers those the server takes", () => {
