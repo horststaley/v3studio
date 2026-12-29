@@ -1,0 +1,23 @@
+[
+  {
+    "name": "review-turns",
+    "press": ["control:Workflows", "DEMO-26: Warn before the first frost"],
+    "shows": "Waits for reviewer 1"
+  },
+  {
+    "name": "reviewers",
+    "press": ["control:Workflows", "control:Workflow settings"],
+    "shows": "control:Move reviewer 1 down",
+    "gone": "control:Move reviewer 1 up"
+  },
+  {
+    "name": "review-order",
+    "press": ["control:Workflows", "control:Workflow settings", "control:More settings"],
+    "shows": "One after another"
+  },
+  {
+    "name": "reviewer-moved",
+    "press": ["control:Workflows", "control:Workflow settings", "control:Move reviewer 2 up"],
+    "shows": "Reviewer 1, DeepSeek V4.1 Flash"
+  }
+]

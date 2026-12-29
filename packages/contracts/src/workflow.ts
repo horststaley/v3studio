@@ -170,6 +170,10 @@ export const WorkflowStep = Schema.Struct({
   group: Schema.optional(Schema.String),
   /** What it and the steps that run at the same time under the same words are called: "2 reviews". */
   together: Schema.optional(Schema.String),
+  /** What waits for it to complete, such as the next reviewer: "Waits for reviewer 1". */
+  waiting: Schema.optional(
+    Schema.Array(Schema.Struct({ title: Schema.String, note: Schema.String })),
+  ),
   /**
    * The part of the run it belongs to: steps in a row under the same words are one row, folded
    * until it is opened.

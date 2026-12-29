@@ -711,6 +711,35 @@ describe("tasks and steps at once", () => {
     ]);
   });
 
+  it("says what waits for a step only while it can still go on to it", () => {
+    const next = { title: "Reviewer 2 (GPT)", note: "Waits for reviewer 1" };
+    const waiting = (fields: Partial<WorkflowRun>, review: Partial<WorkflowStep>) => {
+      const [row] = buildWorkflowTimeline({
+        run: run(fields),
+        steps: [
+          step("review/1/reviewer-1", "agent", at(1), review.endedAt ?? null, {
+            title: "Reviewer 1 (Sonnet) is reviewing",
+            waiting: [next],
+            ...review,
+          }),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }).rows;
+      assert(row !== undefined && row.kind !== "quick");
+      return row.waiting;
+    };
+    const failed = { status: "failed", endedAt: at(3), detail: "The model refused." } as const;
+    expect(waiting({}, {})).toEqual([next]);
+    expect(waiting({}, { status: "completed", endedAt: at(3) })).toEqual([]);
+    expect(
+      waiting({ status: "paused", detail: "review/1/reviewer-1: The model refused." }, failed),
+    ).toEqual([next]);
+    // Its workflow took the failure as an answer and went on.
+    expect(waiting({}, failed)).toEqual([]);
+    expect(waiting({ status: "cancelled", endedAt: at(4) }, {})).toEqual([]);
+  });
+
   it("calls steps at once what their workflow calls them together, else how many they are", () => {
     const beats = (...together: Array<string | null>) =>
       together.map((name) => ({ together: name }) satisfies Pick<WorkflowBeat, "together">);

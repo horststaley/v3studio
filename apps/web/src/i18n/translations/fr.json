@@ -13156,6 +13156,8 @@
   "ac3140520860ff19": "semaines",
   "420d6223a90d1083": "Unité",
   "81d6edcfb8f05e58": "Choisissez d'abord le projet.",
+  "e44ced980f101b79": ["Monter le relecteur ", ["number"]],
+  "0b95ffd7915a3ab4": ["Descendre le relecteur ", ["number"]],
   "73c9cd1de8c1ccb8": ["Relecteur ", ["number"]],
   "ef60038b86663ca0": ["Relecteur ", ["number"], " (maintenant ", ["moved"], ")"],
   "f11cf2d377a54037": [["where"], ["who"], " : regarde maintenant les images"],

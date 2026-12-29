@@ -1053,6 +1053,8 @@ export interface WorkflowBeat {
   readonly group: string | null;
   /** What it and the steps that run at once with it are called together, such as "2 reviews". */
   readonly together: string | null;
+  /** What waits for it, each a row under it; none once it completed or its run went on or ended. */
+  readonly waiting: ReadonlyArray<{ readonly title: string; readonly note: string }>;
   /** The section it is in, by that section's `name`; null outside one and among all steps. */
   readonly section: string | null;
   /** Its workflow marked it bookkeeping, shown only among all steps unless it went wrong. */
@@ -1252,6 +1254,19 @@ export function buildWorkflowTimeline(input: {
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group,
       together: workflowText(step.together, GROUP_SHOWN),
+      waiting:
+        input.run.endedAt === null &&
+        (step.status === "running" ||
+          (step.status === "failed" &&
+            input.run.status === "paused" &&
+            workflowPausedBy(input.run.detail, step.name, step.detail)))
+          ? (step.waiting ?? []).flatMap((one) => {
+              const title = workflowText(one.title, TITLE_SHOWN);
+              return title === null
+                ? []
+                : [{ title, note: workflowText(one.note, TITLE_SHOWN) ?? "" }];
+            })
+          : [],
       section: label === null ? null : section.name,
       bookkeeping,
       status: step.status,

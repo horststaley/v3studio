@@ -6,6 +6,7 @@ import {
   type SpanUnit,
   spanParts,
   spanText,
+  withMovedSlot,
   withNewSlot,
   withSlot,
   type WorkflowSettingsJson as Json,
@@ -581,16 +582,40 @@ function ModelSlots(props: ControlProps) {
                     onValueChange={(images) => onChange(withSlot(slots, slot.name, { images }))}
                   />
                 </View>
-                {disabled || slots.length <= fewest ? null : (
-                  <Pressable
-                    accessibilityRole="button"
-                    className="min-h-11 justify-center self-start px-4 active:opacity-70"
-                    onPress={() => onChange(withSlot(slots, slot.name, null))}
-                  >
-                    <Text className="text-sm text-danger-foreground">
-                      {gt`Remove reviewer ${{ number }}`}
-                    </Text>
-                  </Pressable>
+                {disabled ? null : (
+                  <View className="flex-row flex-wrap">
+                    {at === 0 ? null : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Move reviewer ${{ number }} up`}
+                        className="min-h-11 justify-center px-4 active:opacity-70"
+                        onPress={() => onChange(withMovedSlot(slots, slot.name, "up"))}
+                      >
+                        <Text className="text-sm text-primary">{gt`Move up`}</Text>
+                      </Pressable>
+                    )}
+                    {at === slots.length - 1 ? null : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Move reviewer ${{ number }} down`}
+                        className="min-h-11 justify-center px-4 active:opacity-70"
+                        onPress={() => onChange(withMovedSlot(slots, slot.name, "down"))}
+                      >
+                        <Text className="text-sm text-primary">{gt`Move down`}</Text>
+                      </Pressable>
+                    )}
+                    {slots.length <= fewest ? null : (
+                      <Pressable
+                        accessibilityRole="button"
+                        className="min-h-11 justify-center px-4 active:opacity-70"
+                        onPress={() => onChange(withSlot(slots, slot.name, null))}
+                      >
+                        <Text className="text-sm text-danger-foreground">
+                          {gt`Remove reviewer ${{ number }}`}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                 )}
               </>
             )}

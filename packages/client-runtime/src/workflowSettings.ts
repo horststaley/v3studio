@@ -407,6 +407,20 @@ export const withSlot = (
     slot.name !== name ? [slot] : change === null ? [] : [{ ...slot, ...change }],
   ) as unknown as WorkflowSettingsJson;
 
+/** `slots` as the field's value, with the one named `name` one place `up` or `down`. */
+export const withMovedSlot = (
+  slots: ReadonlyArray<ModelSlot>,
+  name: string,
+  way: "up" | "down",
+) => {
+  const from = slots.findIndex((slot) => slot.name === name);
+  const to = way === "up" ? from - 1 : from + 1;
+  const [moved, other] = [slots[from], slots[to]];
+  return (moved === undefined || other === undefined
+    ? slots
+    : slots.with(from, other).with(to, moved)) as unknown as WorkflowSettingsJson;
+};
+
 /** `slots` as the field's value, and one more with no model yet. */
 export const withNewSlot = (slots: ReadonlyArray<ModelSlot>) => {
   // Random, so it's not the name of one removed before, which an undo may bring back.
