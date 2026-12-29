@@ -2,7 +2,7 @@
   {
     "name": "paid-card",
     "press": ["control:Needs you", "Spend at most $2.00"],
-    "shows": "It stops by itself"
+    "shows": "learning rate: 0.0002"
   },
   {
     "name": "paid-going",
@@ -11,7 +11,7 @@
   },
   {
     "name": "paid-done",
-    "press": ["control:Workflows", "Paid experiment: Try twice as many examples"],
-    "shows": "Better. It cost $1.24"
+    "press": ["control:Workflows", "control:All", "Paid experiment: Try twice as many examples"],
+    "shows": "74 of 200 questions right"
   }
 ]

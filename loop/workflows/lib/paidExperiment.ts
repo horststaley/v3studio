@@ -2,8 +2,9 @@
 // program (`paidProgram.ts`) is asked for the bill, the exact price and then to go on, again and
 // again, until it is done, and always to stop, until it says it has. `ticket.ts` registers it, as
 // it owns the settings. Nothing here names a provider, holds a key or decides what is spent.
+import * as NodeUtil from "node:util";
+
 import { spelled, written } from "./briefs.ts";
-import { EXPERIMENTS, startedText } from "./dispatcherExperiments.ts";
 import * as keys from "./keys.ts";
 import * as program from "./paidProgram.ts";
 import { loadMachine } from "./projects.ts";
@@ -12,7 +13,6 @@ import { count, dollars, kept, lasting } from "./words.ts";
 
 const { workflow, step, stop, skip, sleep, title, store, ask, within, runs, start, withdraw } = T3;
 
-export const PAID = "paid-experiment";
 /** One at a time makes or reads the built checkouts. */
 const BUILD_POOL = "paid-experiment-build";
 const DAY = 24 * 60 * 60_000;
@@ -38,17 +38,6 @@ export const TIMES = {
 export type Times = typeof TIMES;
 /** How long the bill goes unread before the owner is told, short of the next day's look. */
 const UNREAD = 3 * DAY - 60 * 60_000;
-
-const Micros = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
-const PaidRun = Schema.Struct({
-  /** The project's name in the loop's settings. */
-  project: Schema.String,
-  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-  /** The most it may cost, in whole millionths of a US dollar. */
-  most_micro_usd: Micros,
-  /** What the program is given, each by its name. */
-  settings: Schema.Record(Schema.String, program.Value),
-});
 
 /** The paid experiment that is going. It stays until its program says all is stopped. */
 const Mark = Schema.Struct({
@@ -108,6 +97,8 @@ const Stopped = Schema.Struct({
 });
 type Stopped = typeof Stopped.Type;
 
+const UNSURE = "The program never confirmed that it stopped, but it was never told to start";
+
 const clock = () => Date.now();
 
 /** Money as far as anyone follows it: up to the next whole cent. */
@@ -126,16 +117,16 @@ const line = (text: string) => spelled(text).replace(/\s+/g, " ").trim();
 
 const DOING = {
   train: "Training",
-  load: "Loading the trained model",
+  load: "Loading the model",
   score: "Scoring",
   unload: "Unloading the model",
   report: "Writing the report",
 } satisfies Record<program.Phase, string>;
 const DID = {
   train: "Trained",
-  load: "Loaded the trained model",
+  load: "Loaded",
   score: "Scored",
-  unload: "Unloaded the model",
+  unload: "Unloaded",
   report: "Wrote the report",
 } satisfies Record<program.Phase, string>;
 const RESULTS = {
@@ -144,11 +135,31 @@ const RESULTS = {
   worse: "Worse",
 } satisfies Record<program.Report["verdict"], string>;
 
+/** The apps keep this much of what a run came to. */
+const ENDING_MOST = 200;
+const MORE = " Its last step has the whole report.";
+/** What a run came to, with its report as far as whole lines of it fit. */
+const ending = (ended: {
+  readonly result: string;
+  readonly cost: string;
+  readonly time: string;
+  readonly report: ReadonlyArray<string>;
+}) => {
+  let text = `${ended.result}. It cost ${ended.cost} and took ${ended.time}.`;
+  for (const [index, said] of ended.report.entries()) {
+    const next = `${text} ${said.replace(/[.\s]+$/, "")}.`;
+    const last = index === ended.report.length - 1;
+    if (next.length + (last ? 0 : MORE.length) > ENDING_MOST) return `${text}${MORE}`;
+    text = next;
+  }
+  return text;
+};
+
 type Working = Extract<program.Go, { state: "working" }>;
 const progress = (at: Working | null) =>
   at === null
     ? "Starting the training"
-    : `${DOING[at.phase]}${at.of === 0 ? "" : `: ${at.done.toLocaleString("en-US")} of ${at.of.toLocaleString("en-US")}`}, ${cents(at.charged_micro_usd)} charged so far`;
+    : `${DOING[at.phase]}${at.of === 0 ? "" : `: ${at.done.toLocaleString("en-US")} of ${at.of.toLocaleString("en-US")}`}, ${cents(at.charged_micro_usd)} so far`;
 
 const unwell = (error: unknown) =>
   Effect.as(Effect.logWarning("A paid experiment couldn't go on for now", error), undefined);
@@ -160,7 +171,7 @@ const safely = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const mayAsk = Effect.fn("paidExperiment.mayAsk")(function* (id: string) {
   const mark = yield* markOf(id).get;
   if (Option.isNone(mark) || mark.value.stopping !== null) return false;
-  return (yield* runs({ workflow: PAID, status: GOING })).some((one) => one.id === id);
+  return (yield* runs({ workflow: program.PAID, status: GOING })).some((one) => one.id === id);
 });
 
 const NOTICES = {
@@ -410,22 +421,22 @@ export const paidExperiments = (times: Times = TIMES) => {
       : `the project's program can't run on the server, and says why: “${got.why}”`;
 
   workflow(
-    PAID,
+    program.PAID,
     {
       version: 1,
       title: "Paid experiment",
       description:
         "Trains and scores a project's experiment with real money, up to what you said yes to, and always stops it.",
-      outcome: (ended: { readonly result: string; readonly cost: string; readonly time: string }) =>
-        `${ended.result}. It cost ${ended.cost} and took ${ended.time}`,
-      payload: PaidRun,
+      outcome: ending,
+      payload: program.PaidRun,
       returns: Schema.Struct({
         result: Schema.String,
         cost: Schema.String,
         time: Schema.String,
         report: Schema.Array(Schema.String),
       }),
-      concurrency: 1,
+      // No `concurrency`: a run that pauses gives its place to the next one, which would then wait
+      // for it to stop while it waits for that place. The turn below holds what one at a time takes.
       // A step fails only where this server can't keep what it did. Something may cost money
       // then, so it is tried again soon, for a day.
       resumeAfter: Array.from({ length: 288 }, () => "5 minutes" as const),
@@ -449,7 +460,13 @@ export const paidExperiments = (times: Times = TIMES) => {
         name === "onEnd"
           ? { title: "Stopping and unloading", bookkeeping: status === "completed" }
           : undefined,
-      onEnd: (_, end) => stopAll(end.id),
+      onEnd: (_, end) =>
+        Effect.flatMap(stopAll(end.id), ({ sure }) =>
+          // A cancelled run's cleanup can say something on its page only by failing.
+          sure || end.outcome !== "cancelled"
+            ? Effect.void
+            : Effect.fail(new Error(`${UNSURE}, so nothing was charged`)),
+        ),
     },
     Effect.fn(function* (payload, run) {
       const most = payload.most_micro_usd;
@@ -458,27 +475,14 @@ export const paidExperiments = (times: Times = TIMES) => {
         "approved",
         { returns: Schema.Boolean, label: { title: "Checking your Yes", ...kept } },
         Effect.gen(function* () {
-          const own = (yield* runs({ workflow: PAID, status: GOING })).find(
+          const own = (yield* runs({ workflow: program.PAID, status: GOING })).find(
             (one) => one.id === run.id,
           );
           const from = own === undefined ? undefined : keys.experimentOf(own.key);
           if (from === undefined) return false;
-          // It started this run a moment before it ended, and says at its end that it did.
-          for (let look = 0; look < 600; look++) {
-            const proposal = (yield* runs({
-              workflow: EXPERIMENTS,
-              keyPrefix: keys.dispatcherExperimentProposals(from.projectId),
-              limit: 500,
-            })).find((one) => one.id === from.proposal);
-            if (proposal === undefined) return false;
-            if (proposal.endedAt !== null) {
-              return (
-                proposal.status === "completed" && proposal.detail === startedText(most, run.id)
-              );
-            }
-            yield* Effect.sleep(100);
-          }
-          return false;
+          const yes = yield* store.entry(keys.experimentApproved(from.proposal), program.PaidRun)
+            .get;
+          return Option.isSome(yes) && NodeUtil.isDeepStrictEqual(yes.value, payload);
         }),
       );
       if (!approved) {
@@ -591,8 +595,8 @@ export const paidExperiments = (times: Times = TIMES) => {
             title: "Stopping and unloading",
             outcome: (done) =>
               done.sure
-                ? `Everything is stopped and unloaded${done.charged === null ? "" : `, ${cents(done.charged)} charged in all`}`
-                : "The program never said it stopped, but it was never told to start either",
+                ? `Stopped and unloaded${done.charged === null ? "" : `, ${cents(done.charged)} in all`}`
+                : UNSURE,
           },
         },
         stopAll(run.id),
@@ -607,9 +611,7 @@ export const paidExperiments = (times: Times = TIMES) => {
         const charged = Math.max(seen, last ?? 0);
         const paid =
           charged === 0 ? "Nothing was charged." : `${cents(charged)} was charged${over(charged)}.`;
-        const unsure = sure
-          ? ""
-          : " The program never confirmed that it stopped, but it was never told to start.";
+        const unsure = sure ? "" : ` ${UNSURE}.`;
         return yield* stop(`${why.replace(/[.\s]+$/, "")}. ${paid}${unsure}`);
       });
 
@@ -742,10 +744,16 @@ export const paidExperiments = (times: Times = TIMES) => {
                 if (value.answer.state === "failed") {
                   return `It failed: “${program.shown(value.answer.why)}”`;
                 }
-                if (value.answer.state === "done") return "Trained and scored";
+                const { answer } = value;
+                const charged =
+                  answer.state === "done"
+                    ? answer.report.charged_micro_usd
+                    : answer.charged_micro_usd;
                 return before === null
-                  ? undefined
-                  : `${DID[before.phase]}, ${cents(value.answer.charged_micro_usd)} charged so far`;
+                  ? answer.state === "done"
+                    ? "Trained and scored"
+                    : undefined
+                  : `${DID[before.phase]}, ${cents(charged)} so far`;
               },
               bookkeeping: {
                 onceDone: (value) =>
@@ -811,7 +819,7 @@ export const paidExperiments = (times: Times = TIMES) => {
               label: {
                 title: "Keeping the report",
                 outcome: (told) => ({
-                  text: `${told.result}. It cost ${told.cost} and took ${told.time}`,
+                  text: `${told.result}, for ${told.cost}`,
                   points: told.report,
                 }),
               },

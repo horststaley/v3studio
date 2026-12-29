@@ -237,7 +237,8 @@ export const paid = workflow(
     title: "Paid experiment",
     payload: Demo,
     asks: { experiment: "Approve an experiment" },
-    outcome: () => "Better. It cost $1.24 and took 3 hours 7 minutes",
+    outcome: ({ report }) =>
+      `Better. It cost $1.24 and took 3 hours 7 minutes. ${report.join(". ")}.`,
   },
   Effect.fn(function* ({ kind }) {
     yield* subject({ threadId: "garden-dispatcher" });
@@ -254,6 +255,7 @@ export const paid = workflow(
           body: experimentBody(
             {
               workflow: "paid-experiment",
+              title: "Try shorter answers",
               body: "People stop reading long answers about their beds. This trains on the short ones alone and compares it with what we have, on the 200 questions kept aside.",
             },
             {
@@ -272,7 +274,12 @@ export const paid = workflow(
                 project: "garden",
                 title: "Try shorter answers",
                 most_micro_usd: 2_000_000,
-                settings: { answers: "short", learning_rate: 0.0002, passes: 2 },
+                settings: {
+                  question: "Do short answers about a bed help as much as long ones?",
+                  answers: "short",
+                  learning_rate: 0.0002,
+                  passes: 2,
+                },
               },
             },
           ),
@@ -299,36 +306,19 @@ export const paid = workflow(
       "How it is judged: Better means at least two points more on the 200 questions kept aside.",
     ]);
     if (kind === "going") {
-      return yield* forever("go/2", { title: "Training: 240 of 400, $0.62 charged so far" });
+      return yield* forever("go/2", { title: "Training: 240 of 400, $0.62 so far" });
     }
-    yield* did(
-      "go/2",
-      "Training: 380 of 400, $0.98 charged so far",
-      "Trained, $1.04 charged so far",
-    );
-    yield* did(
-      "go/3",
-      "Loading the trained model, $1.04 charged so far",
-      "Loaded the trained model, $1.05 charged so far",
-    );
-    yield* did("go/4", "Scoring: 180 of 200, $1.21 charged so far", "Scored, $1.24 charged so far");
-    yield* did("go/5", "Unloading the model, $1.24 charged so far", "Trained and scored");
-    yield* did(
-      "stop",
-      "Stopping and unloading",
-      "Everything is stopped and unloaded, $1.24 charged in all",
-    );
+    yield* did("go/2", "Training: 380 of 400, $0.98 so far", "Trained, $1.04 so far");
+    yield* did("go/3", "Loading the model, $1.04 so far", "Loaded, $1.05 so far");
+    yield* did("go/4", "Scoring: 180 of 200, $1.21 so far", "Scored, $1.24 so far");
+    yield* did("go/5", "Unloading the model, $1.24 so far", "Unloaded, $1.24 so far");
+    yield* did("stop", "Stopping and unloading", "Stopped and unloaded, $1.24 in all");
     const report = [
       "12 points more than before, 4 to 19 with 95% confidence",
       "74 of 200 questions right, 50 before",
       "The longest answers are half as long",
     ];
-    yield* did(
-      "report",
-      "Keeping the report",
-      "Better. It cost $1.24 and took 3 hours 7 minutes",
-      report,
-    );
+    yield* did("report", "Keeping the report", "Better, for $1.24", report);
     return { result: "Better", cost: "$1.24", time: "3 hours 7 minutes", report };
   }),
 );

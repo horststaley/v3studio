@@ -11,14 +11,21 @@ const control = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "control.
 const script = JSON.parse(NodeFS.readFileSync(NodePath.join(control, "script.json"), "utf8"));
 const [command, ...args] = process.argv.slice(2);
 const log = (file, line) => NodeFS.appendFileSync(NodePath.join(control, file), `${line}\n`);
-const before = NodeFS.existsSync(NodePath.join(control, "calls.jsonl"))
+const calls = NodeFS.existsSync(NodePath.join(control, "calls.jsonl"))
   ? NodeFS.readFileSync(NodePath.join(control, "calls.jsonl"), "utf8")
       .split("\n")
-      .filter((line) => line !== "" && JSON.parse(line).command === command).length
-  : 0;
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line).command)
+  : [];
+const before = calls.filter((one) => one === command).length;
 log("calls.jsonl", JSON.stringify({ command, args, env: Object.keys(process.env).sort() }));
 // Every call writes an error, which no page, card or message may show.
 process.stderr.write(`${script.secret}\n`);
+// A test may hold the program up from a call on, by its number, until it takes the file away.
+const hold = NodePath.join(control, "hold");
+while (NodeFS.existsSync(hold) && calls.length + 1 >= Number(NodeFS.readFileSync(hold, "utf8"))) {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+}
 
 /** What goes wrong with this call: by command, one a call, the last again where it `lasts`. */
 const faults = script.faults?.[command] ?? [];

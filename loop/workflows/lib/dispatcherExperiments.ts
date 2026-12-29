@@ -1,14 +1,15 @@
 // An experiment a project's dispatcher proposes: the owner's card shows the most it may cost, when
 // it stops and its whole input, as the experiment's own workflow reads them, and one Yes starts
 // one run of exactly that input. The workflow holds the run to its limits; nothing here does.
-import { spelled, written } from "./briefs.ts";
+import { inline, spelled, written } from "./briefs.ts";
 import { inPlace, Replaces, unanswered } from "./dispatcherCards.ts";
 import * as keys from "./keys.ts";
+import * as program from "./paidProgram.ts";
 import { dispatchersOf, type Loop } from "./projects.ts";
 import { GOING, ofAnotherProject } from "./wakes.ts";
 import { dollars } from "./words.ts";
 
-const { workflow, step, ask, stop, start } = T3;
+const { workflow, step, ask, stop, start, store } = T3;
 /** What a workflow's body runs with. */
 type InRun = ReturnType<typeof T3.sleep> extends Effect.Effect<void, never, infer R> ? R : never;
 /** What a step's own code runs with, and may fail with, as reading the runs does. */
@@ -52,27 +53,48 @@ const same = (a: Card, b: Card) => {
   return all(a) === all(b);
 };
 
-/** How a proposal ends whose Yes started run `id`: a run can check by it that one did. */
-export const startedText = (micros: number, id: string) =>
-  `Started, to spend at most ${dollars(micros)}. You get a message when it ends, pauses or asks: run ${id}`;
-
 /** A line of the experiment's own workflow, kept to one line. */
 const line = (text: string) => spelled(text).replace(/\s+/g, " ").trim();
 
-/** The card's text: what bounds it, then the dispatcher's words and the input as they are. */
+const decodePaid = Schema.decodeUnknownOption(program.PaidRun);
+/**
+ * What a paid experiment is given, but for what its card says already: its project, its limit and,
+ * where the card has the same, its title.
+ */
+const settingsOf = (title: string, input: typeof program.PaidRun.Type) => [
+  ...(input.title === title ? [] : [`The run's title: ${inline(spelled(input.title))}`]),
+  `Its settings:\n${Object.entries(input.settings)
+    .map(
+      ([name, value]) =>
+        `- ${name.replaceAll("_", " ")}: ${typeof value === "number" ? value : inline(spelled(value))}`,
+    )
+    .join("\n")}`,
+];
+
+/** The card's text: what bounds it, then the dispatcher's words and all of the input. */
 export const experimentBody = (
-  asked: { readonly workflow: string; readonly body: string },
+  asked: { readonly workflow: string; readonly title: string; readonly body: string },
   card: Card,
-) =>
-  [
+) => {
+  // It uses no agents, and all of its input reads as plain words.
+  const paid =
+    asked.workflow === program.PAID ? Option.getOrUndefined(decodePaid(card.input)) : undefined;
+  return [
     `It spends at most ${dollars(card.micros)}.${card.note === undefined ? "" : ` ${line(card.note)}`}`,
-    "The agents' own model use isn't in that amount: it counts to the project's daily limit.",
+    ...(paid === undefined
+      ? ["The agents' own model use isn't in that amount: it counts to the project's daily limit."]
+      : []),
     `It stops by itself:\n${card.stops.map((when) => `- ${line(when)}`).join("\n")}`,
     "What it tries, and why:",
     written(asked.body),
-    `What ${line(card.title)} (\`${asked.workflow}\`) is given:`,
-    written(JSON.stringify(card.input, null, 2)),
+    ...(paid === undefined
+      ? [
+          `What ${line(card.title)} (\`${asked.workflow}\`) is given:`,
+          written(JSON.stringify(card.input, null, 2)),
+        ]
+      : settingsOf(asked.title, paid)),
   ].join("\n\n");
+};
 
 export const dispatcherExperiments = (
   loop: Loop,
@@ -228,8 +250,13 @@ export const dispatcherExperiments = (
           // Keyed by this proposal, whose card is answered once: one Yes is one run.
           const key = `${keys.dispatcherExperiments(asked.projectId)}${run.id}/`;
           const before = (yield* T3.runs({ keyPrefix: key, limit: 1 }))[0];
-          // Started by this step before a restart.
-          if (before !== undefined) return { started: before.id };
+          const approved = store.entry(keys.experimentApproved(run.id), Schema.Json);
+          if (before !== undefined) {
+            // Started by this step before a restart, or else by hand, which no Yes covers.
+            return Option.isSome(yield* approved.get)
+              ? { started: before.id }
+              : { refused: "a run of it was already started by hand under this card's name" };
+          }
           const now = yield* read(asked);
           if ("refused" in now) return now;
           if (!same(now, card)) {
@@ -237,6 +264,8 @@ export const dispatcherExperiments = (
               refused: `${asked.workflow} has changed since the card and reads this input otherwise now: propose it again`,
             };
           }
+          // Its run can check by this that a Yes started it, and to what.
+          yield* approved.set(card.input);
           const started = yield* start(
             { name: asked.workflow, version: card.version },
             asked.input,
@@ -249,7 +278,7 @@ export const dispatcherExperiments = (
         text:
           "refused" in done
             ? `Not started: ${done.refused}`
-            : startedText(card.micros, done.started),
+            : `Started, to spend at most ${dollars(card.micros)}. You get a message when it ends, pauses or asks: run ${done.started}`,
       };
     }),
   );

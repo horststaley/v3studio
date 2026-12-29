@@ -39,7 +39,8 @@
         "settings": {
           "learning_rate": { "kind": "number", "min": 0.00001, "max": 0.01 },
           "passes": { "kind": "whole", "min": 1, "max": 4 },
-          "answers": { "kind": "choice", "of": ["short", "long"] }
+          "answers": { "kind": "choice", "of": ["short", "long"] },
+          "question": { "kind": "text", "most": 300 }
         }
       },
       "dispatch": {

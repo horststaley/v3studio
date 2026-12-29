@@ -116,6 +116,11 @@ const Paid = Schema.Struct({
         kind: Schema.Literal("choice"),
         of: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
       }),
+      // A line of the proposal's own words, of at most so many characters.
+      Schema.Struct({
+        kind: Schema.Literal("text"),
+        most: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 1000 })),
+      }),
     ]),
   ),
 });

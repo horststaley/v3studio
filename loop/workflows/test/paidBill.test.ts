@@ -147,14 +147,20 @@ describe("a proposal's settings", () => {
             [{ ...settings, passes: 1.5 }, '"passes"'],
             [{ ...settings, words: "--most 9" }, '"words"'],
             [{ ...settings, learning_rate: "0.0002" }, '"learning_rate"'],
+            [{ ...settings, asks: "Is it short?\n--most 9" }, '"asks"'],
+            [{ ...settings, asks: "Is it \u202eshort?" }, '"asks"'],
+            [{ ...settings, asks: "x".repeat(81) }, '"asks"'],
+            [{ ...settings, asks: " " }, '"asks"'],
+            [{ ...settings, asks: 7 }, '"asks"'],
             [{ ...settings, extra: 1 }, '"extra"'],
-            [{ passes: 2, words: "short" }, '"learning_rate"'],
+            [{ passes: 2, words: "short", asks: "Why?" }, '"learning_rate"'],
           ] as const) {
             const card = yield* p.propose(workflows, { ...INPUT, settings: wrong });
             expect(card.status).toBe("stopped");
             expect(card.detail).toContain(`\`settings\` doesn't fit at ${says}.`);
             // It says what does, for the next try.
             expect(card.detail).toContain('"passes", a whole number from 1 to 4');
+            expect(card.detail).toContain('"asks", one line of text, 1 to 80 characters');
           }
           const other = yield* p.propose(workflows, { ...INPUT, project: "elsewhere" });
           expect(other.detail).toContain("name no program for paid experiments of elsewhere");

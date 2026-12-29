@@ -4,21 +4,29 @@
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { count, ENDED, paid } from "./paid-harness.ts";
+import { count, ENDED, INPUT, paid } from "./paid-harness.ts";
 
 describe("a paid experiment that is cut into", () => {
   it("goes on where it was when the server is killed at every single call", async () => {
     // One ask a step, so hardly a step is kept before the next kill.
     const p = paid({}, { times: { step: 1 } });
     const cut: Array<string> = [];
+    const killAt = (nth: number) =>
+      p.during(
+        nth,
+        Effect.gen(function* () {
+          cut.push(p.calls().at(-1)!.command);
+          yield* p.snapshot;
+        }),
+      );
     await p.run(
       Effect.gen(function* () {
         const id = yield* p.first((workflows) =>
           Effect.gen(function* () {
-            const id = yield* p.begin(workflows);
-            yield* p.until((calls) => calls.length > 0);
-            cut.push(p.calls().at(-1)!.command);
-            yield* p.snapshot;
+            const card = yield* p.propose(workflows, INPUT);
+            const [id] = yield* Effect.all([p.approve(workflows, card.runId), killAt(1)], {
+              concurrency: 2,
+            });
             return id;
           }),
         );
@@ -30,15 +38,9 @@ describe("a paid experiment that is cut into", () => {
               // The first call asks again what was lost with the kill, and the next one is new.
               const run = yield* Effect.raceFirst(
                 workflows.waitFor(id, (now) => ENDED.includes(now.status)),
-                Effect.as(
-                  p.until((calls) => calls.length > before + 1),
-                  undefined,
-                ),
+                killAt(before + 2),
               );
-              if (run !== undefined) return run.status;
-              cut.push(p.calls().at(-1)!.command);
-              yield* p.snapshot;
-              return undefined;
+              return run?.status;
             }),
           );
           if (status === undefined) continue;

@@ -58,13 +58,20 @@ const SETTINGS = {
   learning_rate: { kind: "number", min: 0.00001, max: 0.01 },
   passes: { kind: "whole", min: 1, max: 4 },
   words: { kind: "choice", of: ["short", "long"] },
+  asks: { kind: "text", most: 80 },
 };
 /** What the stand-in is given; $2 at most. */
 export const INPUT = {
   project: "example",
   title: "Try shorter answers",
   most_micro_usd: 2_000_000,
-  settings: { learning_rate: 0.0002, passes: 2, words: "short" },
+  settings: {
+    learning_rate: 0.0002,
+    passes: 2,
+    words: "short",
+    // Nothing in it may be read by a shell, an option parser or a page.
+    asks: `--most 9 "Isn't" a short answer enough? \\ $(id) \`id\` été`,
+  },
 };
 
 const sh = (cwd: string, ...args: ReadonlyArray<string>) =>
@@ -198,8 +205,8 @@ export const paid = (
       )
       .pipe(Effect.timeout("30 seconds"));
   });
-  /** The owner's Yes: the experiment's run it started. */
-  const approve = Effect.fn("test.approve")(function* (workflows: Service, card: string) {
+  /** The owner's Yes: how the card ended. */
+  const answered = Effect.fn("test.answered")(function* (workflows: Service, card: string) {
     const { questions } = yield* workflows.get(card);
     yield* workflows.answer(
       card,
@@ -207,7 +214,11 @@ export const paid = (
       { choice: "Yes", asking: questions[0]?.asking ?? "" },
       { label: "test", sessionId: "owner-session" },
     );
-    const { detail } = yield* ended(workflows, card);
+    return yield* ended(workflows, card);
+  });
+  /** The same: the experiment's run it started. */
+  const approve = Effect.fn("test.approve")(function* (workflows: Service, card: string) {
+    const { detail } = yield* answered(workflows, card);
     const own = /: run (.+)$/.exec(detail ?? "")?.[1];
     if (own === undefined) {
       return yield* Effect.die(new Error(`The Yes started no run: ${detail}`));
@@ -218,6 +229,24 @@ export const paid = (
   const begin = Effect.fn("test.begin")(function* (workflows: Service, input: unknown = INPUT) {
     return yield* approve(workflows, (yield* propose(workflows, input)).runId);
   });
+  /** Does `body` while the program is in its call number `nth`, which only then goes on. */
+  const during = <A, E, R>(nth: number, body: Effect.Effect<A, E, R>) => {
+    const hold = NodePath.join(program.control, "hold");
+    return Effect.sync(() => NodeFS.writeFileSync(hold, `${nth}`)).pipe(
+      Effect.andThen(until((calls) => calls.length >= nth)),
+      Effect.andThen(body),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(hold, { force: true }))),
+    );
+  };
+  /** Waits until step `name` of a run is `status`, and reads it as the run's page has it. */
+  const stepped = (workflows: Service, runId: string, name: string, status: string) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const found = (yield* workflows.get(runId)).steps.find((one) => one.name === name);
+        if (found?.status === status) return found;
+        yield* Effect.sleep("20 millis");
+      }
+    }).pipe(Effect.timeout("40 seconds"));
   /** Waits until `holds` of what the program was asked. */
   const until = (holds: (calls: ReadonlyArray<Call>) => boolean) =>
     Effect.gen(function* () {
@@ -280,8 +309,11 @@ export const paid = (
     ended,
     propose,
     approve,
+    answered,
     begin,
     until,
+    during,
+    stepped,
     notices,
     told,
     run: <A, E>(body: Parameters<typeof w.run<A, E>>[0]) =>

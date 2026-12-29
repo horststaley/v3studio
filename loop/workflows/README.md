@@ -356,8 +356,9 @@ program. That program trains, scores, pays and keeps every cap; the run asks it 
 always has it stop. V3 Studio holds no key for it, passes it none, and names no training provider.
 
 A project's dispatcher proposes one as `{ project, title, most_micro_usd, settings }`. The card shows
-that and when it stops, and one Yes starts one run. A run started any other way ends at once: it looks for
-the proposal whose Yes started it, with this same amount. Then, in order:
+that and when it stops, and one Yes starts one run. A run started any other way ends at once: the
+Yes leaves the input it covered in the store, under `loop/experiments-approved/`, and the run goes on only with
+exactly that. Then, in order:
 
 1. **`bill`.** If the provider's bill is above the project's own record, it ends, and you are told.
 2. **`plan`**, until the exact price is known. Above your Yes, it ends for nothing, with both numbers.
@@ -368,7 +369,8 @@ the proposal whose Yes started it, with this same amount. Then, in order:
 5. The project's dispatcher is told the result, with the program's report quoted.
 
 The page has a row for each part, and in it how far the part is and what was charged, at most about five
-minutes old. One paid run goes at a time on a server, and the next one waits until the one before has
+minutes old. At the end it says the result, the cost, the time and as many whole lines of the report as fit in
+200 characters, which is what the apps keep of a run's end; the last step has all of them. One paid run goes at a time on a server, and the next one waits until the one before has
 stopped. While one goes, `v3studio-update` waits. The run asks you nothing.
 
 When the program doesn't answer:
@@ -436,11 +438,14 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
     "settings": {
       "learning_rate": { "kind": "number", "min": 0.00001, "max": 0.01 },
       "passes": { "kind": "whole", "min": 1, "max": 4 },
-      "answers": { "kind": "choice", "of": ["short", "long"] }
+      "answers": { "kind": "choice", "of": ["short", "long"] },
+      "question": { "kind": "text", "most": 300 }
     }
   }
 }
 ```
+
+A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it.
 
 `checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
 and the runs' folders. No box may mount either. The program, the commit and this file are trusted.

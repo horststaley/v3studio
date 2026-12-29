@@ -146,6 +146,9 @@ export const experimentOf = (key: string) => {
   return projectId === undefined || proposal === undefined ? undefined : { projectId, proposal };
 };
 
+/** The input the owner's Yes to a proposal covered, by the proposal's run, from just before its start. */
+export const experimentApproved = (proposal: string) => `loop/experiments-approved/${proposal}/`;
+
 /** The lines of an ended experiment's report, by its run, for the dispatcher that proposed it. */
 export const experimentReport = (runId: string) => `loop/experiment-reports/${runId}/`;
 

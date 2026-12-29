@@ -16,6 +16,18 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 export const Value = Schema.Union([Schema.String, Schema.Number]);
 export type Values = Readonly<Record<string, typeof Value.Type>>;
 
+export const PAID = "paid-experiment";
+/** What a paid experiment is started with, by the owner's Yes to a card that shows all of it. */
+export const PaidRun = Schema.Struct({
+  /** The project's name in the loop's settings. */
+  project: Schema.String,
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  /** The most it may cost, in whole millionths of a US dollar. */
+  most_micro_usd: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  /** What the program is given, each by its name. */
+  settings: Schema.Record(Schema.String, Value),
+});
+
 // A digest goes on a command line, so nothing in one can read as an option.
 const Digest = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][0-9A-Za-z:_-]{0,127}$/));
 export const PHASES = ["train", "load", "score", "unload", "report"] as const;
@@ -149,15 +161,22 @@ export const paidOf = (name: string): Paid => {
 const takes = (setting: Paid["settings"][string]) =>
   setting.kind === "choice"
     ? `one of ${setting.of.map((one) => JSON.stringify(one)).join(", ")}`
-    : `a ${setting.kind === "whole" ? "whole number" : "number"} from ${setting.min} to ${setting.max}`;
+    : setting.kind === "text"
+      ? `one line of text, 1 to ${setting.most} characters, all of them visible`
+      : `a ${setting.kind === "whole" ? "whole number" : "number"} from ${setting.min} to ${setting.max}`;
+/** Text on one line that shows all it holds: no break, no control, nothing invisible. */
+const isLine = (text: string) =>
+  text.trim() !== "" && !/[\t\n\r]/.test(text) && text.isWellFormed() && spelled(text) === text;
 const fits = (setting: Paid["settings"][string], value: unknown) =>
   setting.kind === "choice"
     ? typeof value === "string" && setting.of.includes(value)
-    : typeof value === "number" &&
-      Number.isFinite(value) &&
-      (setting.kind === "number" || Number.isSafeInteger(value)) &&
-      value >= setting.min &&
-      value <= setting.max;
+    : setting.kind === "text"
+      ? typeof value === "string" && isLine(value) && [...value].length <= setting.most
+      : typeof value === "number" &&
+        Number.isFinite(value) &&
+        (setting.kind === "number" || Number.isSafeInteger(value)) &&
+        value >= setting.min &&
+        value <= setting.max;
 
 /** `values`, when they are exactly the settings the project's owner lets a proposal make. */
 export const checked = (paid: Paid, values: Values): Values => {
