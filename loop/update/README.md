@@ -79,7 +79,7 @@ sudo loop/update/setup.sh          # does the rest
 sudo systemctl restart v3studio    # when no agent is at work
 ```
 
-It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
+It sets up `v3studio-project` too (below). It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
 tracks and what was built from them, so no config or key in the checkout comes along), points the service
 at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule.
 
@@ -107,6 +107,47 @@ sudo loop/update/setup.sh        # notes that this machine has them; installs th
 The files are compared with those of the checkout the setup ran from, not with the ones in `/etc`, so a
 change you made there by hand doesn't stop an update, and isn't looked at.
 
+## v3studio-project
+
+A second command adds a project to this machine's settings, once you said Yes to its setup in V3 Studio.
+The workflow `loop-project-setup` runs it (`loop/workflows/README.md`, "Setting up a project"):
+
+```sh
+sudo v3studio-project add RUN    # set up the project you said Yes to in that run
+sudo v3studio-project list       # name the workspaces and site lists a project can pick
+sudo v3studio-project --recover  # put back what a power cut interrupted
+```
+
+It takes a run's id and nothing else. Everything it adds comes from the run's question in V3 Studio, which
+`loop-warden project` reads by the rules a merge's Yes has: from one of your confirmed sessions, to this
+asking, on a card that showed exactly these settings (`loop/warden/README.md`, "A project's setup"). The
+caller, the workflow and the repository can't add a word. As with an update, the work runs in a unit of
+systemd's.
+
+What it adds, all or nothing:
+
+| File                                            | What                                                                                                                                |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/var/lib/loop-warden/config.json`              | The repository in `gate.repos`, the project in `daily_floors` and maybe `builders_change_ci`, its account in `github.installations` |
+| `/var/lib/loop-warden/policies/project-*.cedar` | Tokens, branches and PRs for its agents, and no push to its base                                                                    |
+| `/var/lib/loop-proxy/config.json`               | The repository in `projects`, with a site list that is there already                                                                |
+| `/usr/local/libexec/loop-box/config.json`       | The project's folders in `projects`, with the images of a workspace that is there already                                           |
+| `/var/lib/loop-homes`                           | A home of 20 GiB for its dispatcher, when the workspace has an image for one and `homes` is set (`loop/boxes/README.md`)            |
+
+- **It only adds.** Another project's values and the shared ones stay as they are. A value of this project
+  that is there and differs is a refusal: change it by hand. The files come out with their JSON laid out
+  afresh.
+- **It restarts nothing while an agent works.** Then it ends with 4, and the workflow tries again later.
+  Only the services whose files changed restart: the warden, the proxy or both.
+- **Each program reads its new settings before they are in force.** If a service doesn't start with them,
+  or the command is killed, every file goes back, the home it made goes, and the services start again. A
+  file that someone else changed meanwhile stays as they left it.
+- Run again, it adds what is missing, and does nothing when all is there.
+- It ends with 3 when the loop's GitHub App has no access to the repository.
+
+`list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
+server's user to read.
+
 ## Known limits
 
 - A paid experiment can hold an update up for hours, and one that doesn't stop holds it up until it does:
@@ -119,6 +160,8 @@ change you made there by hand doesn't stop an update, and isn't looked at.
 - If the way back fails too, say on a full disk, the command says so. The next run or `--recover` tries
   again. The server stays stopped only if it can't start, or if its database is missing, since it would
   begin an empty one.
+- `v3studio-project` looks for agents just before it restarts a service, and the server goes on meanwhile. An
+  agent that starts in that moment may find the warden or the proxy away; its step then fails and says so.
 - The server's own user could answer in the server's place, or change its database, at any time. That can
   make an update look better or worse than it went. It gives no more than that user has.
 
@@ -130,3 +173,10 @@ It covers each refusal, a hostile caller, a changed lockfile, a build that fails
 agents and a paid experiment at work, a second update, a version that crashes, an update killed midway, a warden that doesn't
 start, planted links, going back with and without the old database, the three copies, an empty workflow
 list, a changed unit file, and a recovery from what a power cut leaves.
+
+`tests/project.sh` does the same for `v3studio-project`, in a container of its own, with the loop's own
+warden, proxy and launcher: a caller's odd words, a No, another session's answer, another asking, a changed
+body, an App without access, an agent and an update at work, a service that doesn't start, a kill midway, a
+file a program refuses, the project added and nothing else, the same again, other settings for it, and a
+recovery. `home.sh` is a stand-in there (`loop/boxes/tests/home.sh` tries the real one).
+`loop/workflows/test/projectSettings.test.ts` covers what is added to each file, and each refusal.

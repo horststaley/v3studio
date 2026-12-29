@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up v3studio-update, run by the owner as root. See README.md.
+# Sets up v3studio-update and v3studio-project, run by the owner as root. See README.md.
 #
 #   sudo ./setup.sh
 #
@@ -33,8 +33,9 @@ id -u "$BUILDER" >/dev/null 2>&1 ||
 [[ $(id -nG "$BUILDER") == "$BUILDER" ]] || die "$BUILDER must be in no group but its own"
 install -d -m 0700 "$STATE" "$STATE/copies"
 install -d -m 0755 "$WORK" "$ROOT" "$ROOT/versions"
-install -d -m 0750 -g "$(id -g "$server_user")" "$LOGS"
-exec 9>"$STATE/lock"
+install -d -m 0750 -g "$(id -g "$server_user")" "$LOGS" /var/log/v3studio-project
+install -d -m 0700 /var/lib/v3studio-project
+exec 9>"$LOCK"
 flock -n 9 || die "an update is at work"
 
 # The version the server runs now, moved out of the folder its user can change. What the user hands
@@ -80,11 +81,15 @@ fi
 
 (units_of "$repo") >"$STATE/units.new"
 mv -f "$STATE/units.new" "$STATE/units"
-install -m 0755 "$here/$NAME" "$SELF"
-sudoers=$(mktemp)
-sed "s/^OWNER /$server_user /" "$here/$NAME.sudoers" >"$sudoers"
-visudo --check --quiet --file "$sudoers"
-install -m 0440 "$sudoers" "/etc/sudoers.d/$NAME"
-rm -f "${sudoers:?}"
+install -d -m 0755 /usr/local/libexec/v3studio-project
+install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" /usr/local/libexec/v3studio-project/
+for name in v3studio-update v3studio-project; do
+  install -m 0755 "$here/$name" "/usr/local/sbin/$name"
+  sudoers=$(mktemp)
+  sed "s/^OWNER /$server_user /" "$here/$name.sudoers" >"$sudoers"
+  visudo --check --quiet --file "$sudoers"
+  install -m 0440 "$sudoers" "/etc/sudoers.d/$name"
+  rm -f "${sudoers:?}"
+done
 visudo --check --quiet
-say "Done. $server_user can now run: sudo $NAME COMMIT"
+say "Done. $server_user can now run: sudo v3studio-update COMMIT, and sudo v3studio-project add RUN"
