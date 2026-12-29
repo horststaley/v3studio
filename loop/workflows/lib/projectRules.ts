@@ -167,6 +167,18 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
 
 const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
+const UNNAMED = "Its checks on GitHub all have names that a card can't show.";
+/** Whether it has checks, and none that can be picked. */
+const unnamed = (facts: Facts) => {
+  const github = githubOf(facts);
+  return (
+    github !== undefined &&
+    github.checks.length === 0 &&
+    github.unshown > 0 &&
+    facts.held.checks === undefined
+  );
+};
+
 /** What must be put right before a setup can start. */
 export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
   const found: Array<Note> = [];
@@ -212,6 +224,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
         text: `GitHub calls the repository ${github.name} now.`,
         todo: "Change the address of the clone's remote on the server to the new name.",
       });
+      stop(unnamed(facts), {
+        text: UNNAMED,
+        todo: "Give one a name of letters, digits and spaces, in the file that defines it.",
+        url: `https://github.com/${repo}/actions`,
+      });
       stop(github.empty && facts.clone.commits, {
         text: "The project has commits on this server, and none on GitHub.",
         todo: "Push them there first, from the project's page.",
@@ -249,11 +266,16 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
     text: "The project's folder on this server lies in the folder of its own worktrees.",
     todo: "Move it out of there first.",
   });
-  for (const list of [facts.labels, facts.states]) {
-    if (list.problem === null || found.some(({ text }) => text.startsWith("Its tickets"))) continue;
+  const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
+  if (unread(facts.labels)) {
     found.push({
       text: "Its tickets can't be read, so nothing could be picked up.",
       todo: "Connect the project to its ticket tracker in V3 Studio.",
+    });
+  } else {
+    stop(unread(facts.states), {
+      text: "The states its tickets can have can't be read.",
+      todo: "If it has no ticket yet, add one, since the tracker names them only with a ticket. Then look again.",
     });
   }
   return found;
@@ -286,6 +308,14 @@ export const notYetIn = (
             } on GitHub.`,
             todo: "Add a rule for that branch there.",
             url: rules,
+          },
+        ]
+      : []),
+    ...(github !== undefined && github.unshown > 0 && github.checks.length > 0
+      ? [
+          {
+            text: "Some of its checks have names that a card can't show, so no merge waits for them.",
+            todo: "Give them names of letters, digits and spaces, in the files that define them.",
           },
         ]
       : []),
@@ -354,7 +384,7 @@ const rulesPick = (facts: Facts): Proposed => {
   const always = ran.filter(({ everywhere }) => everywhere);
   const actions = always.filter((check) => check.actions);
   const pick = (actions.length > 0 ? actions : always).map(({ name }) => name).slice(0, 20);
-  const first = ran.length === 0 && facts.held.checks === undefined;
+  const first = ran.length === 0 && facts.held.checks === undefined && !unnamed(facts);
   const checks = first ? [FIRST_CHECK] : pick;
   const many =
     github?.pulls === 1
@@ -415,7 +445,12 @@ const rulesPick = (facts: Facts): Proposed => {
         : first
           ? byRules(checks, `It has no checks yet. The first ticket adds one named ${FIRST_CHECK}.`)
           : checks.length === 0
-            ? byRules(null, "None of its checks ran every time, so pick those that must pass.")
+            ? byRules(
+                null,
+                unnamed(facts)
+                  ? UNNAMED
+                  : "None of its checks ran every time, so pick those that must pass.",
+              )
             : byRules(
                 checks,
                 github.pulls === 0

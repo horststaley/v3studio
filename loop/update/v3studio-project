@@ -212,6 +212,8 @@ inside() {
     wait_quiet
     check_staged "$run"
   done
+  # The way back after a power cut needs these copies, so they are on the disk before the journal says so.
+  find "$WORK" -exec sync {} +
   journal 1
   for one in ${changed%home}; do
     say "Putting in $(path_of "$one")"

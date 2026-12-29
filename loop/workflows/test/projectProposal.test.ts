@@ -262,6 +262,17 @@ describe("proposing a project's setup", () => {
           { project: { root: "/nowhere" } },
         ],
         [[/isn't on GitHub yet/], undefined, { project: { repos: none } }],
+        [
+          [/states its tickets can have/],
+          undefined,
+          { project: { states: { ...none, problem: "None" } } },
+        ],
+        // Only a part of its labels was read, which stops nothing.
+        [
+          [],
+          undefined,
+          { project: { labels: { choices: [{ value: "loop", label: "loop" }], problem: "More" } } },
+        ],
       ];
       for (const [says, ...given] of cases) {
         const { proposal } = await proposed(...given);
@@ -287,6 +298,11 @@ describe("proposing a project's setup", () => {
       );
       expect(choices.base.value).toBe("dev");
       expect(proposal.lists.checks).toEqual([]);
+      // It has a check, so it isn't told to add its first.
+      expect(choices).toMatchObject({ checks: { value: null }, firstTicket: { value: null } });
+      expect(proposal.blocked.map(({ text }) => text)).toEqual([
+        "Its checks on GitHub all have names that a card can't show.",
+      ]);
       expect(proposal.lists.models.builder.allowed).toEqual(["claude-opus-*"]);
       expect(proposal.notYet[0]?.text).toContain("isn't an administrator");
     },
