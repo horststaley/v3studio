@@ -303,6 +303,19 @@ describe("a setup that can't do all of it", () => {
               value: "main",
               why: "What you chose last time isn't possible any more. GitHub's default branch.",
             });
+            // Renamed on GitHub, and the clone's remote with it.
+            s.say((world) => {
+              world.github.repo.full_name = "owner/motor";
+            });
+            s.track({
+              repos: { choices: [{ value: "owner/motor", label: "owner/motor" }], problem: null },
+            });
+            const { blocked, choices } = yield* s.propose(workflows);
+            expect(blocked).toEqual([]);
+            expect(choices.repo).toMatchObject({
+              value: "owner/motor",
+              why: "What you chose last time isn't possible any more. The project's repository on GitHub.",
+            });
           }),
         ),
       );

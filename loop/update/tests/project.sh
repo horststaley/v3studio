@@ -228,6 +228,7 @@ rm "$policy"
 # While a made-up agent works, starts `add` in the background and returns once it waits.
 add_while_busy() {
   sql "UPDATE workflow_steps SET status = 'running'"
+  : >"$out"
   as_studio sudo -n v3studio-project add run-1 >"$out" 2>&1 &
   caller=$!
   timeout 60 bash -c "until grep -qs 'Waiting for' $out; do sleep 0.1; done" || fail "it doesn't wait"
@@ -242,6 +243,15 @@ says "didn't say Yes"
 is_as_before "$before"
 [[ $(pids) == "$running" ]] || fail "it restarted a service"
 ask 0
+test_ "rules of the project's name that someone writes during the wait stay"
+add_while_busy
+as_warden tee "$policy" <<<"// Mine" >/dev/null
+sql "UPDATE workflow_steps SET status = 'completed'"
+! wait "$caller" || fail "it wrote over them"
+says "$policy was just changed by someone else"
+[[ $(<"$policy") == "// Mine" ]] || fail "they are gone"
+rm "$policy"
+is_as_before "$before"
 
 # --- The project ---
 

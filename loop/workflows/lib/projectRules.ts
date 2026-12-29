@@ -191,7 +191,7 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
 const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
 /** Whether a list couldn't be read at all. One that is `typed` was read, and has nothing in it. */
-const unread = (list: Facts["labels"]) =>
+export const unread = (list: Facts["labels"]) =>
   !list.typed && list.problem !== null && list.values.length === 0;
 /** Whether the tracker has one of them, as far as can be told. */
 const has = (list: Facts["labels"], name: string) =>

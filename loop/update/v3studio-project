@@ -242,7 +242,7 @@ check_staged() {
   [[ " $changed " != *" box "* ]] ||
     /usr/local/libexec/loop-box/loop-box check "${FILES[box]}.new" || die "the box launcher refuses the new settings"
   for one in ${changed%home}; do
-    [[ $one == policy ]] || cmp -s "$WORK/$one" <(read_file "$one") ||
+    cmp -s "$WORK/$one" <(read_file "$one" 2>/dev/null) ||
       die "$(path_of "$one") was just changed by someone else; run this again"
   done
 }
