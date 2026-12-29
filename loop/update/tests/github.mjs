@@ -10,6 +10,7 @@ const answer = (path) => {
   const compared = /^\/repos\/owner\/studio\/compare\/([0-9a-z]+)\.\.\.([0-9a-f]{40})$/.exec(path);
   if (compared) {
     const [, base, head] = compared;
+    if (base !== "main" && NodeFS.existsSync("/srv/checks/no-compare")) return "trouble";
     if (!git("cat-file", "-e", `${base}^{commit}`) || !git("cat-file", "-e", head))
       return undefined;
     if (git("merge-base", "--is-ancestor", head, base)) return { status: "behind" };
@@ -50,7 +51,9 @@ NodeHttps.createServer(
     const url = new URL(request.url, "https://api.github.com");
     const page = Number(url.searchParams.get("page") ?? 1);
     const body = page > 1 ? { check_runs: [] } : answer(url.pathname);
-    response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+    response.writeHead(body === "trouble" ? 500 : body ? 200 : 404, {
+      "content-type": "application/json",
+    });
     response.end(JSON.stringify(body ?? { message: "Not Found" }));
   },
 ).listen(443, "127.0.0.1");

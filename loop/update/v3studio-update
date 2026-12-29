@@ -24,7 +24,8 @@ PROGRAMS=(
 SERVICES=(loop-warden loop-proxy)
 dry=0
 
-say() { printf '%s\n' "$*"; }
+# Never fails: a full disk under the log mustn't pass for a step's answer.
+say() { printf '%s\n' "$*" || true; }
 die() {
   say "$NAME: $*" >&2
   exit 1
@@ -83,7 +84,7 @@ json() {
 }
 github() {
   curl -q -fsS --proto '=https' --max-time 60 --retry 2 -A "$NAME" \
-    -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/$1"
+    -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/$1" "${@:2}"
 }
 
 installed_commit() { basename -- "$(readlink -- "$ROOT/current")"; }
@@ -95,14 +96,17 @@ list_copies() {
 # --- Before anything stops ---
 
 check_commit() {
-  local place bad page lines runs='' green="['success', 'neutral', 'skipped']"
+  local place code bad page lines runs='' green="['success', 'neutral', 'skipped']"
   say "Asking GitHub about $commit"
   place=$(github "compare/main...$commit?per_page=1" | json d.status) ||
     die "GitHub knows no such commit in $REPO, or didn't answer"
   [[ $place == identical || $place == behind ]] || die "$commit isn't on main of $REPO"
   # An older commit may not know the database's newest steps. If the installed one isn't on
   # GitHub, as a first version built by hand may not be, there is nothing to compare.
-  if place=$(github "compare/$installed...$commit?per_page=1" 2>/dev/null | json d.status 2>/dev/null); then
+  code=$(github "compare/$installed...$commit?per_page=1" --no-fail -o /dev/null -w '%{http_code}') ||
+    die "GitHub didn't answer"
+  if [[ $code != 404 ]]; then
+    place=$(github "compare/$installed...$commit?per_page=1" | json d.status) || die "GitHub didn't answer"
     [[ $place != behind ]] || die "$commit is older than what is installed: use --back"
   fi
 
@@ -116,8 +120,8 @@ check_commit() {
   for page in 1 2 3 4 5 6 7 8 9 10; do
     lines=$(github "commits/$commit/check-runs?per_page=100&page=$page" |
       json "d.check_runs.map((r) => (r.conclusion ?? r.status) + ' ' + r.name)") || die "GitHub didn't answer"
-    [[ -n $lines ]] || break
     runs+=$lines$'\n'
+    (($(grep -c . <<<"$lines") == 100)) || break
     ((page < 10)) || die "$commit has more checks than this reads"
   done
   bad+=$'\n'$(grep -vE '^(success|neutral|skipped) |^$' <<<"$runs" || true)
@@ -215,14 +219,17 @@ check_units() {
 }
 
 check_room() {
-  local need free
+  local size need free
   step "Check that the disk has room for the copy" || return 0
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
-  need=$(as_server bash -c 'cd "$1" && stat -L -c %s -- statev2.sqlite*' room "$DATA" </dev/null |
-    awk '{ n += $1 } END { printf "%d", n + 2 ^ 30 }') || die "can't read $server_user's database; nothing changed"
+  size=$(as_server bash -c 'cd "$1" && stat -L -c %s -- statev2.sqlite*' room "$DATA" </dev/null |
+    awk '{ n += $1 } END { printf "%d", n }') || die "can't read $server_user's database; nothing changed"
+  # The copy, and on the way back the database unpacked beside the live one: both on one disk, maybe.
+  need=$((size + 2 ** 30))
+  [[ $(stat -c %d "$STATE") != "$(as_server stat -c %d "$DATA" </dev/null)" ]] || need=$((need + size))
   for free in "$(df --output=avail -B1 "$STATE" | tail -n 1)" \
     "$(as_server df --output=avail -B1 "$DATA" </dev/null | tail -n 1)"; do
-    ((free > need)) || die "the copy needs $((need >> 20)) MiB of room, and there are $((free >> 20)); nothing changed"
+    ((free > need)) || die "the update needs $((need >> 20)) MiB of room for copies, and there are $((free >> 20)); nothing changed"
   done
 }
 
@@ -267,11 +274,14 @@ wait_idle() {
 # --- The change, and its undo ---
 
 # How far the change got, for `undo`, which runs in another process and maybe after a restart.
+#   stopping   nothing is changed yet
+#   switching  the loop's programs may be the new ones; the database is as it was
+#   restoring  a database is being put back, so what is there may not fit the version that is in
+#   started    the new version is in, and may have changed the database
+#   undone     all is as it was, and only has to start
 journal() {
-  printf 'STAGE=%s\nCOPY=%s\n' "$1" "$copy" >"$STATE/journal.new"
-  sync "$STATE/journal.new"
-  mv -f "$STATE/journal.new" "$STATE/journal"
-  sync "$STATE"
+  printf 'STAGE=%s\nCOPY=%s\n' "$1" "$copy" >"$STATE/journal.new" && sync "$STATE/journal.new" &&
+    mv -f "$STATE/journal.new" "$STATE/journal" && sync "$STATE"
 }
 
 stop_server() {
@@ -304,7 +314,7 @@ start_server() {
 # What the server said of its trouble, without the pairing link it prints as it starts.
 why() {
   journalctl --unit "$SERVICE" --since "@$1" --no-pager --output cat |
-    grep -iE 'error|fail|migrat|cannot|refus' | grep -viE 'pair|token|secret' | tail -n 15 | cut -c 1-300 || true
+    grep -iE 'error|fail|migrat|cannot|refus' | grep -viE '\bpair|token|secret' | tail -n 15 | cut -c 1-300 || true
 }
 
 copy_state() {
@@ -324,16 +334,15 @@ copy_state() {
   mv -T "$to" "$STATE/copies/$copy"
 }
 
-# Puts in a version's programs and points `current` at it. Each is one rename, so none is half there.
+# Puts in a version's programs. Each is one rename, so none is half there.
 put_programs() {
-  local from=$1 version=$2 program new
+  local from=$1 program new
   for program in "${PROGRAMS[@]}"; do
     new=$from/${program##*/}
     if [[ ! -e $program || ! -e $new ]] || cmp -s "$new" "$program"; then continue; fi
     say "Putting in $program"
     install -m 0755 "$new" "$program.new" && mv -f "$program.new" "$program" || return 1
   done
-  ln -sfn "versions/$version" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"
 }
 
 # Restarts each of the loop's services that runs a program since replaced, or that failed.
@@ -356,70 +365,87 @@ restart_services() {
   done
 }
 
-# Puts a copy's database and settings back. What was there is kept beside them, in
-# update-replaced-<copy>, not removed. Run again after it was cut short, it keeps the first.
-put_data() {
+# Unpacks a copy's database and settings beside the live ones. All that needs room is here, before
+# anything moves.
+unpack_data() {
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
-  as_server bash -c 'set -e; cd "$1"; kept=update-replaced-${2:?}; back=.update-restore
-    for old in update-replaced-*; do [[ $old == "$kept" ]] || rm -rf -- "./${old:?}"; done
-    rm -rf .update-restore; mkdir -m 0700 "$back"; tar -xf - -C "$back"; [[ -f $back/statev2.sqlite ]]
-    sync -f "$back"; mkdir -m 0700 -p "$kept"
-    for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json; do
-      [[ -e $kept/.whole || ! -e $f || -e $kept/$f ]] || mv -- "$f" "$kept/$f"; done
-    touch "$kept/.whole"
-    rm -f statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json
-    mv -- "$back"/* .; rmdir "$back"; sync -f .' put "$DATA" "$1" <"$STATE/copies/$1/data.tar"
+  as_server bash -c 'set -e; cd "$1"
+    for old in update-replaced-*; do [[ $old == "update-replaced-$2-"* ]] || rm -rf -- "./${old:?}"; done
+    rm -rf .update-restore; mkdir -m 0700 .update-restore; tar -xf - -C .update-restore
+    [[ -f .update-restore/statev2.sqlite ]]; sync -f .update-restore' unpack "$DATA" "$1" <"$STATE/copies/$1/data.tar"
+}
+
+# Points `current` at a version, along with the data unpacked from COPY if one is named. What that
+# replaces is kept beside it, in update-replaced-<copy>-<n>: a folder of its own each time, so
+# starting over after a cut loses nothing.
+put_version() {
+  local version=$1 from=$2
+  ln -sfn "versions/$version" "$ROOT/current.new" || return 1
+  if [[ -n $from ]]; then
+    journal restoring || return 1
+    # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+    as_server bash -c 'set -e; cd "$1"; n=1
+      while ! mkdir -m 0700 "update-replaced-$2-$n"; do ((n += 1, n < 100)); done 2>/dev/null
+      for f in statev2.sqlite statev2.sqlite-wal statev2.sqlite-shm settings.json keybindings.json; do
+        [[ ! -e $f && ! -L $f ]] || mv -- "$f" "update-replaced-$2-$n/"; done
+      mv -- .update-restore/* .; rmdir .update-restore; sync -f .' put "$DATA" "$from" </dev/null || return 1
+  fi
+  mv -Tf "$ROOT/current.new" "$ROOT/current" && sync "$ROOT"
 }
 
 # Finishes what the journal says was cut short, the way back. It ends with the server started.
 undo() {
-  local STAGE='' COPY='' ok=1
+  local STAGE='' COPY='' ok=1 old
   # shellcheck source=/dev/null
   . "$STATE/journal"
-  copy=$COPY
+  copy=$COPY old=${COPY#*-}
   say "The update stopped at '$STAGE': putting the server back"
+  # With `current` moved, a restart of the machine started the new version.
+  if [[ $STAGE == switching && $(installed_commit) != "$old" ]]; then STAGE=started; fi
   if [[ $STAGE == started ]] && answers; then
     say "The server answers after all, so $(installed_commit) stays. Its database may hold new work."
     rm -f "${STATE:?}/journal"
     return 0
   fi
-  if [[ $STAGE == switching || $STAGE == started ]]; then
-    systemctl stop "$SERVICE" || true
-    put_programs "$STATE/copies/$copy/bin" "${copy#*-}" || ok=0
-    if [[ $STAGE == started ]]; then
-      put_data "$copy" || ok=0
-    fi
-    restart_services || ok=0
-    ((!ok)) || journal undone
+  case $STAGE in
+    switching) put_programs "$STATE/copies/$copy/bin" || ok=0 ;;
+    started | restoring)
+      { systemctl stop "$SERVICE" && unpack_data "$copy" && put_programs "$STATE/copies/$copy/bin" &&
+        put_version "$old" "$copy"; } || ok=0
+      ;;
+  esac
+  if ((ok)); then
+    [[ $STAGE == stopping ]] || { journal undone || true; restart_services || ok=0; }
+    start_server || ok=0
+  elif as_server test -e "$DATA/statev2.sqlite" </dev/null; then
+    systemctl start "$SERVICE" || true
+  else
+    say "$NAME: the server stays stopped: without its database it would begin an empty one" >&2
   fi
-  if ((ok)) && start_server; then
+  if ((ok)); then
     say "The server runs $(installed_commit) again, with its database as it was"
     rm -rf "${STATE:?}/journal" "${STATE:?}/copies/${copy:?}" "${STATE:?}/copies/${copy:?}.partial"
     return 0
   fi
-  # A machine that is shutting down starts nothing: the next run goes on from here.
-  if ((ok)) && [[ $(systemctl is-system-running) != stopping ]]; then rm -f "${STATE:?}/journal"; fi
-  systemctl start "$SERVICE" || true
   say "$NAME: THE SERVER IS NOT BACK. The copy from before is $STATE/copies/$copy;" \
-    "journalctl --unit $SERVICE says what the server says" >&2
+    "journalctl --unit $SERVICE says what the server says. sudo $NAME --recover tries again." >&2
   return 1
 }
 
 switch() {
-  step "Put in $commit: the server and the workflow files, and each of the loop's programs that differs" || return 0
+  local with=''
+  [[ -z $from ]] || with=", with the database and settings of $from"
+  step "Put in $commit: the server and the workflow files, and each of the loop's programs that differs$with" ||
+    return 0
   journal switching
-  put_programs "$bin" "$commit" || die "couldn't put in the programs"
+  put_programs "$bin" || die "couldn't put in the programs"
   restart_services || die "a service of the loop didn't start with its new program"
+  [[ -z $from ]] || unpack_data "$from" || die "couldn't unpack the database of $from"
+  put_version "$commit" "$from" || die "couldn't put in the server"
 }
 
 start_new() {
   local since
-  if ((old_database)); then
-    ! step "Put back the database and settings of $from" || {
-      journal started
-      put_data "$from" || die "couldn't put back the database of $from"
-    }
-  fi
   step "Start $SERVICE and wait for it to answer, $START_SECONDS seconds at most" || return 0
   journal started
   since=$(date +%s)
@@ -486,7 +512,12 @@ inside() {
   copy=''
   if [[ -e $STATE/journal ]]; then
     ((!dry)) || die "an earlier update was cut short; the next run, or --recover, puts the server back"
-    undo || say "Going on, since a new version may be what helps"
+    # `after` does it.
+    [[ $mode != recover ]] || return 0
+    if ! undo; then
+      grep -qx STAGE=undone "$STATE/journal" || die "the server has to be back first; no update was begun"
+      say "Going on, since a new version may be what helps"
+    fi
   fi
   if [[ $mode == recover ]]; then
     say "No update is unfinished"
@@ -512,6 +543,7 @@ inside() {
       die "nothing changed: the database took steps since that $commit doesn't know. With --old-database," \
         "the one of ${from%%-*} (UTC) goes back, and what was done since then is only in a new copy."
     fi
+    ((old_database)) || from=''
   else
     bin=$ROOT/versions/$commit/bin
     check_commit
@@ -524,6 +556,8 @@ inside() {
   copy=$(date -u +%Y%m%dT%H%M%SZ)-$installed
   while :; do
     wait_idle
+    # The database may have grown while it waited.
+    ((dry)) || check_room
     stop_server
     # Something may have started between the look and the stop.
     ((!dry)) || break
@@ -542,7 +576,7 @@ inside() {
 # After the work ended in any way, also killed: the unit's ExecStopPost.
 after() {
   local failed=0
-  ((!$1)) || return 0
+  [[ $1 != 1 ]] || return 0
   systemctl stop "$NAME-build.service" 2>/dev/null || true
   if [[ -e $STATE/journal ]]; then undo || failed=1; fi
   prune
@@ -593,8 +627,9 @@ main() {
   cd /
   case ${1:-} in
     --inside | --after)
-      # Only systemd can put a process in this unit, so no caller reaches these with sudo.
-      [[ $(</proc/self/cgroup) == *"/$NAME.service" ]] || usage
+      # For root's systemd alone, never by sudo, which always sets SUDO_UID. The cgroup's whole path
+      # counts: anyone's own systemd can have a unit of this name further down.
+      [[ -z ${SUDO_UID:-} && $(</proc/self/cgroup) == "0::/system.slice/$NAME.service" ]] || usage
       read_config
       exec 9>"$STATE/lock"
       flock -w 30 9 || die "another update is at work"

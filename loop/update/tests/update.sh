@@ -127,6 +127,7 @@ systemctl restart v3studio
 sleep 2
 runs "$first"
 answer | grep -q '"workflows":"/opt/v3studio/current/loop/workflows"' || fail "the workflow files aren't root's"
+says "sets LOOP_PROJECTS to its path"
 [[ ! -e /opt/v3studio/current/loop/workflows/projects.json ]] || fail "it copied the user's own config"
 [[ -z $(find /opt/v3studio ! -user root -o ! -type l -perm /022) ]] || fail "others can change the server"
 "$setup" >"$out" 2>&1 || fail "the setup run again"
@@ -150,6 +151,16 @@ for bad in main "${second:0:12}" "$clone" ../../x "$second;id" "--inside" "--aft
   refused usage "$bad"
 done
 refused usage --inside update 0 0 "$second" 0
+# A unit with this one's name, but not in its place, as in a user's own systemd; and what the server's
+# user may have left running in the real one.
+for slice in other system; do
+  mode="--after a[\$(touch\${IFS}/tmp/evil-ran)]"
+  # shellcheck disable=SC2086 # The words of one command.
+  ! systemd-run --quiet --wait --collect --pipe --slice="$slice.slice" --unit=v3studio-update --uid=studio \
+    --expand-environment=no /usr/bin/sudo -n v3studio-update $mode >"$out" 2>&1 || fail "it took $mode in $slice.slice"
+  says usage
+done
+[[ ! -e /tmp/evil-ran ]] || fail "the caller ran something as root"
 refused usage "$second" "$first"
 refused usage --old-database "$second"
 
@@ -183,6 +194,9 @@ for step in "would: Fetch and build" "would: Stop" "would: Copy" "would: Put in"
 [[ $(pid v3studio) == "$before" && -z $(copies) && ! -e /opt/v3studio/versions/$second ]] || fail "it did something"
 runs "$first"
 
+test_ "a log that can't be written skips no step"
+bash -c '. /usr/local/sbin/v3studio-update; step x' >/dev/full 2>/dev/null || fail "it took a step for a dry run's"
+
 # --- An update ---
 
 test_ "a caller's environment and folders change nothing of what is built; a new lockfile's packages come along"
@@ -214,6 +228,9 @@ cmp -s /usr/local/bin/loop-warden "/opt/v3studio/current/bin/loop-warden" || fai
 update "$second" || fail "the same commit again"
 says "is what is installed"
 refused "use --back" "$first"
+touch /srv/checks/no-compare
+refused "GitHub didn't answer" "$first"
+rm /srv/checks/no-compare
 
 test_ "a build that fails, or leaves more than files, changes nothing"
 before=$(pid v3studio)
@@ -356,5 +373,56 @@ runs "$fifth"
 "$work/loop/update/setup.sh" >"$out" 2>&1 || fail "the setup from the new checkout"
 update "$unit" || fail "the update after the setup"
 runs "$unit"
+
+# --- After a power cut ---
+
+# As a cut leaves it: the journal at a stage, and the server started again by the machine.
+cut_at() { printf 'STAGE=%s\nCOPY=%s\n' "$1" "$2" >"$state/journal"; }
+newest=$(copies | tail -n 1)
+
+test_ "cut while the server's link moved, it puts back the old version, with the old database"
+sql "INSERT INTO notes VALUES ('after the cut')"
+systemctl stop v3studio
+cut_at switching "$newest"
+update --recover || fail "the recovery"
+runs "$fifth"
+[[ $(sql "SELECT count(*) FROM notes WHERE note = 'after the cut'") == 0 ]] || fail "the old database isn't back"
+grep -aq 'after the cut' "$data/update-replaced-$newest-1"/* || fail "it didn't keep what it replaced"
+
+test_ "cut while a database went back, it starts over although the server answers, and keeps what was there"
+update "$unit" || fail "the update again"
+newest=$(copies | tail -n 1)
+sql "INSERT INTO notes VALUES ('on a database half back')"
+as_studio mkdir "$data/update-replaced-$newest-1"
+cut_at restoring "$newest"
+refused "cut short" --dry-run "$fifth"
+update --recover || fail "the recovery"
+runs "$fifth"
+[[ $(sql "SELECT count(*) FROM notes WHERE note = 'on a database half back'") == 0 ]] || fail "the database isn't back"
+grep -aq 'on a database half back' "$data/update-replaced-$newest-2"/* || fail "it didn't keep what was there"
+
+test_ "a server that doesn't come back isn't forgotten, and no database is begun in place of a lost one"
+update "$unit" || fail "the update again"
+newest=$(copies | tail -n 1)
+printf '[Service]\nExecStartPre=/bin/false\n' |
+  install -D -m 0644 /dev/stdin /etc/systemd/system/v3studio.service.d/test.conf
+systemctl daemon-reload
+systemctl stop v3studio
+cut_at started "$newest"
+refused "THE SERVER IS NOT BACK" --recover
+grep -q STAGE=undone "$state/journal" || fail "it forgot"
+rm /etc/systemd/system/v3studio.service.d/test.conf
+systemctl daemon-reload
+systemctl stop v3studio
+mv "$state/copies/$newest" /srv/copy
+as_studio mkdir "$data/away"
+as_studio bash -c "mv $data/statev2.sqlite* $data/away/"
+cut_at restoring "$newest"
+refused "begin an empty one" --recover
+[[ ! -e $data/statev2.sqlite ]] || fail "it began an empty database"
+mv /srv/copy "$state/copies/$newest"
+update --recover || fail "the recovery"
+runs "$fifth"
+[[ $(sql "SELECT count(*) FROM notes WHERE note = 'from the first version'") == 1 ]] || fail "the database isn't back"
 
 echo "update.sh: passed"

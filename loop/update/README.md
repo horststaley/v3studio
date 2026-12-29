@@ -44,7 +44,7 @@ Not trusted:
 | 4. Waits until no agent works: no workflow step of an agent, no thread's turn, no box                                                                                          | Nothing changed; it names what is at work                                                              |
 | 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                        | The server starts again                                                                                |
 | 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                   | The server starts again                                                                                |
-| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed | The old programs go back, and the server starts. The database was never touched                        |
+| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
 | 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                               | The old programs, database and settings go back, and the server starts. It prints what the server said |
 | 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                      | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
 
@@ -81,8 +81,11 @@ sudo systemctl restart v3studio    # when no agent is at work
 
 It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
 tracks and what was built from them, so no config or key in the checkout comes along), points the service
-at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule. The service must
-name its `LOOP_PROJECTS` file: a `projects.json` beside `ticket.ts` stays in the old checkout.
+at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule.
+
+**Before the restart, the service must set `LOOP_PROJECTS` to its projects file.** A `projects.json` beside
+`ticket.ts` stays in the old checkout, where the server no longer looks, and without one no ticket starts a
+workflow. The setup says so if it finds one there.
 
 From then on the server's program and its workflow files are root's. V3 Studio can no longer change a
 workflow file from the app, and "touch `ticket.ts`" needs `sudo`:
@@ -108,7 +111,11 @@ change you made there by hand doesn't stop an update, and isn't looked at.
 - A busy loop may leave no moment without an agent. Then the wait runs out and nothing changes. A thread
   that waits for an answer counts as at work.
 - After a power cut in the middle, the server starts with the version it was at. The next run, or
-  `--recover`, puts it right.
+  `--recover`, puts it right, without waiting for agents. If a database was just being put back, that starts
+  over: what the server did since the cut is then only in `userdata/update-replaced-…`.
+- If the way back fails too, say on a full disk, the command says so. The next run or `--recover` tries
+  again. The server stays stopped only if it can't start, or if its database is missing, since it would
+  begin an empty one.
 - The server's own user could answer in the server's place, or change its database, at any time. That can
   make an update look better or worse than it went. It gives no more than that user has.
 
@@ -119,4 +126,4 @@ change you made there by hand doesn't stop an update, and isn't looked at.
 It covers each refusal, a hostile caller, a changed lockfile, a build that fails or leaves odd files,
 agents at work, a second update, a version that crashes, an update killed midway, a warden that doesn't
 start, planted links, going back with and without the old database, the three copies, an empty workflow
-list, and a changed unit file.
+list, a changed unit file, and a recovery from what a power cut leaves.

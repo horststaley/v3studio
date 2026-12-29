@@ -70,6 +70,10 @@ ExecStart=${exec_start//"$clone/apps/"/"$ROOT/current/apps/"}
 Environment=T3CODE_WORKFLOWS=$ROOT/current/loop/workflows
 END
   systemctl daemon-reload
+  if as_server test -e "$clone/loop/workflows/projects.json" </dev/null; then
+    say "Note: $clone/loop/workflows/projects.json isn't found by itself any more. Unless $SERVICE sets" \
+      "LOOP_PROJECTS to its path, no ticket starts a workflow."
+  fi
   say "$SERVICE starts from $ROOT/current from its next start on. When no agent is at work:" \
     "sudo systemctl restart $SERVICE"
 fi
