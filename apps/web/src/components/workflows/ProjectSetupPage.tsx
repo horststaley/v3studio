@@ -39,7 +39,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { ProjectSetupNext, ProjectSetupNotes, ProjectSetupParts } from "./ProjectSetupOutcome";
-import { useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
+import { useIsTooOldToSetUp, useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
 import { WorkflowSettingsMore } from "./WorkflowSettingsMore";
 import { FieldControl, FieldRow } from "./WorkflowSettingsPage";
 
@@ -61,6 +61,7 @@ export function ProjectSetupPage({
   const project = useProjects().find(
     (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
   );
+  const tooOld = useIsTooOldToSetUp(environmentId);
   return (
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
       <WorkspacePageContainer>
@@ -75,10 +76,14 @@ export function ProjectSetupPage({
             </T>
           </p>
         </div>
-        <SettingsSection title={<T context="heading: the project to set up">The project</T>}>
-          <ProjectRow environmentId={environmentId} projectId={projectId} onPick={onPick} />
-        </SettingsSection>
-        {project === undefined ? null : (
+        {tooOld ? (
+          <TooOld />
+        ) : (
+          <SettingsSection title={<T context="heading: the project to set up">The project</T>}>
+            <ProjectRow environmentId={environmentId} projectId={projectId} onPick={onPick} />
+          </SettingsSection>
+        )}
+        {tooOld || project === undefined ? null : (
           <PickedProject
             key={project.id}
             environmentId={environmentId}
@@ -188,12 +193,7 @@ function PickedProject({
         <Message title={gt`This server's workflows can't be read now`} text={setup.problem} />
       );
     case "old-server":
-      return (
-        <Message
-          title={gt`This server can't set up projects yet`}
-          text={gt`Update V3 Studio on it, then come back here.`}
-        />
-      );
+      return <TooOld />;
     case "no-rights":
       return (
         <Message
@@ -294,6 +294,16 @@ function PickedProject({
         />
       );
   }
+}
+
+function TooOld() {
+  const gt = useGT();
+  return (
+    <Message
+      title={gt`This server can't set up projects yet`}
+      text={gt`Update V3 Studio on it, then come back here.`}
+    />
+  );
 }
 
 function Working({ children }: { readonly children: ReactNode }) {
@@ -521,6 +531,7 @@ function Choices({
             problems={[
               ...problemsOf(null),
               ...(draft.setupProblem === null ? [] : [draft.setupProblem]),
+              ...(draft.proposalProblem === null ? [] : [draft.proposalProblem.text]),
             ]}
           />
           <div className="flex flex-wrap items-center gap-3">

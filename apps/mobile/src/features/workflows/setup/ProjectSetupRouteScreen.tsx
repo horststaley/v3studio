@@ -43,7 +43,7 @@ import { MoreSettings } from "../settings/WorkflowSettingsMore";
 import { FieldBlock } from "../settings/WorkflowSettingsRouteScreen";
 import { workflowSettingsServers } from "../settings/workflowSettingsServer.logic";
 import { ProjectSetupNext, ProjectSetupNotes, ProjectSetupParts } from "./ProjectSetupOutcome";
-import { useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
+import { useIsTooOldToSetUp, useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
 
 export type ProjectSetupParams = {
   readonly environmentId: string;
@@ -60,6 +60,7 @@ export function ProjectSetupRouteScreen({ route }: StaticScreenProps<ProjectSetu
     (candidate) =>
       candidate.environmentId === environmentId && candidate.id === route.params.projectId,
   );
+  const tooOld = useIsTooOldToSetUp(environmentId);
   return (
     <SettingsScreen title={gt`Set up a project`}>
       <ScreenScrollView
@@ -77,8 +78,10 @@ export function ProjectSetupRouteScreen({ route }: StaticScreenProps<ProjectSetu
             yes: nothing is set up before that.
           </T>
         </Text>
-        <ProjectSection environmentId={environmentId} picked={project} />
-        {project === undefined ? null : (
+        <ProjectSection environmentId={environmentId} picked={project} tooOld={tooOld} />
+        {tooOld ? (
+          <TooOld />
+        ) : project === undefined ? null : (
           <PickedProject
             key={`${environmentId}/${project.id}`}
             environmentId={environmentId}
@@ -95,8 +98,11 @@ export function ProjectSetupRouteScreen({ route }: StaticScreenProps<ProjectSetu
 function ProjectSection({
   environmentId,
   picked,
+  tooOld,
 }: {
   readonly environmentId: EnvironmentId;
+  /** Only another server helps then. */
+  readonly tooOld: boolean;
   readonly picked: { readonly id: ProjectId; readonly title: string } | undefined;
 }) {
   const gt = useGT();
@@ -110,12 +116,14 @@ function ProjectSection({
   const canCreate = useEnvironmentServerConfig(environmentId)?.newProjectsRoot !== undefined;
   const pick = (params: ProjectSetupParams) =>
     navigation.setParams({ projectId: undefined, ...params });
+  const choosesServer = servers.length > 1 && server !== undefined;
+  if (tooOld && !choosesServer) return null;
   return (
     <SettingsSection
       title={gt({ context: "heading: the project to set up" })`The project`}
       separated
     >
-      {servers.length < 2 || server === undefined ? null : (
+      {!choosesServer ? null : (
         <SelectRow
           label={gt`Environment`}
           value={server.label}
@@ -127,7 +135,7 @@ function ProjectSection({
           onSelect={(id) => pick({ environmentId: id })}
         />
       )}
-      {projects.length === 0 ? null : (
+      {tooOld || projects.length === 0 ? null : (
         <SelectRow
           label={gt`Project`}
           value={picked?.title ?? gt`Choose a project`}
@@ -141,12 +149,14 @@ function ProjectSection({
           onSelect={(projectId) => pick({ environmentId, projectId })}
         />
       )}
-      <AddRow
-        icon="folder.badge.plus"
-        label={gt`Another repository`}
-        onPress={() => navigation.navigate("AddProject", { environmentId })}
-      />
-      {canCreate ? (
+      {tooOld ? null : (
+        <AddRow
+          icon="folder.badge.plus"
+          label={gt`Another repository`}
+          onPress={() => navigation.navigate("AddProject", { environmentId })}
+        />
+      )}
+      {canCreate && !tooOld ? (
         <AddRow
           icon="plus"
           label={gt`New repository`}
@@ -212,12 +222,7 @@ function PickedProject({
         <Message title={gt`This server's workflows can't be read now`} text={setup.problem} />
       );
     case "old-server":
-      return (
-        <Message
-          title={gt`This server can't set up projects yet`}
-          text={gt`Update V3 Studio on it, then come back here.`}
-        />
-      );
+      return <TooOld />;
     case "no-rights":
       return (
         <Message
@@ -302,6 +307,16 @@ function PickedProject({
         />
       );
   }
+}
+
+function TooOld() {
+  const gt = useGT();
+  return (
+    <Message
+      title={gt`This server can't set up projects yet`}
+      text={gt`Update V3 Studio on it, then come back here.`}
+    />
+  );
 }
 
 function Working({ text }: { readonly text: string }) {
@@ -530,6 +545,7 @@ function Choices({
             problems={[
               ...problemsOf(null),
               ...(draft.setupProblem === null ? [] : [draft.setupProblem]),
+              ...(draft.proposalProblem === null ? [] : [draft.proposalProblem.text]),
             ]}
           />
           <Button

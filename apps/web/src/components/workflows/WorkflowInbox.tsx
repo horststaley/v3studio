@@ -1,3 +1,4 @@
+import { offersFirstSetup } from "@t3tools/client-runtime/project-setup";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -32,7 +33,6 @@ import {
 } from "@t3tools/client-runtime/workflow-list";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
   type WorkflowRunReference,
   type WorkflowRunSubject,
@@ -1028,9 +1028,8 @@ export function WorkflowInbox({
       }
     />
   );
-  // A list whose one entry is a setup under way has it to show instead.
-  const setsUp = snapshot?.runs.some((run) => run.workflow === PROJECT_SETUP_WORKFLOW) === true;
-  const noneSetUp = projectsSetUp?.size === 0 && !setsUp;
+  const noneSetUp =
+    projectsSetUp?.size === 0 && snapshot !== undefined && offersFirstSetup(snapshot);
   const setUpButton = (
     <Button size="lg" onClick={() => onSetUpProject(null)}>
       <PlusIcon />
@@ -1141,6 +1140,16 @@ export function WorkflowInbox({
           </div>
           {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
               the whole pane, clipped at its edges. */}
+          {noneSetUp && filter === "" ? (
+            <div className="flex flex-col items-center gap-4 px-6 py-10 text-center text-sm text-muted-foreground">
+              <p>
+                <T>
+                  Set up a project, and agents work on its tickets while you decide what matters.
+                </T>
+              </p>
+              {setUpButton}
+            </div>
+          ) : null}
           {snapshot === undefined ? (
             <div role="status" aria-label={gt`Loading workflow runs`} className="flex-1 py-1">
               {SKELETON_ROWS.map((index) => (
@@ -1152,16 +1161,7 @@ export function WorkflowInbox({
                 </div>
               ))}
             </div>
-          ) : items.length === 0 && noneSetUp && filter === "" ? (
-            <div className="flex flex-1 flex-col items-center gap-4 px-6 py-10 text-center text-sm text-muted-foreground">
-              <p>
-                <T>
-                  Set up a project, and agents work on its tickets while you decide what matters.
-                </T>
-              </p>
-              {setUpButton}
-            </div>
-          ) : items.length === 0 ? (
+          ) : items.length === 0 && noneSetUp && filter === "" ? null : items.length === 0 ? (
             <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
               {filter !== ""
                 ? gt`No run matches the filter.`

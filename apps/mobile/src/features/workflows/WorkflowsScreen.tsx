@@ -1,4 +1,4 @@
-import { canSetUpProjects } from "@t3tools/client-runtime/project-setup";
+import { offersFirstSetup } from "@t3tools/client-runtime/project-setup";
 import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
 import {
   workflowList,
@@ -15,7 +15,6 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type { WorkflowSummary } from "@t3tools/contracts/workflow";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -361,7 +360,9 @@ function FirstSetup(props: {
   const { environmentId } = props;
   const gt = useGT();
   const navigation = useNavigation();
-  if (useProjectsSetUp(environmentId)?.size !== 0) return props.children;
+  const setUp = useProjectsSetUp(environmentId);
+  if (setUp === undefined) return null;
+  if (setUp?.size !== 0) return props.children;
   return (
     <EmptyState
       variant="plain"
@@ -438,13 +439,8 @@ function WorkflowRuns() {
       workflows={workflows}
     />
   ));
-  // A server whose list has a setup under way has that to show instead.
   const firstSetups = sections.flatMap(({ environment, snapshot }) =>
-    snapshot !== null &&
-    canSetUpProjects(snapshot) &&
-    !snapshot.runs.some((run) => run.workflow === PROJECT_SETUP_WORKFLOW)
-      ? [environment]
-      : [],
+    snapshot !== null && offersFirstSetup(snapshot) ? [environment] : [],
   );
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
   const opening = withRuns.some(({ snapshot }) => workflowListOpensOn(snapshot) === "running")
@@ -469,6 +465,14 @@ function WorkflowRuns() {
       ? []
       : [{ environment, snapshot, list }];
   });
+  const noRuns =
+    withRuns.length === 0 && starts.length === 0 && settled ? (
+      <EmptyState
+        variant="plain"
+        title={gt`No workflow runs yet`}
+        detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Edit workflow code.`}
+      />
+    ) : null;
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -495,21 +499,19 @@ function WorkflowRuns() {
               ]
             : [],
       )}
-      {firstSetups.map(({ environmentId, label }) => (
+      {firstSetups.map(({ environmentId, label }, index) => (
         <FirstSetup
           key={`setup:${environmentId}`}
           environmentId={environmentId}
           label={environments.length > 1 ? label : null}
-        />
+        >
+          {index === 0 ? noRuns : null}
+        </FirstSetup>
       ))}
       {withRuns.length === 0 ? (
-        starts.length > 0 || firstSetups.length > 0 ? null : settled ? (
-          <EmptyState
-            variant="plain"
-            title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Edit workflow code.`}
-          />
-        ) : null
+        firstSetups.length > 0 ? null : (
+          noRuns
+        )
       ) : (
         <>
           <View className="px-5 pb-2 pt-3">

@@ -14,6 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   completeSetupChoices,
   dailyAmounts,
+  offersFirstSetup,
   projectSetupDraftAtom,
   projectSetupForm,
   projectSetupRuns,
@@ -254,7 +255,10 @@ describe("one setup at a time", () => {
     );
     await Promise.all([startProposal(starter), startProposal(starter)]);
     expect(sent).toHaveLength(1);
-    expect(draft()).toMatchObject({ proposal: null, proposalProblem: "Not now." });
+    expect(draft()).toMatchObject({ proposal: null, proposalProblem: { text: "Not now." } });
+    // It had started after all.
+    const runs = { proposal: asked(1), setup: null };
+    expect(settledSetupDraft(draft(), runs).proposalProblem).toBeNull();
     await startProposal(starter);
     expect(sent).toHaveLength(2);
   });
@@ -345,12 +349,32 @@ describe("where a project stands", () => {
     const lost = { ...draft, setup: { key: "k", before: null, choices, lost: true } };
     expect(view([proposed], { draft: lost })).toMatchObject({ locked: true, values: choices });
     expect(view([proposed, setup(5, refused)], { draft: lost })).toMatchObject({ locked: false });
+    // Also when the project was set up before, where the page would else say it is.
+    const before = { ...draft, setup: { ...lost.setup, before: "setup-1" } };
+    expect(view([setup(1, ready), proposed], { ...inSettings, draft: before })).toMatchObject({
+      kind: "choose",
+      locked: true,
+    });
   });
 
-  it("reads the state of a result the list cut short", () => {
-    const cut = `${JSON.stringify(incomplete).slice(0, 40)}…`;
-    expect(projectSetupState(setup(1, cut))).toBe("incomplete");
-    expect(projectSetupState(setup(1, '{"parts":[{"title":"The…'))).toBeNull();
+  // Which is all that a list of runs has of a long result.
+  it("knows an unfinished setup by the state alone, and waits for the rest of it", () => {
+    const short = { ...setup(5, ""), result: { state: "incomplete" } };
+    expect(projectSetupState(short)).toBe("incomplete");
+    expect(unfinishedSetupOf(short, [short])).toBe("p1");
+    const unread = { data: null, problem: null };
+    const again = { ...asked(6), result: proposed.result };
+    const details = { proposal: { data: { run: again, steps: [] }, problem: null }, setup: unread };
+    expect(view([again, short], { details: details as never })).toEqual({ kind: "loading" });
+  });
+
+  it("offers the first setup until one is under way or left unfinished", () => {
+    const offers = (...runs: ReadonlyArray<WorkflowRun>) =>
+      offersFirstSetup({ workflows: both, runs });
+    expect(offers(asked(1), setup(1, refused))).toBe(true);
+    expect(offers({ ...setup(1, ""), ...under })).toBe(false);
+    expect(offers(setup(1, incomplete))).toBe(false);
+    expect(offersFirstSetup({ workflows: [], runs: [] })).toBe(false);
   });
 
   it("takes the latest runs of that project alone", () => {

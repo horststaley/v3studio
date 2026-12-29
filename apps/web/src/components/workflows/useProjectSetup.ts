@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
+  canSetUpProjects,
   projectSetupDraftAtom,
   type ProjectSetupStarter,
   projectSetupRuns,
@@ -40,6 +41,15 @@ export function useProjectsSetUp(environmentId: EnvironmentId) {
   return settings.error === null ? undefined : null;
 }
 
+/** Whether this server is known to be too old to set projects up. */
+export function useIsTooOldToSetUp(environmentId: EnvironmentId) {
+  const snapshot = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId, input: {} }),
+    useMessages(),
+  );
+  return snapshot.data !== null && !canSetUpProjects(snapshot.data);
+}
+
 /** Turns a project on in one press; `turnOn` is null where this connection can't. */
 export function useTurnOnProject(environmentId: EnvironmentId, projectId: ProjectId) {
   const m = useMessages();
@@ -75,7 +85,8 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
   const m = useMessages();
   const registry = useContext(RegistryContext);
   const [openedMs] = useState(() => toServerClock(environmentId, Date.now()));
-  const [again, setAgain] = useState(false);
+  // The setup the owner wants to look at again, null for none before it: a later one ends that.
+  const [again, setAgain] = useState<string | null>();
   const snapshot = useEnvironmentQuery(
     serverEnvironment.workflowsLive({ environmentId, input: {} }),
     m,
@@ -111,7 +122,7 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
     clone: clones._tag === "Initial" ? "pending" : clone,
     canStart,
     openedMs,
-    again,
+    again: again !== undefined && again === (runs.setup?.runId ?? null),
   });
   const starter: ProjectSetupStarter = {
     registry,
@@ -139,12 +150,9 @@ export function useProjectSetup(environmentId: EnvironmentId, projectId: Project
     /** The server is reached; without it a list shown may be old. */
     problem: snapshot.data === null ? snapshot.error : null,
     look: ask,
-    lookAgain: () => setAgain(true),
+    lookAgain: () => setAgain(runs.setup?.runId ?? null),
     edit: (change: Partial<ProjectSetupValues>) =>
       registry.set(atom, withSetupEdit(settledSetupDraft(registry.get(atom), runs), change)),
-    start: async (choices: ProjectSetupChoices) => {
-      setAgain(false);
-      return startProjectSetup(starter, choices);
-    },
+    start: (choices: ProjectSetupChoices) => startProjectSetup(starter, choices),
   };
 }

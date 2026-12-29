@@ -83,6 +83,9 @@ export const projectSetupRuns = (
 
 const decodeProposal = Schema.decodeUnknownOption(ProjectProposal);
 const decodeResult = Schema.decodeUnknownOption(ProjectSetupResult);
+const decodeState = Schema.decodeUnknownOption(
+  Schema.Struct({ state: Schema.Literals(["ready", "incomplete", "refused", "declined"]) }),
+);
 
 /** What the server proposes for a project; null while its run has no result, or one unreadable. */
 export const readProposal = (run: Pick<WorkflowRun, "result">): ProjectProposal | null =>
@@ -95,8 +98,8 @@ export const readSetupResult = (run: Pick<WorkflowRun, "result">): ProjectSetupR
 export type ProjectSetupState = ProjectSetupResult["state"] | "running" | "stopped";
 
 /**
- * Where a setup's run stands; `stopped` for one that ended before it came to a result. Null when
- * the list cut its result so short that only the run itself says.
+ * Where a setup's run stands; `stopped` for one that ended before it came to a result. A list of
+ * runs has only the state of a long result.
  */
 export function projectSetupState(
   run: Pick<WorkflowRun, "status" | "result">,
@@ -105,14 +108,7 @@ export function projectSetupState(
     return "running";
   }
   if (run.status !== "completed") return "stopped";
-  const result = readSetupResult(run);
-  if (result !== null) return result.state;
-  // Quotes inside a string are escaped in JSON, so this finds the key and never a text about it.
-  const cut =
-    typeof run.result === "string"
-      ? /"state":\s*"(ready|incomplete|refused|declined)"/.exec(run.result)?.[1]
-      : undefined;
-  return (cut as ProjectSetupResult["state"] | undefined) ?? null;
+  return Option.getOrNull(decodeState(run.result))?.state ?? null;
 }
 
 /** Whether a run is a setup that came to its end with something still missing. */
@@ -136,6 +132,20 @@ export function unfinishedSetupOf(
     ? project
     : null;
 }
+
+/**
+ * Whether a server with no project set up should offer the first one above all else: it can set
+ * projects up, and its list has no setup to go on with instead.
+ */
+export const offersFirstSetup = (
+  snapshot: Pick<WorkflowRunsSnapshot, "workflows" | "runs">,
+): boolean =>
+  canSetUpProjects(snapshot) &&
+  !snapshot.runs.some(
+    (run) =>
+      run.workflow === PROJECT_SETUP_WORKFLOW &&
+      (run.endedAt === null || unfinishedSetupOf(run, snapshot.runs) !== null),
+  );
 
 /** A project's entry in the settings, and whether its dispatcher starts work by itself. */
 export interface ProjectInSettings {
@@ -198,7 +208,8 @@ export interface ProjectSetupDraft {
     | null;
   readonly setupProblem: string | null;
   readonly proposal: ProjectSetupSent | null;
-  readonly proposalProblem: string | null;
+  /** Why a proposal didn't start, for as long as the latest is still the one `before` it. */
+  readonly proposalProblem: { readonly text: string; readonly before: string | null } | null;
 }
 
 const EMPTY_DRAFT: ProjectSetupDraft = {
@@ -236,11 +247,15 @@ export function settledSetupDraft(
     sent !== null && run !== null && run.runId !== sent.before;
   const setup = seen(draft.setup, runs.setup);
   const proposal = seen(draft.proposal, runs.proposal);
-  return setup || proposal
+  const { proposalProblem } = draft;
+  const over =
+    proposalProblem !== null && proposalProblem.before !== (runs.proposal?.runId ?? null);
+  return setup || proposal || over
     ? {
         ...draft,
         ...(setup ? { setup: null, setupProblem: null } : {}),
         ...(proposal ? { proposal: null } : {}),
+        ...(over ? { proposalProblem: null } : {}),
       }
     : draft;
 }
@@ -286,9 +301,12 @@ export async function startProposal(starter: ProjectSetupStarter): Promise<void>
   registry.set(draft, {
     ...now,
     proposal: null,
-    proposalProblem: isAtomCommandInterrupted(result)
-      ? starter.resolve(msg("V3 Studio couldn't reach the server."))
-      : atomCommandFailureMessage(result, starter.resolve),
+    proposalProblem: {
+      text: isAtomCommandInterrupted(result)
+        ? starter.resolve(msg("V3 Studio couldn't reach the server."))
+        : atomCommandFailureMessage(result, starter.resolve),
+      before: sent.before,
+    },
   });
 }
 
@@ -420,12 +438,15 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
   if (setup !== null && setup.endedAt === null) return { kind: "running", run: setup };
   if (draft.setup !== null && !draft.setup.lost) return { kind: "running", run: null };
   const state = setup === null ? null : projectSetupState(setup);
-  if (sources.settings === undefined || (setup !== null && state === null && own === undefined)) {
+  const short = setup?.status === "completed" && readSetupResult(setup) === null;
+  if (sources.settings === undefined || (short && own === undefined)) {
     if (details.setup.problem === null) return { kind: "loading" };
   }
   const settings = sources.settings?.get(project) ?? null;
   const setUp = settings !== null || sources.settings == null;
-  if (!sources.again && ((state === "ready" && setUp) || (setup === null && settings !== null))) {
+  const isSetUp = (state === "ready" && setUp) || (setup === null && settings !== null);
+  // A setup whose reply was lost may have started: only sending it again says.
+  if (isSetUp && !sources.again && draft.setup === null) {
     return { kind: "ready", settings };
   }
   if (!sources.canStart) return { kind: "no-rights" };
@@ -434,7 +455,7 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
   if (asked === null) {
     return draft.proposalProblem === null
       ? { kind: "looking", ask: true }
-      : { kind: "no-proposal", why: draft.proposalProblem };
+      : { kind: "no-proposal", why: draft.proposalProblem.text };
   }
   if (asked.endedAt === null && asked.status !== "paused") return { kind: "looking", ask: false };
   if (asked.status !== "completed") return { kind: "no-proposal", why: asked.detail };
