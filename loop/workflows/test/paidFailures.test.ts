@@ -48,16 +48,15 @@ describe("a paid experiment without a result", () => {
     expect(commands(read.over).filter((command) => command === "go")).toHaveLength(2);
   });
 
-  it("is stopped, unloaded and not tried again when it fails in any part", async () => {
-    const read = await wholes({
-      train: failsIn("train"),
-      load: failsIn("load"),
-      score: failsIn("score"),
-      unload: failsIn("unload"),
-      report: failsIn("report"),
-    });
-    for (const [at, part] of PARTS.entries()) {
-      const one = read[part];
+  // In two, as each run takes some seconds.
+  it.each([
+    ["training or loading", PARTS.slice(0, 2)],
+    ["scoring, unloading or the report", PARTS.slice(2)],
+  ])("is stopped, unloaded and not tried again when it fails in %s", async (_, parts) => {
+    const read = await wholes(Object.fromEntries(parts.map((part) => [part, failsIn(part)])));
+    for (const part of parts) {
+      const at = PARTS.indexOf(part);
+      const one = read[part]!;
       expect(one.run.status).toBe("stopped");
       expect(one.run.detail).toBe(`It failed: “the machine went away”. $0.${at + 1}0 was charged.`);
       expect(one.starts).toBe(1);

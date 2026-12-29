@@ -165,6 +165,7 @@ describe("a proposal's settings", () => {
             expect(card.detail).toContain(`\`settings\` doesn't fit at ${says}.`);
             // It says what does, for the next try.
             expect(card.detail).toContain('"passes", a whole number from 1 to 4');
+            expect(card.detail).toContain('"words", one of "short", "long";');
             expect(card.detail).toContain('"asks", one line of text, 1 to 80 characters');
           }
           const other = yield* p.propose(workflows, { ...INPUT, project: "elsewhere" });

@@ -59,7 +59,7 @@ describe("a paid experiment that is cut into", () => {
     const parts = [["train", 1, 9, 400_000]] as const;
     const silent = paid(
       { parts, faults: { go: ["", "garbage"] }, lasts: ["go"] },
-      { times: { silent: 500 } },
+      { times: { silent: 3000 } },
     );
     await silent.run(
       silent.first((workflows) =>
@@ -81,7 +81,7 @@ describe("a paid experiment that is cut into", () => {
     const parts = [["train", 1, 9, 400_000]] as const;
     const p = paid(
       { parts, faults: { go: ["", why] }, lasts: ["go"] },
-      { times: { same: 100, silent: 1500 } },
+      { times: { same: 100, silent: 3000 } },
     );
     await p.run(
       p.first((workflows) =>
@@ -121,7 +121,7 @@ describe("a paid experiment that is cut into", () => {
   });
 
   it("tells the owner too when one that never started goes on stopping", async () => {
-    const p = paid({ plans: 1000, stops: 100_000 });
+    const p = paid({ plans: 1000, stops: 100_000 }, { times: { alarm: 400 } });
     await p.run(
       p.first((workflows) =>
         Effect.gen(function* () {
@@ -146,8 +146,35 @@ describe("a paid experiment that is cut into", () => {
     );
   });
 
+  it("tells the owner that it has stopped, though killed just as they heard that it hadn't", async () => {
+    const p = paid({ faults: { stop: ["garbage"] }, lasts: ["stop"] }, { times: { alarm: 400 } });
+    await p.run(
+      Effect.gen(function* () {
+        const [id, mark] = yield* p.first((workflows) =>
+          Effect.gen(function* () {
+            const id = yield* p.begin(workflows);
+            yield* p.told(workflows, 1);
+            return [id, (yield* workflows.stored("at-work/"))[0]!] as const;
+          }),
+        );
+        // What a kill between the message and its note in the mark leaves.
+        yield* p.store(mark.key, JSON.stringify({ ...(mark.value as object), told: false }));
+        p.say({});
+        yield* p.again((workflows) =>
+          Effect.gen(function* () {
+            yield* p.ended(workflows, id);
+            expect((yield* p.notices(workflows)).map((one) => [one.title, one.open])).toEqual([
+              ["A paid experiment hasn't stopped and may still be costing money", false],
+              ["The paid experiment that didn't stop has stopped now", true],
+            ]);
+          }),
+        );
+      }),
+    );
+  });
+
   it("tells the owner once when it doesn't stop, and again when it has", async () => {
-    const p = paid({ faults: { stop: ["garbage"] }, lasts: ["stop"] });
+    const p = paid({ faults: { stop: ["garbage"] }, lasts: ["stop"] }, { times: { alarm: 400 } });
     await p.run(
       Effect.gen(function* () {
         const id = yield* p.first((workflows) =>
@@ -170,19 +197,12 @@ describe("a paid experiment that is cut into", () => {
           }),
         );
         // Told of it once, over a restart too.
-        const mark = yield* p.again((workflows) =>
+        yield* p.again((workflows) =>
           Effect.gen(function* () {
             const asked = count(p.calls(), "stop");
             yield* p.until((calls) => count(calls, "stop") > asked + 5);
             expect(yield* p.notices(workflows)).toHaveLength(1);
-            return (yield* workflows.stored("at-work/"))[0]!;
-          }),
-        );
-        // Killed between that word and the note that it was given: the next one still comes.
-        yield* p.store(mark.key, JSON.stringify({ ...(mark.value as object), told: false }));
-        p.say({});
-        yield* p.again((workflows) =>
-          Effect.gen(function* () {
+            p.say({});
             yield* p.ended(workflows, id);
             yield* p.left(workflows, id);
             const told = yield* p.notices(workflows);

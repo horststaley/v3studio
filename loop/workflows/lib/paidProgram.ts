@@ -162,7 +162,10 @@ export const paidOf = (name: string): Paid => {
 
 const takes = (setting: Paid["settings"][string]) =>
   setting.kind === "choice"
-    ? `one of ${setting.of.map((one) => JSON.stringify(one)).join(", ")}`
+    ? `one of ${setting.of
+        .filter(isLine)
+        .map((one) => JSON.stringify(one))
+        .join(", ")}`
     : setting.kind === "text"
       ? `one line of text, 1 to ${setting.most} characters, nothing invisible, single spaces`
       : `a ${setting.kind === "whole" ? "whole number" : "number"} from ${setting.min} to ${setting.max}`;

@@ -24,12 +24,13 @@ export const ENDED = ["completed", "stopped", "skipped", "cancelled"];
 const FAST = {
   every: 20,
   step: 300,
-  silent: 1500,
   same: 500,
-  alarm: 400,
   later: 30,
   muchLater: 40,
-  answer: 3000,
+  // Long, as a busy machine may take seconds to start the program; a test of one gives its own.
+  silent: 20_000,
+  alarm: 20_000,
+  answer: 15_000,
 };
 
 /** How the stand-in behaves: `fake-paid.mjs` says what each is. */
