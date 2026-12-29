@@ -6,6 +6,7 @@ import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestRevie
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
@@ -121,7 +122,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface WithoutToolsInput<S extends Schema.Top> {
+  cwd: string;
+  prompt: string;
+  /** The model's answer is one of these, or the call fails. */
+  outputSchema: S;
+  modelSelection: ModelSelection;
+  responseTimeout: `${number} ${Duration.Unit}`;
+}
+
 export interface ProviderTextGeneration {
+  /**
+   * Answers a prompt that may hold text nobody vouches for. Only a provider that can promise the
+   * model no tool at all has it: not reading files, nor a read-only sandbox.
+   */
+  readonly generateWithoutTools?: <S extends Schema.Top>(
+    input: WithoutToolsInput<S>,
+  ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -127,6 +127,8 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** The runner gives the model no tools when it isn't asked to investigate. */
+    readonly withoutTools?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -235,6 +237,10 @@ export function fromRunner(
       });
     });
 
+  const generateWithoutTools: NonNullable<ProviderTextGeneration["generateWithoutTools"]> = (
+    input,
+  ) => run({ operation: "generateWithoutTools", ...input });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -248,6 +254,7 @@ export function fromRunner(
   });
 
   return {
+    ...(options?.withoutTools ? { generateWithoutTools } : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
