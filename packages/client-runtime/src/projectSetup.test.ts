@@ -319,6 +319,12 @@ describe("where a project stands", () => {
       {},
       { kind: "no-proposal", why: "It has no README." },
     ],
+    [
+      "a proposal that stopped, whose next one didn't start",
+      [{ ...asked(2), status: "cancelled", detail: null }],
+      { draft: { ...draft, proposalProblem: { text: "No answer.", before: asked(2).runId } } },
+      { kind: "no-proposal", why: "No answer." },
+    ],
     ["a proposal no one can read", [asked(2)], {}, { kind: "no-proposal", why: null }],
     ["a proposal", [proposed], {}, { kind: "choose", before: null, stopped: null }],
     [

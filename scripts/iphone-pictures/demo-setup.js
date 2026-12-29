@@ -248,14 +248,15 @@ export const setup = workflow(
       yield* did(id, {
         title: step,
         group: "Setting up",
-        outcome: () => missing?.text ?? outcome ?? text,
+        outcome: () => (missing ? "Missing: GitHub's branch rules" : (outcome ?? text)),
       });
       parts.push({ title: titled, state: missing ? "missing" : "done", text, ...missing });
     }
     yield* did("check", {
       title: "Reading it all back",
       group: "Setting up",
-      outcome: () => "Everything is as you chose it",
+      outcome: () =>
+        kind === "half" ? "What is set up is as you chose it" : "Everything is as you chose it",
     });
     return { state: kind === "half" ? "incomplete" : "ready", parts };
   }),

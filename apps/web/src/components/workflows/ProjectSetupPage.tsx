@@ -390,6 +390,8 @@ function Choices({
   const left = setupChoicesLeft(values);
   const problemsOf = (choice: ProjectSetupChoice | null) =>
     setupProblemsAt(view, choice, draft.changed);
+  // Why "Look again" did nothing.
+  const notLooked = draft.proposalProblem === null ? [] : [draft.proposalProblem.text];
   const asksOwner = ({ choice }: ProjectSetupRow) =>
     left.includes(choice) || problemsOf(choice).length > 0;
   const moreOpen = more || [...form.models, ...form.more].some(asksOwner);
@@ -521,6 +523,7 @@ function Choices({
       {proposal.blocked.length > 0 ? (
         <Section title={gt`Before it can be set up`}>
           <ProjectSetupNotes notes={proposal.blocked} />
+          <Problems problems={notLooked} />
           <Button onClick={onLook}>
             <T>Look again</T>
           </Button>
@@ -531,7 +534,7 @@ function Choices({
             problems={[
               ...problemsOf(null),
               ...(draft.setupProblem === null ? [] : [draft.setupProblem]),
-              ...(draft.proposalProblem === null ? [] : [draft.proposalProblem.text]),
+              ...notLooked,
             ]}
           />
           <div className="flex flex-wrap items-center gap-3">

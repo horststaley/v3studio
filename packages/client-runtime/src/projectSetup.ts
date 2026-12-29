@@ -56,7 +56,7 @@ const PROJECT_TAG = "project:";
 /** The project a proposal's or a setup's run is for; null for a run of anything else. */
 export const setupProjectOf = (run: Pick<WorkflowRun, "workflow" | "tags">): string | null =>
   run.workflow === PROJECT_SETUP_WORKFLOW || run.workflow === PROJECT_PROPOSAL_WORKFLOW
-    ? (run.tags?.find((tag) => tag.startsWith(PROJECT_TAG))?.slice(PROJECT_TAG.length) ?? null)
+    ? run.tags?.find((tag) => tag.startsWith(PROJECT_TAG))?.slice(PROJECT_TAG.length) || null
     : null;
 
 const latest = (runs: ReadonlyArray<WorkflowRun>, workflow: string, project: string) =>
@@ -468,20 +468,20 @@ export function projectSetupView(sources: ProjectSetupSources): ProjectSetupView
   if (!sources.canStart) return { kind: "no-rights" };
   if (draft.proposal !== null) return { kind: "looking", ask: false };
   const asked = usableProposal(runs, sources.openedMs);
+  // Why the last try didn't start, before what the proposal it was to replace says.
+  const failed = draft.proposalProblem?.text ?? null;
   if (asked === null) {
-    return draft.proposalProblem === null
-      ? { kind: "looking", ask: true }
-      : { kind: "no-proposal", why: draft.proposalProblem.text };
+    return failed === null ? { kind: "looking", ask: true } : { kind: "no-proposal", why: failed };
   }
   if (asked.endedAt === null && asked.status !== "paused") return { kind: "looking", ask: false };
-  if (asked.status !== "completed") return { kind: "no-proposal", why: asked.detail };
+  if (asked.status !== "completed") return { kind: "no-proposal", why: failed ?? asked.detail };
   const answer = read(details.proposal.data, asked);
   if (answer === undefined) {
     const { problem } = details.proposal;
-    return problem === null ? { kind: "loading" } : { kind: "no-proposal", why: problem };
+    return problem === null ? { kind: "loading" } : { kind: "no-proposal", why: failed ?? problem };
   }
   const proposal = readProposal(answer);
-  if (proposal === null) return { kind: "no-proposal", why: null };
+  if (proposal === null) return { kind: "no-proposal", why: failed };
   return {
     kind: "choose",
     proposal,

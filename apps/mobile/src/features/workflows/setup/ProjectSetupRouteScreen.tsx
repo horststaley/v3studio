@@ -425,6 +425,8 @@ function Choices({
   const left = setupChoicesLeft(values);
   const problemsOf = (choice: ProjectSetupChoice | null) =>
     setupProblemsAt(view, choice, draft.changed);
+  // Why "Look again" did nothing.
+  const notLooked = draft.proposalProblem === null ? [] : [draft.proposalProblem.text];
   const asksOwner = ({ choice }: ProjectSetupRow) =>
     left.includes(choice) || problemsOf(choice).length > 0;
   const moreOpen = more || [...form.models, ...form.more].some(asksOwner);
@@ -545,6 +547,7 @@ function Choices({
           <SettingsSection title={gt`Before it can be set up`} separated>
             <ProjectSetupNotes notes={proposal.blocked} />
           </SettingsSection>
+          <Problems problems={notLooked} />
           <Button tone="primary" fullWidth label={gt`Look again`} onPress={onLook} />
         </>
       ) : (
@@ -553,7 +556,7 @@ function Choices({
             problems={[
               ...problemsOf(null),
               ...(draft.setupProblem === null ? [] : [draft.setupProblem]),
-              ...(draft.proposalProblem === null ? [] : [draft.proposalProblem.text]),
+              ...notLooked,
             ]}
           />
           <Button
