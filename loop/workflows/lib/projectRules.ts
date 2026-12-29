@@ -465,18 +465,6 @@ const rulesPick = (facts: Facts): Proposed => {
   };
 };
 
-/** Choices that are whole, for the rules above; undefined while one that must be is still open. */
-export const wholeOf = (choices: Proposed): Choices | undefined => {
-  const open = Object.entries(choices).some(
-    ([name, { value }]) => value === null && name !== "started" && name !== "firstTicket",
-  );
-  return open
-    ? undefined
-    : (Object.fromEntries(
-        Object.entries(choices).map(([name, { value }]) => [name, value]),
-      ) as unknown as Choices);
-};
-
 export const LAST_TIME = "You chose this last time.";
 
 /**

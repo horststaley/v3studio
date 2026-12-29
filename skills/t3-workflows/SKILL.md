@@ -231,7 +231,7 @@ To find the runs about an issue or pull request, give them a `subject` and use `
 
 Both are for `step` / `onEnd` only.
 
-- `project(id)` reads a project of this server: `{ id, title, root, worktrees, repos, labels, states }`, or `null` when there is none. `repos`, `labels` and `states` are what its remotes and its tracker offer, each `{ choices: [{ value, label? }], problem }`, where `problem` says why a list could not be read, or is `null`.
+- `project(id)` reads a project of this server: `{ id, title, root, worktrees, repos, labels, states }`, or `null` when there is none. `repos`, `labels` and `states` are what its remotes and its tracker offer, each `{ choices: [{ value, label }], problem }`, where `problem` says why a list could not be read, or is `null`.
 - `generate({ prompt, returns, models? })` gets one answer that fits `returns` from a model with no tools, in an empty folder: `{ value, model }`. Use it for text nobody vouches for, such as a stranger's README, and check every value it gives before you use it. `models` are tried in order, then the server's own. The prompt may be 100,000 characters long, and each of two tries takes at most 3 minutes. No project's daily limit counts it. For work in a repository, use `agent`.
 
 ## Pools and limits
