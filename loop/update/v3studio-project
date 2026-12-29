@@ -62,7 +62,10 @@ place() {
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
   as_owner "$1" bash -c 'mv -Tf -- "$1.new" "$1" && sync "${1%/*}"' place "$(path_of "$1")" </dev/null
 }
-remove() { as_owner "$1" rm -f -- "$(path_of "$1")" </dev/null; }
+remove() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner "$1" bash -c 'rm -f -- "$1" && sync "${1%/*}"' remove "$(path_of "$1")" </dev/null
+}
 
 agreed() {
   as_owner warden /usr/local/bin/loop-warden project "$1" --config "$2" </dev/null
@@ -106,6 +109,9 @@ journal() {
     sync "$STATE/journal.new" && mv -f "$STATE/journal.new" "$STATE/journal" && sync "$STATE"
 }
 
+# On the disk at once: a journal that a power cut brings back would undo what is done.
+end_journal() { rm -f "${STATE:?}/journal" && sync "$STATE"; }
+
 # Finishes what the journal says was cut short, the way back. A file someone changed since is theirs.
 put_back() {
   local project='' repo='' at='' changed='' placed=0 one ok=1
@@ -128,8 +134,8 @@ put_back() {
   ! ((placed)) || restart_changed || ok=0
   if ((ok)); then
     say "The server's settings are as they were"
-    rm -f "${STATE:?}/journal"
-    return 0
+    end_journal
+    return
   fi
   say "$NAME: NOT ALL IS BACK. The files from before are in $WORK;" \
     "sudo $NAME --recover tries again." >&2
@@ -227,7 +233,7 @@ inside() {
     place "$one"
   done
   restart_changed || die "a service of the loop didn't start with its new settings"
-  rm -f "${STATE:?}/journal"
+  end_journal
   say "Done: the server has $repo in its settings"
   result "$home"
 }
