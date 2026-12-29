@@ -321,7 +321,8 @@ owner's answers"), and only when all of these hold:
   the asking V3 Studio has now;
 - the question's `data` is `settings` and `body` and nothing else, and the settings have every field
   and no other, each of a form a card shows as written;
-- `body` is, to the letter, the text the warden writes for those settings;
+- `body` is, to the letter, the text the warden writes for those settings: what you decide on in short
+  words, then every exact name;
 - they name at least `gate.reviewers` reviewers.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'

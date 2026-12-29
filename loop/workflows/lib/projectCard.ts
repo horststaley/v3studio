@@ -185,7 +185,15 @@ export const cardProblems = (
   return found;
 };
 
-const modelWords = ({ instanceId, model, options }: ProjectSetupModel) =>
+/** A model as a person knows it: the last part of its name, and its options in words. */
+const modelWords = ({ model, options }: ProjectSetupModel) =>
+  [
+    model.split("/").at(-1) || model,
+    ...(options ?? []).map(({ id, value }) =>
+      typeof value === "string" ? `${id} ${value}` : `${id} ${value ? "on" : "off"}`,
+    ),
+  ].join(", ");
+const modelExactly = ({ instanceId, model, options }: ProjectSetupModel) =>
   [
     `${model} on ${instanceId}`,
     ...(options ?? []).map(({ id, value }) =>
@@ -195,7 +203,10 @@ const modelWords = ({ instanceId, model, options }: ProjectSetupModel) =>
 
 const block = (text: string) => ["```text", text, "```"];
 
-/** The card's text for settings `cardProblems` finds nothing in. Never change a word here alone. */
+/**
+ * The card's text for settings `cardProblems` finds nothing in: what the owner decides on in short
+ * words, then every exact name, so no two settings have one text. Never change a word here alone.
+ */
 export const cardBody = (settings: ProjectSettings) =>
   [
     `Set up ${settings.repo} for the workflows with exactly this:`,
@@ -218,12 +229,6 @@ export const cardBody = (settings: ProjectSettings) =>
       ? "- A ticket stays in its state when work starts"
       : `- A ticket moves when work starts to: ${settings.started}`,
     `- A ticket moves when it is merged to: ${settings.done}`,
-    `- Its name in the settings: ${settings.name}`,
-    `- V3 Studio project: ${settings.project}`,
-    "",
-    "Its folder on the server, and the folder of its worktrees:",
-    "",
-    ...block(`${settings.checkout}\n${settings.worktrees}`),
     "",
     "What every agent is told about it:",
     "",
@@ -238,4 +243,15 @@ export const cardBody = (settings: ProjectSettings) =>
         ]),
     "",
     "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The project stays off until you turn it on.",
+    "",
+    "The exact names, for the record:",
+    "",
+    `- Planner: ${modelExactly(settings.planner)}`,
+    `- Builder: ${modelExactly(settings.builder)}`,
+    ...settings.reviewers.map((model, at) => `- Reviewer ${at + 1}: ${modelExactly(model)}`),
+    `- V3 Studio project: ${settings.project}`,
+    `- Its name in the settings: ${settings.name}`,
+    "- Its folder on the server, and the folder of its worktrees:",
+    "",
+    ...block(`${settings.checkout}\n${settings.worktrees}`),
   ].join("\n");
