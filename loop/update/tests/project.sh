@@ -138,7 +138,7 @@ sed -i -e 's#^REPO=.*#REPO=owner/studio#' -e 's#/home/OWNER#/home/studio#' -e 's
 # The real one makes a disk, which loop/boxes/tests/home.sh tries.
 cat >/usr/local/libexec/v3studio-project/home.sh <<'END'
 if [[ $1 == --remove ]]; then rm -r "/var/lib/loop-homes/${2:?}"; else
-  mkdir -p "/var/lib/loop-homes/$1" && echo "$2" >"/var/lib/loop-homes/$1/disk.img"; fi
+  mkdir -p "/var/lib/loop-homes/$1" && { [[ -e /var/lib/loop-homes/$1/disk.img ]] || echo "$2" >"/var/lib/loop-homes/$1/disk.img"; }; fi
 END
 sed -i 's/^HOME_GIB=20$/HOME_GIB=1/' /usr/local/sbin/v3studio-project
 
@@ -295,10 +295,12 @@ test_ "the warden lets its agents push their branches, and not the base"
 [[ $(may push Branch gen-1 example/other) == deny ]] || fail "it let agents into another repository"
 [[ $(may credentials Repo example/engine) == allow ]] || fail "no agent gets a token"
 
-test_ "run again, it finds all there and restarts nothing"
+test_ "run again, it finds all there and restarts nothing, and mounts the home that isn't"
 running=$(pids) now=$(kept)
 project add run-1 || fail "the second time"
+says "Mounting the home of example/engine's dispatcher"
 says "in its settings already"
+[[ $(<"$image") == 1GiB ]] || fail "it made the home again"
 says 'RESULT {'
 [[ $(pids) == "$running" && $(kept) == "$now" ]] || fail "it did something"
 

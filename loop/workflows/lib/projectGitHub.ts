@@ -133,6 +133,7 @@ const does = (set: Ruleset) =>
       ),
     ),
     words((set.rules ?? []).map(({ type }) => type)),
+    (set.rules ?? []).some((one) => one.parameters?.strict_required_status_checks_policy === true),
     words(required(set.rules)),
   ]);
 

@@ -195,6 +195,10 @@ inside() {
     ((free > HOME_GIB + 5)) ||
       die "a dispatcher's home takes $HOME_GIB GiB, and the disk has $((free)) left; nothing changed"
     changed+=home
+  elif [[ $home == true ]] && ! mountpoint -q "$HOMES/$at/home"; then
+    # One cut short, or from before. It keeps what is in it, so there is nothing to put back.
+    say "Mounting the home of $repo's dispatcher"
+    bash "$LIB/home.sh" "$at" || die "couldn't mount the home; the settings are as they were"
   fi
   if [[ -z $changed ]]; then
     say "The server has $repo in its settings already"

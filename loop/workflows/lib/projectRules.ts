@@ -1,7 +1,7 @@
 // What a project's setup may be, by rules: the choices there are, what is wrong with some, what
 // stands in the way of a setup, and what is picked with no model. No call to the world.
 import type { ProjectSettings } from "./projectCard.ts";
-import { cardProblems, DAILY, isFolder, showsAsWritten } from "./projectCard.ts";
+import { cardProblems, DAILY, isFolder, MOST, showsAsWritten } from "./projectCard.ts";
 import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
 import type {
   Choice,
@@ -235,6 +235,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       text: "The server knows no device of yours that can say Yes to a merge or a setup.",
       todo: "Set merging up on the server first.",
       url: `${GUIDE}/warden/README.md#the-config`,
+    });
+    stop((fewestReviewers ?? 0) > MOST.reviewers, {
+      text: `The server wants ${fewestReviewers} reviewers of each change, and a setup can have ${MOST.reviewers}.`,
+      todo: "Lower that number in the warden's settings on the server, or set the project up by hand.",
+      url: BY_HAND,
     });
     stop(workspaces.length === 0, {
       text: "The server has no workspace for agents.",

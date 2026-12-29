@@ -908,7 +908,8 @@ its folder.
 
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
-there. It never changes what is set already, so a choice that differs is refused before the card.
+there. It never changes what is set already, so a choice that differs is refused before the card. Two setups
+of one project take turns from the third part on, so nothing is added twice.
 
 Known limits:
 

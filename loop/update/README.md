@@ -144,7 +144,8 @@ What it adds, all or nothing:
 - **Each program reads its new settings before they are in force.** If a service doesn't start with them,
   or the command is killed, every file goes back, the home it made goes, and the services start again. A
   file that someone else changed meanwhile stays as they left it.
-- Run again, it adds what is missing, and does nothing when all is there.
+- Run again, it adds what is missing, and does nothing when all is there. A dispatcher's home that is there
+  but isn't mounted gets mounted.
 - It ends with 3 when the warden's GitHub App has no access to the repository.
 
 `list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the

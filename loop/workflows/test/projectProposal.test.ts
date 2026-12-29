@@ -275,6 +275,12 @@ describe("proposing a project's setup", () => {
             world.github.branches = ["feature#1"];
           },
         ],
+        [
+          [/wants 7 reviewers/],
+          (world) => {
+            world.server.list!["fewestReviewers"] = 7;
+          },
+        ],
         // One without a commit has only the name its first branch will get.
         [
           [/branches on GitHub all have names/],

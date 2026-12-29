@@ -7,7 +7,7 @@ import type {
   PROJECT_SETUP_WORKFLOW,
 } from "@t3tools/contracts/projectSetup";
 
-import { projectFirstTicket } from "./keys.ts";
+import { projectFirstTicket, projectSetupTurns } from "./keys.ts";
 import { cardBody, type ProjectSettings } from "./projectCard.ts";
 import { asked, readFacts } from "./projectFacts.ts";
 import * as files from "./projectFiles.ts";
@@ -38,7 +38,7 @@ import {
 import { loadMachine, type Loop } from "./projects.ts";
 import { sameText } from "./sameText.ts";
 
-const { step, ask, sleep, stop, questionEnd, withdraw, store, issues } = T3;
+const { step, ask, sleep, stop, questionEnd, withdraw, within, store, issues } = T3;
 
 const SETUP: typeof PROJECT_SETUP_WORKFLOW = "loop-project-setup";
 const QUESTION: typeof PROJECT_SETUP_QUESTION = "setup";
@@ -438,20 +438,12 @@ const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings)
   return done(`Filed: ${ticket.title}.`, url);
 });
 
-/** Every part after root's, each on its own where it can be, into `came`. */
-const theRest = Effect.fn("theRest")(function* (
-  loop: Loop,
+/** Has the loop's App let into the repository; whether it is in, and what that came to. */
+const loopsApp = Effect.fn("loopsApp")(function* (
   run: { readonly id: string },
-  ready: Ready,
-  gateApp: number,
-  answer: Parameters<Loop["save"]>[1],
+  { settings: { repo }, repository, installations }: Ready,
   times: Times,
-  came: Map<PartName, Came>,
 ) {
-  const { settings, repository, installations } = ready;
-  const { repo, base } = settings;
-  const isDone = (name: PartName) => came.get(name)?.done === true;
-
   const app = yield* step.try(
     "app",
     {
@@ -482,16 +474,31 @@ const theRest = Effect.fn("theRest")(function* (
     const look = () => reaches(repo);
     isIn = (yield* letIn(run, "loop", repo, app.value.slug, times, Schema.Boolean, look)) === true;
   }
-  came.set(
-    "app",
-    app.outcome === "failed"
-      ? missing(`It couldn't be looked at. ${sentence(line(app.reason))}`, AGAIN)
-      : !isIn
-        ? notIn(app.value.slug, repo)
-        : app.value.lacks.length > 0
-          ? lacks(app.value.slug, app.value.lacks)
-          : done("Both GitHub Apps have access."),
-  );
+  return {
+    isIn,
+    came:
+      app.outcome === "failed"
+        ? missing(`It couldn't be looked at. ${sentence(line(app.reason))}`, AGAIN)
+        : !isIn
+          ? notIn(app.value.slug, repo)
+          : app.value.lacks.length > 0
+            ? lacks(app.value.slug, app.value.lacks)
+            : done("Both GitHub Apps have access."),
+  };
+});
+
+/** Every part after the Apps, each on its own where it can be, into `came`. */
+const theRest = Effect.fn("theRest")(function* (
+  loop: Loop,
+  ready: Ready,
+  gateApp: number,
+  isIn: boolean,
+  answer: Parameters<Loop["save"]>[1],
+  came: Map<PartName, Came>,
+) {
+  const { settings, repository } = ready;
+  const { repo, base } = settings;
+  const isDone = (name: PartName) => came.get(name)?.done === true;
 
   if (ready.bare) {
     came.set(
@@ -775,7 +782,13 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
           came.set(name, notStarted("server"));
         }
       } else {
-        yield* theRest(loop, run, checked, server.gateApp, answer.value, times, came);
+        const app = yield* loopsApp(run, checked, times);
+        came.set("app", app.came);
+        yield* within(
+          projectSetupTurns(project),
+          { limit: 1 },
+          theRest(loop, checked, server.gateApp, app.isIn, answer.value, came),
+        );
       }
       const parts = Object.entries(PARTS).flatMap(([name, title]): ReadonlyArray<Part> => {
         const one = came.get(name as PartName);

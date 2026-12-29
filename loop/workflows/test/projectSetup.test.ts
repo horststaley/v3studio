@@ -665,6 +665,33 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "takes rules that ask for more than the card said for others",
+    async () => {
+      const s = await setup();
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep((yield* whole(s, workflows)).proposal);
+            s.say(({ github }) => {
+              github.rulesets = JSON.parse(
+                JSON.stringify(github.rulesets).replace(
+                  '"strict_required_status_checks_policy":false',
+                  '"strict_required_status_checks_policy":true',
+                ),
+              );
+            });
+            const run = yield* s.begin(workflows, choices);
+            yield* s.answer(workflows, run, "Set up");
+            const { result } = yield* s.result(workflows, run);
+            expect(missingIn(result)["GitHub's branch rules"]).toContain("say something else");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "leaves rules of the same name that say something else, and refuses other choices than are set",
     async () => {
       const s = await setup((world) => {
@@ -693,6 +720,30 @@ describe("a setup that can't do all of it", () => {
 });
 
 describe("a setup that has to wait", () => {
+  it(
+    "takes its turn after another of the same project, so nothing is there twice",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {} });
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = keep(yield* s.propose(workflows));
+            const runs = [yield* s.begin(workflows, choices), yield* s.begin(workflows, choices)];
+            for (const run of runs) yield* s.answer(workflows, run, "Set up");
+            for (const run of runs) {
+              expect((yield* s.result(workflows, run)).result.state).toBe("ready");
+            }
+          }),
+        ),
+      );
+      expect([...s.tickets.values()].map(({ title }) => title)).toEqual(["Add the Test check"]);
+      expect(s.world().github.rulesets).toHaveLength(2);
+    },
+    TIMEOUT,
+  );
+
   it(
     "waits while something is at work on the server",
     async () => {
