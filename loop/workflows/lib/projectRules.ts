@@ -36,6 +36,11 @@ const plain = (choice: Choice, value: unknown) => {
   return choice === "reviewers" ? (value as ReadonlyArray<Model>).map(model) : value;
 };
 
+/** Whether the project's settings have a choice, and as it is here. */
+export const isHeld = (facts: Facts, choices: Choices, choice: Exclude<Choice, "firstTicket">) =>
+  facts.held[choice] !== undefined &&
+  same(plain(choice, facts.held[choice]), plain(choice, choices[choice]));
+
 export const serverOf = (facts: Facts): Server | undefined =>
   "found" in facts.server ? facts.server.found : undefined;
 export const githubOf = (facts: Facts): Repository | undefined =>
@@ -101,7 +106,11 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
       } first, or pick the one it has.`,
     });
   }
-  need(lists.repos.includes(choices.repo), "repo", "It isn't a repository of this project.");
+  need(
+    lists.repos.includes(choices.repo),
+    "repo",
+    "The project's folder on this server has no remote for it.",
+  );
   need(lists.branches.includes(choices.base), "base", "GitHub has no such branch.");
   const known = choices.checks.filter((check) => lists.checks.includes(check));
   const first =
@@ -167,6 +176,14 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
 
 const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
+/** Whether a list of the tracker's couldn't be read at all. */
+const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
+/** Whether its tracker has the states chosen for its tickets, as far as can be told. */
+export const hasStates = ({ states }: Facts, { started, done }: Choices) =>
+  states.typed ||
+  unread(states) ||
+  [started, done].every((state) => state === null || states.values.includes(state));
+
 const UNNAMED = "Its checks on GitHub all have names that a card can't show.";
 /** Whether it has checks, and none that can be picked. */
 const unnamed = (facts: Facts) => {
@@ -208,8 +225,8 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
   }
   if (repo === null) {
     stop(true, {
-      text: "The project isn't on GitHub yet.",
-      todo: "Publish it there first, from the project's page.",
+      text: "The project's folder on this server has no remote on GitHub.",
+      todo: "Publish it there from the project's page. If it is there already, give its clone a remote at github.com.",
     });
   } else {
     if ("problem" in facts.github) found.push(facts.github.problem);
@@ -266,7 +283,6 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
     text: "The project's folder on this server lies in the folder of its own worktrees.",
     todo: "Move it out of there first.",
   });
-  const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
   if (unread(facts.labels)) {
     found.push({
       text: "Its tickets can't be read, so nothing could be picked up.",
@@ -384,7 +400,8 @@ const rulesPick = (facts: Facts): Proposed => {
   const always = ran.filter(({ everywhere }) => everywhere);
   const actions = always.filter((check) => check.actions);
   const pick = (actions.length > 0 ? actions : always).map(({ name }) => name).slice(0, 20);
-  const first = ran.length === 0 && facts.held.checks === undefined && !unnamed(facts);
+  const first =
+    github !== undefined && ran.length === 0 && facts.held.checks === undefined && !unnamed(facts);
   const checks = first ? [FIRST_CHECK] : pick;
   const many =
     github?.pulls === 1
@@ -461,7 +478,9 @@ const rulesPick = (facts: Facts): Proposed => {
       first,
       first
         ? "A builder has to add the first check. You see each such change before you say Yes to it."
-        : "It has checks already, and builders shouldn't loosen them.",
+        : github === undefined
+          ? "Builders shouldn't loosen a project's checks."
+          : "It has checks already, and builders shouldn't loosen them.",
     ),
     planner: byRules(plans ?? null, plans === undefined ? none : models),
     builder: byRules(builds ?? null, builds === undefined ? none : models),
@@ -484,19 +503,25 @@ const rulesPick = (facts: Facts): Proposed => {
     labels: byRules(
       label === null ? null : [label],
       label === null
-        ? "The tracker has no label named loop. Add one there, or pick another."
+        ? unread(facts.labels)
+          ? why
+          : "The tracker has no label named loop. Add one there, or pick another."
         : "Only tickets with this label are worked on.",
     ),
     started: byRules(
       started,
       started === null
-        ? "No state of the tracker is clearly the one for work that started, so a ticket stays where it is."
+        ? unread(facts.states)
+          ? why
+          : "No state of the tracker is clearly the one for work that started, so a ticket stays where it is."
         : "The tracker's state for work that started.",
     ),
     done: byRules(
       done,
       done === null
-        ? "No state of the tracker is clearly the one for finished work, so pick it yourself."
+        ? unread(facts.states)
+          ? why
+          : "No state of the tracker is clearly the one for finished work, so pick it yourself."
         : "The tracker's state for finished work.",
     ),
     instructions: byRules(
@@ -509,7 +534,9 @@ const rulesPick = (facts: Facts): Proposed => {
         ? "It is filed already."
         : first
           ? "Without a check nothing can merge."
-          : "It has checks already, so it needs none.",
+          : github === undefined
+            ? why
+            : "It has checks already, so it needs none.",
     ),
   };
 };

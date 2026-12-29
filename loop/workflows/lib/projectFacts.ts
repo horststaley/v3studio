@@ -274,8 +274,8 @@ const noteOf = (error: unknown, todo: string): { readonly problem: Note } => ({
   problem: { text: `${error instanceof Error ? error.message : String(error)}.`, todo },
 });
 const NO_REPOSITORY: Note = {
-  text: "The project isn't on GitHub yet.",
-  todo: "Publish it there first, from the project's page.",
+  text: "The project's folder on this server has no remote on GitHub.",
+  todo: "Publish it there from the project's page. If it is there already, give its clone a remote at github.com.",
 };
 
 /** Reads all of it from outside V3 Studio, for the repository and the branch asked for. */

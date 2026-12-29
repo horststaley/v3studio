@@ -261,7 +261,7 @@ describe("proposing a project's setup", () => {
           },
           { project: { root: "/nowhere" } },
         ],
-        [[/isn't on GitHub yet/], undefined, { project: { repos: none } }],
+        [[/has no remote on GitHub/], undefined, { project: { repos: none } }],
         [
           [/states its tickets can have/],
           undefined,
@@ -281,6 +281,28 @@ describe("proposing a project's setup", () => {
         expect(texts).toHaveLength(says.length);
         expect(proposal.blocked.every(({ todo }) => todo !== undefined)).toBe(true);
       }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says of what it couldn't read only that, and takes nothing for missing",
+    async () => {
+      const unread = { choices: [], problem: "It didn't answer." };
+      const { choices } = await proposed(
+        (world) => {
+          world.github.signedOut = true;
+        },
+        { project: { labels: unread, states: unread } },
+      );
+      const why = "Nothing could be read to pick it from.";
+      for (const name of ["checks", "labels", "started", "done", "firstTicket"] as const) {
+        expect(choices[name], name).toMatchObject({ value: null, why });
+      }
+      expect(choices.buildersChangeChecks).toMatchObject({
+        value: false,
+        why: "Builders shouldn't loosen a project's checks.",
+      });
     },
     TIMEOUT,
   );

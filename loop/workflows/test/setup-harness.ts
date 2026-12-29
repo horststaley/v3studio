@@ -358,6 +358,8 @@ export const setup = async (
     }),
     world: read,
     say,
+    /** Changes what the project's tracker says from now on. */
+    track: (change: Partial<WorkflowProject>) => void Object.assign(project, change),
     prompts,
     calls,
     writes,

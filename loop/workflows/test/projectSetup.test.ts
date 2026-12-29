@@ -347,6 +347,34 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "says when the tracker turns out to have other states than those picked",
+    async () => {
+      const s = await setup();
+      const states = ["Doing", "Shipped"].map((value) => ({ value, label: value }));
+      const { result } = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            s.track({ states: { choices: states, problem: null } });
+            yield* s.answer(workflows, run, "Set up");
+            return yield* s.result(workflows, run);
+          }),
+        ),
+      );
+      const parts = "parts" in result ? result.parts : [];
+      expect(parts.filter(({ state }) => state === "missing")).toEqual([
+        {
+          title: "The workflows' settings",
+          state: "missing",
+          text: "They are in place, but the tracker has no such state as you picked for a ticket.",
+          todo: "Pick one that it has in the workflows' settings, before you turn the project on.",
+        },
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "goes on over the briefs of a setup that was cut short, and never over anyone else's",
     async () => {
       const s = await setup();

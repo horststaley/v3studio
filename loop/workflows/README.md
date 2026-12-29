@@ -915,6 +915,8 @@ Known limits:
 - It works with github.com only, not with a GitHub of your own.
 - A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand.
 - A label the tracker doesn't have, and a workspace, are not made.
+- A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
+  are offered GitHub's usual ones, and the end of the setup says to pick others in the settings.
 - Only the base gets rules. If GitHub's default branch is another, the proposal says so.
 - GitHub has no rulesets for a private repository on its free plan. The setup says so, and the gate holds
   every merge until the rules are there.

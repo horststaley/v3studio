@@ -15,7 +15,15 @@ import * as github from "./projectGitHub.ts";
 import { appOn } from "./github.ts";
 import * as programs from "./projectPrograms.ts";
 import { lastSetup } from "./projectProposal.ts";
-import { blockedIn, githubOf, problemsOf, serverOf, settingsOf } from "./projectRules.ts";
+import {
+  blockedIn,
+  githubOf,
+  hasStates,
+  isHeld,
+  problemsOf,
+  serverOf,
+  settingsOf,
+} from "./projectRules.ts";
 import {
   Choices,
   type Facts,
@@ -136,7 +144,8 @@ const part = <E>(
         label: {
           title: doing,
           ...GROUP,
-          outcome: (end) => (end.outcome === "done" ? end.value.note.text : "It couldn't be done"),
+          outcome: (end) =>
+            end.outcome === "done" ? end.value.note.text : "This couldn't be done",
         },
       },
       code,
@@ -325,6 +334,7 @@ const reaches = async (repo: string) => {
   return machine !== undefined && (await appOn(machine.github, repo)).reaches ? true : undefined;
 };
 
+const READ_BACK = ["server", "app", "files", "settings", "states", "rules"] as const;
 /** The parts whose effect is no longer to be seen, read again from where each is kept. */
 const readBack = Effect.fn("readBack")(function* (
   loop: Loop,
@@ -334,12 +344,10 @@ const readBack = Effect.fn("readBack")(function* (
   const { settings, choices } = ready;
   const facts: Facts | null = yield* readFacts(loop, settings.project, choices);
   const held = facts?.held ?? {};
-  // Nothing set differs, and each of these is set.
+  // By what is set alone: a list to pick from may have changed since the Yes.
   const right = (names: ReadonlyArray<keyof typeof held>) =>
-    facts !== null &&
-    names.every((name) => held[name] !== undefined) &&
-    !problemsOf(facts, choices).some(({ choice }) => names.some((name) => name === choice));
-  const wrong: Array<"server" | "app" | "files" | "settings" | "rules"> = [];
+    facts !== null && names.every((name) => isHeld(facts, choices, name));
+  const wrong: Array<(typeof READ_BACK)[number]> = [];
   if (
     !right(["dailyUsdMicros", "checks", "workspace", "sites"]) ||
     (choices.buildersChangeChecks && held.buildersChangeChecks !== true)
@@ -354,6 +362,8 @@ const readBack = Effect.fn("readBack")(function* (
   ) {
     wrong.push("settings");
   }
+  // Some trackers name all their states only once there is a ticket, as the first one now is.
+  if (facts !== null && !hasStates(facts, choices)) wrong.push("states");
   if (rules !== undefined && !(yield* asked(() => github.rulesHold(rules)))) wrong.push("rules");
   return wrong;
 });
@@ -369,8 +379,8 @@ const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings)
   const { project, firstTicket: ticket, labels } = settings;
   const filed = store.entry(projectFirstTicket(project), Schema.Struct({ url: Schema.String }));
   const before = Option.getOrUndefined(yield* filed.get);
-  if (before !== undefined) return done("It is filed already.", before.url);
-  if (ticket === null) return done("None is wanted.");
+  if (before !== undefined) return done("The first ticket is filed already.", before.url);
+  if (ticket === null) return done("No first ticket is wanted.");
   const { title, body } = ticket;
   let url: string | undefined;
   // Another ticket of the same title isn't it, so its text and labels count too.
@@ -381,7 +391,7 @@ const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings)
   }
   url ??= (yield* issues.create({ project, title, body, labels })).url;
   yield* filed.set({ url });
-  return done(`It is filed: ${ticket.title}.`, url);
+  return done(`Filed: ${ticket.title}.`, url);
 });
 
 /** Every part after root's, each on its own where it can be, into `came`. */
@@ -407,8 +417,8 @@ const theRest = Effect.fn("theRest")(function* (
         ...GROUP,
         outcome: (end) =>
           end.outcome === "done" && end.value.reaches
-            ? "It can work in the repository"
-            : "It can't reach the repository yet",
+            ? "The App can work in the repository"
+            : "The App can't reach it yet",
       },
     },
     asked(async () => {
@@ -444,7 +454,7 @@ const theRest = Effect.fn("theRest")(function* (
         asked(async () => {
           const made = await github.firstCommit(repo);
           await programs.fetchAll(settings.checkout);
-          return done(made ? `It has a README on ${base}.` : `It has commits on ${base}.`);
+          return done(made ? `A README is on ${base}.` : `Commits are on ${base} already.`);
         }),
       ),
     );
@@ -457,7 +467,7 @@ const theRest = Effect.fn("theRest")(function* (
       "Writing its folders and instructions",
       asked(async () =>
         files.addFiles(settings)
-          ? done("They are on the server.")
+          ? done("Folders and instructions are in place.")
           : missing(
               "It has instructions on the server already that no setup wrote, and they stay.",
               "Move them out of the folder of its briefs, and start the setup again.",
@@ -484,7 +494,7 @@ const theRest = Effect.fn("theRest")(function* (
                 `Set up ${repo}`,
               )
               .pipe(Effect.tapError(() => Effect.sync(() => takeBack?.())));
-            return done("It is there, turned off for now.");
+            return done("The settings are in place, turned off.");
           }),
         ),
   );
@@ -536,14 +546,14 @@ const theRest = Effect.fn("theRest")(function* (
   const back = yield* step.try(
     "check",
     {
-      returns: Schema.Array(Schema.Literals(["server", "app", "files", "settings", "rules"])),
+      returns: Schema.Array(Schema.Literals(READ_BACK)),
       label: {
         title: "Reading it all back",
         ...GROUP,
         outcome: (end) =>
           end.outcome === "done" && end.value.length === 0
-            ? "It is all as you chose it"
-            : "Not all of it is there",
+            ? "Everything is as you chose it"
+            : "Something isn't as you chose it",
       },
     },
     readBack(loop, ready, isDone("rules") ? rules : undefined),
@@ -553,6 +563,18 @@ const theRest = Effect.fn("theRest")(function* (
     return;
   }
   for (const name of back.value) {
+    if (name === "states") {
+      if (isDone("settings")) {
+        came.set(
+          "settings",
+          missing(
+            "They are in place, but the tracker has no such state as you picked for a ticket.",
+            "Pick one that it has in the workflows' settings, before you turn the project on.",
+          ),
+        );
+      }
+      continue;
+    }
     if (isDone(name))
       came.set(name, missing("It was done, but it isn't there as you chose it.", AGAIN));
   }
@@ -600,7 +622,9 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
           label: {
             title: "Checking every choice",
             outcome: (value) =>
-              value !== null && "problems" in value ? "Not all of them fit" : "All of them fit",
+              value !== null && "problems" in value
+                ? "Some choices don't fit"
+                : "Every choice fits",
           },
         },
         Effect.gen(function* () {
