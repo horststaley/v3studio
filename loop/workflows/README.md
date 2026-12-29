@@ -450,7 +450,8 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
 ```
 
 A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it and single
-spaces, so that the card shows it just as the program gets it.
+spaces, so that the card shows it just as the program gets it. An option of a `choice` that isn't such a
+line is refused too.
 
 `checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
 and the runs' folders. No box may mount either. The program, the commit and this file are trusted.

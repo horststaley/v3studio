@@ -155,6 +155,7 @@ describe("a proposal's settings", () => {
             [{ ...settings, asks: "Is it  short?" }, '"asks"'],
             [{ ...settings, asks: "Is it\u00a0short?" }, '"asks"'],
             [{ ...settings, asks: "Is it short? " }, '"asks"'],
+            [{ ...settings, words: "very  long" }, '"words"'],
             [{ ...settings, asks: 7 }, '"asks"'],
             [{ ...settings, extra: 1 }, '"extra"'],
             [{ passes: 2, words: "short", asks: "Why?" }, '"learning_rate"'],

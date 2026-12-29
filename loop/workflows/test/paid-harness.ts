@@ -57,7 +57,7 @@ export interface Call {
 const SETTINGS = {
   learning_rate: { kind: "number", min: 0.00001, max: 0.01 },
   passes: { kind: "whole", min: 1, max: 4 },
-  words: { kind: "choice", of: ["short", "long"] },
+  words: { kind: "choice", of: ["short", "long", "very  long"] },
   asks: { kind: "text", most: 80 },
 };
 /** What the stand-in is given; $2 at most. */

@@ -174,7 +174,7 @@ const isLine = (text: string) =>
   text.replace(/\s+/g, " ").trim() === text;
 const fits = (setting: Paid["settings"][string], value: unknown) =>
   setting.kind === "choice"
-    ? typeof value === "string" && setting.of.includes(value)
+    ? typeof value === "string" && isLine(value) && setting.of.includes(value)
     : setting.kind === "text"
       ? typeof value === "string" && isLine(value) && [...value].length <= setting.most
       : typeof value === "number" &&
