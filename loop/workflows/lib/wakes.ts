@@ -83,6 +83,8 @@ export const WakeEvent = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   status: Schema.NullOr(Schema.String),
   pauses: Schema.Number,
+  /** For `asks` and `unsettled`: which asking of which question. Absent from one queued before. */
+  question: Schema.optional(Schema.Struct({ name: Schema.String, asking: Schema.String })),
   /** For `answered`: the answer, whole. */
   answer: Schema.optional(Answered),
   /** For `report`: which, and what it covers. */
@@ -204,6 +206,7 @@ export const eventOf = (run: Listed): WakeEvent | undefined => {
       id: `${run.id}/asks/${name}/${asking ?? ""}`,
       kind: name.startsWith("unsettled/") ? "unsettled" : "asks",
       detail: title,
+      ...(asking === null ? {} : { question: { name, asking } }),
     };
   }
   return undefined;
@@ -442,6 +445,15 @@ export const take = (state: Watched, run: string, n: number, most = BATCH_MOST) 
       .filter((entry) => entry.seq > from && entry.seq <= upTo)
       .map((entry) => entry.event),
   };
+};
+
+/** The events of batch `n` of run `run`, once taken; none when another batch was taken since. */
+export const takenBy = (state: Watched, run: string, n: number): ReadonlyArray<WakeEvent> => {
+  const { batch } = state;
+  if (batch?.run !== run || batch.n !== n) return [];
+  return state.queue
+    .filter(({ seq }) => seq > batch.from && seq <= batch.upTo)
+    .map(({ event }) => event);
 };
 
 /** The most wakes an hour the settings allow, so the times kept of the last ones are enough. */

@@ -14,7 +14,7 @@ T3.workflow(
   {
     version: 1,
     payload: Schema.Struct({
-      how: Schema.Literals(["end", "fail", "ask", "keep", "unsettled", "reviewed"]),
+      how: Schema.Literals(["end", "fail", "ask", "twice", "keep", "unsettled", "reviewed"]),
       title: Schema.String,
     }),
     asks: { merge: "Merge?", stuck: "Go on?" },
@@ -53,6 +53,17 @@ T3.workflow(
           ],
         }),
       );
+    }
+    // As a ticket's run that asks to merge again, at a newer head.
+    if (how === "twice") {
+      for (const head of ["3f2a9c1", "8b1d0e4"]) {
+        yield* T3.ask(`merge/${head}`, {
+          title: `Merge example/shop#92 into main at ${head}?`,
+          choices: ["Go on", "Stop"],
+          kind: "merge",
+        });
+      }
+      return "answered";
     }
     yield* T3.ask(how === "ask" ? "merge/3f2a9c1" : "unsettled/5", {
       title: how === "ask" ? "Merge example/shop#91 into main at 3f2a9c1?" : "Go on past round 5?",
