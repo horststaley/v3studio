@@ -301,7 +301,7 @@ says "only adds"
 # --- After a power cut ---
 
 # As a cut leaves it once the files are in place: all of them, or with one the owner has edited since.
-cut() { printf 'project=engine\nrepo=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
+cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
 work() {
   install -d "$state/work/new"
   cp "/srv${settings[0]}" "$state/work/warden" && cp "${settings[0]}" "$state/work/new/warden"

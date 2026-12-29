@@ -155,6 +155,8 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
   return {
     files,
     home: own(workspace.images, "dispatcher") === undefined ? null : box.homes === HOMES,
+    // As the box's settings write it: the launcher looks for the home under that name.
+    at: known?.repo ?? repo,
   };
 };
 
@@ -211,7 +213,11 @@ const main = ([command, ...paths]) => {
   }
   if (command !== "plan" || paths.length !== 1) throw new Error("plan FOLDER, or list 3 FILES");
   const at = (name) => NodePath.join(paths[0], name);
-  const { files, home } = plan({
+  const {
+    files,
+    home,
+    at: place,
+  } = plan({
     agreed: read(at("agreed")),
     warden: read(at("warden")),
     box: read(at("box")),
@@ -219,7 +225,7 @@ const main = ([command, ...paths]) => {
     policy: NodeFS.readFileSync(at("policy"), "utf8"),
   });
   for (const [name, text] of Object.entries(files)) NodeFS.writeFileSync(at(`new/${name}`), text);
-  console.log(String(home));
+  console.log(`${home} ${place}`);
 };
 
 if (process.argv[1] === NodeURL.fileURLToPath(import.meta.url)) {

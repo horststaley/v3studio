@@ -98,22 +98,23 @@ wait_quiet() {
 
 # What is about to change, for `put_back`, which runs in another process and maybe after a restart of
 # the machine. $1 is 1 once a file may be in its place. Each file as it was is in `work`, and as this
-# command leaves it in `work/new`. `by` is the unit's own run.
+# command leaves it in `work/new`. `at` is the repo as the box's settings write it, which names its
+# dispatcher's home, and `by` the unit's own run.
 journal() {
-  printf 'project=%s\nrepo=%s\nchanged="%s"\nplaced=%s\nby=%s\n' \
-    "$project" "$repo" "$changed" "$1" "${INVOCATION_ID:-}" >"$STATE/journal.new" &&
+  printf 'project=%s\nrepo=%s\nat=%s\nchanged="%s"\nplaced=%s\nby=%s\n' \
+    "$project" "$repo" "$at" "$changed" "$1" "${INVOCATION_ID:-}" >"$STATE/journal.new" &&
     sync "$STATE/journal.new" && mv -f "$STATE/journal.new" "$STATE/journal" && sync "$STATE"
 }
 
 # Finishes what the journal says was cut short, the way back. A file someone changed since is theirs.
 put_back() {
-  local project='' repo='' changed='' placed=0 one ok=1
+  local project='' repo='' at='' changed='' placed=0 one ok=1
   # shellcheck source=/dev/null
   . "$STATE/journal"
   say "The setup of $repo stopped midway: putting the server's settings back"
   for one in $changed; do
     if [[ $one == home ]]; then
-      bash "$LIB/home.sh" --remove "$repo" || [[ ! -e $HOMES/$repo/disk.img ]] || ok=0
+      bash "$LIB/home.sh" --remove "$at" || [[ ! -e $HOMES/$at/disk.img ]] || ok=0
     elif ! ((placed)); then
       continue
     elif cmp -s "$WORK/new/$one" <(read_file "$one" 2>/dev/null); then
@@ -137,7 +138,7 @@ put_back() {
 
 # One an earlier run left. Its services may have started with the new settings and serve agents now.
 finish_earlier() {
-  local project='' repo='' changed='' placed=0
+  local project='' repo='' at='' changed='' placed=0
   [[ -e $STATE/journal ]] || return 0
   # shellcheck source=/dev/null
   . "$STATE/journal"
@@ -147,7 +148,7 @@ finish_earlier() {
 
 # The work itself, in the unit `in_unit` starts.
 inside() {
-  local run=$1 deadline=$((SECONDS + $2 * 60)) project repo checkout installation changed='' one home free names
+  local run=$1 deadline=$((SECONDS + $2 * 60)) project repo checkout installation changed='' one home at free names
   finish_earlier
   if [[ $run == none ]]; then
     say "Nothing is unfinished"
@@ -184,10 +185,12 @@ inside() {
     read_file policy >"$WORK/policy" || die "can't read $(path_of policy); nothing changed"
   fi
   home=$("$NODE" "$LIB/project-settings.mjs" plan "$WORK") || die "nothing changed"
+  at=${home#* } home=${home%% *}
+  [[ ${at,,} == "$repo" ]] || die "the box's settings name another repo; nothing changed"
   for one in warden policy proxy box; do
     [[ ! -e $WORK/new/$one ]] || changed+="$one "
   done
-  if [[ $home == true && ! -e $HOMES/$repo/disk.img ]]; then
+  if [[ $home == true && ! -e $HOMES/$at/disk.img ]]; then
     free=$(df --output=avail -B1G "${HOMES%/*}" | tail -n 1)
     ((free > HOME_GIB + 5)) ||
       die "a dispatcher's home takes $HOME_GIB GiB, and the disk has $((free)) left; nothing changed"
@@ -203,7 +206,7 @@ inside() {
   journal 0
   if [[ $changed == *home ]]; then
     say "Making the home of $repo's dispatcher"
-    bash "$LIB/home.sh" "$repo" "${HOME_GIB}GiB" || die "couldn't make the home"
+    bash "$LIB/home.sh" "$at" "${HOME_GIB}GiB" || die "couldn't make the home"
   fi
   for one in ${changed%home}; do stage "$one" "$WORK/new/$one"; done
   check_staged "$run"

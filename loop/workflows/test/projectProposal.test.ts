@@ -263,6 +263,11 @@ describe("proposing a project's setup", () => {
         ],
         [[/has no remote on GitHub/], undefined, { project: { repos: none } }],
         [
+          [/remotes of the project's folder/],
+          undefined,
+          { project: { repos: { ...none, problem: "No repository there" } } },
+        ],
+        [
           [/states its tickets can have/],
           undefined,
           { project: { states: { ...none, problem: "None" } } },
@@ -316,6 +321,27 @@ describe("proposing a project's setup", () => {
       expect(proposal.blocked.map(({ text }) => text)).toEqual([
         `GitHub answered with ${status}, which says nothing of the project.`,
       ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "reads the checks of a default branch whose name a card can't show",
+    async () => {
+      const { choices, proposal } = await proposed((world) => {
+        world.github.repo.default_branch = "_main";
+        world.github.branches = ["_main", "main"];
+        world.server.list!["dailyUsdMicros"] = { "project-1": 15_005_000 };
+      });
+      expect(proposal.lists.branches).toEqual(["main"]);
+      expect(choices).toMatchObject({
+        base: { value: null },
+        checks: { value: ["Lint", "Test"] },
+        buildersChangeChecks: { value: false },
+        firstTicket: { value: null },
+      });
+      // The other project's limit isn't in whole cents, so it's no guide.
+      expect(choices.dailyUsdMicros.why).toContain("$20 a day is a usual start.");
     },
     TIMEOUT,
   );

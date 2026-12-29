@@ -518,6 +518,38 @@ describe("a setup that can't do all of it", () => {
   );
 
   it(
+    "drops a first ticket chosen last time once the repository has checks",
+    async () => {
+      const s = await setup((world) => {
+        Object.assign(world.github, { pulls: [], checks: {} });
+        world.server.add = ["broken"];
+      });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const first = yield* whole(s, workflows);
+            expect(first.proposal.choices.checks.value).toEqual(["Test"]);
+            s.say((world) => {
+              world.github.pulls = [world.github.head];
+              world.github.checks = { [world.github.head]: { runs: ["Lint"], statuses: [] } };
+            });
+            const run = yield* s.begin(workflows, keep(first.proposal));
+            const { result } = yield* s.result(workflows, run);
+            expect("problems" in result && result.problems.map(({ choice }) => choice)).toEqual([
+              "checks",
+              "firstTicket",
+            ]);
+            const { choices } = yield* s.propose(workflows);
+            expect(choices.checks.value).toEqual(["Lint"]);
+            expect(choices.firstTicket.value).toBeNull();
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "never writes into the folder where another project has its briefs",
     async () => {
       const s = await setup();

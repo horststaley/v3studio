@@ -92,7 +92,7 @@ describe("the server's settings with a project added", () => {
     const { settings } = cards;
     const before = server();
     const { status, stdout, files } = plan(before);
-    expect({ status, stdout }).toEqual({ status: 0, stdout: "true" });
+    expect({ status, stdout }).toEqual({ status: 0, stdout: "true example/engine" });
     const { [settings.project]: floor, ...floors } = files.warden.daily_floors;
     const { [settings.repo]: gate, ...repos } = files.warden.gate.repos;
     expect({ floor, gate }).toEqual({
@@ -138,12 +138,12 @@ describe("the server's settings with a project added", () => {
     on.warden.github.installations = { someone: 3 };
     on.warden.builders_change_ci = undefined;
     const done = plan(on, agreed({ buildersChangeChecks: true, workspace: "example/other" }));
-    expect(done).toMatchObject({ status: 0, stdout: "null" });
+    expect(done).toMatchObject({ status: 0, stdout: "null example/engine" });
     expect(done.files.warden.github.installations).toEqual({ someone: 3, example: 7 });
     expect(done.files.warden.builders_change_ci).toEqual([cards.settings.project]);
     expect(done.files.box.projects.at(-1).images).toEqual(on.box.projects[0].images);
     delete on.box.homes;
-    expect(plan(on).stdout).toBe("false");
+    expect(plan(on).stdout).toBe("false example/engine");
   });
 
   const { project, repo, checkout, worktrees } = cards.settings;
@@ -212,6 +212,15 @@ describe("the server's settings with a project added", () => {
     expect(status).toBe(1);
     expect(stderr).toContain(why);
     expect(files).toEqual({});
+  });
+
+  it("names the home as the box's settings write the repository", () => {
+    const on = server();
+    const [{ images }] = on.box.workspaces;
+    on.box.projects.push({ repo: "Example/Engine", checkout, worktrees, images });
+    const { stdout, files } = plan(on);
+    expect(stdout).toBe("true Example/Engine");
+    expect(files).not.toHaveProperty("box");
   });
 
   it("never quotes settings it can't read", () => {

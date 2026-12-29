@@ -924,7 +924,8 @@ Known limits:
 - GitHub lets only some sign-ins add a repository to an App (a classic token with the `repo` scope). With
   any other, you get the card.
 - If V3 Studio stops in the second between filing the first ticket and noting it, the next try finds the
-  ticket by its title, text and labels. One you changed in that second is filed again.
+  ticket by its title, text and labels. One you changed in that second is filed again, and so is one that
+  GitHub's search doesn't show yet.
 
 ### What a project needs on the server
 
