@@ -190,8 +190,9 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
 
 const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 
-/** Whether a list of the tracker's couldn't be read at all. */
-const unread = (list: Facts["labels"]) => list.problem !== null && list.values.length === 0;
+/** Whether a list couldn't be read at all. One that is `typed` was read, and has nothing in it. */
+const unread = (list: Facts["labels"]) =>
+  !list.typed && list.problem !== null && list.values.length === 0;
 /** Whether the tracker has one of them, as far as can be told. */
 const has = (list: Facts["labels"], name: string) =>
   list.typed || unread(list) || list.values.includes(name);
@@ -268,6 +269,11 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
       stop(github.name !== repo && showsAsWritten(github.name, 140), {
         text: `GitHub calls the repository ${github.name} now.`,
         todo: "Change the address of the clone's remote on the server to the new name.",
+      });
+      stop(github.branches.length === 0, {
+        text: "Its branches on GitHub all have names that a card can't show.",
+        todo: "Make one with a name of letters, digits, dots and dashes, or rename one to that.",
+        url: `https://github.com/${repo}/branches`,
       });
       stop(unnamed(facts), {
         text: UNNAMED,

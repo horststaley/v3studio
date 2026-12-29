@@ -262,6 +262,19 @@ describe("proposing a project's setup", () => {
           { project: { root: "/nowhere" } },
         ],
         [[/has no remote on GitHub/], undefined, { project: { repos: none } }],
+        // The remotes were read, and none of them is on GitHub.
+        [
+          [/has no remote on GitHub/],
+          undefined,
+          { project: { repos: { ...none, problem: "No GitHub remote", typed: true } } },
+        ],
+        [
+          [/branches on GitHub all have names/],
+          (world) => {
+            world.github.repo.default_branch = "feature#1";
+            world.github.branches = ["feature#1"];
+          },
+        ],
         [
           [/remotes of the project's folder/],
           undefined,
