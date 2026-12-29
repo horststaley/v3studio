@@ -1,0 +1,394 @@
+// Setting a project up on the dispatcher's test V3 Studio (`dispatcher-harness.ts`), with stand-ins
+// for GitHub, for root's command and for the model. The project's clone is a real one, made here.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import {
+  PROJECT_PROPOSAL_WORKFLOW,
+  PROJECT_SETUP_QUESTION,
+  PROJECT_SETUP_WORKFLOW,
+  ProjectProposal,
+  type ProjectSetupChoices,
+  ProjectSetupInput,
+  ProjectProposalInput,
+  ProjectSetupResult,
+} from "@t3tools/contracts/projectSetup";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import {
+  type WorkflowProject,
+  WorkflowProjects,
+  WorkflowProjectsError,
+} from "../../../apps/server/src/workflows/WorkflowProjects.ts";
+import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import type { Draft } from "../lib/projectProposal.ts";
+import { world as studio } from "./dispatcher-harness.ts";
+
+type Service = Workflows.Workflows["Service"];
+const HERE = import.meta.dirname;
+export const PROJECT = "project-2";
+export const REPO = "owner/engine";
+export const ENDED = ["completed", "stopped", "skipped", "cancelled"];
+export const sha = (digit: string) => digit.repeat(40);
+const { privateKey } = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+
+const file = (text: string, at: number, mode?: string) => ({
+  text,
+  sha: at.toString(16).padStart(40, "0"),
+  ...(mode === undefined ? {} : { mode }),
+});
+/** A repository's files, by path. */
+export const filesOf = (texts: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(texts).map(([path, text], at) => [path, file(text, at + 1)]));
+
+/** The world `fake-setup.mjs` plays: a project in Node that has a check and one pull request. */
+const start = () => ({
+  github: {
+    repo: {
+      id: 501,
+      full_name: REPO,
+      default_branch: "main",
+      archived: false,
+      permissions: { admin: true },
+    },
+    head: sha("a"),
+    branches: ["main", "dev"],
+    pulls: [sha("b"), sha("c")],
+    checks: {
+      [sha("b")]: { runs: ["Test", "Lint", "Sometimes"], statuses: ["loop/gate"] },
+      [sha("c")]: { runs: ["Test", "Lint"], statuses: ["loop/gate", "deploy/preview"] },
+    } as Record<string, { runs: Array<string>; statuses: Array<string> }>,
+    files: filesOf({
+      "README.md": "# Engine\n\nAn engine in Node.",
+      "package.json": '{"scripts":{"test":"vitest"}}',
+      ".github/workflows/ci.yml": "jobs:\n  test:\n    name: Test",
+      "src/index.ts": "export const nothing = 1;",
+    }) as Record<string, ReturnType<typeof file>>,
+    rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,
+    /** Whether each GitHub App reaches the repository, and whether this sign-in can let them in. */
+    loopIn: true,
+    gateIn: true,
+    letsIn: false,
+    noRules: false,
+    signedOut: false,
+    account: "owner",
+  },
+  server: {
+    /** What root's command does next, each once and then the last: "done" when nothing is left. */
+    add: [] as Array<"done" | "busy" | "no yes" | "broken">,
+    lacks: [] as Array<string>,
+    list: {
+      workspaces: [
+        { name: "node", roles: ["builder", "dispatcher", "reviewer"] },
+        { name: "c", roles: ["builder", "reviewer"] },
+      ],
+      sites: [
+        { name: "default", opens: ["registry.npmjs.org"] },
+        { name: "none", opens: [] as Array<string> },
+      ],
+      homes: true,
+      installations: { owner: 9 } as Record<string, number>,
+      fewestReviewers: 2 as number | null,
+      confirmed: true,
+      dailyUsdMicros: { "project-1": 15_000_000 } as Record<string, number>,
+      buildersChangeChecks: [] as Array<string>,
+      projects: [
+        { repo: "owner/repo", workspace: "node", sites: "default", checks: ["Check"] },
+      ] as Array<Record<string, unknown>>,
+    } as Record<string, any> | null,
+  },
+  /** The settings on the card, as root's command would read them there. */
+  asked: null as unknown,
+});
+type FakeWorld = ReturnType<typeof start>;
+
+export interface Call {
+  readonly program: "gh" | "sudo";
+  readonly args: ReadonlyArray<string>;
+  readonly input: string;
+  readonly writes: boolean;
+}
+
+/** What a model answers that read the Node project well. */
+export const DRAFT: Draft = {
+  workspace: "node",
+  workspace_why: "It is a Node project with tests in vitest.",
+  missing: null,
+  sites: "default",
+  sites_why: "It installs its packages from npm.",
+  instructions: "Engine is an engine in Node.\n\nRun its tests with:\n  npm test",
+};
+
+const decodeProposal = Schema.decodeUnknownEffect(ProjectProposal);
+const decodeResult = Schema.decodeUnknownEffect(ProjectSetupResult);
+const decodeInput = Schema.decodeUnknownSync(ProjectSetupInput);
+
+let starts = 0;
+
+/** A test V3 Studio with a second project, not set up yet, and its fakes. */
+export const setup = async (
+  change: (world: FakeWorld) => void = () => {},
+  options: {
+    readonly project?: Partial<WorkflowProject>;
+    /** The model's answer; it fails when undefined. */
+    readonly draft?: Draft | undefined;
+    /** Whether the clone has a commit. */
+    readonly commits?: boolean;
+    readonly models?: Record<string, ReadonlyArray<string>>;
+  } = {},
+) => {
+  const folder = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-setup-")),
+  );
+  const at = (...names: ReadonlyArray<string>) => NodePath.join(folder, ...names);
+  /** The files as they were at the end, once the folder is gone. */
+  const left = new Map<string, string>();
+  const textOf = (name: string) =>
+    left.get(name) ?? (NodeFS.existsSync(at(name)) ? NodeFS.readFileSync(at(name), "utf8") : "");
+  const read = () => JSON.parse(textOf("world.json")) as FakeWorld;
+  const say = (next: (world: FakeWorld) => void) => {
+    const now = read();
+    next(now);
+    NodeFS.writeFileSync(at("world.next"), JSON.stringify(now));
+    NodeFS.renameSync(at("world.next"), at("world.json"));
+  };
+  NodeFS.writeFileSync(at("world.json"), JSON.stringify(start()));
+  say(change);
+  NodeFS.mkdirSync(at("bin"));
+  for (const program of ["gh", "sudo"]) {
+    NodeFS.writeFileSync(
+      at("bin", program),
+      `#!/bin/sh\nexec "${process.execPath}" "${NodePath.join(HERE, "fake-setup.mjs")}" "${folder}" ${program} "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
+  const git = (...args: ReadonlyArray<string>) =>
+    NodeChildProcess.execFileSync("git", ["-C", at("engine"), ...args], { stdio: "pipe" });
+  NodeFS.mkdirSync(at("engine"));
+  git("init", "-q");
+  if (options.commits !== false) {
+    git(
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "Begin",
+    );
+  }
+  NodeFS.writeFileSync(at("app.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
+
+  // GitHub as the loop's own App asks it.
+  const api = NodeHttp.createServer((request, response) => {
+    const { github } = read();
+    const answers: Record<string, unknown> = {
+      "/app": { id: 66, slug: "loop-app" },
+      "/app/installations/42": {
+        account: { login: github.account },
+        permissions: {
+          contents: "write",
+          pull_requests: "write",
+          checks: "read",
+          statuses: "read",
+          actions: "read",
+        },
+      },
+      ...(github.loopIn ? { [`/repos/${REPO}/installation`]: { id: 42 } } : {}),
+    };
+    const found = answers[request.url ?? ""];
+    response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
+    response.end(JSON.stringify(found ?? { message: "Not Found" }));
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+
+  const prompts: Array<string> = [];
+  const list = (...values: ReadonlyArray<string>) => ({
+    choices: values.map((value) => ({ value, label: value })),
+    problem: null,
+  });
+  const project: WorkflowProject = {
+    id: PROJECT,
+    title: "Engine",
+    root: at("engine"),
+    worktrees: at("worktrees", "engine"),
+    repos: list(REPO),
+    labels: list("bug", "loop"),
+    states: list("Todo", "In Progress", "Done", "Canceled"),
+    ...options.project,
+  };
+  const draft = "draft" in options ? options.draft : DRAFT;
+  const w = studio(undefined, {
+    saves: true,
+    github: {
+      api: `http://127.0.0.1:${(api.address() as NodeNet.AddressInfo).port}`,
+      app: { client_id: "Iv-test", private_key: at("app.pem"), installation: 42 },
+      gate_app: "gate-app[bot]",
+    },
+    projects: WorkflowProjects.of({
+      read: (id) => Effect.succeed(id === PROJECT ? project : null),
+      generate: (request) => {
+        prompts.push(request.prompt);
+        return draft === undefined
+          ? Effect.fail(new WorkflowProjectsError({ reason: "The model gave no answer." }))
+          : // As the schema gives it: `Draft` holds nothing that decodes to something else.
+            Effect.succeed({ value: draft as never, model: "claude-sonnet-5-6" });
+      },
+    }),
+  });
+  const projects = process.env["LOOP_PROJECTS"]!;
+  const list_ = () =>
+    JSON.parse(NodeFS.readFileSync(projects, "utf8")) as {
+      projects: Record<string, Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+  if (options.models !== undefined) {
+    NodeFS.writeFileSync(projects, JSON.stringify({ ...list_(), models: options.models }));
+  }
+  const path = process.env["PATH"];
+  process.env["PATH"] = `${at("bin")}:${path}`;
+
+  const calls = () =>
+    textOf("calls.jsonl")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Call);
+  const ended = (workflows: Service, runId: string) =>
+    workflows
+      .waitFor(runId, (run) => ENDED.includes(run.status) || run.status === "paused")
+      .pipe(
+        Effect.timeout("40 seconds"),
+        Effect.tap((run) =>
+          run.status === "completed"
+            ? Effect.void
+            : Effect.die(new Error(`The run is ${run.status}: ${run.detail}`)),
+        ),
+      );
+
+  const propose = Effect.fn("test.propose")(function* (workflows: Service) {
+    const { runId } = yield* workflows.start(
+      PROJECT_PROPOSAL_WORKFLOW,
+      { project: PROJECT } satisfies ProjectProposalInput,
+      { idempotencyKey: `proposal-${++starts}` },
+    );
+    yield* ended(workflows, runId);
+    const { run } = yield* workflows.get(runId);
+    return yield* decodeProposal(run.result);
+  });
+  /** Starts a setup: its run, once it asks or has ended. */
+  const begin = Effect.fn("test.begin")(function* (
+    workflows: Service,
+    choices: ProjectSetupChoices,
+  ) {
+    const { runId } = yield* workflows.start(
+      PROJECT_SETUP_WORKFLOW,
+      { project: PROJECT, choices } satisfies ProjectSetupInput,
+      { idempotencyKey: `setup-${++starts}` },
+    );
+    yield* workflows
+      .waitFor(runId, (run) => ENDED.includes(run.status) || run.detail === PROJECT_SETUP_QUESTION)
+      .pipe(Effect.timeout("40 seconds"));
+    return runId;
+  });
+  const answer = Effect.fn("test.answer")(function* (
+    workflows: Service,
+    runId: string,
+    choice: string,
+    name: string = PROJECT_SETUP_QUESTION,
+    by: { readonly label: string; readonly sessionId?: string } = {
+      label: "test",
+      sessionId: "owner-session",
+    },
+  ) {
+    const { questions, run } = yield* workflows.get(runId);
+    const question = questions.find((one) => one.name === name);
+    if (question === undefined) {
+      return yield* Effect.die(new Error(`It doesn't ask ${name}: ${run.detail}`));
+    }
+    if (name === PROJECT_SETUP_QUESTION) {
+      const { data } = question.request as { readonly data: { readonly settings: unknown } };
+      say((now) => {
+        now.asked = data.settings;
+      });
+    }
+    yield* workflows.answer(runId, name, { choice, asking: question.asking! }, by);
+  });
+  const result = Effect.fn("test.result")(function* (workflows: Service, runId: string) {
+    yield* ended(workflows, runId);
+    const read = yield* workflows.get(runId);
+    const { run } = read;
+    return {
+      ...read,
+      result: yield* decodeResult(run.result),
+    };
+  });
+  /** Waits until a run asks the question `name`. */
+  const asks = (workflows: Service, runId: string, name: string) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const found = (yield* workflows.get(runId)).questions.find((one) => one.name === name);
+        if (found !== undefined) return found;
+        yield* Effect.sleep("20 millis");
+      }
+    }).pipe(Effect.timeout("30 seconds"));
+
+  const until = (holds: () => boolean) =>
+    Effect.gen(function* () {
+      while (!holds()) yield* Effect.sleep("20 millis");
+    }).pipe(Effect.timeout("30 seconds"));
+  const writes = () => calls().filter((call) => call.writes);
+
+  return {
+    ...w,
+    at,
+    /** Waits until the setup is in its change number `nth` outside V3 Studio. */
+    written: (nth: number) => until(() => writes().length >= nth),
+    /** Lets the change go on that the test held, and waits until it has ended. */
+    letGo: Effect.suspend(() => {
+      NodeFS.rmSync(at("hold"));
+      return until(() => !NodeFS.existsSync(at("held")));
+    }),
+    world: read,
+    say,
+    prompts,
+    calls,
+    writes,
+    list: list_,
+    projects,
+    propose,
+    begin,
+    answer,
+    result,
+    asks,
+    ended,
+    serve: <A, E>(body: (workflows: Service) => Effect.Effect<A, E, Workflows.Workflows>) =>
+      w.serve(Effect.flatMap(Workflows.Workflows, body), NodePath.join(HERE, "setting-up.ts")),
+    run: <A, E>(body: Parameters<typeof w.run<A, E>>[0]) =>
+      w.run(Effect.andThen(w.migrate, body)).finally(() => {
+        process.env["PATH"] = path;
+        api.close();
+        for (const name of ["world.json", "calls.jsonl"]) left.set(name, textOf(name));
+        NodeFS.rmSync(folder, { recursive: true, force: true });
+      }),
+  };
+};
+
+/** All of a proposal's choices, for a setup that keeps them; throws while one is open. */
+export const keep = (
+  { choices }: ProjectProposal,
+  change: Partial<ProjectSetupChoices> = {},
+): ProjectSetupChoices => {
+  const all = {
+    ...Object.fromEntries(Object.entries(choices).map(([name, { value }]) => [name, value])),
+    ...change,
+  };
+  return decodeInput({ project: PROJECT, choices: all }).choices;
+};

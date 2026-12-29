@@ -135,6 +135,8 @@ export type Paid = typeof Paid.Type;
 const Moved = Schema.optional(Schema.Unknown);
 const FileEntry = Schema.Struct({
   ...Entry.fields,
+  /** Whether it comes into the app turned on: yes, unless it says false. The app holds it from then. */
+  on: Schema.optional(Schema.Boolean),
   project: Moved,
   repo: Moved,
   base: Moved,
@@ -234,7 +236,8 @@ export const settingsPath = () =>
   process.env["LOOP_PROJECTS"] ??
   NodeURL.fileURLToPath(new URL("../projects.json", import.meta.url));
 
-const decodeMachine = Schema.decodeUnknownSync(Machine);
+/** The machine's file as it is read here; throws at what doesn't fit. */
+export const decodeMachine = Schema.decodeUnknownSync(Machine);
 
 /**
  * The machine's part of the settings as the file is now, or undefined with no file: then the
@@ -1011,7 +1014,7 @@ export const LOOP = {
         entries: Object.fromEntries(
           Object.entries(machine.projects).map(([name, entry]) => [
             name,
-            { values: fieldsOf(entry) },
+            { ...(entry.on === undefined ? {} : { on: entry.on }), values: fieldsOf(entry) },
           ]),
         ),
       },

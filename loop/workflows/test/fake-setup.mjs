@@ -1,0 +1,153 @@
+// Stand-ins for `gh`, as someone signed in to GitHub, and for `sudo` running `v3studio-project`. The
+// first word says which. Both read and change one file, the world a test gives them, and note each
+// call. A call the test holds waits until it lets go, as one does that a stop of the server cuts off.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
+
+const [folder, program, ...args] = process.argv.slice(2);
+const at = (name) => NodePath.join(folder, name);
+const world = () => JSON.parse(NodeFS.readFileSync(at("world.json"), "utf8"));
+const change = (next) => {
+  const now = world();
+  next(now);
+  NodeFS.writeFileSync(at(`world.${process.pid}`), JSON.stringify(now));
+  NodeFS.renameSync(at(`world.${process.pid}`), at("world.json"));
+};
+const input = program === "gh" && args.includes("--input=-") ? NodeFS.readFileSync(0, "utf8") : "";
+const writes = program === "gh" ? !args.includes("--method=GET") : args.includes("add");
+NodeFS.appendFileSync(at("calls.jsonl"), `${JSON.stringify({ program, args, input, writes })}\n`);
+if (writes) {
+  const nth = NodeFS.readFileSync(at("calls.jsonl"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && JSON.parse(line).writes).length;
+  // Its own mark, so a test can tell when a call nobody hears of any more has ended.
+  if (NodeFS.existsSync(at("hold")) && NodeFS.readFileSync(at("hold"), "utf8") === String(nth)) {
+    NodeFS.writeFileSync(at("held"), "");
+    process.on("exit", () => NodeFS.rmSync(at("held")));
+  }
+  while (NodeFS.existsSync(at("hold")) && NodeFS.readFileSync(at("hold"), "utf8") === String(nth)) {
+    await NodeTimersPromises.setTimeout(10);
+  }
+}
+
+const end = (code, out = "", error = "") => {
+  if (out !== "") console.log(out);
+  if (error !== "") console.error(error);
+  process.exit(code);
+};
+
+const { github, server, asked } = world();
+if (program === "sudo") {
+  if (args[0] !== "-n" || args[1] !== "/usr/local/sbin/v3studio-project") end(1, "", "sudo: no");
+  if (args[2] === "list") end(server.list === null ? 1 : 0, JSON.stringify(server.list));
+  const app = { id: 77, slug: "gate-app", installation: 9, lacks: server.lacks ?? [] };
+  const says = server.add.length > 1 ? server.add[0] : (server.add[0] ?? "done");
+  if (server.add.length > 0) change((now) => void now.server.add.shift());
+  if (says === "busy") {
+    end(4, "v3studio-project: nothing changed, since a restart would cut into these:\nbox demo");
+  }
+  if (says === "no yes") {
+    end(
+      1,
+      `loop-warden: question "setup" was answered from session "x", which isn't one of the owner's confirmed sessions\nv3studio-project: the warden found no Yes to go by; nothing changed`,
+    );
+  }
+  if (says === "broken") {
+    end(
+      1,
+      "Restarting loop-proxy\nv3studio-project: a service of the loop didn't start with its new settings\nThe server's settings are as they were",
+    );
+  }
+  if (!github.gateIn) {
+    end(
+      3,
+      `RESULT ${JSON.stringify({ app: { ...app, installation: null, lacks: [] }, home: null })}`,
+    );
+  }
+  change((now) => {
+    const { list } = now.server;
+    list.dailyUsdMicros[asked.project] = asked.dailyUsdMicros;
+    if (asked.buildersChangeChecks && !list.buildersChangeChecks.includes(asked.project)) {
+      list.buildersChangeChecks.push(asked.project);
+    }
+    list.projects = [
+      ...list.projects.filter(({ repo }) => repo !== asked.repo),
+      { repo: asked.repo, workspace: asked.workspace, sites: asked.sites, checks: asked.checks },
+    ];
+  });
+  end(0, `Done\nRESULT ${JSON.stringify({ app, home: true })}`);
+}
+
+const method = args.find((arg) => arg.startsWith("--method="))?.slice("--method=".length);
+const path = args.at(-1);
+const answer = (json) => end(0, JSON.stringify(json));
+const refuse = (status, message) =>
+  end(1, JSON.stringify({ message }), `gh: ${message} (HTTP ${status})`);
+if (github.signedOut) end(4, "", "To get started with GitHub CLI, please run: gh auth login");
+const repo = `repos/${github.repo.full_name}`;
+const [where, query = ""] = path.split("?");
+if (method === "PUT" && where.startsWith("user/installations/")) {
+  if (!github.letsIn) refuse(403, "Resource not accessible");
+  change((now) => {
+    now.github[where.startsWith("user/installations/42/") ? "loopIn" : "gateIn"] = true;
+  });
+  end(0);
+}
+if (where === repo) answer(github.repo);
+if (!where.startsWith(`${repo}/`)) refuse(404, "Not Found");
+const rest = where.slice(repo.length + 1);
+if (rest === "branches") {
+  answer(github.branches.map((name) => ({ name, commit: { sha: github.head } })));
+}
+if (rest === "pulls") answer(github.pulls.map((sha) => ({ head: { sha } })));
+const checks = /^commits\/([0-9a-f]{40})\/(check-runs|status)$/.exec(rest);
+if (checks !== null) {
+  const on = github.checks[checks[1]] ?? { runs: [], statuses: [] };
+  answer(
+    checks[2] === "status"
+      ? { statuses: on.statuses.map((context) => ({ context })) }
+      : {
+          check_runs: on.runs.map((name) => ({
+            name,
+            conclusion: "success",
+            app: { slug: "github-actions" },
+          })),
+        },
+  );
+}
+if (/^git\/trees\/[0-9a-f]{40}$/.test(rest) && query === "recursive=1") {
+  answer({
+    tree: Object.entries(github.files).map(([name, { sha, mode }]) => ({
+      path: name,
+      mode: mode ?? "100644",
+      type: "blob",
+      sha,
+    })),
+  });
+}
+const blob = /^git\/blobs\/([0-9a-f]{40})$/.exec(rest);
+if (blob !== null) {
+  const { text } = Object.values(github.files).find(({ sha }) => sha === blob[1]);
+  answer({ content: Buffer.from(text).toString("base64") });
+}
+if (method === "PUT" && rest === "contents/README.md") {
+  change((now) => {
+    now.github.branches = [now.github.repo.default_branch];
+  });
+  answer({});
+}
+if (rest === "rulesets" || rest.startsWith("rules")) {
+  if (github.noRules) refuse(403, "Upgrade to GitHub Pro or make this repository public");
+  if (method === "POST") {
+    change((now) => {
+      now.github.rulesets.push({ ...JSON.parse(input), id: now.github.rulesets.length + 1 });
+    });
+    answer({});
+  }
+  const one = /^rulesets\/(\d+)$/.exec(rest);
+  if (one !== null) answer(github.rulesets.find(({ id }) => id === Number(one[1])));
+  if (rest === "rulesets") answer(github.rulesets.map(({ id, name }) => ({ id, name })));
+  answer(github.rulesets.flatMap(({ rules }) => rules));
+}
+refuse(404, "Not Found");

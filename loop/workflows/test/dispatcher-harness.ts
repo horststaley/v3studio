@@ -26,6 +26,7 @@ import {
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { issueReference, noteReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import { WorkflowProjects } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import type { GitHubConfig } from "../lib/github.ts";
@@ -141,6 +142,8 @@ export const world = (
     readonly paid?: unknown;
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
+    /** What this server has of projects and of models without tools; nothing by default. */
+    readonly projects?: WorkflowProjects["Service"];
     /** What the dispatcher replies to a message; "Noted." by default. */
     readonly replies?: (prompt: string) => string;
   } = {},
@@ -276,7 +279,13 @@ export const world = (
     ...unavailable,
     issues: {
       ...unavailable.issues,
-      list: () => Effect.succeed([]),
+      // The open tickets, for a setup that looks whether its first ticket is there.
+      list: () =>
+        Effect.succeed(
+          options.projects === undefined
+            ? []
+            : [...tracker.values()].filter((ticket) => !ticket.closed).map(detailOf),
+        ),
       // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
       listPage: (query) =>
         Effect.succeed({
@@ -421,6 +430,11 @@ export const world = (
           WorkflowEngine.layer(loaded).pipe(
             Layer.provide(Layer.succeed(WorkflowAgents, agents)),
             Layer.provide(Layer.succeed(WorkflowForge, forge)),
+            Layer.provide(
+              options.projects === undefined
+                ? Layer.empty
+                : Layer.succeed(WorkflowProjects, options.projects),
+            ),
             Layer.provide(database),
             Layer.provide(PlatformCrypto.layer),
             Layer.orDie,

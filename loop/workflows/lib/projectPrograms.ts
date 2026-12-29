@@ -1,0 +1,159 @@
+// The programs a project's setup runs on this server: `gh` with the server's own sign-in, `git`, and
+// `v3studio-project` as root. Each gets a list of words, never a shell, and what goes into a path was
+// checked first. Used only inside steps.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+
+import { Server } from "./projectSchemas.ts";
+
+interface Ran {
+  /** Null when it didn't start, or was stopped. */
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+const CALL_MS = 60_000;
+/** Services restart in it, and it may make a disk of 20 GiB. */
+const ADD_MS = 20 * 60_000;
+
+const run = (
+  program: string,
+  args: ReadonlyArray<string>,
+  { input = "", ms = CALL_MS }: { readonly input?: string; readonly ms?: number } = {},
+) =>
+  new Promise<Ran>((resolve) => {
+    const child = NodeChildProcess.execFile(
+      program,
+      args,
+      {
+        timeout: ms,
+        maxBuffer: 32 * 1024 * 1024,
+        env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+      },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
+          stdout,
+          stderr,
+        }),
+    );
+    // One that never reads its input closes it, which says nothing.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
+  });
+
+export interface Answer {
+  readonly status: number;
+  readonly json: unknown;
+}
+const jsonOf = (text: string): unknown => {
+  try {
+    return text.trim() === "" ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+/** Asks GitHub's API as whoever this server is signed in as: its status and its JSON. */
+export const gh = async (method: string, path: string, body?: object): Promise<Answer> => {
+  const { code, stdout, stderr } = await run(
+    "gh",
+    [
+      "api",
+      "--hostname=github.com",
+      `--method=${method}`,
+      "--header=Accept: application/vnd.github+json",
+      "--header=X-GitHub-Api-Version: 2022-11-28",
+      ...(body === undefined ? [] : ["--input=-"]),
+      path,
+    ],
+    { input: body === undefined ? "" : JSON.stringify(body) },
+  );
+  if (code === 0) return { status: 200, json: jsonOf(stdout) };
+  const status = /\(HTTP (\d{3})\)/.exec(stderr)?.[1];
+  if (status !== undefined) return { status: Number(status), json: jsonOf(stdout) };
+  throw new Error(
+    code === 4
+      ? "This server isn't signed in to GitHub"
+      : "GitHub couldn't be asked: its program on this server gave no answer",
+  );
+};
+
+/** Reads one thing from GitHub that has to be there. */
+export const read = async <A>(path: string): Promise<A> => {
+  const { status, json } = await gh("GET", path);
+  if (status !== 200) throw new Error(`GitHub answered with ${status} when asked to read it`);
+  return json as A;
+};
+
+/** Whether the folder is a clone, and whether that has a commit. */
+export const cloneAt = async (folder: string) => {
+  if (!NodeFS.existsSync(folder)) return { there: false, commits: false };
+  const at = await run("git", ["-C", folder, "rev-parse", "--show-toplevel"]);
+  const commits = await run("git", ["-C", folder, "rev-list", "--max-count=1", "--all"]);
+  return {
+    there: at.code === 0 && at.stdout.trim() === NodeFS.realpathSync(folder),
+    commits: commits.code === 0 && commits.stdout.trim() !== "",
+  };
+};
+
+/** Fetches what GitHub has into the clone. */
+export const fetchAll = async (folder: string) => {
+  const { code } = await run("git", ["-C", folder, "fetch", "--quiet", "--all"], {
+    ms: 5 * CALL_MS,
+  });
+  if (code !== 0) throw new Error("The clone on this server couldn't fetch it from GitHub");
+};
+
+const PROGRAM = "/usr/local/sbin/v3studio-project";
+const root = (args: ReadonlyArray<string>, ms?: number) =>
+  run("sudo", ["-n", PROGRAM, ...args], ms === undefined ? {} : { ms });
+
+const decodeServer = Schema.decodeUnknownOption(Server);
+/** What the server has for projects to pick from; undefined when it can't say. */
+export const list = async () => {
+  const { code, stdout } = await root(["list"]);
+  return code === 0 ? Option.getOrUndefined(decodeServer(jsonOf(stdout))) : undefined;
+};
+
+/** What the command says of the warden's App, on its line `RESULT`. */
+const Said = Schema.Struct({
+  app: Schema.Struct({
+    id: Schema.Number,
+    slug: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,100}$/)),
+    lacks: Schema.Array(Schema.String),
+  }),
+  home: Schema.NullOr(Schema.Boolean),
+});
+export const Added = Schema.Union([
+  Schema.Struct({ end: Schema.Literal("done"), ...Said.fields }),
+  /** The warden's App has no access to the repository. */
+  Schema.Struct({ end: Schema.Literal("no access"), ...Said.fields }),
+  /** Something is at work; `reached` when that was found out after the App was looked at. */
+  Schema.Struct({ end: Schema.Literal("busy"), reached: Schema.Boolean }),
+  /** The Yes came from no device that counts, so nothing changed. */
+  Schema.Struct({ end: Schema.Literal("no yes") }),
+  Schema.Struct({ end: Schema.Literal("failed"), why: Schema.String }),
+]);
+export type Added = typeof Added.Type;
+const decodeSaid = Schema.decodeUnknownOption(Said);
+
+/** The command's own words for why it did nothing, for the owner: they name no key. */
+const refusalIn = (lines: ReadonlyArray<string>) => {
+  const at = lines.findIndex((line) => line.startsWith("v3studio-project: "));
+  const said = lines[at]?.slice("v3studio-project: ".length) ?? "";
+  return said === "nothing changed" ? (lines[at - 1] ?? "") : said;
+};
+
+/** Has root put in what the owner said Yes to in `runId`. Run again, it goes on. */
+export const add = async (runId: string): Promise<Added> => {
+  const { code, stdout, stderr } = await root(["add", runId], ADD_MS);
+  const all = `${stdout}\n${stderr}`;
+  const said = Option.getOrUndefined(decodeSaid(jsonOf(/^RESULT (.+)$/m.exec(stdout)?.[1] ?? "")));
+  if (code === 0 && said !== undefined) return { end: "done", ...said };
+  if (code === 3 && said !== undefined) return { end: "no access", ...said };
+  if (code === 4) return { end: "busy", reached: all.includes("a restart would cut into") };
+  if (/confirmed sessions|outside the owner's apps/.test(all)) return { end: "no yes" };
+  return { end: "failed", why: refusalIn(all.split("\n")) };
+};

@@ -211,7 +211,7 @@ describe("the server's settings with a project added", () => {
       ],
       sites: [{ name: "default", opens: ["registry.npmjs.org"] }],
       homes: true,
-      accounts: ["example"],
+      installations: { example: 7 },
       fewestReviewers: 2,
       confirmed: true,
       dailyUsdMicros: { "other-id": 20_000_000 },

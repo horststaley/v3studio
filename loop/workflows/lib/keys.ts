@@ -159,3 +159,9 @@ export const dispatcherApproval = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
 ) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;
+
+/** What a project's last setup was given its Yes for, until all of it is done. */
+export const projectSetup = (project: string) => `loop/project-setup/${project}/`;
+
+/** The first ticket a project's setup filed. */
+export const projectFirstTicket = (project: string) => `loop/project-first-ticket/${project}/`;

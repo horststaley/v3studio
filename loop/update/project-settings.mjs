@@ -169,7 +169,12 @@ const list = ({ warden, box, proxy }) => {
       opens: reach(allowlist),
     })),
     homes: box.homes === HOMES,
-    accounts: Object.keys(warden.github.installations).map((account) => account.toLowerCase()),
+    installations: Object.fromEntries(
+      Object.entries(warden.github.installations).map(([account, id]) => [
+        account.toLowerCase(),
+        id,
+      ]),
+    ),
     fewestReviewers: warden.gate?.reviewers?.length ?? warden.gate?.reviewers ?? null,
     confirmed: (warden.gate?.confirmed_sessions ?? []).length > 0,
     dailyUsdMicros: warden.daily_floors ?? {},

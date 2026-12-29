@@ -135,6 +135,49 @@ const repoToken = async (
   return token;
 };
 
+/** What the loop's App needs in a repository. */
+const NEEDS = { ...PERMISSIONS, ...LOG_PERMISSIONS };
+
+/** Which App the loop's own is, where it is installed, and whether that reaches `repo`. */
+export const appOn = async (config: GitHubConfig, repo: string) => {
+  const key = await NodeFSP.readFile(config.app.private_key, "utf8");
+  const jwt = `Bearer ${appJwt(config.app, key, Math.floor(Date.now() / 1000))}`;
+  const get = async (path: string) => {
+    const answer = await send(config, jwt, "GET", path);
+    if (answer.status !== 200 && answer.status !== 404) throw failed("GET", path, answer);
+    return answer.status === 200 ? answer.json : undefined;
+  };
+  const { installation } = config.app;
+  const [app, at, on] = (await Promise.all([
+    get("/app"),
+    get(`/app/installations/${installation}`),
+    get(`/repos/${repo}/installation`),
+  ])) as [
+    { readonly id: number; readonly slug: string } | undefined,
+    (
+      | {
+          readonly account: { readonly login: string };
+          readonly permissions: Readonly<Record<string, string>>;
+        }
+      | undefined
+    ),
+    { readonly id: number } | undefined,
+  ];
+  if (app === undefined || at === undefined) {
+    throw new Error("GitHub doesn't know the loop's own App, or where it is installed");
+  }
+  return {
+    id: app.id,
+    slug: app.slug,
+    account: at.account.login.toLowerCase(),
+    reaches: on?.id === installation,
+    lacks: Object.entries(NEEDS).flatMap(([name, level]) => {
+      const has = at.permissions[name];
+      return has === "write" || has === level ? [] : [`${name}: ${level}`];
+    }),
+  };
+};
+
 /** Runs `use` with a client for `repo` holding a fresh token, as one effect a step can run. */
 const withRepo = <A>(
   config: GitHubConfig,
