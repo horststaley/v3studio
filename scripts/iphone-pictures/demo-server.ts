@@ -9,7 +9,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { startLinear } from "./demo-linear.ts";
-import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
@@ -129,6 +129,9 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
+    yield* askedLast(dbPath, "setup").pipe(
+      Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
+    );
 
     return {
       address: `127.0.0.1:${port}`,

@@ -226,6 +226,26 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   };
 });
 
+/** Keeps a question last in "Needs you", below those asked after it, which the standard walk looks for. */
+export const askedLast = Effect.fn("askedLast")(function* (dbPath: string, name: string) {
+  const { changes } = yield* Effect.acquireUseRelease(
+    Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 })),
+    (db) =>
+      Effect.sync(() =>
+        db
+          .prepare(
+            `UPDATE workflow_waits SET opened_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')
+             WHERE name = ? AND request_json IS NOT NULL AND signalled_at IS NULL`,
+          )
+          .run(name),
+      ),
+    (db) => Effect.sync(() => db.close()),
+  );
+  if (changes === 0) {
+    return yield* new ScenarioError({ message: `The demo asked no question ${name}.` });
+  }
+});
+
 /** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */
 export const adviseOn = Effect.fn("adviseOn")(function* (
   dbPath: string,

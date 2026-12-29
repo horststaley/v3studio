@@ -5,6 +5,12 @@
     "shows": "control:Set up Attic: go on"
   },
   {
+    "name": "setup-menu",
+    "press": ["control:Workflows", "control:More actions"],
+    "shows": "control:Set up a project",
+    "on": ["duo-folded", "duo-open", "duo-open-turned"]
+  },
+  {
     "name": "setup-pick",
     "press": ["control:Workflows", "control:Set up a project"],
     "shows": "control:Another repository"
