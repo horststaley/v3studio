@@ -560,8 +560,9 @@ but messages left with one, though it tells whether ready tickets wait or none i
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
 `lib/tellDispatcher.ts`) once every reviewer is done and the PR is read again: a round whose head was
 pushed over meanwhile is reviewed again and never told. The run doesn't signal the dispatcher; the
-watcher's next look does, within a minute, so a question the run asks because of those reviews comes
-in the same message. So the dispatcher needs no wake-up of its own to look.
+watcher's next look does, within a minute, so a question the run asks before that look comes in the
+same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
+of its own to look.
 
 It writes to you only when something changed for you: a card that just went up, a merge, a failure
 you should know of, or an answer to what you wrote. Its first sentence says what you have to do, or

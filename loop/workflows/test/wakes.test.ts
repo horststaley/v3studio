@@ -320,11 +320,14 @@ describe("waking a project's dispatcher", () => {
     });
     const text = (reviewers: number) =>
       wakeText("example", [reviewed(reviewers)], { going: 1, number: 2 });
-    expect(text(2).match(/, and 20 more\./g)).toHaveLength(2);
-    expect(text(20).match(/, and 27 more\./g)).toHaveLength(20);
-    expect(text(60).length).toBeLessThan(100_000);
-    // Too many reviewers to tell a point of each: only what each decided.
-    expect(text(200)).toContain("Reviewer 200 asked for 30 changes. The run takes it from here.");
-    expect(text(200).length).toBeLessThan(100_000);
+    expect(text(5).match(/, and 20 more\./g)).toHaveLength(5);
+    expect(text(5)).not.toContain("more reviewed it");
+    // Reviewers are told whole or not at all, and the rest are counted.
+    const told = text(5_000).match(/, and 20 more\./g)?.length ?? 0;
+    expect(told).toBeGreaterThan(5);
+    expect(text(5_000)).toContain(
+      `, and 20 more. ${5_000 - told} more reviewed it: the run's page has what they found. The run`,
+    );
+    expect(text(5_000).length).toBeLessThan(60_000);
   });
 });

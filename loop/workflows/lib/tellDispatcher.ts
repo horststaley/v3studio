@@ -17,7 +17,7 @@ const queue = Effect.fn("tellDispatcher.queue")(function* (
   let queued = false;
   let waits = false;
   yield* store.entry(keys.dispatcherWatched(name), Watched).update((state) => {
-    // Before the watcher's first look there is nowhere to queue it: a later look tells it.
+    // Before the watcher's first look there is nowhere to queue it.
     if (Option.isNone(state) || state.value.project !== projectId) {
       return Option.getOrUndefined(state);
     }
@@ -59,7 +59,8 @@ export const dispatcherOn = (loop: Loop, name: string, projectId: string) =>
 
 /**
  * Queues that all reviews of `round` are in, with what each found. The watcher's next look wakes
- * the dispatcher, so a question the run asks right after them comes in the same message.
+ * the dispatcher, so a question the run asks before that look comes in the same message. One asked
+ * later is news of its own.
  */
 export const reviewsIn = Effect.fn("tellDispatcher.reviewsIn")(function* (asked: {
   readonly loop: Loop;

@@ -524,21 +524,20 @@ const untold = (messages: ReadonlyArray<string>) =>
     ? ""
     : ` It ended before its builder was done with a step that had ${messages.length === 1 ? "this message" : `these ${messages.length} messages`} of yours: ${exactly(messages.join("\n\n"))}.`;
 
-/**
- * The most points of one reviewer, and of all of a round's, a message tells: one event over the
- * server's limit would never go, nor any after it. The run's page has them all.
- */
+/** The most of one reviewer's points a message tells. The run's page has them all. */
 const POINTS_MOST = 10;
-const ROUND_POINTS_MOST = 60;
 const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
-  const most = Math.min(POINTS_MOST, Math.floor(ROUND_POINTS_MOST / found.length));
-  return ` has all the reviews of round ${round}. ${found
+  // Reviewers whole while they fit: one event over the server's limit would never go, nor any after.
+  let room = WORDS_MOST;
+  const told = found
     .map(({ said, points }) => {
-      const told = points.slice(0, most).map(quote).join(", ");
-      const more = points.length - most;
-      return told === "" ? `${said}.` : `${said}: ${told}${more > 0 ? `, and ${more} more` : ""}.`;
+      const some = points.slice(0, POINTS_MOST).map(quote).join(", ");
+      const more = points.length - POINTS_MOST;
+      return ` ${said}${some === "" ? "" : `: ${some}`}${more > 0 ? `, and ${more} more` : ""}.`;
     })
-    .join(" ")} The run takes it from here.`;
+    .filter((one) => (room -= one.length) >= 0);
+  const left = found.length - told.length;
+  return ` has all the reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""} The run takes it from here.`;
 };
 
 const line = (event: WakeEvent) => {
