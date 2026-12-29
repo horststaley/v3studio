@@ -36,17 +36,17 @@ Not trusted:
 
 ## What an update does
 
-| Step                                                                                                                                                                           | If it fails                                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 1. Asks GitHub whether the commit is on `main`, newer than what runs, and has every check green                                                                                | Nothing changed                                                                                        |
-| 2. Fetches and builds it as `v3studio-build`                                                                                                                                   | Nothing changed                                                                                        |
-| 3. Checks that it changes no unit or `sudo` file, and that the disk has room                                                                                                   | Nothing changed                                                                                        |
-| 4. Waits until no agent works: no workflow step of an agent, no thread's turn, no box                                                                                          | Nothing changed; it names what is at work                                                              |
-| 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                        | The server starts again                                                                                |
-| 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                   | The server starts again                                                                                |
-| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
-| 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                               | The old programs, database and settings go back, and the server starts. It prints what the server said |
-| 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                      | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
+| Step                                                                                                                                                                                                 | If it fails                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 1. Asks GitHub whether the commit is on `main`, newer than what runs, and has every check green                                                                                                      | Nothing changed                                                                                        |
+| 2. Fetches and builds it as `v3studio-build`                                                                                                                                                         | Nothing changed                                                                                        |
+| 3. Checks that it changes no unit or `sudo` file, and that the disk has room                                                                                                                         | Nothing changed                                                                                        |
+| 4. Waits until no agent works: no workflow step of an agent, no thread's turn, no box                                                                                                                | Nothing changed; it names what is at work                                                              |
+| 5. Stops the server and looks again. If work started just then, it starts the server and goes back to 4                                                                                              | The server starts again                                                                                |
+| 6. Copies the database, `settings.json`, `keybindings.json` and the programs                                                                                                                         | The server starts again                                                                                |
+| 7. Puts in the server, the workflow files and their packages, and the box launcher, proxy and warden where they differ. It restarts the proxy and the warden if theirs changed, or if one had failed | The old programs go back, and the server starts. Its database goes back too if it had been replaced    |
+| 8. Starts the server and waits for its answer, which comes only once its database steps are done                                                                                                     | The old programs, database and settings go back, and the server starts. It prints what the server said |
+| 9. Checks that the workflow files loaded and the list of runs isn't empty                                                                                                                            | It says so and ends with 3, but undoes nothing: the server has answered, so it may hold new work       |
 
 A skipped check counts as green, since Fork CI skips some jobs on every commit; a commit with no check that
 succeeded is refused.
@@ -85,7 +85,8 @@ at `/opt/v3studio/current` with a drop-in, and installs the command and its `sud
 
 **Before the restart, the service must set `LOOP_PROJECTS` to its projects file.** A `projects.json` beside
 `ticket.ts` stays in the old checkout, where the server no longer looks, and without one no ticket starts a
-workflow. The setup says so if it finds one there.
+workflow. The setup says so if it finds one there. And if the service has an `EnvironmentFile` that sets
+`T3CODE_WORKFLOWS`, take that line out: it would win over the drop-in.
 
 From then on the server's program and its workflow files are root's. V3 Studio can no longer change a
 workflow file from the app, and "touch `ticket.ts`" needs `sudo`:

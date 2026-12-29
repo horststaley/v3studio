@@ -50,7 +50,8 @@ NodeHttps.createServer(
   (request, response) => {
     const url = new URL(request.url, "https://api.github.com");
     const page = Number(url.searchParams.get("page") ?? 1);
-    const body = page > 1 ? { check_runs: [] } : answer(url.pathname);
+    const body = answer(url.pathname);
+    if (body?.check_runs) body.check_runs = body.check_runs.slice(page * 100 - 100, page * 100);
     response.writeHead(body === "trouble" ? 500 : body ? 200 : 404, {
       "content-type": "application/json",
     });

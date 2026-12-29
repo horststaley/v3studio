@@ -160,7 +160,16 @@ for slice in other system; do
     --expand-environment=no /usr/bin/sudo -n v3studio-update $mode >"$out" 2>&1 || fail "it took $mode in $slice.slice"
   says usage
 done
-[[ ! -e /tmp/evil-ran ]] || fail "the caller ran something as root"
+# Each guard without the one before it: root's own process in the wrong place, and in the right one.
+as_unit() {
+  # shellcheck disable=SC2016 # It must stay unexpanded.
+  systemd-run --quiet --wait --collect --pipe --slice="$1.slice" --unit=v3studio-update \
+    --expand-environment=no /usr/local/sbin/v3studio-update --after 'a[$(touch${IFS}/tmp/evil-ran)]' >"$out" 2>&1
+}
+! as_unit other || fail "it took another unit for its own"
+says usage
+as_unit system || fail "its own unit can't reach what runs after the work"
+[[ ! -e /tmp/evil-ran ]] || fail "it ran its argument as root"
 refused usage "$second" "$first"
 refused usage --old-database "$second"
 
@@ -178,6 +187,9 @@ checks '{"suite":null,"runs":[["Build","success"]]}'
 refused "github-actions is in_progress" "$second"
 checks '{"runs":[["Build","success"],["Test",null]]}'
 refused "in_progress Test" "$second"
+many=$(printf '["Build","success"],%.0s' {1..200})
+checks "{\"runs\":[${many}[\"Last\",\"failure\"]]}"
+refused "failure Last" "$second"
 checks '{"runs":[]}'
 refused "ran no check" "$second"
 checks '{"runs":[["Release","skipped"]]}'
@@ -286,6 +298,7 @@ goes_back() {
   [[ $(sql 'SELECT count(*) FROM effect_sql_migrations') == 2 ]] || fail "the new database stayed"
   [[ $(sha256sum /usr/local/bin/loop-warden) == "$program" ]] || fail "the new warden stayed"
   systemctl is-active --quiet loop-warden loop-proxy || fail "a service of the loop is stopped"
+  [[ ! -e $data/.update-restore ]] || fail "it left what it had unpacked"
   compgen -G "$data/update-replaced-*/statev2.sqlite" >/dev/null || fail "it didn't keep what it replaced"
   [[ $(copies | wc -l) == 2 ]] || fail "an update that didn't stay left a copy"
 }
@@ -305,13 +318,19 @@ killed() {
   as_studio sudo -n v3studio-update "$1" >"$out" 2>&1 &
   local front=$!
   timeout 60 bash -c "until grep -qs started $state/journal; do sleep 0.1; done" || fail "it never started $1"
-  sleep 2
+  if [[ $1 == "$hang" ]]; then sleep 2; else
+    timeout 20 bash -c 'until curl -fs -o /dev/null http://127.0.0.1:3774/.well-known/t3/environment; do sleep 0.1; done'
+  fi
   systemctl kill --signal=KILL --kill-whom=main v3studio-update
   finished || fail "it didn't end"
   wait "$front" && fail "it said all went well"
   true
 }
 goes_back "$hang" killed
+
+test_ "killed just after it answered, a version that then crashes still goes back"
+behave '{"migrations":3,"brief":true}'
+goes_back "$(commit brief)" killed
 
 test_ "a warden that doesn't start goes back, with the database untouched"
 behave '{"migrations":2}'
@@ -394,6 +413,7 @@ update "$unit" || fail "the update again"
 newest=$(copies | tail -n 1)
 sql "INSERT INTO notes VALUES ('on a database half back')"
 as_studio mkdir "$data/update-replaced-$newest-1"
+as_studio mkdir "$data/.update-restore"
 cut_at restoring "$newest"
 refused "cut short" --dry-run "$fifth"
 update --recover || fail "the recovery"

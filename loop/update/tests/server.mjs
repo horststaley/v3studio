@@ -36,5 +36,7 @@ const listen = () =>
     response.writeHead(request.url === "/.well-known/t3/environment" ? 200 : 404);
     response.end(JSON.stringify({ dep: version, workflows: process.env.T3CODE_WORKFLOWS }));
   }).listen(3774, "127.0.0.1");
+// Answers a moment, and dies.
+if (behave.brief) setTimeout(() => process.exit(1), 2000);
 if (behave.hang) setInterval(() => {}, 1000);
 else listen();

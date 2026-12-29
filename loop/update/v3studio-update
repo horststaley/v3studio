@@ -93,6 +93,12 @@ list_copies() {
     grep -E '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{40}$' | sort || true
 }
 
+# Removes a copy or a version. Cut short, it leaves no part of one under its name.
+discard() {
+  [[ -e $1 ]] || return 0
+  mv -T -- "$1" "$1.partial" && rm -rf "${1:?}.partial"
+}
+
 # --- Before anything stops ---
 
 check_commit() {
@@ -117,12 +123,11 @@ check_commit() {
       .filter((s) => s.app.slug === 'github-actions' || s.latest_check_runs_count > 0)
       .filter((s) => s.status !== 'completed' || !$green.includes(s.conclusion))
       .map((s) => s.app.slug + ' is ' + (s.conclusion ?? s.status))") || die "GitHub didn't answer"
-  for page in 1 2 3 4 5 6 7 8 9 10; do
+  for ((page = 1; ; page++)); do
     lines=$(github "commits/$commit/check-runs?per_page=100&page=$page" |
       json "d.check_runs.map((r) => (r.conclusion ?? r.status) + ' ' + r.name)") || die "GitHub didn't answer"
     runs+=$lines$'\n'
     (($(grep -c . <<<"$lines") == 100)) || break
-    ((page < 10)) || die "$commit has more checks than this reads"
   done
   bad+=$'\n'$(grep -vE '^(success|neutral|skipped) |^$' <<<"$runs" || true)
   bad+=$'\n'$(github "commits/$commit/status?per_page=100" | json "
@@ -200,6 +205,7 @@ take() {
   chmod -R u+rwX,go+rX,go-w,a-s -- "$to.partial"
   sync -f "$to.partial"
   mv -T -- "$to.partial" "$to"
+  sync "${to%/*}"
 }
 
 # The unit and sudo files under a version's loop folder, each with its digest.
@@ -219,11 +225,16 @@ check_units() {
 }
 
 check_room() {
-  local size need free
+  local size old need free
   step "Check that the disk has room for the copy" || return 0
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
   size=$(as_server bash -c 'cd "$1" && stat -L -c %s -- statev2.sqlite*' room "$DATA" </dev/null |
     awk '{ n += $1 } END { printf "%d", n }') || die "can't read $server_user's database; nothing changed"
+  # An old copy that goes back may be the larger.
+  if [[ -n $from ]]; then
+    old=$(stat -c %s "$STATE/copies/$from/data.tar")
+    ((old <= size)) || size=$old
+  fi
   # The copy, and on the way back the database unpacked beside the live one: both on one disk, maybe.
   need=$((size + 2 ** 30))
   [[ $(stat -c %d "$STATE") != "$(as_server stat -c %d "$DATA" </dev/null)" ]] || need=$((need + size))
@@ -294,6 +305,12 @@ answers() {
   systemctl is-active --quiet "$SERVICE" &&
     curl -q -fsS --noproxy '*' --max-time 5 -o /dev/null "http://127.0.0.1:$PORT/.well-known/t3/environment" 2>/dev/null
 }
+# Twice from one process, so a server that answers and then crashes doesn't count.
+stays() {
+  local pid
+  pid=$(systemctl show --property MainPID --value "$SERVICE")
+  answers && sleep 3 && answers && [[ $(systemctl show --property MainPID --value "$SERVICE") == "$pid" ]]
+}
 # The server answers that address only once its database steps are done.
 start_server() {
   local until
@@ -301,10 +318,7 @@ start_server() {
   systemctl start "$SERVICE" || return 1
   until=$((SECONDS + START_SECONDS))
   while ((SECONDS < until)); do
-    if answers; then
-      sleep 3
-      ! answers || return 0
-    fi
+    ! stays || return 0
     [[ $(systemctl show --property ActiveState --value "$SERVICE") != failed ]] || return 1
     (($(systemctl show --property NRestarts --value "$SERVICE") < 3)) || return 1
     sleep 1
@@ -332,6 +346,7 @@ copy_state() {
   done
   sync -f "$to"
   mv -T "$to" "$STATE/copies/$copy"
+  sync "$STATE/copies"
 }
 
 # Puts in a version's programs. Each is one rename, so none is half there.
@@ -400,9 +415,11 @@ undo() {
   . "$STATE/journal"
   copy=$COPY old=${COPY#*-}
   say "The update stopped at '$STAGE': putting the server back"
+  # Half unpacked, it would only fill the disk.
+  as_server rm -rf "$DATA/.update-restore" </dev/null || true
   # With `current` moved, a restart of the machine started the new version.
   if [[ $STAGE == switching && $(installed_commit) != "$old" ]]; then STAGE=started; fi
-  if [[ $STAGE == started ]] && answers; then
+  if [[ $STAGE == started ]] && stays; then
     say "The server answers after all, so $(installed_commit) stays. Its database may hold new work."
     rm -f "${STATE:?}/journal"
     return 0
@@ -424,7 +441,8 @@ undo() {
   fi
   if ((ok)); then
     say "The server runs $(installed_commit) again, with its database as it was"
-    rm -rf "${STATE:?}/journal" "${STATE:?}/copies/${copy:?}" "${STATE:?}/copies/${copy:?}.partial"
+    rm -rf "${STATE:?}/journal" "${STATE:?}/copies/${copy:?}.partial"
+    discard "$STATE/copies/$copy" || true
     return 0
   fi
   say "$NAME: THE SERVER IS NOT BACK. The copy from before is $STATE/copies/$copy;" \
@@ -463,7 +481,7 @@ check_workflows() {
   local shown='' had trouble
   trouble=$(journalctl --unit "$SERVICE" --since "@$1" --no-pager --output cat |
     grep -A 5 'workflow definitions file was not loaded' | cut -c 1-300 || true)
-  had=$(query "SELECT count(*) FROM workflow_runs WHERE status != 'skipped'") || had=0
+  had=$(query "SELECT count(*) FROM workflow_runs WHERE status != 'skipped'") || had=unknown
   if [[ -z $trouble && $had != 0 ]]; then
     trouble="the workflow list is empty or can't be read"
     for _ in 1 2 3 4 5 6; do
@@ -488,13 +506,13 @@ prune() {
   rm -rf "${STATE:?}"/copies/*.partial "${ROOT:?}"/versions/*.partial "${WORK:?}/work"
   mapfile -t copies < <(list_copies)
   while ((${#copies[@]} > KEEP)); do
-    rm -rf "${STATE:?}/copies/${copies[0]:?}"
+    discard "$STATE/copies/${copies[0]}"
     copies=("${copies[@]:1}")
   done
   for version in "$ROOT"/versions/*; do
     version=${version##*/}
     [[ $version =~ ^[0-9a-f]{40}$ && $version != "$(installed_commit)" ]] || continue
-    [[ " ${copies[*]/#*Z-/} " == *" $version "* ]] || rm -rf "${ROOT:?}/versions/${version:?}"
+    [[ " ${copies[*]/#*Z-/} " == *" $version "* ]] || discard "$ROOT/versions/$version"
   done
   while read -r log; do
     rm -f "${LOGS:?}/${log:?}"
@@ -553,9 +571,9 @@ inside() {
   check_room
 
   local deadline=$((SECONDS + wait * 60))
-  copy=$(date -u +%Y%m%dT%H%M%SZ)-$installed
   while :; do
     wait_idle
+    copy=$(date -u +%Y%m%dT%H%M%SZ)-$installed
     # The database may have grown while it waited.
     ((dry)) || check_room
     stop_server
