@@ -35,6 +35,9 @@ describe("a dispatcher's run, in words", () => {
     expect(why("asks", { detail: "Merge it?" })).toBe("GEN-249 asks you a question");
     const reviews = { round: 2, found: [{ said: "Reviewer 1 (GLM) approved", points: [] }] };
     expect(why("reviewed", { reviews })).toBe("GEN-249's reviews are in");
+    expect(why("reviewed", { reviews: { ...reviews, unasked: ["Reviewer 2 (Kimi)"] } })).toBe(
+      "GEN-249's reviews are in",
+    );
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");
     expect(why("again")).toBe("GEN-249 is reviewed once more: you changed its ticket");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");

@@ -81,6 +81,9 @@ failure names the missed steps instead, and `report.txt` has the counts of both.
   times in all. If the machine stays too busy, the status is a failure that says so.
 - **A second try.** Steps that were missed are tried again once, one phone at a time, and the status
   says how many passed only then. It also says how many tab presses were lost and pressed again.
+- **A press that does nothing.** Now and then the way VoiceOver presses does nothing to a row on the
+  simulated Duo, where a finger opens it. If a page doesn't come, what was pressed last is touched once.
+  The status counts the steps that passed only then ("By touch"), and `report.txt` names them.
 - **Crashes.** If the app ends by itself, the status counts it and `report.txt` says in which step and
   how, also when the step passed after a new start.
 - **A black screen.** Now and then the simulated Duo's opened screen is dead until the next start. That

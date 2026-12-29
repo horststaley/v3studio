@@ -115,6 +115,7 @@ export interface StepRow {
   readonly points_json: string | null;
   readonly group_name: string | null;
   readonly together: string | null;
+  readonly waiting_json: string | null;
   readonly section: string | null;
   readonly section_stopped: string | null;
   readonly bookkeeping: number | bigint | null;
@@ -266,6 +267,13 @@ const labelPoints = (points: ReadonlyArray<string>) => {
   const kept = points
     .slice(0, LABEL_POINTS_KEPT)
     .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
+  return kept.length === 0 ? null : jsonText(kept);
+};
+const labelWaiting = (waiting: LabelStart["waiting"]) => {
+  const kept = waiting.slice(0, LABEL_POINTS_KEPT).flatMap((one) => {
+    const title = labelLine(one.title, LABEL_TITLE_KEPT);
+    return title === null ? [] : [{ title, note: labelLine(one.note, LABEL_TITLE_KEPT) ?? "" }];
+  });
   return kept.length === 0 ? null : jsonText(kept);
 };
 /** The project of an issue's address, as `issueReference` writes it. */
@@ -818,6 +826,7 @@ export const make = Effect.gen(function* () {
       points_json TEXT,
       section TEXT,
       section_stopped TEXT,
+      waiting_json TEXT,
       PRIMARY KEY (run_id, name)
     )
   `.pipe(Effect.orDie);
@@ -826,7 +835,7 @@ export const make = Effect.gen(function* () {
   const labelColumns = yield* sql<{ readonly name: string }>`
     SELECT name FROM pragma_table_info('workflow_step_labels')
   `.pipe(Effect.orDie);
-  for (const added of ["section", "section_stopped"]) {
+  for (const added of ["section", "section_stopped", "waiting_json"]) {
     if (labelColumns.some((column) => column.name === added)) continue;
     yield* sql`ALTER TABLE workflow_step_labels ADD COLUMN ${sql(added)} TEXT`.pipe(Effect.orDie);
   }
@@ -1424,7 +1433,7 @@ export const make = Effect.gen(function* () {
             : sql`
               INSERT INTO workflow_step_labels (
                 run_id, name, title, group_name, task, task_points_json, together, section,
-                section_stopped, bookkeeping
+                section_stopped, waiting_json, bookkeeping
               )
               VALUES (
                 ${runId}, ${name}, ${labelLine(label.title, LABEL_TITLE_KEPT)},
@@ -1432,13 +1441,15 @@ export const make = Effect.gen(function* () {
                 ${labelLine(label.task, LABEL_OUTCOME_KEPT)}, ${taskPoints},
                 ${labelLine(label.together, LABEL_GROUP_KEPT)},
                 ${labelLine(label.section, LABEL_TITLE_KEPT)},
-                ${labelLine(label.sectionStopped, LABEL_TITLE_KEPT)}, ${label.bookkeeping ? 1 : 0}
+                ${labelLine(label.sectionStopped, LABEL_TITLE_KEPT)},
+                ${labelWaiting(label.waiting)}, ${label.bookkeeping ? 1 : 0}
               )
               ON CONFLICT (run_id, name) DO UPDATE
               SET title = excluded.title, group_name = excluded.group_name,
                   task = excluded.task, task_points_json = excluded.task_points_json,
                   together = excluded.together, section = excluded.section,
                   section_stopped = excluded.section_stopped,
+                  waiting_json = excluded.waiting_json,
                   bookkeeping = excluded.bookkeeping,
                   outcome = NULL, points_json = NULL
             `;
@@ -2446,7 +2457,7 @@ export const make = Effect.gen(function* () {
                  WHERE me.run_id = s.run_id AND me.name = s.name
                ) END AS ahead,
                l.title, l.task, l.task_points_json, l.outcome, l.points_json, l.group_name,
-               l.together, l.section, l.section_stopped, l.bookkeeping
+               l.together, l.waiting_json, l.section, l.section_stopped, l.bookkeeping
         FROM workflow_steps s
         LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         LEFT JOIN workflow_pool_places back

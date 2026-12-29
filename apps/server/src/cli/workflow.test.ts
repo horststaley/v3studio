@@ -176,6 +176,7 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
         group: "Round 1",
         task: "Fix what the reviewers found (1 point)",
         taskPoints: ["Kimi: a.ts:3: cut the title short"],
+        waiting: [{ title: "GLM", note: "Waits for the fix" }],
       }),
     ];
     const answer: McpToolSession["call"] = () =>
@@ -191,6 +192,7 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       "  running    agent  Fix 1  [fix/1]",
       "             asked to: Fix what the reviewers found (1 point)",
       "             - Kimi: a.ts:3: cut the title short",
+      "             GLM: Waits for the fix",
       "  (2 bookkeeping steps not shown: pass --all)",
     ]);
     const before = (yield* TestConsole.logLines).length;
@@ -204,6 +206,7 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       "  running    agent  Fix 1  [fix/1]",
       "             asked to: Fix what the reviewers found (1 point)",
       "             - Kimi: a.ts:3: cut the title short",
+      "             GLM: Waits for the fix",
     ]);
     const plain = (yield* TestConsole.logLines).length;
     yield* runCli(["show", "run-1", "--json"], answer);

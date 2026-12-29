@@ -76,7 +76,7 @@ const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unkno
 const peer = (
   answers: Record<string, ReadonlyArray<unknown>>,
   disabledByOrg?: string,
-  capabilities: Record<string, boolean> = { workflowRoles: true },
+  capabilities: Record<string, boolean> = { workflowRoles: true, workflowReviewerAlone: true },
   /** How resolving the link fails, in order, before it answers. */
   resolveFailures: ReadonlyArray<PeerLinkError["reason"]> = [],
 ) => {
@@ -313,14 +313,42 @@ it.effect("starts a step with a role only where the machine holds it to the role
       role: "reviewer",
     });
 
-    const older = peer(answers, undefined, {});
-    const error = yield* Effect.provide(
+    // One from before reviewers worked alone would let this one start helper agents.
+    const helping = peer(answers, undefined, { workflowRoles: true });
+    const refused = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
       ),
+      helping.layer,
+    );
+    assert.include(refused.reason, "cannot keep a reviewer from starting helper agents");
+    // Nor is one that it already runs asked again for the result it owes.
+    const owing = { ...reviewer, project: undefined, thread: "thread-1", correction: true };
+    const unasked = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(owing, "env-b", "workflow:c", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      helping.layer,
+    );
+    assert.include(unasked.reason, "cannot keep a reviewer from starting helper agents");
+    assert.deepStrictEqual(helping.calls, []);
+    const builder = { ...reviewer, origin: { ...reviewer.origin, role: "builder" as const } };
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(builder, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      helping.layer,
+    );
+    assert.equal(helping.calls.at(-1)?.tool, "t3_thread_launch");
+
+    const older = peer(answers, undefined, {});
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(builder, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
       older.layer,
     );
-    assert.include(error.reason, 'cannot hold a step to its role "reviewer"');
+    assert.include(error.reason, 'cannot hold a step to its role "builder"');
     assert.deepStrictEqual(older.calls, []);
 
     // A machine out of reach for a while is asked again; a link that is gone is not.
@@ -393,6 +421,7 @@ it.effect("continues a thread there as this step, on a machine that can take the
     const there = peer({ t3_thread_send: [sent] }, undefined, {
       workflowRoles: true,
       workflowStepContinue: true,
+      workflowReviewerAlone: true,
     });
     const check = { runId: "run-1", workflow: "fix", step: "check", role: "reviewer" } as const;
     const turn = yield* Effect.provide(

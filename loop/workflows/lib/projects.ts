@@ -64,6 +64,8 @@ const Entry = Schema.Struct({
    * says which there are; a run names its own by their places (`runName`).
    */
   reviewers: Reviewers,
+  /** `turns`: one after another, up to the first finding. Absent in a run from before: at once. */
+  review_order: Schema.optional(Schema.Literals(["turns", "together"])),
   /**
    * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
    * (the ones the app says look at pictures) looked at, or the owner is asked. A change to a
@@ -144,6 +146,7 @@ const FileEntry = Schema.Struct({
   dispatch: Moved,
   builder: Moved,
   reviewers: Moved,
+  review_order: Moved,
   rounds: Moved,
   merge_method: Moved,
   timeouts: Moved,
@@ -255,6 +258,10 @@ const MERGE_METHODS = [
   { value: "merge", label: "Merge commit" },
   { value: "rebase", label: "Rebase and merge" },
 ];
+const REVIEW_ORDERS = [
+  { value: "turns", label: "One after another" },
+  { value: "together", label: "All at once" },
+];
 // What people change first.
 const AGENTS = { group: "Agents" };
 const DISPATCHER = { group: "Project dispatcher" };
@@ -340,6 +347,7 @@ interface Fields {
   readonly done: string;
   readonly rounds: number;
   readonly reviewers?: ReadonlyArray<Slot>;
+  readonly review_order?: "turns" | "together";
   readonly dispatch?: typeof Model.Type;
   readonly builder: typeof Model.Type;
   readonly timeout_dispatch: string;
@@ -423,6 +431,7 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
         ...slot,
         images: entry.pictures?.seeing?.includes(slot.name) ?? false,
       })) ?? entry.reviewers,
+    review_order: entry.review_order,
     dispatch: entry.dispatch,
     builder: entry.builder,
     timeout_dispatch: inside(entry.timeouts, "dispatch"),
@@ -673,7 +682,7 @@ export const LOOP = {
         return loadMachine()?.models?.reviewers;
       },
       title: "Reviewers",
-      help: "Every one must approve a change before it merges. At least two, each on a different model.",
+      help: "Every one must approve a change before it merges. At least two, each on a different model. When they take turns, the first one reviews first.",
       min: 2,
       ...AGENTS,
     },
@@ -773,6 +782,14 @@ export const LOOP = {
       help: "Where a ticket moves once its change has merged.",
       default: "Done",
       ...TICKETS,
+    },
+    review_order: {
+      kind: "choice",
+      title: "Reviewers",
+      help: "One after another: the next one looks at a version only when the one before found nothing.",
+      options: REVIEW_ORDERS,
+      default: "turns",
+      ...REVIEWS,
     },
     rounds: {
       kind: "number",
@@ -1082,6 +1099,7 @@ export const readProject = (loop: Loop, name: string) =>
           name: runName(at),
           ...reviewer,
         })),
+        review_order: fields.review_order ?? "turns",
         rounds: fields.rounds,
         merge_method: fields.merge_method,
         timeouts: {

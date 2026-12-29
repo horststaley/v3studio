@@ -46,6 +46,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
+  type WorkflowAgentRole,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -832,6 +833,36 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(inherited({ lineage, workflowRun }), ["run-1", "write", undefined]);
     assert.deepEqual(inherited({ lineage }), [undefined, undefined, undefined]);
   });
+
+  it.effect("starts only a workflow's reviewer without helper agents and review commands", () =>
+    Effect.gen(function* () {
+      const disallowed = Effect.fn(function* (role: WorkflowAgentRole | undefined) {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Review it.", {
+          appThread: {
+            workflowRun: {
+              environmentId: EnvironmentId.make("environment-1"),
+              runId: "run-1",
+              workflow: "loop-ticket",
+              step: "review/1/reviewer-1",
+              ...(role === undefined ? {} : { role }),
+            },
+          },
+        });
+        return h.claude.openedInputs()[0]?.options.disallowedTools;
+      }, Effect.scoped);
+      assert.deepEqual(yield* disallowed("reviewer"), [
+        "Agent",
+        "Workflow",
+        "Skill(code-review)",
+        "Skill(review)",
+        "Skill(security-review)",
+      ]);
+      for (const role of [undefined, "builder", "dispatch", "dispatcher"] as const) {
+        assert.isUndefined(yield* disallowed(role), role ?? "no role");
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
   it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
     const rootThreadId = ThreadId.make("parent");

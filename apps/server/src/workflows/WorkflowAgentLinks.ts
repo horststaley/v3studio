@@ -139,7 +139,10 @@ export const make = Effect.gen(function* () {
   });
 
   /** Whether the machine there says it can do `capability`, asked as often as a launch is. */
-  const holds = (environment: string, capability: "workflowRoles" | "workflowStepContinue") =>
+  const holds = (
+    environment: string,
+    capability: "workflowRoles" | "workflowStepContinue" | "workflowReviewerAlone",
+  ) =>
     links.resolve(environment as EnvironmentId).pipe(
       Effect.retry({
         schedule: retried.schedule,
@@ -218,6 +221,12 @@ export const make = Effect.gen(function* () {
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     const step = { environmentId: here, ...input.origin };
+    // An older machine would let a reviewer start helper agents, on a correction's turn too.
+    if (input.origin.role === "reviewer" && !(yield* holds(environment, "workflowReviewerAlone"))) {
+      return yield* new WorkflowAgentError({
+        reason: `Environment ${environment} runs a T3 Code version that cannot keep a reviewer from starting helper agents. Update it, or run the step here.`,
+      });
+    }
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
       // An older machine would run the turn as the step before. Only a correction goes to it: the

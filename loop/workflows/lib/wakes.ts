@@ -104,6 +104,8 @@ export const WakeEvent = Schema.Struct({
           points: Schema.Array(Schema.String),
         }),
       ),
+      /** Who wasn't asked, since a finding ended the round before their turn. */
+      unasked: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
 });
@@ -548,7 +550,7 @@ const untold = (messages: ReadonlyArray<string>) =>
 
 /** The most of one reviewer's points a message tells. The run's page has them all. */
 const POINTS_MOST = 10;
-const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
+const found = ({ round, found, unasked = [] }: NonNullable<WakeEvent["reviews"]>) => {
   // Reviewers whole while they fit: one event over the server's limit would never go, nor any after.
   let room = WORDS_MOST;
   const told = found
@@ -559,7 +561,9 @@ const found = ({ round, found }: NonNullable<WakeEvent["reviews"]>) => {
     })
     .filter((one) => (room -= one.length) >= 0);
   const left = found.length - told.length;
-  return ` has all the reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""} The run takes it from here.`;
+  const rest =
+    unasked.length === 0 ? "" : ` That ended the round before the turn of ${unasked.join(", ")}.`;
+  return ` has ${rest === "" ? "all the" : "the"} reviews of round ${round}.${told.join("")}${left > 0 ? ` ${left} more reviewed it: the run's page has what they found.` : ""}${rest} The run takes it from here.`;
 };
 
 const reported = (lines: ReadonlyArray<string>) =>

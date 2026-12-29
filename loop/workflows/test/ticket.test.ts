@@ -434,6 +434,25 @@ describe("the ticket run", () => {
     expect(ended.steps.find((step) => step.name === "told/1")?.bookkeeping).toBe(true);
   });
 
+  it("tells its dispatcher who wasn't asked in a round that a finding ended", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) =>
+          turn.step === "review/1/reviewer-1" ? reviews(world, turn, "changes") : base(turn, world),
+        project: DISPATCHED,
+        rewrites: () => undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      ended.world.news.map(({ reviews }) => [reviews?.found.length, reviews?.unasked]),
+    ).toEqual([
+      [1, ["Reviewer 2 (GPT)"]],
+      [2, undefined],
+    ]);
+  });
+
   it("reads in plain words: titles and outcomes, a round under its heading, bookkeeping marked", async () => {
     const ended = await runTicket(scenario({}));
     const read = (name: string) => {
@@ -452,10 +471,10 @@ describe("the ticket run", () => {
       expect.stringMatching(/ approved$/),
       "Round 1",
     ]);
-    // An agent's sheet says what it was asked to do from the start; a round's reviews are named.
+    // An agent's sheet says what it was asked to do from the start, and who waits for it.
     const review = ended.steps.find((step) => step.name === "review/1/reviewer-1");
     expect(review?.task).toBe(`Review commit ${H1.slice(0, 7)} of pull request #7, round 1`);
-    expect(review?.together).toBe("2 reviews");
+    expect(review?.waiting).toEqual([{ title: "Reviewer 2 (GPT)", note: "Waits for reviewer 1" }]);
     expect(ended.steps.find((step) => step.name === "build")?.task).toMatch(/^Build /);
     // What a person need not follow is marked so; every step a person cares about is titled.
     for (const step of ended.steps) {
@@ -1416,6 +1435,20 @@ const beforeNumbers = () => {
   return folder;
 };
 
+/** The workflow as it was before reviewers took turns: its settings said nothing of an order. */
+const beforeTurns = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+  const path = NodePath.join(folder, "lib", "projects.ts");
+  const source = NodeFS.readFileSync(path, "utf8");
+  const before = source.replace('review_order: fields.review_order ?? "turns",', "");
+  if (before === source) throw new Error("lib/projects.ts no longer reads who reviews when.");
+  NodeFS.writeFileSync(path, before);
+  return folder;
+};
+
 /** Briefs as long as real ones, in a folder of their own. */
 const longBriefs = () => {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-briefs-"));
@@ -1558,6 +1591,148 @@ describe("the reviewers of a run", () => {
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });
       NodeFS.rmSync(briefs, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the order of a round's reviews", () => {
+  const TICKET = NodePath.join(import.meta.dirname, "..", "ticket.ts");
+  const slot = (name: string, model: string) => ({ name, model: { instanceId: "codex", model } });
+  const three = [slot("first", "gpt-5"), slot("second", "gpt-5.5"), slot("third", "gpt-5.6")];
+  /** The default agents, but for the reviews in `changes`, which each find something. */
+  const finding = (...changes: ReadonlyArray<string>): Scenario["agent"] => {
+    const base = agents();
+    return (turn, world) =>
+      changes.includes(turn.step) ? reviews(world, turn, "changes") : base(turn, world);
+  };
+  const waiting = (
+    ended: { steps: ReadonlyArray<{ name: string; waiting?: unknown }> },
+    name: string,
+  ) => ended.steps.find((step) => step.name === name)?.waiting;
+  const gated = (world: World) =>
+    world.wardenRequests
+      .filter((request) => request["op"] === "gate")
+      .map((request) => request["head"]);
+
+  it("is one after another by default: a finding ends the round, and the first starts the next", async () => {
+    const ended = await runTicket(
+      scenario({
+        project: { reviewers: three },
+        agent: finding("review/1/reviewer-1", "review/2/reviewer-2"),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.agentStarts).toEqual([
+      "dispatch",
+      "build",
+      "review/1/reviewer-1",
+      "fix/1",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+      "fix/2",
+      "review/3/reviewer-1",
+      "review/3/reviewer-2",
+      "review/3/reviewer-3",
+    ]);
+    // Reviewer 1's Yes to the second version counts for nothing on the third.
+    expect(gated(ended.world)).toEqual([H3]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H3, method: "squash" }]);
+    expect([1, 2, 3].map((at) => waiting(ended, `review/3/reviewer-${at}`))).toEqual([
+      [
+        { title: "Reviewer 2 (gpt-5.5)", note: "Waits for reviewer 1" },
+        { title: "Reviewer 3 (gpt-5.6)", note: "Waits for reviewer 1" },
+      ],
+      [{ title: "Reviewer 3 (gpt-5.6)", note: "Waits for reviewer 2" }],
+      undefined,
+    ]);
+  });
+
+  it("is all at once where the project says so: a finding stops none of the others", async () => {
+    const ended = await runTicket(
+      scenario({
+        project: { review_order: "together" },
+        agent: finding("review/1/reviewer-1"),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.agentStarts).toEqual([
+      "dispatch",
+      "build",
+      "review/1/reviewer-1",
+      "review/1/reviewer-2",
+      "fix/1",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+    ]);
+    expect(gated(ended.world)).toEqual([H2]);
+    const review = ended.steps.find((step) => step.name === "review/1/reviewer-1");
+    expect([review?.together, review?.waiting]).toEqual(["2 reviews", undefined]);
+  });
+
+  it("goes on with the second after a restart between the two, and asks the first nothing again", async () => {
+    let died = 0;
+    const ended = await runTicket(
+      scenario({
+        dies: (turn) =>
+          turn.step === "review/1/reviewer-2" && died++ < 2 ? "The provider went away." : undefined,
+        upgrade: { from: TICKET, at: "review/1/reviewer-2" },
+      }),
+    );
+    expect(ended.world.paused?.run.status).toBe("paused");
+    expect(ended.run.status).toBe("completed");
+    const starts = (name: string) => ended.world.agentStarts.filter((start) => start === name);
+    expect(starts("review/1/reviewer-1")).toHaveLength(1);
+    expect(starts("review/1/reviewer-2")).toHaveLength(3);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+  });
+
+  it("never passes a reviewer that failed: the next one waits until it has reviewed", async () => {
+    let died = 0;
+    const ended = await runTicket(
+      scenario({
+        dies: (turn) =>
+          turn.step === "review/1/reviewer-1" && died++ < 2 ? "The model refused." : undefined,
+        upgrade: { from: TICKET, at: "review/1/reviewer-1" },
+      }),
+    );
+    expect(ended.world.paused?.steps.map((step) => step.name)).not.toContain("review/1/reviewer-2");
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.agentStarts.slice(2)).toEqual([
+      "review/1/reviewer-1",
+      "review/1/reviewer-1",
+      "review/1/reviewer-1",
+      "review/1/reviewer-2",
+    ]);
+  });
+
+  it("stays all at once in a run from before there was an order", async () => {
+    const before = beforeTurns();
+    try {
+      const ended = await runTicket(
+        scenario({
+          project: { rounds: 1 },
+          agent: finding("review/1/reviewer-1", "review/2/reviewer-1"),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/2" },
+          answer: (name) => (/^stuck\/[23]$/.test(name) ? "More rounds" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: H3, method: "squash" }]);
+      // The replay started no agent again, and each later round still has both.
+      expect(ended.world.agentStarts).toEqual([
+        "dispatch",
+        "build",
+        "review/1/reviewer-1",
+        "review/1/reviewer-2",
+        "fix/1",
+        "review/2/reviewer-1",
+        "review/2/reviewer-2",
+        "fix/2",
+        "review/3/reviewer-1",
+        "review/3/reviewer-2",
+      ]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
     }
   });
 });

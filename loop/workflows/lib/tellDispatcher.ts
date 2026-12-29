@@ -58,9 +58,9 @@ export const dispatcherOn = (loop: Loop, name: string, projectId: string) =>
   });
 
 /**
- * Queues that all reviews of `round` are in, with what each found. The watcher's next look wakes
- * the dispatcher, so a question the run asks before that look comes in the same message. One asked
- * later is news of its own.
+ * Queues that the reviews of `round` are in, with what each found and who wasn't asked. The
+ * watcher's next look wakes the dispatcher, so a question the run asks before that look comes in the
+ * same message. One asked later is news of its own.
  */
 export const reviewsIn = Effect.fn("tellDispatcher.reviewsIn")(function* (asked: {
   readonly loop: Loop;
@@ -71,8 +71,10 @@ export const reviewsIn = Effect.fn("tellDispatcher.reviewsIn")(function* (asked:
   readonly round: number;
   readonly head: string;
   readonly verdicts: ReadonlyArray<{ readonly who: string; readonly verdict: Verdict }>;
+  /** The reviewers whose turn didn't come. */
+  readonly unasked: ReadonlyArray<string>;
 }) {
-  const { loop, name, projectId, run, round, head, verdicts } = asked;
+  const { loop, name, projectId, run, round, head, verdicts, unasked } = asked;
   if (!(yield* dispatcherOn(loop, name, projectId))) return;
   yield* queue(name, projectId, {
     id: `${run.id}/reviewed/${round}`,
@@ -90,6 +92,7 @@ export const reviewsIn = Effect.fn("tellDispatcher.reviewsIn")(function* (asked:
           ? { said: outcome, points: [] }
           : { said: outcome.text, points: outcome.points };
       }),
+      ...(unasked.length === 0 ? {} : { unasked }),
     },
   });
 });

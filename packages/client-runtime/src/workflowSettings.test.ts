@@ -39,6 +39,7 @@ import {
   waitingEntries,
   withEntry,
   withField,
+  withMovedSlot,
   withNewSlot,
   withSlot,
   withValue,
@@ -314,6 +315,16 @@ describe("model slots", () => {
     ]);
     expect(withSlot(slots, "a", null)).toEqual([slots[1]]);
     expect(modelSlots(undefined)).toEqual([]);
+  });
+
+  it("move one place up or down, and stay as they are past either end", () => {
+    const three = [...slots, { name: "c", images: false }];
+    const names = (moved: unknown) => modelSlots(moved).map((slot) => slot.name);
+    expect(names(withMovedSlot(three, "c", "up"))).toEqual(["a", "c", "b"]);
+    expect(names(withMovedSlot(three, "a", "down"))).toEqual(["b", "a", "c"]);
+    expect(names(withMovedSlot(three, "a", "up"))).toEqual(["a", "b", "c"]);
+    expect(names(withMovedSlot(three, "c", "down"))).toEqual(["a", "b", "c"]);
+    expect(withMovedSlot(slots, "b", "up")).toEqual([slots[1], slots[0]]);
   });
 });
 
