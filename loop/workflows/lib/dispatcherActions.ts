@@ -558,8 +558,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           yield* issues.update(ticket, {
             labels: [...current.labels.map(({ name }) => name), ...lacks],
           });
-          // Read back: one that takes the write may still keep a label under another spelling.
-          const left = lacked(yield* issues.read(ticket), lacks);
+          // Read back, as a start will: one that takes the write may still not keep every label.
+          const left = lacked(yield* issues.read(ticket), now.labels);
           return {
             refused: left.length === 0 ? null : `the tracker didn't keep ${left.join(", ")}`,
           };
@@ -573,7 +573,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         text:
           unmarked === null
             ? outcome
-            : `${outcome}. It wasn't given your project's labels (${who.labels.join(", ")}), so it can't be started until it has them: ${unmarked}`,
+            : `${outcome}. It lacks your project's labels, so it can't be started until it has them: ${unmarked}`,
       };
     }),
   );

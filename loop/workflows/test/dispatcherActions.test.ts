@@ -959,7 +959,7 @@ describe("a project's dispatcher proposing and starting", () => {
     );
     const without = (key: string, why: string) =>
       expect.stringMatching(
-        `^Changed ${key}, approved\\. It wasn't given your project's labels \\(loop\\), so it can't be started until it has them: ${why}`,
+        `^Changed ${key}, approved\\. It lacks your project's labels, so it can't be started until it has them: ${why}`,
       );
     expect(told).toEqual([
       without("GEN-1", "the tracker refused it: .*No such label\\."),
@@ -967,6 +967,29 @@ describe("a project's dispatcher proposing and starting", () => {
       without("GEN-2", "the tracker didn't keep loop$"),
       "Started GEN-2",
     ]);
+  });
+
+  it("says so when the tracker gives a changed ticket one label and loses another it needs", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { labels: ["loop", "urgent"] });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1", title: "Cart", body: "", labels: ["loop"] });
+            const { runId } = yield* change(workflows, url);
+            w.labels("keeps the last");
+            told = (yield* answer(workflows, runId, "Yes")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe(
+      "Changed GEN-1, approved. It lacks your project's labels, so it can't be started until it has them: the tracker didn't keep loop",
+    );
   });
 
   it("ends with the change and the label when the server restarts between the two", async () => {

@@ -137,6 +137,8 @@ export const world = (
     readonly watches?: "stand-in-picked";
     /** The workflows its dispatcher may propose as experiments; none by default. */
     readonly experiments?: ReadonlyArray<string>;
+    /** The project's labels; the example's by default. */
+    readonly labels?: ReadonlyArray<string>;
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
     /** What the dispatcher replies to a message; "Noted." by default. */
@@ -182,6 +184,7 @@ export const world = (
                   },
                 }),
             experiments: options.experiments,
+            ...(options.labels === undefined ? {} : { labels: options.labels }),
             ...(on === undefined ? {} : { dispatcher: on }),
           },
         },
@@ -252,7 +255,7 @@ export const world = (
   /** Whether the tracker refuses changes. */
   let unwritable = false;
   /** How the tracker takes a change of labels, when not as asked. */
-  let labelling: "refuses" | "drops" | (() => void) | undefined;
+  let labelling: "refuses" | "drops" | "keeps the last" | (() => void) | undefined;
   /** Set while the tracker answers no read, as when a server is about to go down: told of each. */
   let held: (() => void) | undefined;
   /** What the tracker waits for before it moves a ticket, and what it calls once it waits. */
@@ -317,6 +320,10 @@ export const world = (
               return Effect.fail(new WorkflowForgeError({ reason: "No such label." }));
             }
             if (labelling === "drops") return Effect.void;
+            if (labelling === "keeps the last") {
+              ticket.labels = change.labels.slice(-1);
+              return Effect.void;
+            }
             labelling();
             return Effect.never;
           }
@@ -471,8 +478,8 @@ export const world = (
     readOnly: (now: boolean) => {
       unwritable = now;
     },
-    /** Makes the tracker refuse a change of labels, drop it silently, or take it again. */
-    labels: (how: "refuses" | "drops" | "takes") => {
+    /** Makes the tracker refuse a change of labels, not keep all of it, or take it again. */
+    labels: (how: "refuses" | "drops" | "keeps the last" | "takes") => {
       labelling = how === "takes" ? undefined : how;
     },
     /** Makes the tracker answer no change of labels; resolves once one waits. */
