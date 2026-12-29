@@ -28,7 +28,8 @@ fail() {
 trap 'fail "line $LINENO"' ERR
 test_() { echo "- $*"; }
 as_studio() { sudo -u studio -H -- "$@"; }
-project() { as_studio sudo -n v3studio-project "$@" >"$out" 2>&1; }
+# Through a pipe, as the setup reads it: that ends only once all that writes to it has.
+project() { as_studio sudo -n v3studio-project "$@" 2>&1 | cat >"$out"; }
 says() { grep -q -- "$1" "$out" || fail "it didn't say '$1'"; }
 sql() { as_studio node --no-warnings -e \
   'new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }).exec(process.argv[2])' "$database" "$1"; }
@@ -481,7 +482,7 @@ project images || fail "the list of images"
 # Those of the workspace before this one can be gone back to.
 for image in $second; do ! grep -qF "$image" "$out" || fail "it lists one to go back to"; done
 gone=$(cut -d ' ' -f 1 "$out")
-[[ -n $gone ]] || fail "it lists none"
+[[ -n $gone ]] || fail "it lists none in $(stat -c '%s bytes' "$out")"
 project images --remove || fail "the removal"
 for image in $gone; do ! grep -qxF "$image" "$builds/images" || fail "$image is still there"; done
 for image in $second; do grep -qxF "$image" "$builds/images" || fail "it removed one to go back to"; done
