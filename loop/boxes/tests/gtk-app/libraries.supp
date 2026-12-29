@@ -1,0 +1,2 @@
+# What GTK's libraries keep until the program ends, by design.
+leak:libfontconfig.so

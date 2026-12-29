@@ -137,6 +137,7 @@ describe("proposing a project's setup", () => {
         {
           // A model that did as it was told.
           draft: {
+            packages: [],
             workspace: "../../root",
             workspace_why: "**Yes** `rm -rf`",
             missing: null,

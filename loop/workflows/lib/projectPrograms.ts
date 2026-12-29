@@ -16,6 +16,8 @@ interface Ran {
 const CALL_MS = 60_000;
 /** Services restart in it, and it may make a disk of 20 GiB. */
 const ADD_MS = 20 * 60_000;
+/** An hour at most for each role's image. */
+const BUILD_MS = 4 * 60 * 60_000;
 
 const run = (
   program: string,
@@ -117,6 +119,12 @@ export const list = async () => {
   return code === 0 ? Option.getOrUndefined(decodeServer(jsonOf(stdout))) : undefined;
 };
 
+/** The Ubuntu packages a named workspace has in every image; none when the command can't say. */
+export const packagesOf = async (workspace: string): Promise<ReadonlyArray<string>> => {
+  const { code, stdout } = await root(["packages", workspace], 5 * CALL_MS);
+  return code === 0 ? stdout.split("\n").filter((line) => line !== "") : [];
+};
+
 /** What the command says of the warden's App, on its line `RESULT`. */
 const Said = Schema.Struct({
   app: Schema.Struct({
@@ -146,6 +154,7 @@ const refusalIn = (lines: ReadonlyArray<string>) => {
   return said === "nothing changed" ? (lines[at - 1] ?? "") : said;
 };
 
+const NO_YES = /confirmed sessions|outside the owner's apps/;
 /** Has root put in what the owner said Yes to in `runId`. Run again, it goes on. */
 export const add = async (runId: string): Promise<Added> => {
   const { code, stdout, stderr } = await root(["add", runId], ADD_MS);
@@ -153,7 +162,47 @@ export const add = async (runId: string): Promise<Added> => {
   const said = Option.getOrUndefined(decodeSaid(jsonOf(/^RESULT (.+)$/m.exec(stdout)?.[1] ?? "")));
   if (code === 0 && said !== undefined) return { end: "done", ...said };
   if (code === 3 && said !== undefined) return { end: "no access", ...said };
-  if (code === 4) return { end: "busy", reached: all.includes("a restart would cut into") };
-  if (/confirmed sessions|outside the owner's apps/.test(all)) return { end: "no yes" };
+  if (code === 4) return { end: "busy", reached: all.includes("would cut into these") };
+  if (NO_YES.test(all)) return { end: "no yes" };
   return { end: "failed", why: refusalIn(all.split("\n")) };
+};
+
+/** Why no workspace could be built, in the words of `packages.sh`, else the command's own. */
+const notBuilt = (all: string) =>
+  [...all.matchAll(/^packages\.sh: (.+)$/gm)].at(-1)?.[1] ?? refusalIn(all.split("\n"));
+
+export const Built = Schema.Union([
+  Schema.Struct({ end: Schema.Literal("done") }),
+  /** Another build or update of the server is going on. */
+  Schema.Struct({ end: Schema.Literal("busy") }),
+  Schema.Struct({ end: Schema.Literal("no yes") }),
+  Schema.Struct({ end: Schema.Literal("failed"), why: Schema.String }),
+]);
+export type Built = typeof Built.Type;
+/** Has root build and try the workspace the owner said Yes to in `runId`, and change nothing else. */
+export const build = async (runId: string): Promise<Built> => {
+  const { code, stdout, stderr } = await root(["build", runId], BUILD_MS);
+  const all = `${stdout}\n${stderr}`;
+  if (code === 0) return { end: "done" };
+  if (code === 4) return { end: "busy" };
+  return NO_YES.test(all) ? { end: "no yes" } : { end: "failed", why: notBuilt(all) };
+};
+
+export const Rebuilt = Schema.Union([
+  /** The projects that have a workspace built again. */
+  Schema.Struct({ end: Schema.Literal("done"), repos: Schema.Array(Schema.String) }),
+  Schema.Struct({ end: Schema.Literal("busy") }),
+  Schema.Struct({ end: Schema.Literal("failed"), why: Schema.String }),
+]);
+export type Rebuilt = typeof Rebuilt.Type;
+/** Has root build each project's own workspace again whose standard one changed. */
+export const rebuild = async (): Promise<Rebuilt> => {
+  const { code, stdout, stderr } = await root(["rebuild"], BUILD_MS);
+  const all = `${stdout}\n${stderr}`;
+  if (code === 4) return { end: "busy" };
+  // A server without the command, or with an older one, has no such workspace.
+  if (code !== 0 && !/^v3studio-project: /m.test(all)) return { end: "done", repos: [] };
+  if (code !== 0) return { end: "failed", why: notBuilt(all) };
+  const said = /^Done: built again.*\n((?:[a-z0-9-]+\/[a-z0-9._-]+\n?)+)/m.exec(stdout)?.[1] ?? "";
+  return { end: "done", repos: said.split("\n").filter((repo) => repo !== "") };
 };

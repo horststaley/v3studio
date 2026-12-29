@@ -1,0 +1,84 @@
+#!/bin/sh
+# Adds the Ubuntu packages listed in `packages` beside this file, a name a line, to a box image, for
+# the two stages of the Containerfile here. A line "FAILED name: why" tells packages.sh of each one
+# that can't be added.
+set -eu
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+# The box image's proxy is the box's relay, which isn't there at build time.
+unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy
+stage=$1
+here=$(dirname "$0")
+sources=/etc/apt/sources.list.d/ubuntu-snapshot.sources
+log=/tmp/add-packages.log
+
+fail() {
+  echo "FAILED $*"
+  exit 1
+}
+
+# packages.sh checked them. Here they become words of a command, so again.
+set -f
+# shellcheck disable=SC2046 # One word a line, and no sign a shell reads.
+set -- $(cat "$here/packages")
+set +f
+[ $# -gt 0 ] || fail "the list: it is empty"
+for name in "$@"; do
+  case $name in
+    [!a-z0-9]* | *[!a-z0-9+.-]*) fail "the list: it holds something that isn't a package's name" ;;
+  esac
+done
+
+would() { apt-get install --simulate --no-install-recommends -- "$@" >"$log" 2>&1; }
+# Why apt can't: the first line it gives for a package, or its own last word.
+why() {
+  { sed -n 's/^ \([^ ]* : .*\)/\1/p' "$log"; sed -n 's/^E: //p' "$log"; } | head -n 1
+}
+
+case $stage in
+  fetch)
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
+    printf '%s\n' 'Types: deb' "URIs: https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT" \
+      'Suites: noble noble-updates noble-security' 'Components: main universe' \
+      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' >"$sources"
+    rm -rf /var/lib/apt/lists/*
+    apt-get update --error-on=any
+    # apt takes a name it doesn't know for a pattern, and one with a `-` or `+` at its end for an
+    # order to remove or add, so each must be a package's to the letter.
+    apt-cache pkgnames >"$here/known"
+    unknown=0
+    for name in "$@"; do
+      grep -Fxq -- "$name" "$here/known" || {
+        echo "FAILED $name: Ubuntu has no package called $name"
+        unknown=1
+      }
+    done
+    [ "$unknown" = 0 ] || exit 1
+    if ! would "$@"; then
+      all=$(why)
+      for name in "$@"; do would "$name" || fail "$name: $(why)"; done
+      fail "the list: these can't all be installed together: $all"
+    fi
+    mkdir -p "$here/archives/partial"
+    apt-get install --yes --download-only --no-install-recommends \
+      -o "Dir::Cache::archives=$here/archives/" -- "$@"
+    cp -R /var/lib/apt/lists "$here/lists"
+    cp "$sources" "$here/sources"
+    ;;
+  install)
+    rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/* /var/lib/apt/lists
+    cp "$here/sources" "$sources"
+    cp -R "$here/lists" /var/lib/apt/lists
+    for deb in "$here"/archives/*.deb; do
+      [ ! -e "$deb" ] || cp "$deb" /var/cache/apt/archives/
+    done
+    if ! apt-get install --yes --no-download --no-install-recommends -- "$@" >"$log" 2>&1; then
+      cat "$log"
+      sed -n -e 's/^dpkg: error processing package \([^ ]*\) .*/FAILED \1: its own setup failed/p' \
+        -e 's#^dpkg: error processing archive .*/\([^/_]*\)_[^/]* .*#FAILED \1: it could not be unpacked#p' "$log"
+      exit 1
+    fi
+    cat "$log"
+    apt-get clean
+    rm -rf "$log" /var/lib/apt/lists/*
+    ;;
+esac

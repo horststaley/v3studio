@@ -265,6 +265,7 @@ const heldIn = (
     buildersChangeChecks: server?.buildersChangeChecks.includes(id) === true ? true : undefined,
     workspace: at?.workspace,
     sites: at?.sites ?? undefined,
+    packages: at?.packages,
   });
 };
 
@@ -400,10 +401,13 @@ export interface QuotedFile {
   readonly text: string;
 }
 /**
- * The README, build files and CI files of a commit, each cut short, for a model to read as quoted
- * text. A file is asked for by the hash GitHub gave it, so no name in the repository is in a path.
+ * The README, build files and CI files of a commit, by kind. A file is asked for by the hash GitHub
+ * gave it, so no name in the repository is in a path.
  */
-export const readFiles = async (repo: string, head: string): Promise<ReadonlyArray<QuotedFile>> => {
+const readKinds = async (
+  repo: string,
+  head: string,
+): Promise<ReadonlyArray<ReadonlyArray<QuotedFile>>> => {
   const tree = await programs.read<{
     readonly tree: ReadonlyArray<{
       readonly path: string;
@@ -414,7 +418,7 @@ export const readFiles = async (repo: string, head: string): Promise<ReadonlyArr
     }>;
   }>(`repos/${repo}/git/trees/${head}?recursive=1`);
   const depth = (path: string) => path.split("/").length;
-  const quote = async (kind: RegExp) => {
+  const read = async (kind: RegExp) => {
     const found = tree.tree
       // No link: its text is a path.
       .filter(
@@ -435,13 +439,22 @@ export const readFiles = async (repo: string, head: string): Promise<ReadonlyArr
         return { path, text: Buffer.from(blob.content, "base64").toString("utf8") };
       }),
     );
+    return texts.filter(({ text }) => !text.includes("\0"));
+  };
+  return Promise.all([read(TELLING), read(CI)]);
+};
+
+/** Those files whole, for rules to look through. */
+export const readWhole = async (repo: string, head: string) => (await readKinds(repo, head)).flat();
+
+/** Those files, each cut short, for a model to read as quoted text. */
+export const readFiles = async (repo: string, head: string): Promise<ReadonlyArray<QuotedFile>> =>
+  (await readKinds(repo, head)).flatMap((texts) => {
     let left: number = FILES.all;
     return texts.flatMap(({ path, text }) => {
-      if (text.includes("\0") || left <= 0) return [];
+      if (left <= 0) return [];
       const short = text.slice(0, Math.min(FILES.each, left)).toWellFormed();
       left -= short.length;
       return [{ path, text: short.length < text.length ? `${short}\n(cut here)` : short }];
     });
-  };
-  return (await Promise.all([quote(TELLING), quote(CI)])).flat();
-};
+  });

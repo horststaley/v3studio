@@ -42,6 +42,8 @@ const server = () => ({
     allowlists: { default: { routes: ["npm"], studio_mcp: "http://127.0.0.1:3773/mcp" } },
   } as Record<string, any>,
   policy: "",
+  saved: {} as Record<string, any>,
+  built: "",
 });
 type Server = ReturnType<typeof server>;
 const agreed = (change: object = {}) => ({
@@ -92,7 +94,7 @@ describe("the server's settings with a project added", () => {
     const { settings } = cards;
     const before = server();
     const { status, stdout, files } = plan(before);
-    expect({ status, stdout }).toEqual({ status: 0, stdout: "true" });
+    expect({ status, stdout }).toEqual({ status: 0, stdout: "true false" });
     const { [settings.project]: floor, ...floors } = files.warden.daily_floors;
     const { [settings.repo]: gate, ...repos } = files.warden.gate.repos;
     expect({ floor, gate }).toEqual({
@@ -128,12 +130,12 @@ describe("the server's settings with a project added", () => {
     on.warden.github.installations = { someone: 3 };
     on.warden.builders_change_ci = undefined;
     const done = plan(on, agreed({ buildersChangeChecks: true, workspace: "example/other" }));
-    expect(done).toMatchObject({ status: 0, stdout: "null" });
+    expect(done).toMatchObject({ status: 0, stdout: "null false" });
     expect(done.files.warden.github.installations).toEqual({ someone: 3, example: 7 });
     expect(done.files.warden.builders_change_ci).toEqual([cards.settings.project]);
     expect(done.files.box.projects.at(-1).images).toEqual(on.box.projects[0].images);
     delete on.box.homes;
-    expect(plan(on).stdout).toBe("false");
+    expect(plan(on).stdout).toBe("false false");
   });
 
   const { project, repo, checkout, worktrees } = cards.settings;
@@ -202,7 +204,7 @@ describe("the server's settings with a project added", () => {
     const folder = folderOf(server(), agreed());
     const { stdout } = run(
       "list",
-      ...["warden", "box", "proxy"].map((name) => NodePath.join(folder, name)),
+      ...["warden", "box", "proxy", "saved"].map((name) => NodePath.join(folder, name)),
     );
     expect(JSON.parse(stdout)).toEqual({
       workspaces: [
@@ -217,8 +219,206 @@ describe("the server's settings with a project added", () => {
       dailyUsdMicros: { "other-id": 20_000_000 },
       buildersChangeChecks: ["other-id"],
       projects: [
-        { repo: "example/other", workspace: "example/other", sites: "default", checks: ["Check"] },
+        {
+          repo: "example/other",
+          workspace: "example/other",
+          packages: [],
+          sites: "default",
+          checks: ["Check"],
+        },
       ],
     });
+  });
+});
+
+describe("a project's own workspace", () => {
+  const { repo } = cards.settings;
+  /** What a command does in a folder of these settings, and the settings after it. */
+  const change = (on: Server, words: ReadonlyArray<string>, said: object = agreed()) => {
+    const folder = folderOf(on, said);
+    const [command, ...rest] = words as [string, ...Array<string>];
+    const done = run(command, folder, ...rest);
+    const at = (name: string) => NodePath.join(folder, "new", name);
+    const next = (name: "box" | "saved") =>
+      NodeFS.existsSync(at(name)) ? JSON.parse(NodeFS.readFileSync(at(name), "utf8")) : on[name];
+    return {
+      ...done,
+      folder,
+      changed: NodeFS.readdirSync(NodePath.join(folder, "new")).toSorted(),
+      now: { ...on, box: next("box"), saved: next("saved") } as Server,
+    };
+  };
+  /** Builds all a command wants, as `v3studio-project` does: an image is named by a digit. */
+  const build = (on: Server, digit: string, words = ["wanted"], said?: object): Server => {
+    const { stdout, folder } = change(on, words, said);
+    const lines = stdout.split("\n").filter((line) => line !== "");
+    for (const line of lines) {
+      const list = NodePath.join(folder, "packages", line.split(" ")[1]!);
+      expect(NodeFS.readFileSync(list, "utf8")).toMatch(/^(?:[a-z0-9.+-]+\n)+$/);
+    }
+    return {
+      ...on,
+      built: lines
+        .map((line) => `${line} localhost/${line.split(" ")[1]}@sha256:${digit.repeat(64)}\n`)
+        .join(""),
+    };
+  };
+  const setUp = (on: Server, digit: string, packages: ReadonlyArray<string> | undefined) => {
+    const said = agreed({ packages });
+    const done = change(build(on, digit, undefined, said), ["plan"], said);
+    expect(done).toMatchObject({ status: 0 });
+    return done;
+  };
+  const imagesOf = (on: Server, name = repo) =>
+    on.box.projects.find((one: { repo: string }) => one.repo === name).images;
+  const digits = (on: Server, name?: string) =>
+    Object.values<string>(imagesOf(on, name)).map((image) => image.at(-1));
+  const listed = (on: Server) => {
+    const folder = folderOf(on, agreed());
+    const files = ["warden", "box", "proxy", "saved"].map((name) => NodePath.join(folder, name));
+    return JSON.parse(run("list", ...files, "20261220T000000Z").stdout);
+  };
+
+  it("is built for each of its standard one's images, and goes to that project alone", () => {
+    const said = agreed({ packages: ["xvfb", "g++"] });
+    const { stdout, folder } = change(server(), ["wanted"], said);
+    const lines = stdout.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(
+      /^localhost\/box@sha256:3{64} v3studio-project\/example-engine-[0-9a-f]{8}$/,
+    );
+    const list = NodePath.join(folder, "packages", lines[0]!.split(" ")[1]!);
+    expect(NodeFS.readFileSync(list, "utf8")).toBe("g++\nxvfb\n");
+
+    const { now, stdout: says, changed } = setUp(server(), "8", ["xvfb", "g++"]);
+    expect(says).toBe("true false");
+    expect(changed).toEqual(["box", "policy", "proxy", "saved", "warden"]);
+    expect(digits(now)).toEqual(["8", "8"]);
+    expect(imagesOf(now, "example/other")).toEqual(imagesOf(server(), "example/other"));
+    expect(now.box.workspaces).toEqual(server().box.workspaces);
+    const { workspaces, projects, packages } = listed(now);
+    expect(packages).toEqual({ snapshot: "20261220T000000Z" });
+    // Nobody else can pick it.
+    expect(workspaces.map(({ name }: { name: string }) => name)).toEqual(["node", "example/other"]);
+    expect(projects.at(-1)).toMatchObject({ workspace: "node", packages: ["g++", "xvfb"] });
+  });
+
+  it("isn't put in unless each of its images was built", () => {
+    const said = agreed({ packages: ["xvfb"] });
+    const whole = build(server(), "8", undefined, said);
+    for (const built of ["", `${whole.built.split("\n")[0]}\n`]) {
+      const done = change({ ...whole, built }, ["plan"], said);
+      expect(done).toMatchObject({ status: 1, changed: [] });
+      expect(done.stderr).toContain("isn't built");
+    }
+  });
+
+  it.each(["-y", "a b", "a\nb", "a;b", "$(id)", "a/b", "a=1", "A", "a", "", "a".repeat(101)])(
+    "takes %j for no package's name",
+    (name) => {
+      const { status, stderr, folder } = change(
+        server(),
+        ["wanted"],
+        agreed({ packages: ["xvfb", name] }),
+      );
+      expect({ status, stderr }).toEqual({
+        status: 1,
+        stderr: "The packages to add aren't a list of packages' names.",
+      });
+      expect(NodeFS.existsSync(NodePath.join(folder, "packages"))).toBe(false);
+    },
+  );
+
+  it("changes later, keeps its packages when nothing is said of them, and goes back", () => {
+    const first = setUp(server(), "7", ["xvfb"]).now;
+    // The other settings are there from the first time on.
+    const { files } = plan(first, agreed({ packages: ["xvfb"] }));
+    const set = { ...first, ...files, box: first.box, saved: first.saved } as Server;
+    expect(change(set, ["wanted"], agreed({ packages: ["xvfb"] })).stdout).toBe("");
+    expect(setUp(set, "x", undefined)).toMatchObject({ stdout: "true false", changed: [] });
+
+    const second = setUp(set, "8", ["g++", "xvfb"]);
+    expect(second).toMatchObject({ stdout: "true true", changed: ["box", "saved"] });
+    expect(digits(second.now)).toEqual(["8", "8"]);
+
+    const old = change(second.now, ["back", repo]);
+    expect(old).toMatchObject({ status: 0, changed: ["box", "saved"] });
+    expect(old.stdout).toMatch(/@sha256:7{64}$/);
+    expect(digits(old.now)).toEqual(["7", "7"]);
+    expect(listed(old.now).projects.at(-1).packages).toEqual(["xvfb"]);
+    expect(digits(change(old.now, ["back", repo]).now)).toEqual(["8", "8"]);
+
+    const none = setUp(second.now, "x", []);
+    expect(none.stdout).toBe("true true");
+    expect(digits(none.now)).toEqual(["3", "4"]);
+    expect(listed(none.now).projects.at(-1)).toMatchObject({ workspace: "node", packages: [] });
+    expect(digits(change(none.now, ["back", repo]).now)).toEqual(["8", "8"]);
+  });
+
+  it("has nothing to go back to at first, or for a project without one", () => {
+    const { now } = setUp(server(), "7", ["xvfb"]);
+    for (const name of [repo, "example/other", "example/none", "constructor"]) {
+      const done = change(now, ["back", name]);
+      expect(done).toMatchObject({ status: 1, changed: [] });
+      expect(done.stderr).toContain("no workspace from before");
+    }
+  });
+
+  it("is built again from its list when the standard one changed, and only then", () => {
+    const made = setUp(server(), "7", ["xvfb"]).now;
+    expect(change(made, ["wanted", "all"]).stdout).toBe("");
+    const newer = structuredClone(made);
+    newer.box.workspaces[0].images.builder = image("5");
+    const again = change(build(newer, "8", ["wanted", "all"]), ["switch"]);
+    expect(again).toMatchObject({ status: 0, stdout: repo, changed: ["box", "saved"] });
+    expect(digits(again.now)).toEqual(["8", "8"]);
+    expect(change(again.now, ["wanted", "all"]).stdout).toBe("");
+    // One that couldn't be built stays.
+    expect(change({ ...newer, built: "" }, ["switch"])).toMatchObject({ stdout: "", changed: [] });
+
+    // Gone back, it stays there until there is a newer standard one yet.
+    const old = change(again.now, ["back", repo]).now;
+    expect(digits(old)).toEqual(["7", "7"]);
+    expect(change(old, ["wanted", "all"]).stdout).toBe("");
+    old.box.workspaces[0].images.builder = image("6");
+    expect(change(old, ["wanted", "all"]).stdout.split("\n")).toHaveLength(2);
+  });
+
+  it("is made anew on images the owner put in by hand, which are its standard ones then", () => {
+    const on = server();
+    on.box.workspaces = [];
+    const said = { workspace: "example/other", packages: ["xvfb"], repo: "example/other" };
+    const other = agreed({
+      ...said,
+      checks: ["Check"],
+      worktrees: "/home/demo/.t3/worktrees/other",
+      checkout: "/home/demo/other",
+    });
+    const { now } = change(build(on, "7", undefined, other), ["plan"], other);
+    expect(digits(now, "example/other")).toEqual(["7", "7"]);
+    expect(change(now, ["wanted", "all"]).stdout).toBe("");
+    now.box.projects[0].images = { builder: image("a"), reviewer: image("b") };
+    const again = change(build(now, "9", ["wanted", "all"]), ["switch"]);
+    expect(again.stdout).toBe("example/other");
+    expect(digits(again.now, "example/other")).toEqual(["9", "9"]);
+    expect(listed(again.now).projects[0]).toMatchObject({
+      workspace: "example/other",
+      packages: ["xvfb"],
+    });
+  });
+
+  it("keeps each image that is in use or can be gone back to, and names the others", () => {
+    const first = setUp(server(), "7", ["xvfb"]).now;
+    const second = setUp(first, "8", ["g++"]).now;
+    const third = setUp(second, "9", ["git"]).now;
+    const folder = folderOf(third, agreed());
+    const name = /v3studio-project\/[a-z0-9-]+/.exec(third.saved[repo].images.builder)![0];
+    const images = ["7", "8", "9"].map((digit) => `localhost/${name}@sha256:${digit.repeat(64)}`);
+    const { stdout } = NodeChildProcess.spawnSync(
+      process.execPath,
+      [PROGRAM, "unused", ...["box", "saved"].map((one) => NodePath.join(folder, one))],
+      { encoding: "utf8", input: images.map((one) => `${one} 1.2 GB\n`).join("") },
+    );
+    expect(stdout).toBe(`${images[0]} 1.2 GB\n`);
   });
 });

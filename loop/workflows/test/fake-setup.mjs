@@ -15,7 +15,10 @@ const change = (next) => {
   NodeFS.renameSync(at(`world.${process.pid}`), at("world.json"));
 };
 const input = program === "gh" && args.includes("--input=-") ? NodeFS.readFileSync(0, "utf8") : "";
-const writes = program === "gh" ? !args.includes("--method=GET") : args.includes("add");
+const writes =
+  program === "gh"
+    ? !args.includes("--method=GET")
+    : args.includes("add") || args.includes("build");
 NodeFS.appendFileSync(at("calls.jsonl"), `${JSON.stringify({ program, args, input, writes })}\n`);
 if (writes) {
   const nth = NodeFS.readFileSync(at("calls.jsonl"), "utf8")
@@ -41,6 +44,27 @@ const { github, server, asked } = world();
 if (program === "sudo") {
   if (args[0] !== "-n" || args[1] !== "/usr/local/sbin/v3studio-project") end(1, "", "sudo: no");
   if (args[2] === "list") end(server.list === null ? 1 : 0, JSON.stringify(server.list));
+  if (args[2] === "packages") end(0, (server.installed[args[3]] ?? []).join("\n"));
+  if (args[2] === "rebuild") {
+    const [code, out] = server.rebuild.length > 1 ? server.rebuild[0] : server.rebuild.at(-1);
+    if (server.rebuild.length > 1) change((now) => void now.server.rebuild.shift());
+    end(code, out);
+  }
+  if (args[2] === "build") {
+    const says = server.build[0] ?? "done";
+    change((now) => void now.server.build.shift());
+    if (says === "busy")
+      end(4, "v3studio-project: another update is at work; its log is the newest");
+    if (says === "no yes") end(1, "loop-warden: it isn't one of the owner's confirmed sessions");
+    if (says !== "done") {
+      end(
+        1,
+        `  | packages.sh: Ubuntu has no package called fake\npackages.sh: ${says}\nv3studio-project: the workspace of ${asked.repo} couldn't be built; nothing changed`,
+      );
+    }
+    change((now) => void now.server.built.push(asked.packages));
+    end(0, `Done: the workspace of ${asked.repo} is ready`);
+  }
   const app = { id: 77, slug: "gate-app", installation: 9, lacks: server.lacks ?? [] };
   const says = server.add.length > 1 ? server.add[0] : (server.add[0] ?? "done");
   if (server.add.length > 0) change((now) => void now.server.add.shift());
@@ -73,7 +97,14 @@ if (program === "sudo") {
     }
     list.projects = [
       ...list.projects.filter(({ repo }) => repo !== asked.repo),
-      { repo: asked.repo, workspace: asked.workspace, sites: asked.sites, checks: asked.checks },
+      {
+        repo: asked.repo,
+        workspace: asked.workspace,
+        sites: asked.sites,
+        checks: asked.checks,
+        packages:
+          asked.packages ?? list.projects.find(({ repo }) => repo === asked.repo)?.packages ?? [],
+      },
     ];
   });
   end(0, `Done\nRESULT ${JSON.stringify({ app, home: true })}`);

@@ -1,6 +1,6 @@
 #!/bin/bash -p
-# Adds a project to this machine's settings of the loop, once its owner said Yes to it in V3 Studio.
-# See README.md. Installed as /usr/local/sbin/v3studio-project by setup.sh, beside v3studio-update,
+# Adds a project to this machine's settings of the loop, once its owner said Yes to it in V3 Studio, and
+# builds the workspace it has for itself alone. See README.md. Installed as /usr/local/sbin/v3studio-project by setup.sh, beside v3studio-update,
 # whose functions and config it uses.
 set -euo pipefail
 # shellcheck source=v3studio-update source-path=SCRIPTDIR
@@ -11,27 +11,34 @@ SELF=/usr/local/sbin/$NAME
 STATE=/var/lib/$NAME
 LOGS=/var/log/$NAME
 WORK=$STATE/work
-# Its other files, which setup.sh puts there: project-settings.mjs and the boxes' home.sh.
+# Its other files, which setup.sh puts there: project-settings.mjs, and the boxes' home.sh and
+# packages.sh with what that builds from.
 LIB=/usr/local/libexec/$NAME
 HOMES=/var/lib/loop-homes
 HOME_GIB=20
 # Each file of settings, whose it is, and the service that reads it as it starts. The launcher reads
-# its own for each box.
+# its own for each box, and `saved` is this command's: what each project's own workspace is made of.
 declare -A FILES=(
   [warden]=/var/lib/loop-warden/config.json
   [policy]=/var/lib/loop-warden/policies
   [proxy]=/var/lib/loop-proxy/config.json
   [box]=/usr/local/libexec/loop-box/config.json
+  [saved]=$STATE/workspaces.json
 )
-declare -A USERS=([warden]=loop-warden [policy]=loop-warden [proxy]=loop-proxy [box]=root)
+declare -A USERS=([warden]=loop-warden [policy]=loop-warden [proxy]=loop-proxy [box]=root [saved]=root)
 
 usage() {
   cat >&2 <<END
-usage: sudo $NAME add RUN    set up the project the owner said Yes to in RUN
-       sudo $NAME list       name the workspaces and site lists a project can pick
-       sudo $NAME --recover  put back what a power cut interrupted
+usage: sudo $NAME add RUN            set up the project the owner said Yes to in RUN
+       sudo $NAME build RUN          only build the workspace it needs, and try it
+       sudo $NAME rebuild            build each project's own workspace again whose standard one changed
+       sudo $NAME back OWNER/NAME    give a project the workspace it had before
+       sudo $NAME images [--remove]  list the images built here that no project uses, or remove them
+       sudo $NAME list               name the workspaces and site lists a project can pick
+       sudo $NAME packages NAME      list the Ubuntu packages a standard workspace has
+       sudo $NAME --recover          put back what a power cut interrupted
 It ends with 3 when the loop's GitHub App has no access to the repository, and with 4 when something is
-at work, so nothing could be restarted: run it again later.
+at work, so nothing could be changed: run it again later.
 END
   exit 2
 }
@@ -75,11 +82,51 @@ restart_changed() {
   for service in $(to_restart); do restart_service "$service" || failed=1; done
   return "$failed"
 }
+# With `moves`, a project gets another workspace, so its agents finish in the one they are in first.
 idle_or_busy() {
   local names
-  [[ -n $(to_restart) ]] || return 0
+  [[ $moves == true || -n $(to_restart) ]] || return 0
   names=$(at_work) || die "can't tell whether anything is at work; nothing changed"
-  [[ -z $names ]] || busy "nothing changed, since a restart would cut into these:"$'\n'"$names"
+  [[ -z $names ]] || busy "nothing changed, since that would cut into these:"$'\n'"$names"
+}
+
+settings() { "$NODE" "$LIB/project-settings.mjs" "$@"; }
+packages() {
+  [[ -n $BOX_USER ]] || die "$CONFIG names no BOX_USER, so there is nobody to build a workspace"
+  as_box bash "$LIB/packages.sh" "$@"
+}
+# Builds what `wanted` lists, tries each, and notes it for `plan` or `switch`. One built already isn't
+# built again. It fails if one did, after the others.
+build_wanted() {
+  local image name made failed=0
+  while read -r image name <&3; do
+    say "Building the workspace $name"
+    if made=$(packages build "$image" "$name" <"$WORK/packages/$name"); then
+      printf '%s %s %s\n' "$image" "$name" "$made" >>"$WORK/built"
+    else
+      failed=1
+    fi
+  done 3<"$WORK/wanted"
+  return "$failed"
+}
+# An empty folder of work, with copies of these settings.
+read_settings() {
+  rm -rf "${WORK:?}"
+  install -d -m 0700 "$WORK" "$WORK/new"
+  : >"$WORK/built"
+  copy_settings "$@"
+}
+copy_settings() {
+  local one
+  for one in "$@"; do
+    read_file "$one" >"$WORK/$one" || die "can't read $(path_of "$one"); nothing changed"
+  done
+}
+find_changed() {
+  local one
+  for one in warden policy proxy saved box; do
+    [[ ! -e $WORK/new/$one ]] || changed+="$one "
+  done
 }
 
 # What is about to change, for `put_back`, which runs in another process and maybe after a restart of
@@ -96,7 +143,7 @@ put_back() {
   local project='' repo='' changed='' placed=0 one ok=1
   # shellcheck source=/dev/null
   . "$STATE/journal"
-  say "The setup of $repo stopped midway: putting the server's settings back"
+  say "The setup of ${repo:-each workspace built again} stopped midway: putting the server's settings back"
   for one in $changed; do
     if [[ $one == home ]]; then
       bash "$LIB/home.sh" --remove "$repo" || [[ ! -e $HOMES/$repo/disk.img ]] || ok=0
@@ -123,7 +170,7 @@ put_back() {
 
 # One an earlier run left. Its services may have started with the new settings and serve agents now.
 finish_earlier() {
-  local project='' repo='' changed='' placed=0
+  local project='' repo='' changed='' placed=0 moves=false
   [[ -e $STATE/journal ]] || return 0
   # shellcheck source=/dev/null
   . "$STATE/journal"
@@ -131,17 +178,22 @@ finish_earlier() {
   put_back || die "that has to be put back first; nothing else changed"
 }
 
-# The work itself, in the unit `in_unit` starts.
+# The work itself, in the unit `in_unit` starts. $1 is what to do, and $2 the run or the repository.
 inside() {
-  local run=$1 project repo checkout installation changed='' one home free
+  local project='' repo='' changed='' moves=false
   finish_earlier
-  if [[ $run == none ]]; then
-    say "Nothing is unfinished"
-    return
-  fi
-  rm -rf "${WORK:?}"
-  install -d -m 0700 "$WORK" "$WORK/new"
+  case $1 in
+    recover) say "Nothing is unfinished" ;;
+    build | add) set_up "$1" "$2" ;;
+    rebuild) rebuild ;;
+    back) go_back "$2" ;;
+    images) remove_images ;;
+  esac
+}
 
+set_up() {
+  local only=$1 run=$2 checkout installation one home answer free
+  read_settings
   say "Reading what the owner said Yes to in $run"
   agreed "$run" "${FILES[warden]}" >"$WORK/agreed" || die "the warden found no Yes to go by; nothing changed"
   project=$(json d.settings.name <"$WORK/agreed")
@@ -161,14 +213,17 @@ inside() {
     systemctl is-active --quiet "$one" || die "$one isn't running, so start it first; nothing changed"
   done
 
-  for one in warden proxy box; do
-    read_file "$one" >"$WORK/$one" || die "can't read $(path_of "$one"); nothing changed"
-  done
+  copy_settings warden proxy box saved
   read_file policy >"$WORK/policy" 2>/dev/null || true
-  home=$("$NODE" "$LIB/project-settings.mjs" plan "$WORK") || die "nothing changed"
-  for one in warden policy proxy box; do
-    [[ ! -e $WORK/new/$one ]] || changed+="$one "
-  done
+  settings wanted "$WORK" >"$WORK/wanted" || die "nothing changed"
+  build_wanted || die "the workspace of $repo couldn't be built; nothing changed"
+  if [[ $only == build ]]; then
+    say "Done: the workspace of $repo is ready"
+    return
+  fi
+  answer=$(settings plan "$WORK") || die "nothing changed"
+  read -r home moves <<<"$answer"
+  find_changed
   if [[ $home == true && ! -e $HOMES/$repo/disk.img ]]; then
     free=$(df --output=avail -B1G "${HOMES%/*}" | tail -n 1)
     ((free > HOME_GIB + 5)) ||
@@ -180,7 +235,63 @@ inside() {
     result "$home"
     return
   fi
+  put_in "$run"
+  say "Done: the server has $repo in its settings"
+  result "$home"
+}
 
+# Each project's own workspace again, from its saved list, on the standard one there is now. One that
+# can't be built keeps what it has.
+rebuild() {
+  local repos failed=0
+  read_settings box saved
+  settings wanted "$WORK" all >"$WORK/wanted" || die "nothing changed"
+  build_wanted || failed=1
+  repos=$(settings switch "$WORK") || die "nothing changed"
+  if [[ -n $repos ]]; then
+    moves=true
+    find_changed
+    put_in none
+    say "Done: built again on their new standard workspace:"$'\n'"$repos"
+  fi
+  ((!failed)) || die "not every workspace could be built again; those projects keep the one they have"
+}
+
+go_back() {
+  local images image
+  repo=$1
+  read_settings box saved
+  images=$(settings back "$WORK" "$repo") || die "nothing changed"
+  for image in $images; do
+    packages installed "$image" </dev/null >/dev/null || die "the image from before, $image, doesn't start; nothing changed"
+  done
+  moves=true
+  find_changed
+  put_in none
+  say "Done: $repo has the workspace it had before. The same command gives it the other one again"
+}
+
+unused_images() {
+  local images
+  images=$(packages images </dev/null) || die "can't list the images"
+  settings unused <(read_file box) <(read_file saved) <<<"$images"
+}
+remove_images() {
+  local images
+  images=$(unused_images) || exit 1
+  if [[ -z $images ]]; then
+    say "Every image built here is in use, or is one to go back to"
+    return
+  fi
+  say "$images"
+  # shellcheck disable=SC2046 # Names of images, without spaces.
+  packages remove $(cut -d ' ' -f 1 <<<"$images") </dev/null || die "not all could be removed"
+  say "Removed"
+}
+
+# Puts in what `changed` names, all of it or nothing. $1 is the run the owner's Yes is in.
+put_in() {
+  local one
   idle_or_busy
   journal 0
   if [[ $changed == *home ]]; then
@@ -188,7 +299,7 @@ inside() {
     bash "$LIB/home.sh" "$repo" "${HOME_GIB}GiB" || die "couldn't make the home"
   fi
   for one in ${changed%home}; do stage "$one" "$WORK/new/$one"; done
-  check_staged "$run"
+  check_staged "$1"
   # Agents may have started since, and someone may have changed a file.
   idle_or_busy
   for one in ${changed%home}; do
@@ -202,8 +313,6 @@ inside() {
   done
   restart_changed || die "a service of the loop didn't start with its new settings"
   rm -f "${STATE:?}/journal"
-  say "Done: the server has $repo in its settings"
-  result "$home"
 }
 
 # Each program reads its new settings before they are in force. The warden reads the Yes again too.
@@ -228,30 +337,66 @@ after() {
   local failed=0 one
   # Only what this run began: an earlier one's may have to wait for agents.
   if grep -qsx "by=$INVOCATION_ID" "$STATE/journal"; then put_back || failed=1; fi
-  for one in warden proxy box; do as_owner "$one" rm -f -- "${FILES[$one]}.new" </dev/null; done
+  for one in warden proxy box saved; do as_owner "$one" rm -f -- "${FILES[$one]}.new" </dev/null; done
   # shellcheck disable=SC2016 # The user's shell expands these, not root's.
   as_owner policy bash -c 'rm -f -- "$1"/project-*.cedar.new' clean "${FILES[policy]}" </dev/null
+  # What a build that was cut off left.
+  [[ -z $BOX_USER ]] || packages clean </dev/null || failed=1
   prune_logs
   return "$failed"
 }
 
+# The archive the packages come from, when a workspace can be built here.
+snapshot() {
+  # shellcheck source=../boxes/image/browser/pins source-path=SCRIPTDIR
+  [[ -z $BOX_USER || ! -e $LIB/packages.sh ]] || (. "$LIB/image/browser/pins" && say "$UBUNTU_SNAPSHOT")
+}
+# The packages that are in every image of a standard workspace, whichever role an agent has.
+packages_of() {
+  local images image count
+  images=$(settings standard <(read_file box) <(read_file saved) "$1") || exit 1
+  count=$(wc -l <<<"$images")
+  for image in $images; do packages installed "$image" </dev/null || die "can't read $image"; done |
+    sort | uniq -c | awk -v count="$count" '$1 == count { print $2 }'
+}
+
 front() {
-  local run=none
-  case ${1:-}:$# in
-    list:1) ;;
-    --recover:1) ;;
-    add:2)
-      [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$ ]] || usage
-      run=$2
-      ;;
+  local command=${1:-} word=${2:-none} outdated
+  case $command:$# in
+    list:1 | rebuild:1 | images:1) ;;
+    --recover:1) command=recover ;;
+    packages:2) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9\ ._/-]{0,199}$ ]] || usage ;;
+    images:2) [[ $2 == --remove ]] || usage ;;
+    back:2) [[ $2 =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || usage ;;
+    add:2 | build:2) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$ ]] || usage ;;
     *) usage ;;
   esac
   [[ $EUID == 0 ]] || die "run it with sudo"
   read_config
-  if [[ $1 == list ]]; then
-    exec "$NODE" "$LIB/project-settings.mjs" list <(read_file warden) <(read_file box) <(read_file proxy)
-  fi
-  in_unit "Set up a project for the loop" now "$run"
+  case $command:$# in
+    list:*)
+      # shellcheck disable=SC2046 # One word, or none.
+      settings list <(read_file warden) <(read_file box) <(read_file proxy) <(read_file saved) $(snapshot)
+      return
+      ;;
+    packages:*)
+      packages_of "$2"
+      return
+      ;;
+    images:1)
+      unused_images
+      return
+      ;;
+    back:*) word=${2,,} ;;
+    rebuild:*)
+      outdated=$(settings outdated <(read_file box) <(read_file saved)) || exit 1
+      if [[ -z $outdated && ! -e $STATE/journal ]]; then
+        say "Every project's workspace is built on its standard one"
+        return
+      fi
+      ;;
+  esac
+  in_unit "Set up a project for the loop" now "$command" "$word"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

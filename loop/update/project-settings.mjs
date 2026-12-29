@@ -1,7 +1,7 @@
-// Adds a project to copies of the warden's, the box launcher's and the egress proxy's settings, for
-// v3studio-project (README.md). `plan FOLDER` reads them there, writes what changes to FOLDER/new and
-// prints whether the project's dispatcher has a home (null: it can have no dispatcher).
-// `list WARDEN BOX PROXY` prints what a project can pick.
+// Changes copies of the loop's settings for v3studio-project (README.md): adds a project, and keeps each
+// project's own workspace: the standard one it was made from, the Ubuntu packages added, and the one it
+// had before. FOLDER holds the copies, and what changes goes to FOLDER/new.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -17,12 +17,99 @@ const same = (a, b) => NodeUtil.isDeepStrictEqual(a, b);
 const sorted = (texts) => [...texts].toSorted();
 const own = (record, key) => (Object.hasOwn(record ?? {}, key) ? record[key] : undefined);
 
-/** Every workspace: those the box's settings name, then each project's images no other has. */
-const workspacesOf = (box) => {
+/** What was saved of a project's own workspace, while its images are still that one's. */
+const madeOf = (saved, { repo, images }) => {
+  const one = own(saved, repo.toLowerCase());
+  return one !== undefined && same(one.images, images) ? one : undefined;
+};
+
+/** The standard workspace a project has, without the packages added to it for that project alone. */
+const standardOf = (box, saved, project) => {
+  const made = madeOf(saved, project);
+  const images = made?.from ?? project.images;
+  if (made === undefined || made.workspace === project.repo) return { name: project.repo, images };
+  const named = (box.workspaces ?? []).find(({ name }) => name === made.workspace);
+  if (named !== undefined) return { name: named.name, images: named.images };
+  const other = box.projects.find(({ repo }) => repo === made.workspace);
+  return other === undefined
+    ? { name: project.repo, images }
+    : { name: other.repo, images: madeOf(saved, other)?.from ?? other.images };
+};
+
+/** Every standard workspace: those the box's settings name, then each project's no other has. */
+const workspacesOf = (box, saved) => {
   const found = (box.workspaces ?? []).map(({ name, images }) => ({ name, images }));
-  for (const { repo, images } of box.projects)
-    if (!found.some((one) => same(one.images, images))) found.push({ name: repo, images });
+  for (const project of box.projects) {
+    const { name, images } = standardOf(box, saved, project);
+    if (name === project.repo && !found.some((one) => same(one.images, images)))
+      found.push({ name, images });
+  }
   return found;
+};
+const nameNow = (box, saved, project) => {
+  const { name, images } = standardOf(box, saved, project);
+  const all = workspacesOf(box, saved);
+  return (all.find((one) => one.name === name) ?? all.find((one) => same(one.images, images))).name;
+};
+
+/** An image's name for a project, whatever signs its repository's has. */
+const imageName = (repo) => {
+  const words = repo.slice(0, 60).match(/[a-z0-9]+/g) ?? [];
+  const hash = NodeCrypto.createHash("sha256").update(repo).digest("hex").slice(0, 8);
+  return `v3studio-project/${[...words, hash].join("-")}`;
+};
+
+const PACKAGE = /^[a-z0-9][a-z0-9+.-]{1,99}$/;
+
+/** What a project's own workspace is to be made of; undefined when it is so already, or needs no build. */
+const wantedFor = ({ box, saved }, { repo, workspace, packages }) => {
+  if (packages === undefined || packages.length === 0) return undefined;
+  if (packages.length > 100 || !packages.every((name) => PACKAGE.test(name)))
+    throw new Refusal("The packages to add aren't a list of packages' names.");
+  const from = workspacesOf(box, saved).find(({ name }) => name === workspace)?.images;
+  if (from === undefined) throw new Refusal(`There is no workspace ${workspace} on the server.`);
+  const project = box.projects.find((one) => one.repo.toLowerCase() === repo);
+  const made = project && madeOf(saved, project);
+  const now = { repo, workspace, packages: sorted(new Set(packages)), from };
+  return made !== undefined && same(made.packages, now.packages) && same(made.from, from)
+    ? undefined
+    : now;
+};
+
+/** Every project whose standard workspace is another than the one its own was made from. */
+const outdated = ({ box, saved }) =>
+  box.projects.flatMap((project) => {
+    const repo = project.repo.toLowerCase();
+    const last = own(saved, repo);
+    if (last === undefined || last.packages.length === 0) return [];
+    // Other images than the ones made here were put in by hand: they are its standard ones now.
+    const { name, images: from } = standardOf(box, saved, project);
+    return same(from, last.from) || same(from, last.not)
+      ? []
+      : [{ repo, workspace: name, packages: last.packages, from }];
+  });
+
+/** The images built for what was wanted; undefined when one is missing. */
+const builtFor = (built, { repo, from }) => {
+  const images = Object.entries(from).map(([role, image]) => [
+    role,
+    built.find((one) => one.image === image && one.name === imageName(repo))?.ref,
+  ]);
+  return images.every(([, ref]) => ref !== undefined) ? Object.fromEntries(images) : undefined;
+};
+
+/** Gives a project other images in copies of the settings, and keeps what it had to go back to. */
+const move = (next, project, now) => {
+  const { box, saved } = next;
+  const { name, images } = standardOf(box, saved, project);
+  const { before: _, ...had } = madeOf(saved, project) ?? {
+    workspace: name,
+    packages: [],
+    from: images,
+    images,
+  };
+  saved[project.repo.toLowerCase()] = { ...now, before: had };
+  project.images = now.images;
 };
 
 /** The warden's permits for one project: its agents' tokens, branches and PRs, never its base. */
@@ -57,13 +144,32 @@ forbid (
 when { resource == Loop::Branch::"${base}" };
 `;
 
+const wantedAs = ({ workspace, packages, from }, images) => ({ workspace, packages, from, images });
+
+/** Each file of settings that is another than it was. */
+const changedIn = (next, was) =>
+  Object.fromEntries(
+    Object.keys(was).flatMap((key) =>
+      same(next[key], was[key]) ? [] : [[key, `${JSON.stringify(next[key], null, 2)}\n`]],
+    ),
+  );
+
 /**
  * The settings with the project in them, each only if it changes, for what the warden says the
- * owner agreed to. It only adds: a value that is there and differs is a refusal.
+ * owner agreed to. It only adds: a value that is there and differs is a refusal. But the packages
+ * added to its workspace may be others, for which `built` has the images.
  */
-const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow }) => {
-  const { project, repo, name } = settings;
-  const next = structuredClone({ warden, box, proxy });
+const plan = ({
+  agreed: { settings, app },
+  warden,
+  box,
+  proxy,
+  saved,
+  built,
+  policy: policyNow,
+}) => {
+  const { project, repo, name, packages } = settings;
+  const next = structuredClone({ warden, box, proxy, saved });
   const add = (record, key, value, what) => {
     const now = own(record, key);
     if (now === undefined) record[key] = value;
@@ -106,16 +212,16 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
       `The builders of project ${project} may change the checks already. This only adds, so nothing changed.`,
     );
 
-  const workspace = workspacesOf(box).find((one) => one.name === settings.workspace);
+  const workspace = workspacesOf(box, saved).find((one) => one.name === settings.workspace);
   if (workspace === undefined)
     throw new Refusal(`There is no workspace ${settings.workspace} on the server.`);
-  const entry = {
-    worktrees: settings.worktrees,
-    checkout: settings.checkout,
-    repo,
-    images: workspace.images,
-  };
-  const known = box.projects.find((one) => one.repo.toLowerCase() === repo);
+  const wanted = wantedFor({ box, saved }, settings);
+  const images = wanted === undefined ? workspace.images : builtFor(built, wanted);
+  if (images === undefined) throw new Refusal("The project's workspace isn't built.");
+  const folders = { worktrees: settings.worktrees, checkout: settings.checkout, repo };
+  const entry = { ...folders, images };
+  const known = next.box.projects.find((one) => one.repo.toLowerCase() === repo);
+  let changes = false;
   if (known === undefined) {
     // The launcher finds a project by its worktrees' folder, so no two may share one.
     const taken = box.projects.find(
@@ -124,33 +230,83 @@ const plan = ({ agreed: { settings, app }, warden, box, proxy, policy: policyNow
     if (taken !== undefined)
       throw new Refusal(`${taken.repo} has one of the project's folders on the server already.`);
     next.box.projects.push(entry);
-  } else if (!same({ ...known, repo }, entry))
-    throw new Refusal(
-      `The folders or the workspace of ${repo} are set on the server already, and are others. This only adds, so nothing changed.`,
-    );
+    if (wanted !== undefined) next.saved[repo] = { ...wantedAs(wanted, images), before: null };
+  } else {
+    const { images: now, ...has } = known;
+    if (!same({ ...has, repo }, folders) || nameNow(box, saved, known) !== settings.workspace)
+      throw new Refusal(
+        `The folders or the workspace of ${repo} are set on the server already, and are others. This only adds, so nothing changed.`,
+      );
+    // Without a word on packages the project keeps those it has.
+    const made = madeOf(saved, known);
+    if (wanted !== undefined) move(next, known, wantedAs(wanted, images));
+    else if (packages?.length === 0 && made !== undefined && made.packages.length > 0)
+      move(next, known, {
+        workspace: workspace.name,
+        packages: [],
+        from: workspace.images,
+        images: workspace.images,
+      });
+    changes = !same(known.images, now);
+  }
 
   if (own(proxy.allowlists, settings.sites) === undefined)
     throw new Refusal(`There is no site list ${settings.sites} on the server.`);
   add(next.proxy.projects, repo, settings.sites, `The site list of ${repo}`);
 
-  const wanted = policy(settings);
-  if (policyNow !== "" && policyNow !== wanted)
+  const rules = policy(settings);
+  if (policyNow !== "" && policyNow !== rules)
     throw new Refusal(`The warden has other rules under the name ${name} already.`);
 
-  const files = {};
-  for (const key of ["warden", "box", "proxy"])
-    if (!same(next[key], { warden, box, proxy }[key]))
-      files[key] = `${JSON.stringify(next[key], null, 2)}\n`;
-  if (policyNow === "") files.policy = wanted;
+  const files = changedIn(next, { warden, box, proxy, saved });
+  if (policyNow === "") files.policy = rules;
   return {
     files,
     home: own(workspace.images, "dispatcher") === undefined ? null : box.homes === HOMES,
+    changes,
   };
 };
 
+/** Every project whose workspace was built again on its new standard one, moved to it. */
+const switched = ({ box, saved, built }) => {
+  const next = structuredClone({ box, saved });
+  const repos = outdated({ box, saved }).flatMap((wanted) => {
+    const images = builtFor(built, wanted);
+    if (images === undefined) return [];
+    const project = next.box.projects.find((one) => one.repo.toLowerCase() === wanted.repo);
+    move(next, project, wantedAs(wanted, images));
+    return [wanted.repo];
+  });
+  return { files: changedIn(next, { box, saved }), repos };
+};
+
+/** A project moved to the workspace it had before, which then is the one before. */
+const back = ({ box, saved }, repo) => {
+  const next = structuredClone({ box, saved });
+  const project = next.box.projects.find((one) => one.repo.toLowerCase() === repo);
+  const made = project && madeOf(saved, project);
+  if (made === undefined || made.before === null)
+    throw new Refusal(`${repo} has no workspace from before to go back to.`);
+  // The standard one it leaves isn't built on again by itself: only a newer one is.
+  move(next, project, { ...made.before, not: made.from });
+  return { files: changedIn(next, { box, saved }), images: Object.values(project.images) };
+};
+
+/** Which of the images built here no project uses, now or to go back to. */
+const unused = ({ box, saved }, images) => {
+  const kept = new Set([
+    ...box.projects.flatMap((project) => Object.values(project.images)),
+    ...(box.workspaces ?? []).flatMap((one) => Object.values(one.images)),
+    ...Object.values(saved).flatMap(({ images: now, from, before }) =>
+      [now, from, before?.images, before?.from].flatMap((all) => Object.values(all ?? {})),
+    ),
+  ]);
+  return images.filter((image) => !kept.has(image.split(" ")[0]));
+};
+
 /** What a project can pick, and what the ones set up already have. No path, key or image. */
-const list = ({ warden, box, proxy }) => {
-  const workspaces = workspacesOf(box);
+const list = ({ warden, box, proxy, saved, snapshot }) => {
+  const workspaces = workspacesOf(box, saved);
   const reach = (allowlist) => [
     ...new Set(
       (allowlist.routes ?? []).flatMap((route) => {
@@ -179,11 +335,15 @@ const list = ({ warden, box, proxy }) => {
     confirmed: (warden.gate?.confirmed_sessions ?? []).length > 0,
     dailyUsdMicros: warden.daily_floors ?? {},
     buildersChangeChecks: warden.builders_change_ci ?? [],
-    projects: box.projects.map(({ repo, images }) => {
+    // The archive its workspaces' packages come from; without one it can build none.
+    ...(snapshot === undefined ? {} : { packages: { snapshot } }),
+    projects: box.projects.map((project) => {
+      const { repo } = project;
       const key = repo.toLowerCase();
       return {
         repo: key,
-        workspace: workspaces.find((one) => same(one.images, images)).name,
+        workspace: nameNow(box, saved, project),
+        packages: madeOf(saved, project)?.packages ?? [],
         sites: own(proxy.projects, repo) ?? own(proxy.projects, key) ?? null,
         checks: own(warden.gate?.repos, key)?.required_checks ?? null,
       };
@@ -192,24 +352,103 @@ const list = ({ warden, box, proxy }) => {
 };
 
 const read = (path) => JSON.parse(NodeFS.readFileSync(path, "utf8"));
+const lines = (text) => text.split("\n").filter((line) => line !== "");
 
-const main = ([command, ...paths]) => {
-  if (command === "list" && paths.length === 3) {
-    const [warden, box, proxy] = paths.map(read);
-    console.log(JSON.stringify(list({ warden, box, proxy })));
-    return;
-  }
-  if (command !== "plan" || paths.length !== 1) throw new Error("plan FOLDER, or list 3 FILES");
-  const at = (name) => NodePath.join(paths[0], name);
-  const { files, home } = plan({
-    agreed: read(at("agreed")),
-    warden: read(at("warden")),
-    box: read(at("box")),
-    proxy: read(at("proxy")),
-    policy: NodeFS.readFileSync(at("policy"), "utf8"),
-  });
-  for (const [name, text] of Object.entries(files)) NodeFS.writeFileSync(at(`new/${name}`), text);
-  console.log(String(home));
+/** The commands that read files by their paths. */
+const READS = {
+  /** What a project can pick. SNAPSHOT is left out where no workspace can be built. */
+  list: ([warden, box, proxy, saved, snapshot]) => [
+    JSON.stringify(
+      list({
+        warden: read(warden),
+        box: read(box),
+        proxy: read(proxy),
+        saved: read(saved),
+        snapshot,
+      }),
+    ),
+  ],
+  /** A workspace's standard images. */
+  standard: ([box, saved, name]) => {
+    const found = workspacesOf(read(box), read(saved)).find((one) => one.name === name);
+    if (found === undefined) throw new Refusal("There is no such workspace on the server.");
+    return new Set(Object.values(found.images));
+  },
+  /** The projects `wanted FOLDER all` names images for. */
+  outdated: ([box, saved]) =>
+    outdated({ box: read(box), saved: read(saved) }).map(({ repo }) => repo),
+  /** Of the images on standard input, those no project uses or can go back to. */
+  unused: ([box, saved]) =>
+    unused({ box: read(box), saved: read(saved) }, lines(NodeFS.readFileSync(0, "utf8"))),
+};
+
+const foldersOwn = (folder) => {
+  const at = (name) => NodePath.join(folder, name);
+  return {
+    at,
+    now: { box: read(at("box")), saved: read(at("saved")) },
+    /** What became of the images wanted: `IMAGE NAME BUILT` a line. */
+    built: () =>
+      lines(NodeFS.readFileSync(at("built"), "utf8")).map((line) => {
+        const [image, name, ref] = line.split(" ");
+        return { image, name, ref };
+      }),
+    write: (files) => {
+      for (const [name, text] of Object.entries(files))
+        NodeFS.writeFileSync(at(`new/${name}`), text);
+    },
+  };
+};
+/** The commands that work in FOLDER. */
+const CHANGES = {
+  /**
+   * The images to build first, `IMAGE NAME` a line, with the packages in FOLDER/packages/NAME: for the
+   * setup agreed to, or with `all` for every project whose standard workspace changed.
+   */
+  wanted: ({ at, now }, word) => {
+    const one = word === "all" ? undefined : wantedFor(now, read(at("agreed")).settings);
+    const all = word === "all" ? outdated(now) : one === undefined ? [] : [one];
+    return all.flatMap(({ repo, packages, from }) => {
+      const name = imageName(repo);
+      NodeFS.mkdirSync(NodePath.dirname(at(`packages/${name}`)), { recursive: true });
+      NodeFS.writeFileSync(at(`packages/${name}`), `${packages.join("\n")}\n`);
+      return [...new Set(Object.values(from))].map((image) => `${image} ${name}`);
+    });
+  },
+  /**
+   * The setup agreed to. It says whether the project's dispatcher has a home (null: it can have no
+   * dispatcher), and whether a project's workspace changes.
+   */
+  plan: ({ at, now, built, write }) => {
+    const { files, home, changes } = plan({
+      ...now,
+      agreed: read(at("agreed")),
+      warden: read(at("warden")),
+      proxy: read(at("proxy")),
+      policy: NodeFS.readFileSync(at("policy"), "utf8"),
+      built: built(),
+    });
+    write(files);
+    return [`${home} ${changes}`];
+  },
+  /** Every project whose workspace was built again, by its repository. */
+  switch: ({ now, built, write }) => {
+    const { files, repos } = switched({ ...now, built: built() });
+    write(files);
+    return repos;
+  },
+  /** A project's workspace from before, by its images. */
+  back: ({ now, write }, repo) => {
+    const { files, images } = back(now, repo);
+    write(files);
+    return new Set(images);
+  },
+};
+
+const main = ([command, ...words]) => {
+  const reads = own(READS, command);
+  const said = reads ? reads(words) : CHANGES[command](foldersOwn(words[0]), words[1]);
+  for (const line of said) console.log(line);
 };
 
 if (process.argv[1] === NodeURL.fileURLToPath(import.meta.url)) {

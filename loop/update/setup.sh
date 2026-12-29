@@ -81,8 +81,14 @@ fi
 
 (units_of "$repo") >"$STATE/units.new"
 mv -f "$STATE/units.new" "$STATE/units"
-install -d -m 0755 /usr/local/libexec/v3studio-project
-install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" /usr/local/libexec/v3studio-project/
+lib=/usr/local/libexec/v3studio-project
+install -d -m 0755 "$lib" "$lib/image" "$lib/image/packages" "$lib/image/browser"
+install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" "$here/../boxes/packages.sh" "$lib/"
+install -m 0644 "$here/../boxes/image/packages/"* "$lib/image/packages/"
+install -m 0644 "$here/../boxes/image/browser/pins" "$lib/image/browser/"
+# What each project's own workspace is made of, which v3studio-project keeps.
+[[ -e /var/lib/v3studio-project/workspaces.json ]] ||
+  install -m 0644 /dev/stdin /var/lib/v3studio-project/workspaces.json <<<'{}'
 for name in v3studio-update v3studio-project; do
   install -m 0755 "$here/$name" "/usr/local/sbin/$name"
   sudoers=$(mktemp)
