@@ -1,0 +1,298 @@
+#!/bin/bash -p
+# Adds a project to this machine's settings of the loop, once its owner said Yes to it in V3 Studio.
+# See README.md. Installed as /usr/local/sbin/v3studio-project by setup.sh, beside v3studio-update,
+# whose functions and config it uses.
+set -euo pipefail
+# shellcheck source=v3studio-update source-path=SCRIPTDIR
+. "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/v3studio-update"
+
+NAME=v3studio-project
+SELF=/usr/local/sbin/$NAME
+STATE=/var/lib/$NAME
+LOGS=/var/log/$NAME
+WORK=$STATE/work
+# Its other files, which setup.sh puts there: project-settings.mjs and the boxes' home.sh.
+LIB=/usr/local/libexec/$NAME
+HOMES=/var/lib/loop-homes
+HOME_GIB=20
+# How long `add` waits for a moment in which nothing is at work, in minutes.
+WAIT=15
+# Each file of settings, whose it is, and the service that reads it as it starts. The launcher reads
+# its own for each box.
+declare -A FILES=(
+  [warden]=/var/lib/loop-warden/config.json
+  [policy]=/var/lib/loop-warden/policies
+  [proxy]=/var/lib/loop-proxy/config.json
+  [box]=/usr/local/libexec/loop-box/config.json
+)
+declare -A USERS=([warden]=loop-warden [policy]=loop-warden [proxy]=loop-proxy [box]=root)
+
+usage() {
+  cat >&2 <<END
+usage: sudo $NAME add RUN [--now]  set up the project the owner said Yes to in RUN
+       sudo $NAME list             name the workspaces and site lists a project can pick
+       sudo $NAME --recover        put back what a power cut interrupted
+It ends with 3 when the warden's GitHub App has no access to the repository, and with 4 when something is
+at work, so nothing could be restarted: run it again later. \`add\` waits $WAIT minutes for a moment without,
+and with --now not at all.
+END
+  exit 2
+}
+busy() {
+  say "$NAME: $*" >&2
+  exit 4
+}
+
+# Whatever touches a service's files runs as its user, so a link planted there leads root nowhere.
+as_owner() {
+  local user=${USERS[$1]}
+  if [[ $user == root ]]; then "${@:2}"; else
+    runuser -u "$user" -- env -i PATH="$PATH" LC_ALL=C "${@:2}" 9>&-
+  fi
+}
+path_of() { if [[ $1 == policy ]]; then say "${FILES[policy]}/project-$project.cedar"; else say "${FILES[$1]}"; fi; }
+read_file() { as_owner "$1" cat -- "$(path_of "$1")" </dev/null; }
+# A new file beside the old one, not in its place yet. The launcher's isn't secret, and all read it.
+stage() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner "$1" bash -c 'umask "$2"; cat >"$1.new" && sync "$1.new"' stage "$(path_of "$1")" \
+    "$([[ $1 == box ]] && echo 022 || echo 077)" <"$2"
+}
+place() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner "$1" bash -c 'mv -Tf -- "$1.new" "$1" && sync "${1%/*}"' place "$(path_of "$1")" </dev/null
+}
+remove() {
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner "$1" bash -c 'rm -f -- "$1" && sync "${1%/*}"' remove "$(path_of "$1")" </dev/null
+}
+
+agreed() {
+  as_owner warden /usr/local/bin/loop-warden project "$1" --config "$2" </dev/null
+}
+
+# The services that read what is in `changed` as they start.
+to_restart() {
+  [[ " $changed " != *" warden "* && " $changed " != *" policy "* ]] || say loop-warden
+  [[ " $changed " != *" proxy "* ]] || say loop-proxy
+}
+restart_changed() {
+  local service failed=0
+  for service in $(to_restart); do restart_service "$service" || failed=1; done
+  return "$failed"
+}
+# Whether nothing is at work that a restart would cut into. It leaves what is in `names`.
+quiet() {
+  names=''
+  [[ -n $(to_restart) ]] || return 0
+  names=$(at_work) || die "can't tell whether anything is at work; nothing changed"
+  [[ -z $names ]]
+}
+# A busy loop has a few seconds between two agents, so it looks often.
+wait_quiet() {
+  local names last=''
+  until quiet; do
+    ((SECONDS < deadline)) || busy "nothing changed, since a restart would cut into these:"$'\n'"$names"
+    [[ $names == "$last" ]] || say "Waiting for:"$'\n'"$names"
+    last=$names
+    sleep 5
+  done
+}
+
+# What is about to change, for `put_back`, which runs in another process and maybe after a restart of
+# the machine. $1 is 1 once a file may be in its place. Each file as it was is in `work`, and as this
+# command leaves it in `work/new`. `at` is the repo as the box's settings write it, which names its
+# dispatcher's home, and `by` the unit's own run.
+journal() {
+  printf 'project=%s\nrepo=%s\nat=%s\nchanged="%s"\nplaced=%s\nby=%s\n' \
+    "$project" "$repo" "$at" "$changed" "$1" "${INVOCATION_ID:-}" >"$STATE/journal.new" &&
+    sync "$STATE/journal.new" && mv -f "$STATE/journal.new" "$STATE/journal" && sync "$STATE"
+}
+
+# On the disk at once: a journal that a power cut brings back would undo what is done.
+end_journal() { rm -f "${STATE:?}/journal" && sync "$STATE"; }
+
+# Finishes what the journal says was cut short, the way back. A file someone changed since is theirs.
+put_back() {
+  local project='' repo='' at='' changed='' placed=0 one ok=1
+  # shellcheck source=/dev/null
+  . "$STATE/journal"
+  say "The setup of $repo stopped midway: putting the server's settings back"
+  for one in $changed; do
+    if [[ $one == home ]]; then
+      bash "$LIB/home.sh" --remove "$at" || [[ ! -e $HOMES/$at/disk.img ]] || ok=0
+    elif ! ((placed)); then
+      continue
+    elif cmp -s "$WORK/new/$one" <(read_file "$one" 2>/dev/null); then
+      if [[ $one == policy ]]; then remove policy; else
+        stage "$one" "$WORK/$one" && place "$one"
+      fi || ok=0
+    elif [[ $one != policy ]] && ! cmp -s "$WORK/$one" <(read_file "$one"); then
+      say "$(path_of "$one") was changed since by someone else, so it stays as it is"
+    fi
+  done
+  ! ((placed)) || restart_changed || ok=0
+  if ((ok)); then
+    say "The server's settings are as they were"
+    end_journal
+    return
+  fi
+  say "$NAME: NOT ALL IS BACK. The files from before are in $WORK;" \
+    "sudo $NAME --recover tries again." >&2
+  return 1
+}
+
+# One an earlier run left. Its services may have started with the new settings and serve agents now.
+finish_earlier() {
+  local project='' repo='' at='' changed='' placed=0
+  [[ -e $STATE/journal ]] || return 0
+  # shellcheck source=/dev/null
+  . "$STATE/journal"
+  ! ((placed)) || wait_quiet
+  put_back || die "that has to be put back first; nothing else changed"
+}
+
+# The work itself, in the unit `in_unit` starts.
+inside() {
+  local run=$1 deadline=$((SECONDS + $2 * 60)) project repo checkout installation changed='' one home at free names
+  finish_earlier
+  if [[ $run == none ]]; then
+    say "Nothing is unfinished"
+    return
+  fi
+  rm -rf "${WORK:?}"
+  install -d -m 0700 "$WORK" "$WORK/new"
+
+  say "Reading what the owner said Yes to in $run"
+  # The warden says why not, on the line before.
+  agreed "$run" "${FILES[warden]}" >"$WORK/agreed" || die "nothing changed"
+  project=$(json d.settings.name <"$WORK/agreed")
+  repo=$(json d.settings.repo <"$WORK/agreed")
+  checkout=$(json d.settings.checkout <"$WORK/agreed")
+  installation=$(json 'd.app.installation ?? "none"' <"$WORK/agreed")
+  # The warden checked them. Here they become words of a command, so again.
+  [[ $project =~ ^[a-z0-9][a-z0-9-]*$ && $repo =~ ^[a-z0-9-]+/[a-z0-9._-]+$ && $checkout == /* ]] ||
+    die "the warden's answer isn't a project's; nothing changed"
+  if [[ $installation == none ]]; then
+    say "The warden's GitHub App has no access to $repo; nothing changed"
+    result null
+    exit 3
+  fi
+  as_server test -d "$checkout/.git" </dev/null || die "$checkout isn't a clone of $server_user's; nothing changed"
+  for one in loop-warden loop-proxy; do
+    systemctl is-active --quiet "$one" || die "$one isn't running, so start it first; nothing changed"
+  done
+
+  for one in warden proxy box; do
+    read_file "$one" >"$WORK/$one" || die "can't read $(path_of "$one"); nothing changed"
+  done
+  : >"$WORK/policy"
+  if as_owner policy test -e "$(path_of policy)" </dev/null; then
+    read_file policy >"$WORK/policy" || die "can't read $(path_of policy); nothing changed"
+  fi
+  home=$("$NODE" "$LIB/project-settings.mjs" plan "$WORK") || die "nothing changed"
+  at=${home#* } home=${home%% *}
+  [[ ${at,,} == "$repo" ]] || die "the box's settings name another repo; nothing changed"
+  for one in warden policy proxy box; do
+    [[ ! -e $WORK/new/$one ]] || changed+="$one "
+  done
+  if [[ $home == true && ! -e $HOMES/$at/disk.img ]]; then
+    free=$(df --output=avail -B1G "${HOMES%/*}" | tail -n 1)
+    ((free > HOME_GIB + 5)) ||
+      die "a dispatcher's home takes $HOME_GIB GiB, and the disk has $((free)) left; nothing changed"
+    changed+=home
+  elif [[ $home == true ]] && ! mountpoint -q "$HOMES/$at/home"; then
+    # One cut short, or from before. It keeps what is in it, so there is nothing to put back.
+    say "Mounting the home of $repo's dispatcher"
+    bash "$LIB/home.sh" "$at" || die "couldn't mount the home; the settings are as they were"
+  fi
+  if [[ -z $changed ]]; then
+    say "The server has $repo in its settings already"
+    result "$home"
+    return
+  fi
+
+  wait_quiet
+  journal 0
+  if [[ $changed == *home ]]; then
+    say "Making the home of $repo's dispatcher"
+    bash "$LIB/home.sh" "$at" "${HOME_GIB}GiB" || die "couldn't make the home"
+  fi
+  for one in ${changed%home}; do
+    stage "$one" "$WORK/new/$one" || die "can't write $(path_of "$one").new; nothing changed"
+  done
+  check_staged "$run"
+  # Agents may have started since. While it waits for them the owner may stop the run, or change a file.
+  until quiet; do
+    wait_quiet
+    check_staged "$run"
+  done
+  # The way back after a power cut needs these copies, so they are on the disk before the journal says so.
+  find "$WORK" -exec sync {} +
+  journal 1
+  for one in ${changed%home}; do
+    say "Putting in $(path_of "$one")"
+    place "$one"
+  done
+  restart_changed || die "a service of the loop didn't start with its new settings"
+  end_journal
+  say "Done: the server has $repo in its settings"
+  result "$home"
+}
+
+# Each program reads its new settings before they are in force, and the warden the Yes once more. What
+# they were made from has to be there still; what the App lacks may have changed.
+check_staged() {
+  local one was now config=${FILES[warden]} counts='JSON.stringify([d.settings, d.app.id, d.app.installation])'
+  [[ " $changed " != *" warden "* ]] || config+=.new
+  agreed "$1" "$config" >"$WORK/again" || die "nothing changed"
+  was=$(json "$counts" <"$WORK/agreed") now=$(json "$counts" <"$WORK/again")
+  [[ $now == "$was" ]] || die "the owner's Yes or the App's access changed meanwhile; nothing changed"
+  mv -f "$WORK/again" "$WORK/agreed"
+  [[ " $changed " != *" proxy "* ]] ||
+    as_owner proxy /usr/local/bin/loop-proxy --check "${FILES[proxy]}.new" </dev/null || die "the proxy refuses the new settings"
+  [[ " $changed " != *" box "* ]] ||
+    /usr/local/libexec/loop-box/loop-box check "${FILES[box]}.new" || die "the box launcher refuses the new settings"
+  for one in ${changed%home}; do
+    cmp -s "$WORK/$one" <(read_file "$one" 2>/dev/null) ||
+      die "$(path_of "$one") was just changed by someone else; run this again"
+  done
+}
+
+# For the workflow that ran this: what it needs to know, as one line of JSON. $1 is whether the
+# project's dispatcher has a home, or null when it can have no dispatcher.
+result() { say "RESULT $(json "JSON.stringify({ app: d.app, home: $1 })" <"$WORK/agreed")"; }
+
+# After the work ended in any way, also killed: the unit's ExecStopPost.
+after() {
+  local failed=0 one
+  # Only what this run began: an earlier one's may have to wait for agents.
+  if grep -qsx "by=$INVOCATION_ID" "$STATE/journal"; then put_back || failed=1; fi
+  for one in warden proxy box; do as_owner "$one" rm -f -- "${FILES[$one]}.new" </dev/null; done
+  # shellcheck disable=SC2016 # The user's shell expands these, not root's.
+  as_owner policy bash -c 'rm -f -- "$1"/project-*.cedar.new' clean "${FILES[policy]}" </dev/null
+  prune_logs
+  return "$failed"
+}
+
+front() {
+  local run=none wait=0
+  case ${1:-}:$# in
+    list:1) ;;
+    --recover:1) ;;
+    add:2 | add:3)
+      if (($# == 2)); then wait=$WAIT; elif [[ $3 != --now ]]; then usage; fi
+      [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$ ]] || usage
+      run=$2
+      ;;
+    *) usage ;;
+  esac
+  [[ $EUID == 0 ]] || die "run it with sudo"
+  read_config
+  if [[ $1 == list ]]; then
+    exec "$NODE" "$LIB/project-settings.mjs" list <(read_file warden) <(read_file box) <(read_file proxy)
+  fi
+  in_unit "Set up a project for the loop" now "$run" "$wait"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

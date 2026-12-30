@@ -7501,6 +7501,8 @@
   "f11cf2d377a54037": [["where"], ["who"], " : regarde maintenant les images"],
   "79b3b15f498ece17": [["where"], ["who"], " : ne regarde plus les images"],
   "7678f474636793e8": ["Le relecteur ", ["number"], " regarde les images"],
+  "e44ced980f101b79": ["Monter le relecteur ", ["number"]],
+  "0b95ffd7915a3ab4": ["Descendre le relecteur ", ["number"]],
   "b969e9f2ce8b9130": ["Retirer le relecteur ", ["number"]],
   "fe59e0fba1264a7b": "Raisonnement",
   "5ab1051442b7314d": "Choisissez d'abord un modèle",

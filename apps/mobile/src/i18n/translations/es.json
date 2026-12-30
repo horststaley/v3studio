@@ -7479,6 +7479,8 @@
   "f11cf2d377a54037": [["where"], ["who"], ": ahora mira las imágenes"],
   "79b3b15f498ece17": [["where"], ["who"], ": ya no mira las imágenes"],
   "7678f474636793e8": ["El revisor ", ["number"], " mira las imágenes"],
+  "e44ced980f101b79": ["Subir el revisor ", ["number"]],
+  "0b95ffd7915a3ab4": ["Bajar el revisor ", ["number"]],
   "b969e9f2ce8b9130": ["Quitar el revisor ", ["number"]],
   "fe59e0fba1264a7b": "Razonamiento",
   "5ab1051442b7314d": "Elige primero un modelo",

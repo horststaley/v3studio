@@ -1,6 +1,7 @@
 #!/bin/bash -p
 # Puts a commit of main on this machine's V3 Studio server, or goes back to a copy. See README.md.
-# Installed as /usr/local/sbin/v3studio-update by setup.sh, which also sources it for its functions.
+# Installed as /usr/local/sbin/v3studio-update by setup.sh, which also sources it for its functions, as
+# v3studio-project does.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 022
@@ -9,6 +10,8 @@ NAME=v3studio-update
 SELF=/usr/local/sbin/$NAME
 CONFIG=/etc/$NAME.conf
 STATE=/var/lib/$NAME
+# One lock for this and v3studio-project, so neither works while the other does.
+LOCK=$STATE/lock
 LOGS=/var/log/$NAME
 BUILDER=v3studio-build
 WORK=/var/lib/$BUILDER
@@ -30,6 +33,7 @@ die() {
   say "$NAME: $*" >&2
   exit 1
 }
+busy() { die "$@"; }
 # Names a step. In a dry run that's all: it answers no, and its caller returns.
 step() {
   if ((dry)); then
@@ -220,8 +224,10 @@ check_units() {
     awk '{ sub(/^\.\//, "loop/", $2); print $2 }' | sort -u)
   [[ -z $changed ]] || die "nothing changed: $commit has other unit or sudo files than those set up here, and" \
     "they need the owner's password (README.md, \"When it stops for a unit or sudo file\"):"$'\n'"$changed"
-  cmp -s "$ROOT/versions/$commit/loop/update/$NAME" "$SELF" ||
-    say "Note: $commit has another $NAME than the one installed. loop/update/setup.sh installs it."
+  for changed in v3studio-update v3studio-project; do
+    cmp -s "$ROOT/versions/$commit/loop/update/$changed" "/usr/local/sbin/$changed" ||
+      say "Note: $commit has another $changed than the one installed. loop/update/setup.sh installs it."
+  done
 }
 
 check_room() {
@@ -376,13 +382,16 @@ restart_services() {
         [[ $(readlink "/proc/$pid/exe") != "/usr/local/bin/$service" ]] || continue
         ;;
     esac
-    say "Restarting $service"
-    systemctl reset-failed "$service" 2>/dev/null || true
-    if ! { systemctl restart "$service" && sleep 3 && systemctl is-active --quiet "$service"; }; then
-      say "$service didn't start: journalctl --unit $service" >&2
-      return 1
-    fi
+    restart_service "$service" || return 1
   done
+}
+restart_service() {
+  say "Restarting $1"
+  systemctl reset-failed "$1" 2>/dev/null || true
+  if ! { systemctl restart "$1" && sleep 3 && systemctl is-active --quiet "$1"; }; then
+    say "$1 didn't start: journalctl --unit $1" >&2
+    return 1
+  fi
 }
 
 # Unpacks a copy's database and settings beside the live ones. All that needs room is here, before
@@ -511,7 +520,7 @@ check_workflows() {
 
 # Only what this script made, by the names it gives.
 prune() {
-  local copies version log
+  local copies version
   rm -rf "${STATE:?}"/copies/*.partial "${ROOT:?}"/versions/*.partial "${WORK:?}/work"
   mapfile -t copies < <(list_copies)
   while ((${#copies[@]} > KEEP)); do
@@ -523,6 +532,10 @@ prune() {
     [[ $version =~ ^[0-9a-f]{40}$ && $version != "$(installed_commit)" ]] || continue
     [[ " ${copies[*]/#*Z-/} " == *" $version "* ]] || discard "$ROOT/versions/$version"
   done
+  prune_logs
+}
+prune_logs() {
+  local log
   while read -r log; do
     rm -f "${LOGS:?}/${log:?}"
   done < <(find "$LOGS" -maxdepth 1 -name '*.log' -type f -printf '%f\n' | sort | head -n -20)
@@ -611,7 +624,7 @@ after() {
 }
 
 front() {
-  local mode=update commit='' wait=60 old_database=0 log pid status=0
+  local mode=update commit='' wait=60 old_database=0
   while (($#)); do
     case $1 in
       --dry-run) dry=1 ;;
@@ -634,19 +647,29 @@ front() {
   ((!old_database)) || [[ $mode == back ]] || usage
   [[ $EUID == 0 ]] || die "run it with sudo"
   read_config
+  in_unit "Update V3 Studio" "$dry" "$mode" "$dry" "$wait" "${commit:-none}" "$old_database"
+}
+
+# Runs this command's `inside` with the words after the first two in a unit of its own, and shows its
+# log until it ends. $1 describes the unit, and $2 is for `after`.
+in_unit() {
+  local description=$1 after=$2 log pid status=0
+  shift 2
   [[ $(systemctl show --property ActiveState --value "$NAME.service") == inactive ]] ||
-    die "another update is at work; its log is the newest in $LOGS"
+    busy "another update is at work; its log is the newest in $LOGS"
 
   log=$LOGS/$(date -u +%Y%m%dT%H%M%SZ)-$$.log
   install -m 0640 -g "$(id -g "$server_user")" /dev/null "$log"
-  systemd-run --quiet --wait --collect --unit="$NAME" --description="Update V3 Studio" \
+  systemd-run --quiet --wait --collect --unit="$NAME" --description="$description" \
     -p StandardInput=null -p StandardOutput="append:$log" -p StandardError="append:$log" \
-    -p TimeoutStopSec=2h -p ExecStopPost="$SELF --after $dry" \
-    "$SELF" --inside "$mode" "$dry" "$wait" "${commit:-none}" "$old_database" </dev/null &
+    -p TimeoutStopSec=2h -p ExecStopPost="$SELF --after $after" \
+    "$SELF" --inside "$@" </dev/null &
   pid=$!
   trap 'say "It goes on without you. Its log: $log" || true; exit 130' INT TERM HUP
   tail -n +1 -f --pid="$pid" "$log" || true
   wait "$pid" || status=$?
+  # A project's tries that came to nothing yet are many, and would push out the logs that say something.
+  if [[ $NAME == v3studio-project && $status == [34] ]]; then rm -f "$log"; fi
   exit "$status"
 }
 
@@ -658,8 +681,8 @@ main() {
       # counts: anyone's own systemd can have a unit of this name further down.
       [[ -z ${SUDO_UID:-} && $(</proc/self/cgroup) == "0::/system.slice/$NAME.service" ]] || usage
       read_config
-      exec 9>"$STATE/lock"
-      flock -w 30 9 || die "another update is at work"
+      exec 9>"$LOCK"
+      flock -w 30 9 || busy "another update is at work"
       "${1#--}" "${@:2}"
       ;;
     *) front "$@" ;;

@@ -108,6 +108,15 @@ export const dispatcherQuestions = (projectId: string) => `loop/dispatcher-quest
 /** The owner's answer to a dispatcher's question, whole, by the run that asked it. */
 export const dispatcherAnswer = (runId: string) => `loop/dispatcher-answers/${runId}/`;
 
+/**
+ * The dispatcher's advice under one asking of a run's question. The engine writes it, and keeps it
+ * once the question closed (`ADVICE` in `WorkflowEngine.ts`).
+ */
+export const questionAdvice = (
+  runId: string,
+  { name, asking }: { readonly name: string; readonly asking: string },
+) => `engine/question-advice/${JSON.stringify([runId, name, asking])}`;
+
 /** The cards a dispatcher asked for internet sites on: the watcher tells it how each ends. */
 export const dispatcherSites = (projectId: string) => `loop/dispatcher-sites/${projectId}/`;
 
@@ -116,6 +125,9 @@ export const dispatcherCloses = (projectId: string) => `loop/dispatcher-closes/$
 
 /** The pool a project's starts and closes take turns in, so no run starts of a ticket being closed. */
 export const dispatcherTurns = (projectId: string) => `loop-dispatcher-start/${projectId}`;
+
+/** The pool a project's setups take turns in, so two at once don't both add what neither found. */
+export const projectSetupTurns = (projectId: string) => `loop-project-setup/${projectId}`;
 
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
@@ -159,3 +171,9 @@ export const dispatcherApproval = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
 ) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;
+
+/** What a project's last setup was given its Yes for, until all of it is done. */
+export const projectSetup = (project: string) => `loop/project-setup/${project}/`;
+
+/** The first ticket a project's setup filed. */
+export const projectFirstTicket = (project: string) => `loop/project-first-ticket/${project}/`;

@@ -27,7 +27,12 @@ const USAGE: &str =
        loop-warden release OWNER/REPO#N HOLD [--socket PATH]
 
   Ask a running warden for the holds in force, or, as root or the warden's own user, hold a PR
-  or release one of its holds. Prints the warden's reply. After `--`, every word is an argument.";
+  or release one of its holds. Prints the warden's reply. After `--`, every word is an argument.
+
+       loop-warden project RUN --config FILE
+
+  As the warden's own user: print the settings of the project the owner said Yes to in RUN, and
+  what the App may do in its repo, or say why there are none. Changes nothing.";
 
 /// Where the warden listens, and the command line sends, unless `--socket` says otherwise.
 const DEFAULT_SOCKET: &str = "/run/loop-warden/sock";
@@ -59,6 +64,28 @@ fn main() -> ExitCode {
         return match send(&socket, &request) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,
+            Err(why) => {
+                eprintln!("loop-warden: {why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|word| word == "project") {
+        let [_, run, option, config] = args.as_slice() else {
+            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            return ExitCode::from(2);
+        };
+        if option != "--config" {
+            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        return match Config::load(Path::new(config))
+            .and_then(|config| loop_warden::project::report(&config, run))
+        {
+            Ok(said) => {
+                println!("{said}");
+                ExitCode::SUCCESS
+            }
             Err(why) => {
                 eprintln!("loop-warden: {why}");
                 ExitCode::FAILURE

@@ -170,6 +170,29 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     }),
   );
 
+  it.effect("answers a workflow's prompt with no tool, in the schema it asks for", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { pick: "one" } }),
+        expectedTools: "",
+        argsMustContain: '"pick"',
+        argsMustNotContain: "--allowedTools",
+        stdinMustContain: "Do as I say",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const answer = yield* textGeneration.generateWithoutTools!({
+            cwd: process.cwd(),
+            prompt: "Do as I say",
+            outputSchema: Schema.Struct({ pick: Schema.String }),
+            responseTimeout: "1 minute",
+            modelSelection: reviewGuideInput.modelSelection,
+          });
+          expect(answer).toEqual({ pick: "one" });
+        }),
+    ),
+  );
+
   it.effect(
     "generates thread titles outside the project with tools, skills, and hooks disabled",
     () =>

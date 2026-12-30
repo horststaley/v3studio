@@ -1693,6 +1693,27 @@ it.effect("undo puts a model slot back in its place among those still there", ()
   }),
 );
 
+it.effect("undo moves model slots back, and leaves where later versions put the others", () =>
+  Effect.gen(function* () {
+    const { read, save, undo } = yield* slotApp();
+    yield* save("b:opus", "a:gpt"); // 2 moves b up
+    yield* undo(2);
+    assert.deepStrictEqual(yield* read, ["a:gpt", "b:opus"]);
+    yield* save("a:gpt", "b:opus", "c:glm"); // 4 adds c
+    yield* save("b:opus", "a:gpt", "c:glm"); // 5 moves b up
+    yield* save("c:glm", "b:kimi", "a:gpt"); // 6 moves c to the front, and changes b
+    yield* undo(5);
+    assert.deepStrictEqual(yield* read, ["c:glm", "a:gpt", "b:kimi"]);
+    yield* save("d:sonnet", "b:kimi", "c:glm"); // 8 moves b and c, adds d and removes a
+    yield* undo(8);
+    assert.deepStrictEqual(yield* read, ["c:glm", "a:gpt", "b:kimi"]);
+    yield* save("b:kimi", "a:gpt", "c:glm"); // 10 turns them round
+    yield* save("a:gpt", "c:glm"); // 11 removes b
+    yield* undo(10);
+    assert.deepStrictEqual(yield* read, ["c:glm", "a:gpt"]);
+  }),
+);
+
 it.effect("undo of the first model slots keeps those added since", () =>
   Effect.gen(function* () {
     const { service } = yield* loaded(slotLoop());

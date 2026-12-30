@@ -156,6 +156,8 @@ const Noted = Schema.Struct({
   blackScreens: Schema.Number,
   /** The steps where a turned Duo's sidebar was gone while the app took it for open. A fault of the app. */
   goneSidebars: Schema.Array(Schema.String),
+  /** The steps whose last press did nothing until it was made again as a touch. */
+  touched: Schema.Array(Schema.String),
 });
 const Walked = Schema.Struct({
   ...Noted.fields,
@@ -530,14 +532,31 @@ export const photograph = Effect.fn("photograph")(function* (
     for (const [index, page] of walked) {
       const name = `${index + 1}-${page.name}`;
       step = stepName(phone, pose, page);
-      const ready = Effect.gen(function* () {
+      const [tab = "", ...rest] = page.press;
+      const last = rest.at(-1);
+      const shows = Effect.gen(function* () {
         if (page.shows !== undefined) yield* shown(page.shows);
+      });
+      // Now and then VoiceOver's press does nothing to a row on a simulated Duo, where a finger opens it.
+      const touch = Effect.fnUntraced(function* (target: string) {
+        yield* sim("scroll-to", target).pipe(Effect.ignore);
+        yield* sim("tap", target);
+        yield* shows;
+        yield* Ref.update(noted, (all) =>
+          all.touched.includes(step) ? all : { ...all, touched: [...all.touched, step] },
+        );
+      });
+      const opened =
+        last === undefined
+          ? shows
+          : shows.pipe(Effect.catch((error) => touch(last).pipe(Effect.mapError(() => error))));
+      const ready = Effect.fnUntraced(function* (showing: typeof opened) {
+        yield* showing;
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
       });
-      const [tab = "", ...rest] = page.press;
       const open = openTab(tab).pipe(
         Effect.andThen(Effect.forEach(rest, press, { discard: true })),
-        Effect.andThen(ready),
+        Effect.andThen(ready(opened)),
       );
       yield* Effect.gen(function* () {
         yield* open.pipe(
@@ -547,7 +566,7 @@ export const photograph = Effect.fn("photograph")(function* (
         );
         const light = yield* picture(folder, `${name}-light`);
         yield* turn("dark", path.join(folder, `${name}-light.png`));
-        yield* ready;
+        yield* ready(shows);
         const dark = yield* picture(folder, `${name}-dark`);
         yield* turn("light", path.join(folder, `${name}-dark.png`));
         if ([light, dark].some((screen) => COVERED_FIELD.test(screen))) {
@@ -586,7 +605,7 @@ export const photograph = Effect.fn("photograph")(function* (
 /** One line for GitHub, which takes 140 characters: names of steps, never what a phone said. */
 export const statusLine = (
   total: number,
-  { missed, lostPresses, knownFaults, crashes, blackScreens, goneSidebars }: Walked,
+  { missed, lostPresses, knownFaults, crashes, blackScreens, goneSidebars, touched }: Walked,
   /** How many steps were walked a second time; undefined on the first walk. */
   again?: number,
 ) => {
@@ -596,13 +615,14 @@ export const statusLine = (
     const twice = again === undefined ? "" : ", also when tried again";
     return `Missed ${missed.length} of ${total} steps${twice}: ${named.join(", ")}${more}`;
   }
-  const alone = again === undefined ? "" : `, ${again} only when tried again alone`;
+  const alone = again === undefined ? "" : `, ${again} when retried`;
   const lost = lostPresses === 0 ? "" : `. Lost presses: ${lostPresses}`;
   const known = knownFaults.length === 0 ? "" : `. Known faults: ${knownFaults.length}`;
   const crashed = crashes.length === 0 ? "" : `. Crashes: ${crashes.length}`;
   const black = blackScreens === 0 ? "" : `. Black screens: ${blackScreens}`;
   const sidebars = goneSidebars.length === 0 ? "" : `. No sidebar: ${goneSidebars.length}`;
-  return `All ${total} steps passed${alone}${lost}${known}${crashed}${black}${sidebars}`;
+  const touches = touched.length === 0 ? "" : `. By touch: ${touched.length}`;
+  return `All ${total} steps passed${alone}${lost}${known}${crashed}${black}${sidebars}${touches}`;
 };
 
 const check = Effect.fn("check")(function* (options: {
@@ -637,6 +657,7 @@ const check = Effect.fn("check")(function* (options: {
   const noted = yield* Ref.make<Noted>({
     lostPresses: before?.lostPresses ?? 0,
     goneSidebars: before?.goneSidebars ?? [],
+    touched: before?.touched ?? [],
     knownFaults: before?.knownFaults ?? [],
     crashes: before?.crashes ?? [],
     blackScreens: before?.blackScreens ?? 0,
@@ -685,6 +706,9 @@ const check = Effect.fn("check")(function* (options: {
     ...walked.crashes.map((crash) => `The app crashed in ${crash}`),
     `Lost tab presses, pressed again: ${walked.lostPresses}`,
     ...walked.goneSidebars.map((name) => `The sidebar was gone but taken for open in ${name}`),
+    ...(walked.touched.length === 0
+      ? []
+      : [`Opened only by a touch: ${walked.touched.join(", ")}`]),
     `Opened screens that stayed black, the simulator's fault: ${walked.blackScreens}`,
     ...(walked.knownFaults.length === 0
       ? []

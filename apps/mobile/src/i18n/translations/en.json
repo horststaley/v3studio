@@ -6989,6 +6989,8 @@
   "f11cf2d377a54037": [["where"], ["who"], ": now looks at pictures"],
   "79b3b15f498ece17": [["where"], ["who"], ": no longer looks at pictures"],
   "7678f474636793e8": ["Reviewer ", ["number"], " looks at pictures"],
+  "e44ced980f101b79": ["Move reviewer ", ["number"], " up"],
+  "0b95ffd7915a3ab4": ["Move reviewer ", ["number"], " down"],
   "b969e9f2ce8b9130": ["Remove reviewer ", ["number"]],
   "fe59e0fba1264a7b": "Reasoning",
   "5ab1051442b7314d": "Pick a model first",

@@ -19,6 +19,11 @@ head the warden gated.
   as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
   reads their files. `lib/paidExperiment.ts` holds `paid-experiment` and its two small helpers, and
   `paidProgram.ts` runs a project's own program for them (see "A project's paid experiment").
+- `lib/projectProposal.ts` and `lib/projectSetup.ts` hold `loop-project-proposal` and
+  `loop-project-setup` (see "Setting up a project"). `projectFacts.ts` reads what is so,
+  `projectRules.ts` decides from it with no call to the world, `projectCard.ts` has the card's one text,
+  `projectPrograms.ts` runs `gh`, `git` and root's command, and `projectGitHub.ts` and
+  `projectFiles.ts` make the changes.
 
 ## A ticket's run
 
@@ -44,8 +49,11 @@ head the warden gated.
    what it held that the new start lacks stays on `<branch>-kept`.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
    each failed job's log ("What a failed job printed", below), and so does a
-   conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
-   head, each in its own agent step `review/<round>/reviewer-<n>` on a different model. A verdict on any
+   conflict with the base, which GitHub runs no CI for. Then the reviewers review that exact
+   head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
+   model: the first one alone, and the next only once the one before found nothing, so a finding
+   ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
+   every run from before there was a choice does. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
    finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
    later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
@@ -498,10 +506,16 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 
 - proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
   run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
-  changes it, with the project's labels; a change is made only if the ticket is still the
+  changes it; a change is made only if the ticket is still the
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
-  filed, and a change's title says in a few of the dispatcher's words what changes. The Yes is
+  filed, and a change's title says in a few of the dispatcher's words what changes. A new ticket
+  is filed with the project's labels, as the settings name them then. A changed one gets those it
+  lacks, in a step after the change (`labels`), and keeps every label it has; the card of a ticket
+  that lacks one says so: "Yes also marks it for the workflows, so it can be started." (without
+  the last half for one whose run merged, which starts no more). If the tracker can't set them,
+  the change and the Yes stand, and the run's outcome says that the ticket can't be started until
+  it has them, and why. The Yes is
   kept under `loop/dispatcher/<project>/approved/` with the ticket's address
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
@@ -655,10 +669,11 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
-without the owner's Yes, or changed before a merge they said yes to), when all reviews of a round
-are in, with what each reviewer found, and once each time fewer runs than "Tickets at a time"
-are going and no open ticket of the project's labels is left without a run (or with an ended one
+review doesn't settle (`unsettled/<round>`; neither question is told once the dispatcher has put its
+advice under it, as below), what a look of a run's own queues (its ticket edited
+without the owner's Yes, or changed before a merge they said yes to), when the reviews of a round
+are in, with what each reviewer found and who wasn't asked, since a finding ended the round first,
+and once each time fewer runs than "Tickets at a time" are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
@@ -668,11 +683,17 @@ neither. Its first look at a project only notes the runs as they are, telling no
 but messages left with one, though it tells whether ready tickets wait or none is left.
 
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
-`lib/tellDispatcher.ts`) once every reviewer is done and the PR is read again: a round whose head was
+`lib/tellDispatcher.ts`) once the round's reviews are done and the PR is read again: a round whose head was
 pushed over meanwhile is reviewed again and never told. The run doesn't signal the dispatcher; the
 watcher's next look does, within a minute, so a question the run asks before that look comes in the
 same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
 of its own to look.
+
+That a question is open is no news to a dispatcher that has already put its advice under it. Just
+before each try to send a message (`wake/<n>/<k>/news`) the run leaves out the questions advised on
+since, also in the turn the message waited for, and sends nothing when none of its news is left.
+Advice counts for one asking of a question: the next one, or the same asked again, is told, and so
+is how the run ends once you answered.
 
 It writes to you only when something changed for you: a card that just went up, a merge, a failure
 you should know of, or an answer to what you wrote. Its first sentence says what you have to do, or
@@ -787,8 +808,9 @@ file loads with nothing saved, the server imports the per-project fields from it
 brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
 
 A project's reviewers are the app's too. There they are Reviewer 1, Reviewer 2 and so on, in
-order, each with a model of its own, its reasoning, and whether it looks at pictures. Adding,
-removing and changing one is in the history and can be undone, and at least two stay. A run keeps
+order, each with a model of its own, its reasoning, and whether it looks at pictures. The arrows
+beside one move it up or down; when they take turns, the first one reviews first. Adding,
+removing, moving and changing one is in the history and can be undone, and at least two stay. A run keeps
 the reviewers it started with. Every one of them must approve, and the warden refuses a merge from a
 run with fewer than its `gate.reviewers` (`loop/warden/README.md`), a number only the owner changes,
 on the server.
@@ -826,7 +848,10 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
-  only when the project comes into the app), `rounds`, `merge_method`, `timeouts` and CI polling.
+  only when the project comes into the app), an optional `review_order` (`turns`, the default, or
+  `together`), `rounds`, `merge_method`, `timeouts` and CI polling.
+- `on: false` has a project come into the app turned off, as the setup's own entries do. It is read only
+  then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
   show, and `phone` for a phone app's, which no box can run. `seeing` names the `reviewers` that
   look at pictures, and is read only with them. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
@@ -863,11 +888,69 @@ defaults while it is closed. A field all projects share stands there too, marked
 stays. An app from before these shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
 person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
 
+### Setting up a project
+
+A project is set up from V3 Studio, on one Yes. All of "What a project needs on the server", below, is
+then done for you. Once, before the first one, the owner runs `sudo loop/update/setup.sh`
+(`loop/update/README.md`), and V3 Studio's user must be able to write the file `LOOP_PROJECTS` names, and
+its folder.
+
+`loop-project-proposal` fills in every choice, each with a short reason, and changes nothing:
+
+- Code reads the project, its tracker's labels and states, this server's workspaces and site lists
+  (`v3studio-project list`), and GitHub, as whoever the server is signed in as. The checks proposed are
+  those that ran on every one of the newest pull requests.
+- One call to a model with no tools picks a workspace and a site list and drafts what every agent is told.
+  It gets the README and the build and CI files as quoted text. It is the planner of the first project set
+  up here, else a model of the server's own. A pick that isn't in its list, or text a card can't show, is
+  dropped, and the rules fill in the choice or leave it to you.
+- A repository without checks is proposed one named `Test`, builders that may change the checks, and a
+  first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
+- After a setup that ended with something missing, it proposes what you chose then.
+
+`loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
+
+1. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
+   adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no agent
+   is at work, for a day or so if it has to.
+2. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
+   can't let one in, a card has the link, and the run goes on by itself once it is in.
+3. **The first commit,** for an empty repository: a README with its name.
+4. **Folders and instructions:** the worktrees' folder, and the project's briefs, which are
+   `briefs.example/` with the instructions at the end, beside the other projects' briefs.
+5. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
+   project dispatcher, stays with you.
+6. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
+   GitHub", for the project's base.
+7. **The first ticket,** if there is one.
+
+Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
+the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
+there. It never changes what is set already, so a choice that differs is refused before the card. Two setups
+of one project take turns from the third part on, so nothing is added twice.
+
+Known limits:
+
+- It works with github.com only, not with a GitHub of your own.
+- A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand.
+- A label the tracker doesn't have, and a workspace, are not made.
+- A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
+  are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the
+  settings; without one, look at them there yourself once there is an issue.
+- Only the base gets rules. If GitHub's default branch is another, the proposal says so.
+- GitHub has no rulesets for a private repository on its free plan. The setup says so, and the gate holds
+  every merge until the rules are there.
+- GitHub lets only some sign-ins add a repository to an App (a classic token with the `repo` scope). With
+  any other, you get the card.
+- If V3 Studio stops in the second between filing the first ticket and noting it, the next try finds the
+  ticket by its title, text and labels. One you changed in that second is filed again, and so is one that
+  GitHub's search doesn't show yet.
+
 ### What a project needs on the server
 
 The settings page lists under "Before it can run" what a project still lacks, and what can't be
-checked from there until its first merge. All of it is set by the owner on the server's machine or on
-GitHub, never in the app. For a project `owner/repo`:
+checked from there until its first merge. "Setting up a project", above, does all of it. By hand, the owner
+sets it on the server's machine and on GitHub, never in the app. For a project `owner/repo`:
 
 1. **Merging is set up.** In the warden's config, `/var/lib/loop-warden/config.json`, add the
    repository in lower case to `gate.repos`, with its `required_checks`, and the account's
@@ -908,7 +991,9 @@ After a change to the warden's config or policies, `sudo systemctl restart loop-
 `vp run test` from this folder runs the unit tests (briefs, decisions, a fix step's outcome, question bodies, the
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
-the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
+the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
+all at once (over a restart between two, with one that fails, and in a run from before there was a
+choice), the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
@@ -943,3 +1028,10 @@ The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project'
 cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
 lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
 silent or doesn't stop, a second run waiting its turn, the daily bill, and the program's build.
+
+The setup's tests (`test/project*.test.ts`) run stand-ins for `gh`, for `sudo` with root's command, for the
+Apps' side of GitHub and for the model (`test/fake-setup.mjs`), on a real empty clone. They cover a Node, a C and
+an empty repository, a README that gives orders to a model that follows them, a No, an answer from another
+session or from no app, choices that don't fit, a service that doesn't start, rules GitHub refuses, an App
+let in while the card is up, a project already there, and a stop at every change outside V3 Studio. Root's
+command has its own, against real services (`loop/update/README.md`), and the warden's are in `loop/warden`.

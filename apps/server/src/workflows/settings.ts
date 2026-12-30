@@ -735,10 +735,10 @@ export const changes = (
 ];
 
 /**
- * Model slots go back one by one, by name: one the change from `was` to `made` added goes, one it
- * removed returns to its place among those still there, and one it changed gets back what changed. The rest of `now`
- * stays, so undoing an older version keeps what later ones did to the other slots. One that a
- * version in `later` took out or put back since is that version's to undo.
+ * Model slots go back one by one, by name: what the change from `was` to `made` added goes, what it
+ * removed returns to its place, and what it changed or moved is set back. The rest of `now` stays,
+ * what later versions did to the other slots too. A slot that a version in `later` took out or put
+ * back since is that version's to undo.
  */
 const slotsBack = (
   was: ReadonlyArray<Schema.Json>,
@@ -767,6 +767,21 @@ const slotsBack = (
     return [next];
   });
   const nameOf = (slot: Schema.Json) => (isRecord(slot) ? slot["name"] : undefined);
+  const place = (list: ReadonlyArray<Schema.Json>, name: unknown) =>
+    list.findIndex((slot) => nameOf(slot) === name);
+  const both = was
+    .map(nameOf)
+    .filter(
+      (name) =>
+        name !== undefined && stayed(name) && place(made, name) !== -1 && place(slots, name) !== -1,
+    );
+  const moved = both.filter((name, at) =>
+    both.some((other, before) => before < at !== place(made, other) < place(made, name)),
+  );
+  // In the places they hold now, so a slot the change didn't move stays where it is.
+  const places = moved.map((name) => place(slots, name));
+  const ordered = places.map((at) => slots[at]!);
+  for (const [index, at] of places.toSorted((a, b) => a - b).entries()) slots[at] = ordered[index]!;
   // Right after the nearest one that came before it and is there; first when none is.
   let next = 0;
   for (const slot of was) {

@@ -97,6 +97,7 @@ const walk = Effect.fnUntraced(function* (
     knownFaults: [] as ReadonlyArray<string>,
     crashes: [] as ReadonlyArray<string>,
     blackScreens: 0,
+    touched: [] as ReadonlyArray<string>,
   });
   const missed = yield* photograph(PHONE, demo, {
     app: "/app",
@@ -333,6 +334,41 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("touches what it pressed last when the page doesn't come, and names the step", () =>
+    Effect.gen(function* () {
+      const steps = ["duo-open card"];
+      const press = "ax-action activate Merge DEMO-12";
+      const touch = "tap Merge DEMO-12";
+      const taps = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call.startsWith("tap "));
+      const page = "expect control:Merge it ";
+      let touched = false;
+      const lost = yield* walk(
+        (call) => {
+          if (call.includes(touch)) touched = true;
+          return !touched && call.includes(page);
+        },
+        { steps },
+      );
+      assert.deepEqual([lost.missed, lost.touched], [[], steps]);
+      assert.deepEqual(taps(lost.calls), [touch]);
+      assert.isAbove(lost.calls.indexOf(touch), lost.calls.indexOf(press));
+      // A press that worked is the only one.
+      const fine = yield* walk(() => false);
+      assert.deepEqual([taps(fine.calls), fine.touched], [[], []]);
+      // A touch that doesn't help, or finds nothing to touch, leaves the step missed for the same reason.
+      for (const fails of [page, /expect control:Merge it |tap /]) {
+        const never = yield* walk((call) => call.search(fails) >= 0, { steps });
+        assert.lengthOf(never.missed, 1);
+        assert.include(never.missed[0]?.why, page);
+        assert.deepEqual(never.touched, []);
+      }
+      // A tab has its own way to be pressed again.
+      const tab = yield* walk((call) => call.includes("expect DEMO-15"));
+      assert.deepEqual([tab.missed.length, taps(tab.calls), tab.touched], [1, [], []]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("doesn't press again when the page took the tabs away", () =>
     Effect.gen(function* () {
       const { missed, lostPresses } = yield* walk((call) => call.includes("--selected"));
@@ -549,11 +585,12 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       crashes: [],
       blackScreens: 0,
       goneSidebars: [],
+      touched: [],
     };
     assert.equal(statusLine(44, none), "All 44 steps passed");
     assert.equal(
       statusLine(44, { ...none, lostPresses: 3 }, 2),
-      "All 44 steps passed, 2 only when tried again alone. Lost presses: 3",
+      "All 44 steps passed, 2 when retried. Lost presses: 3",
     );
     const most = {
       missed: [],
@@ -562,12 +599,13 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       crashes: Array.from({ length: 100 }, () => "d"),
       blackScreens: 10,
       goneSidebars: Array.from({ length: 100 }, () => "e"),
+      touched: Array.from({ length: 100 }, () => "f"),
     };
     const passed = statusLine(444, most, 400);
     assert.isAtMost(passed.length, 140);
     assert.match(
       passed,
-      /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10\. No sidebar: 100$/,
+      /: 1000\. Known faults: 3\. Crashes: 100\. Black screens: 10\. No sidebar: 100\. By touch: 100$/,
     );
     const long = statusLine(
       444,

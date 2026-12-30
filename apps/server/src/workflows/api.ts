@@ -12,8 +12,10 @@ export { issues, pullRequests } from "./forgeApi.ts";
 export {
   cancel,
   experiment,
+  generate,
   link,
   pictures,
+  project,
   questionEnd,
   runs,
   signal,

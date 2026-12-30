@@ -31,6 +31,8 @@ import { useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { plural, part, T, useGT, useMessages, Var } from "gt-react";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -137,6 +139,7 @@ import {
   waitingEntries,
   withEntry,
   withField,
+  withMovedSlot,
   withNewSlot,
   withSlot,
   type WorkflowSettingsJson as Json,
@@ -1916,15 +1919,35 @@ function ModelSlots({
             <div className="flex min-h-7 items-center justify-between gap-2">
               <span className="text-sm font-medium">{title}</span>
               {fixed ? null : (
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  disabled={disabled || slots.length <= (field.min ?? 0)}
-                  aria-label={gt`Remove reviewer ${{ number }}`}
-                  onClick={() => onChange(withSlot(slots, slot.name, null))}
-                >
-                  <Trash2Icon />
-                </Button>
+                <span className="flex items-center gap-1">
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={disabled || at === 0}
+                    aria-label={gt`Move reviewer ${{ number }} up`}
+                    onClick={() => onChange(withMovedSlot(slots, slot.name, "up"))}
+                  >
+                    <ArrowUpIcon />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={disabled || at === slots.length - 1}
+                    aria-label={gt`Move reviewer ${{ number }} down`}
+                    onClick={() => onChange(withMovedSlot(slots, slot.name, "down"))}
+                  >
+                    <ArrowDownIcon />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={disabled || slots.length <= (field.min ?? 0)}
+                    aria-label={gt`Remove reviewer ${{ number }}`}
+                    onClick={() => onChange(withSlot(slots, slot.name, null))}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </span>
               )}
             </div>
             <ModelControl

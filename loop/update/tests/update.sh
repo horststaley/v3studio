@@ -72,6 +72,7 @@ git init -q "$work"
 git -C "$work" remote add origin /srv/repo.git
 mkdir -p "$work"/loop/{boxes/proxy,warden,workflows}
 cp -R "$here/.." "$work/loop/update"
+cp "$here/../../boxes/home.sh" "$work/loop/boxes/"
 cp "$here/server.mjs" "$work/apps/server/"
 echo '{"packageManager":"pnpm@9.9.9"}' >"$work/package.json"
 echo '{"type":"module"}' >"$work/apps/server/package.json"

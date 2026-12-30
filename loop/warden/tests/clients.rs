@@ -768,3 +768,165 @@ fn the_studio_client_reads_one_step_with_its_token() {
             .all(|s| s.method == "GET" && s.authorization == "Bearer read-only-token-0123")
     );
 }
+
+/// What a stand-in was sent.
+type Kept = Arc<Mutex<Vec<Seen>>>;
+
+/// `loop-warden project r1` on the fixture's settings, with GitHub and V3 Studio as `answer`
+/// says; `answer` gets the question's step as V3 Studio would give it.
+fn project_command(
+    name: &str,
+    answer: impl Fn(&str, &Value) -> (u16, Value) + Send + 'static,
+) -> Option<(bool, String, String, Kept)> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let cards: Value = serde_json::from_str(include_str!("project-cards.json")).unwrap();
+    let body: Vec<&str> = cards["cards"][0]["body"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect();
+    let step = json!({
+        "run": {"runId": "r1", "workflow": "loop-project-setup", "status": "running"},
+        "step": {"name": "setup", "kind": "ask", "status": "completed", "threadId": null,
+                 "environmentId": null, "asking": "a1",
+                 "result": {"choice": "Set up", "asking": "a1", "answeredBySession": "phone"},
+                 "request": {"kind": "project",
+                             "data": {"settings": cards["settings"], "body": body.join("\n")}}},
+        "project": null,
+    });
+    let pem = key()?;
+    let (url, seen) = serve(Box::new(move |seen| {
+        let (status, value) = answer(&seen.path, &step);
+        (status, vec![], value.to_string())
+    }))?;
+    let dir =
+        std::env::temp_dir().join(format!("loop-warden-project-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = json!({
+        "callers": [1001],
+        "github": {"api": format!("{url}/api/v3"), "client_id": "42", "installations": {"other": 7},
+                   "private_key": dir.join("app.pem")},
+        "studio": {"url": url, "token": dir.join("token")},
+        "gate": {"confirmed_sessions": ["phone"], "reviewers": 2, "repos": {}},
+    });
+    for (file, text) in [
+        ("config.json", config.to_string()),
+        ("app.pem", pem),
+        ("token", "token-value-0123456789".to_owned()),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+        std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let said = std::process::Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+        .args(["project", "r1", "--config"])
+        .arg(dir.join("config.json"))
+        .output()
+        .unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    Some((
+        said.status.success(),
+        text(said.stdout),
+        text(said.stderr),
+        seen,
+    ))
+}
+
+const APP: &str = "/api/v3/app";
+const INSTALLATION: &str = "/api/v3/repos/example/engine/installation";
+
+#[test]
+fn the_project_command_gives_the_settings_the_owner_agreed_to_and_the_app_s_reach() {
+    let installation = json!({"id": 99, "app_id": 1234, "suspended_at": null,
+        "permissions": {"metadata": "read", "contents": "write", "statuses": "write"}});
+    let Some((ok, out, err, seen)) = project_command("agreed", move |path, step| match path {
+        "/api/workflows/runs/r1/steps/setup" => (200, step.clone()),
+        APP => (200, json!({"id": 1234, "slug": "loop-app"})),
+        INSTALLATION => (200, installation.clone()),
+        _ => (404, json!({})),
+    }) else {
+        return;
+    };
+    assert!(ok, "{err}");
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said["settings"]["repo"], "example/engine");
+    assert_eq!(said["settings"]["checkout"], "/home/demo/engine");
+    assert_eq!(
+        said["app"],
+        json!({"id": 1234, "slug": "loop-app", "installation": 99,
+            "lacks": ["actions: write", "checks: read", "issues: read", "pull_requests: write"]})
+    );
+    // It read, and nothing else.
+    assert!(seen.lock().unwrap().iter().all(|s| s.method == "GET"));
+
+    // An App that isn't on the repo, or is suspended there, is on none.
+    for (name, status, answer) in [
+        ("absent", 404, json!({"message": "Not Found"})),
+        (
+            "suspended",
+            200,
+            json!({"id": 99, "app_id": 1234, "suspended_at": "2026-12-01T00:00:00Z", "permissions": {}}),
+        ),
+    ] {
+        let (ok, out, err, _) = project_command(name, move |path, step| match path {
+            APP => (200, json!({"id": 1234, "slug": "loop-app"})),
+            INSTALLATION => (status, answer.clone()),
+            _ => (200, step.clone()),
+        })
+        .unwrap();
+        assert!(ok, "{err}");
+        let said: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(said["app"]["installation"], Value::Null);
+        assert_eq!(said["app"]["lacks"], json!([]));
+    }
+}
+
+#[test]
+fn the_project_command_prints_no_settings_it_can_t_stand_behind() {
+    type Change = fn(&str, &mut Value) -> u16;
+    let refused: [(&str, &str, Change); 5] = [
+        ("no", "didn't say Yes", |path, value| {
+            if path.ends_with("/setup") {
+                value["step"]["result"]["choice"] = "No".into();
+            }
+            200
+        }),
+        ("gone", "no such run", |path, _| {
+            if path.ends_with("/setup") { 404 } else { 200 }
+        }),
+        (
+            "down",
+            "HTTP 500",
+            |path, _| if path == APP { 500 } else { 200 },
+        ),
+        ("name", "name for the App", |path, value| {
+            if path == APP {
+                value["slug"] = "loop/app".into();
+            }
+            200
+        }),
+        ("other", "another App's", |path, value| {
+            if path == INSTALLATION {
+                value["app_id"] = 5.into();
+            }
+            200
+        }),
+    ];
+    for (name, why, change) in refused {
+        let Some((ok, out, err, _)) = project_command(name, move |path, step| {
+            let mut value = match path {
+                APP => json!({"id": 1234, "slug": "loop-app"}),
+                INSTALLATION => json!({"id": 99, "app_id": 1234, "permissions": {}}),
+                _ => step.clone(),
+            };
+            let status = change(path, &mut value);
+            (status, value)
+        }) else {
+            return;
+        };
+        assert!(!ok && out.is_empty(), "{name}: {out}");
+        assert!(err.contains(why), "{name}: {err}");
+    }
+}

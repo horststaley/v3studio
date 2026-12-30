@@ -8129,6 +8129,8 @@
   "f11cf2d377a54037": [["where"], ["who"], ": teraz ogląda obrazy"],
   "79b3b15f498ece17": [["where"], ["who"], ": nie ogląda już obrazów"],
   "7678f474636793e8": ["Recenzent ", ["number"], " ogląda obrazy"],
+  "e44ced980f101b79": ["Przenieś recenzenta ", ["number"], " w górę"],
+  "0b95ffd7915a3ab4": ["Przenieś recenzenta ", ["number"], " w dół"],
   "b969e9f2ce8b9130": ["Usuń recenzenta ", ["number"]],
   "fe59e0fba1264a7b": "Rozumowanie",
   "5ab1051442b7314d": "Najpierw wybierz model",

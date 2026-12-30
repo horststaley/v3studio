@@ -883,6 +883,18 @@ const CLAUDE_CODE_PRESET_TOOLS = {
   preset: "claude_code",
 } satisfies NonNullable<ClaudeQueryOptions["tools"]>;
 
+/**
+ * What a workflow's reviewer step may not call, so one review stays one: helper agents, workflows,
+ * and Claude Code's review commands, which run a review of their own even without the Agent tool.
+ */
+const REVIEWER_DISALLOWED_TOOLS = [
+  "Agent",
+  "Workflow",
+  "Skill(code-review)",
+  "Skill(review)",
+  "Skill(security-review)",
+] as const;
+
 export type ClaudeAgentSdkQueryToolList = ReadonlyArray<string>;
 export interface ClaudeAgentSdkQueryPresetTools {
   readonly type: "preset";
@@ -17317,6 +17329,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
+            ...(turnInput.appThread.workflowRun?.role === "reviewer"
+              ? { disallowedTools: REVIEWER_DISALLOWED_TOOLS }
+              : {}),
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),

@@ -238,6 +238,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Gives a thread a linked workflow run started here the step a `t3_thread_send`'s `workflowRun`
       names; older servers drop it and run the turn as the step before. */
   workflowStepContinue: Schema.optionalKey(Schema.Boolean),
+  /** Starts a workflow's reviewer step without Claude Code's helper agents and review commands; older
+      servers start it with them. */
+  workflowReviewerAlone: Schema.optionalKey(Schema.Boolean),
   /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */

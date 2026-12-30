@@ -29,10 +29,11 @@ pub struct Step {
     pub asking: Option<String>,
 }
 
-/// One step, with the name of the workflow its run belongs to.
+/// One step, with its run's workflow and status.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepRead {
     pub workflow: String,
+    pub status: String,
     pub step: Step,
 }
 
@@ -171,6 +172,7 @@ impl From<studio::StepRead> for StepRead {
     fn from(read: studio::StepRead) -> Self {
         StepRead {
             workflow: read.run.workflow,
+            status: read.run.status,
             step: Step {
                 name: read.step.name,
                 kind: read.step.kind,
@@ -218,6 +220,7 @@ mod tests {
             Ok(
                 (names.contains(&name) && self.unreadable != Some(name)).then(|| StepRead {
                     workflow: "ticket".into(),
+                    status: "running".into(),
                     step: Step {
                         name: name.into(),
                         kind: "agent".into(),

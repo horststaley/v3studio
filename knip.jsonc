@@ -27,13 +27,16 @@
     "loop/workflows": {
       // V3 Studio loads the workflow file by path, from the folder it watches, and the tests
       // run the fake Aristotle CLI and the stand-ins for Archimedes and for a project's paid
-      // program by path, and load the dispatcher's stand-in ticket runs as a definitions file.
+      // program and for a project's setup by path, and load the dispatcher's stand-in ticket runs
+      // and the setup's workflows as definitions files.
       "entry": [
         "ticket.ts",
         "test/fake-aristotle.mjs",
         "test/fake-archimedes.mjs",
         "test/fake-paid.mjs",
+        "test/fake-setup.mjs",
         "test/dispatching.ts",
+        "test/setting-up.ts",
       ],
     },
     "scripts": {

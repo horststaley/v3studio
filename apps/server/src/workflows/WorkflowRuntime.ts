@@ -42,6 +42,7 @@ import { WorkflowSettingsError } from "@t3tools/contracts/workflowSettings";
 import type { Declared, OutsideReads, SettingsSource } from "./settings.ts";
 import { declare, noReads, noSettings } from "./settings.ts";
 import * as WorkflowPictures from "./WorkflowPictures.ts";
+import * as WorkflowProjects from "./WorkflowProjects.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
@@ -1230,6 +1231,10 @@ export const layer = Layer.effectContext(
       onNone: () => Layer.empty,
       onSome: (service) => Layer.succeed(WorkflowPictures.WorkflowPictures, service),
     });
+    const projects = Option.match(yield* Effect.serviceOption(WorkflowProjects.WorkflowProjects), {
+      onNone: () => Layer.empty,
+      onSome: (service) => Layer.succeed(WorkflowProjects.WorkflowProjects, service),
+    });
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
@@ -1248,6 +1253,7 @@ export const layer = Layer.effectContext(
                 Layer.provide(WorkflowAgentThreads.layer),
                 Layer.provide(forge),
                 Layer.provide(pictures),
+                Layer.provide(projects),
               ),
         ),
         where,

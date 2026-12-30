@@ -35,6 +35,9 @@ describe("a dispatcher's run, in words", () => {
     expect(why("asks", { detail: "Merge it?" })).toBe("GEN-249 asks you a question");
     const reviews = { round: 2, found: [{ said: "Reviewer 1 (GLM) approved", points: [] }] };
     expect(why("reviewed", { reviews })).toBe("GEN-249's reviews are in");
+    expect(why("reviewed", { reviews: { ...reviews, unasked: ["Reviewer 2 (Kimi)"] } })).toBe(
+      "GEN-249's reviews are in",
+    );
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");
     expect(why("again")).toBe("GEN-249 is reviewed once more: you changed its ticket");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");
@@ -116,6 +119,10 @@ describe("a dispatcher's run, in words", () => {
       outcome: "Two things",
       bookkeeping: false,
     });
+    // One that left out a question it had advised on is named by what it told.
+    results["wake/3/1/news"] = batch(event("ended", { status: "stopped" }));
+    expect(words("wake/3/1")?.title).toBe("GEN-249 stopped");
+    delete results["wake/3/1/news"];
     // Only a heading's or list's mark goes, not a ticket's or a number's.
     for (const [said, kept] of [
       ["#42 is merged", "#42 is merged"],
@@ -149,6 +156,7 @@ describe("a dispatcher's run, in words", () => {
       "held/9/clock",
       "batch/9",
       "wake/9/0/still",
+      "wake/9/0/news",
       "wake/9/rest",
       "sent/9",
     ]) {

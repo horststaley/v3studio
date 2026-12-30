@@ -12893,6 +12893,8 @@
   "ac3140520860ff19": "veckor",
   "420d6223a90d1083": "Enhet",
   "81d6edcfb8f05e58": "Välj projektet först.",
+  "e44ced980f101b79": ["Flytta granskare ", ["number"], " upp"],
+  "0b95ffd7915a3ab4": ["Flytta granskare ", ["number"], " ned"],
   "73c9cd1de8c1ccb8": ["Granskare ", ["number"]],
   "ef60038b86663ca0": ["Granskare ", ["number"], " (nu ", ["moved"], ")"],
   "f11cf2d377a54037": [["where"], ["who"], ": tittar nu på bilder"],

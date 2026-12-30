@@ -164,6 +164,12 @@ const ranBefore = (
   };
 };
 
+/** Which of the project's labels a ticket lacks. */
+const lacked = (
+  ticket: { readonly labels: ReadonlyArray<{ readonly name: string }> },
+  labels: ReadonlyArray<string>,
+) => labels.filter((label) => !ticket.labels.some(({ name }) => name === label));
+
 /** The ticket's text as the card shows it: its title, then its body, as they are filed. */
 const shown = (text: { readonly title: string; readonly body: string }) =>
   written(text.body.trim() === "" ? text.title : `${text.title}\n\n${text.body}`);
@@ -322,6 +328,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   body: Schema.optional(Schema.String),
                   // Optional for the same reason; absent too when the ticket never ran.
                   ran: Schema.optional(Schema.Struct({ line: Schema.String, yes: Schema.String })),
+                  /** Said when it lacks one of the project's labels, which a Yes then gives it. */
+                  marks: Schema.optional(Schema.String),
                   // Optional for the same reason.
                   issue: Schema.optional(T3.Issue),
                 }),
@@ -336,6 +344,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
                   title: detail.title,
                   body: detail.body,
                   issue: yield* asIssue(detail),
+                  ...(lacked(detail, who.labels).length === 0
+                    ? {}
+                    : {
+                        // A ticket whose run merged starts no more.
+                        marks: `Yes also marks it for the workflows${last?.status === "completed" ? "" : ", so it can be started"}.`,
+                      }),
                   ...(last === undefined
                     ? {}
                     : {
@@ -376,7 +390,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           { value: "No", description: "Leave it; nothing is filed or changed." },
         ],
         data: {
-          body: before?.ran === undefined ? shown(text) : `${before.ran.line}\n\n${shown(text)}`,
+          body: [before?.ran?.line, before?.marks, shown(text)]
+            .filter((line) => line !== undefined)
+            .join("\n\n"),
         },
         timeout: PROPOSAL_WAITS,
       });
@@ -517,10 +533,47 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           : Effect.void,
       );
       const did = before === null ? "Filed" : "Changed";
+      const outcome = asApproved
+        ? `${did} ${written.displayKey}, approved`
+        : `${did} ${written.displayKey}, but the tracker keeps its text otherwise than the owner saw it, so it isn't approved`;
+      if (changing === undefined) return { text: outcome };
+      // A step of its own, after the Yes is kept: a tracker that can't set them undoes neither.
+      const marked = yield* step.try(
+        "labels",
+        {
+          returns: Schema.Struct({ refused: Schema.NullOr(Schema.String) }),
+          retry: { times: 3, schedule: Schedule.exponential("1 second") },
+          label: { title: "Giving the ticket the project's labels it lacks", ...kept },
+        },
+        Effect.gen(function* () {
+          const now = yield* actingNow(proposal.projectId);
+          if (now === null) return { refused: OFF };
+          const ticket = { project: now.project, url: written.url };
+          const current = yield* issues.read(ticket);
+          const lacks = lacked(current, now.labels);
+          if (lacks.length === 0) return { refused: null };
+          const refused = yield* unfit(now, written.url, current);
+          if (refused !== undefined) return { refused };
+          // A tracker takes the whole set, so those it has go with them.
+          yield* issues.update(ticket, {
+            labels: [...current.labels.map(({ name }) => name), ...lacks],
+          });
+          // Read back, as a start will: one that takes the write may still not keep every label.
+          const left = lacked(yield* issues.read(ticket), now.labels);
+          return {
+            refused: left.length === 0 ? null : `the tracker didn't keep ${left.join(", ")}`,
+          };
+        }),
+      );
+      const unmarked =
+        marked.outcome === "failed"
+          ? `the tracker refused it: ${marked.reason}`
+          : marked.value.refused;
       return {
-        text: asApproved
-          ? `${did} ${written.displayKey}, approved`
-          : `${did} ${written.displayKey}, but the tracker keeps its text otherwise than the owner saw it, so it isn't approved`,
+        text:
+          unmarked === null
+            ? outcome
+            : `${outcome}. It lacks your project's labels, so it can't be started until it has them: ${unmarked}`,
       };
     }),
   );
@@ -711,8 +764,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             const refused = yield* unfit(who, asked.ticket, detail);
             if (refused !== undefined) return { refused };
             // With the loop's labels the owner set.
-            const labels = new Set(detail.labels.map((label) => label.name));
-            if (!who.labels.every((label) => labels.has(label))) {
+            if (lacked(detail, who.labels).length > 0) {
               return {
                 refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
               };
