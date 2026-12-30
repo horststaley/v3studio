@@ -33,29 +33,35 @@ const makeHarness = Effect.fnUntraced(function* (
   answers: ReadonlyArray<PackageSearchResult | null>,
 ) {
   const started: WorkflowRunStartInput[] = [];
+  const runs: string[] = [];
   const asked: string[] = [];
   let looks = 0;
   const session = {
     client: {
       [WS_METHODS.workflowsStart]: (input: WorkflowRunStartInput) =>
-        Effect.sync(() => ({ runId: `search-${started.push(input)}` })),
-      [WS_METHODS.workflowsGet]: () =>
+        Effect.sync(() => {
+          started.push(input);
+          if (!runs.includes(input.idempotencyKey)) runs.push(input.idempotencyKey);
+          return { runId: input.idempotencyKey };
+        }),
+      [WS_METHODS.workflowsGet]: ({ runId }: { readonly runId: string }) =>
         Effect.sync(() => {
           const ended = ++looks % 3 === 0;
           return {
             run: { status: ended ? "skipped" : "running", endedAt: ended ? "now" : null },
-            steps: ended ? [{ name: "search", result: answers[started.length - 1] }] : [],
+            steps: ended ? [{ name: "search", result: answers[runs.indexOf(runId)] }] : [],
           };
         }),
     },
   } as unknown as RpcSession;
+  const sessions = yield* SubscriptionRef.make(Option.some(session));
   const supervisor = {
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
       label: "Test",
       connectionId: "test",
     }),
-    session: yield* SubscriptionRef.make(Option.some(session)),
+    session: sessions,
     state: yield* SubscriptionRef.make({
       ...AVAILABLE_CONNECTION_STATE,
       phase: "connected" as const,
@@ -90,7 +96,8 @@ const makeHarness = Effect.fnUntraced(function* (
     yield* TestClock.adjust("5 seconds");
     return yield* Fiber.join(reading);
   });
-  return { started, asked, registry, atom, read, looks: () => looks };
+  const reconnect = SubscriptionRef.set(sessions, Option.some({ ...session }));
+  return { started, runs, asked, registry, atom, read, reconnect, looks: () => looks };
 });
 
 describe("a search for tools", () => {
@@ -120,7 +127,20 @@ describe("a search for tools", () => {
       expect((yield* Effect.flip(h.read)).message).toBe("The list of tools can't be read now.");
       h.registry.refresh(h.atom);
       expect(yield* h.read).toEqual(FOUND);
-      expect(new Set(h.started.map(({ idempotencyKey }) => idempotencyKey)).size).toBe(2);
+      expect(h.runs).toHaveLength(2);
+    }),
+  );
+
+  it.effect("goes on with its run after a new connection", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness([FOUND]);
+      const reading = yield* Effect.forkChild(h.read);
+      yield* TestClock.adjust("600 millis");
+      expect(h.looks()).toBe(2);
+      yield* h.reconnect;
+      expect(yield* Fiber.join(reading)).toEqual(FOUND);
+      expect(h.started).toHaveLength(2);
+      expect(h.runs).toHaveLength(1);
     }),
   );
 });

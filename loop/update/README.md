@@ -171,11 +171,12 @@ then make an image for each role from the standard one and these packages, as `B
 - **Switching waits.** A project that is set up gets its new images once no agent is at work anywhere on the
   server, for which `add`, `rebuild` and `back` wait alike. Its boxes start from them from then on.
 - **Going back:** `back` swaps the project's images with those it had before, once they start and no agent is at
-  work. Run again, it swaps them back.
+  work. Run again, it swaps them back. No Yes is read for it, so it is the one thing here that asks for your
+  password.
 - **A new standard image** goes in the launcher's config by hand, as before. The workflow
   `loop-workspace-rebuild` runs `rebuild` each day at 04:30, which builds each project's own workspace on
   it from the saved list. A project whose build fails keeps what it has, and the run says why. One you took
-  back to an older workspace stays there until there is a newer standard one yet. A project without packages of
+  back to an older workspace stays there until there is a newer standard one. A project without packages of
   its own isn't touched.
 - Images you put in a project's settings by hand count as its new standard ones: `rebuild` adds its packages
   to them.

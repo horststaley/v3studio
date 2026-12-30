@@ -224,8 +224,14 @@ const cardFor = (project, name, choices) =>
           "",
           ...block(`${choices.firstTicket.title}\n\n${choices.firstTicket.body}`),
         ]),
+    ...(choices.packages.length === 0
+      ? []
+      : [
+          "",
+          "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive.",
+        ]),
     "",
-    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher, it gets 20 GiB of the server's disk. The setup doesn't turn the project on; you do that in the workflows' settings.",
+    "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",
     "",
     "The exact names, for the record:",
     "",

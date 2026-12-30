@@ -3,8 +3,9 @@
 # by that user. See README.md.
 #
 # The script adds what the owner said Yes to in a workflow run, from a confirmed device, as the warden
-# reads it. Else it only builds a list again that got such a Yes, goes back to the one before it, or
-# removes images that no project uses. It does its work in a unit of systemd's, so nothing else of the
-# caller's reaches it.
+# reads it. Else it only builds a list again that got such a Yes, or removes images that no project uses.
+# Going back to the list before asks for the password, since no Yes is read for it. It does its work in a
+# unit of systemd's, so nothing else of the caller's reaches it.
 Defaults!/usr/local/sbin/v3studio-project env_reset, !setenv
-OWNER ALL = (root) NOPASSWD: NOSETENV: /usr/local/sbin/v3studio-project
+OWNER ALL = (root) NOPASSWD: NOSETENV: /usr/local/sbin/v3studio-project, \
+  PASSWD: /usr/local/sbin/v3studio-project back *

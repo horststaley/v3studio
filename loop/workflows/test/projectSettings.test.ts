@@ -464,7 +464,7 @@ describe("a project's own workspace", () => {
     // One that couldn't be built stays.
     expect(change({ ...newer, built: "" }, ["switch"])).toMatchObject({ stdout: "", changed: [] });
 
-    // Gone back, it stays there until there is a newer standard one yet.
+    // Gone back, it stays there until there is a newer standard one.
     const old = change(again.now, ["back", repo]).now;
     expect(digits(old)).toEqual(["7", "7"]);
     expect(change(old, ["wanted", "all"]).stdout).toBe("");

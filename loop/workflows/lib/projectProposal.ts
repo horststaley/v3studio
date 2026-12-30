@@ -110,8 +110,8 @@ const Drafted = Proposal.fields.choices.mapFields(({ workspace, sites, instructi
 const DraftRead = Schema.Struct({
   picks: Drafted,
   missing: Schema.NullOr(Schema.String),
-  /** Names a model thinks are packages; Ubuntu's list says which are. */
-  tools: Schema.Array(Tool),
+  /** Names a model thinks are packages; Ubuntu's list says which are. A run from before has none. */
+  tools: Schema.optional(Schema.Array(Tool)),
 });
 
 /** What of a model's answer counts: a pick that is in its list, and text a card shows whole. */
@@ -171,7 +171,7 @@ export const checkedDraft = (facts: Facts, draft: Draft): typeof DraftRead.Type 
   };
 };
 
-const NO_DRAFT: typeof DraftRead.Type = { picks: {}, missing: null, tools: [] };
+const NO_DRAFT: typeof DraftRead.Type = { picks: {}, missing: null };
 
 /** The choice of packages, from what was found and what the workspace is. */
 const packagesPicked = ({ tools }: Packages, workspace: string | null) => ({
@@ -352,7 +352,7 @@ export const projectProposal = (loop: Loop, archive: string = ARCHIVE) =>
             repo,
             head,
             workspace: choicesFor(facts, last ?? undefined, draft.picks).workspace.value,
-            drafted: draft.tools,
+            drafted: draft.tools ?? [],
           }),
         ),
       );

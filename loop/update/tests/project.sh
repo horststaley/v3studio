@@ -28,7 +28,10 @@ fail() {
 trap 'fail "line $LINENO"' ERR
 test_() { echo "- $*"; }
 as_studio() { sudo -u studio -H -- "$@"; }
-project() { as_studio sudo -n v3studio-project "$@" >"$out" 2>&1; }
+# As the server's user, without a password. Going back takes one, so that is run by root.
+project() {
+  if [[ ${1:-} == back ]]; then sudo -n v3studio-project "$@"; else as_studio sudo -n v3studio-project "$@"; fi >"$out" 2>&1
+}
 says() { grep -q -- "$1" "$out" || fail "it didn't say '$1'"; }
 sql() { as_studio node --no-warnings -e \
   'new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }).exec(process.argv[2])' "$database" "$1"; }
@@ -452,6 +455,11 @@ project list
 says '"repo":"example/engine","workspace":"node","packages":\["g++","xvfb"\]'
 
 test_ "it goes back to the one before, and to this one again"
+for now in "" --now; do
+  ! as_studio sudo -n v3studio-project back example/engine $now >"$out" 2>&1 || fail "it goes back without a password"
+  says "a password is required"
+done
+[[ $(images_of example/engine) == "$first" ]] || fail "it went back without a password"
 project back Example/Engine || fail "the way back"
 [[ $(images_of example/engine) == "$standard" ]] || fail "it has another one"
 project back example/engine || fail "the way back again"
