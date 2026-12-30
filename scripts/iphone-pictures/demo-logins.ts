@@ -57,12 +57,9 @@ const answer = (logins: Array<Stored>, { op, id, login }: Asked): object => {
 };
 
 /** A stand-in for the server's login store, with two made-up logins; gives its socket's path. */
-export const startLogins = Effect.fn("startLogins")(function* (
-  folder: string,
-  stored: ReadonlyArray<Stored> = LOGINS,
-) {
+export const startLogins = Effect.fn("startLogins")(function* (folder: string) {
   const socketPath = (yield* Path.Path).join(folder, "logins.sock");
-  const logins = [...stored];
+  const logins = [...LOGINS];
   yield* Effect.acquireRelease(
     Effect.callback<NodeNet.Server, ScenarioError>((resume) => {
       const server = NodeNet.createServer((socket) => {
