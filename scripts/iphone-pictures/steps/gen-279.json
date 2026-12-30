@@ -15,6 +15,11 @@
     "shows": "Setup key"
   },
   {
+    "name": "login-password-typed",
+    "press": ["control:Settings", "control:Logins", "control:Add login", "control:Password or key"],
+    "shows": "key:space"
+  },
+  {
     "name": "login-key-typed",
     "press": ["control:Settings", "control:Logins", "control:Add login", "control:Setup key"],
     "shows": "key:space"

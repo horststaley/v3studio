@@ -117,7 +117,9 @@ export function LoginSheet(props: {
           <ListInputRow
             label={gt`Setup key`}
             value={draft.setupKey}
-            secret
+            // Shown as it is typed: with two masked fields iOS takes the form for a new account's, and
+            // fills both with a password it makes up.
+            secret={false}
             stored={login?.hasCode === true}
             saving={busy || !open}
             disabled={busy || draft.removeCode}
