@@ -71,6 +71,15 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    AsyncFunction("yesKey") { try T3YesKey.publicKey() }
+
+    AsyncFunction("createYesKey") { try T3YesKey.create() }
+
+    // Off the shared module queue: it waits for the person.
+    AsyncFunction("signYes") { (message: Data, reason: String) in
+      try T3YesKey.sign(message: message, reason: reason)
+    }.runOnQueue(.global(qos: .userInitiated))
+
     AsyncFunction("compressText") { (text: String) in
       try (Data(text.utf8) as NSData).compressed(using: .lzfse) as Data
     }

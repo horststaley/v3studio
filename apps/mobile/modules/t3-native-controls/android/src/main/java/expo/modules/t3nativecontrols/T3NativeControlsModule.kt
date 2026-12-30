@@ -49,6 +49,21 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
+    AsyncFunction("yesKey") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) T3YesKey.publicKey() else null
+    }
+
+    AsyncFunction("createYesKey") {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
+      T3YesKey.create(appContext.reactContext ?: error("The app is not active."))
+    }
+
+    AsyncFunction("signYes") { message: ByteArray, reason: String, promise: Promise ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
+      val activity = appContext.currentActivity ?: error("The app is not active.")
+      T3YesKey.sign(activity, message, reason, promise)
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("compressText", ::compressText)
 
     AsyncFunction("decompressText", ::decompressText)

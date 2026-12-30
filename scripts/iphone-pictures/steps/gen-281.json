@@ -1,0 +1,32 @@
+[
+  {
+    "name": "sign-no-key",
+    "press": ["control:Needs you", "Run this as root"],
+    "shows": "Answer this on your phone",
+    "on": ["duo-open", "pro-upright"]
+  },
+  {
+    "name": "sign-settings",
+    "press": ["control:Settings", "control:Sharing & access"],
+    "shows": "control:Sign with this phone",
+    "on": ["duo-open", "pro-upright"]
+  },
+  {
+    "name": "sign-code",
+    "press": ["control:Settings", "control:Sharing & access", "control:Sign with this phone"],
+    "shows": "This phone's code",
+    "on": ["duo-open", "pro-upright"]
+  },
+  {
+    "name": "sign-card",
+    "press": ["control:Needs you", "Run this as root"],
+    "shows": "control:Run it",
+    "on": ["duo-open", "pro-upright"]
+  },
+  {
+    "name": "sign-refused",
+    "press": ["control:Needs you", "Run this as root", "control:Run it", "control:Not my face"],
+    "shows": "nothing was sent",
+    "on": ["duo-open", "pro-upright"]
+  }
+]

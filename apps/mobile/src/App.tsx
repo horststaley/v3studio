@@ -146,6 +146,7 @@ import {
   WorkflowPushCoordinator,
   workflowPushSupported,
 } from "./features/needs-you/WorkflowPushCoordinator";
+import { PhoneKeyCoordinator } from "./features/signed-yes/PhoneKeyCoordinator";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
@@ -438,6 +439,7 @@ function AppContent() {
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <WorkflowPushCoordinator />
+      <PhoneKeyCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"

@@ -135,6 +135,19 @@ export const demo = workflow(
       yield* said("ci/2", 2, "CI passed");
       yield* said("review/2", 2, "Both reviewers approved");
       yield* askMerge("frost", "DEMO-21, the frost dates", 21);
+    } else if (kind === "signed") {
+      yield* title("Restart the garden's service");
+      yield* ask("signed", {
+        kind: "root",
+        title: "Run this as root on garden-server?",
+        choices: [
+          { value: "Run it", description: "It runs once, exactly as written." },
+          { value: "No", description: "Nothing runs." },
+        ],
+        data: {
+          body: "What it does, in the agent's words: Restarts the garden's service.\n\nOnce, exactly this:\n\n```text\nsystemctl restart garden.service\n```\n\nThis has all of the server's rights.",
+        },
+      });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");
       yield* askMerge("advised", "DEMO-24, the sowing reminders", 24);

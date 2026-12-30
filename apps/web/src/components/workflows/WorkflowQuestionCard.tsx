@@ -223,6 +223,16 @@ export function WorkflowAdvice(props: {
   );
 }
 
+/** Where a Yes that the owner's phone has to sign can be given: not here, which takes only a No. */
+export function WorkflowSignedNote({ question }: { readonly question: WorkflowQuestion }) {
+  if (question.signed === undefined) return null;
+  return (
+    <p className="my-2.5 text-sm font-medium">
+      <T>Answer this on your phone</T>
+    </p>
+  );
+}
+
 /**
  * A question a run asked, drawn from its own request, with its choices to answer it right there.
  * The run's page, the Needs you list and a thread show this one card.
@@ -356,12 +366,13 @@ export function WorkflowQuestionCard({
           }
         />
       )}
+      <WorkflowSignedNote question={question} />
       <div className="mt-2.5 flex flex-wrap items-start gap-2">
         {view.choices.map((choice, index) => (
           <div key={choice.value} className="flex flex-col items-start gap-1">
             <Button
               size="sm"
-              variant={index === 0 ? "default" : "outline"}
+              variant={index === 0 && question.signed === undefined ? "default" : "outline"}
               disabled={busy || !canAnswer}
               onClick={() => void choose(choice)}
             >

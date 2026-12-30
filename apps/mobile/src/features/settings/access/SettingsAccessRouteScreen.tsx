@@ -37,6 +37,7 @@ import {
   ENVIRONMENT_MACHINE_SYMBOLS,
   EnvironmentMachineSymbol,
 } from "../../../components/EnvironmentMachineSymbol";
+import { PhoneKeySettings } from "../../signed-yes/PhoneKeySettings";
 import { PermissionTable } from "./PermissionTable";
 import { AccessSettingsSection } from "./AccessSettings";
 import {
@@ -109,6 +110,7 @@ export function SettingsAccessRouteScreen({
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
+      <PhoneKeySettings />
     </AccessPage>
   );
 }

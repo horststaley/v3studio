@@ -24,7 +24,7 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and six
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and seven
  * questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
@@ -109,6 +109,7 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
+    yield* ask("signed", "signed");
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
