@@ -9,7 +9,6 @@ import { Pressable, View, type DimensionValue } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
 import { ThreadDisclosureChevron } from "./thread-work-log";
 
 /**
@@ -58,11 +57,7 @@ export function WorkflowMessageBubble(props: {
           type="monochrome"
         />
         <Text className="shrink-0 font-t3-medium text-sm text-foreground-muted">{label}</Text>
-        <Text
-          // Opened, the line has room to be read whole.
-          numberOfLines={props.expanded ? undefined : 1}
-          className={cn("min-w-0 shrink text-sm text-foreground", props.expanded && "flex-1")}
-        >
+        <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground">
           {summary}
         </Text>
         <ThreadDisclosureChevron

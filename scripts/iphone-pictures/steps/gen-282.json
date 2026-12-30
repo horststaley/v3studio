@@ -6,11 +6,6 @@
     "gone": "Write to the owner only when"
   },
   {
-    "name": "owner-beside-news",
-    "press": ["control:Workflows", "Garden dispatcher, Waiting for news"],
-    "shows": "Which tickets need me today?"
-  },
-  {
     "name": "workflow-news-open",
     "press": [
       "control:Workflows",
