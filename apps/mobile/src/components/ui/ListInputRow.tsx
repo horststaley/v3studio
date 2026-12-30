@@ -1,3 +1,4 @@
+import type { PreviewStreamLoginFieldKind } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
@@ -24,6 +25,8 @@ type ListInputRowProps = {
   readonly stored?: boolean;
   /** The form is saving, after which a value that can be secret leaves the screen. */
   readonly saving?: boolean;
+  /** What a password manager may fill in, for a value that can be secret. */
+  readonly autofill?: PreviewStreamLoginFieldKind;
   readonly multiline?: boolean;
   /** Puts the cursor here as the row appears. Not for a value that can be secret. */
   readonly autoFocus?: boolean;
@@ -124,6 +127,7 @@ export function ListInputRow(props: ListInputRowProps) {
             placeholder={placeholder}
             secret={props.secret}
             saving={props.saving}
+            autofill={props.autofill}
             value={props.value}
             onChangeText={change}
             editable={!disabled}

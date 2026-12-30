@@ -192,6 +192,11 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issueTrackersImportSources]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersImport]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersImportAct]: AuthSettingsWriteScope,
+  [WS_METHODS.loginsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.loginsSave]: AuthSettingsWriteScope,
+  [WS_METHODS.loginsDelete]: AuthSettingsWriteScope,
+  // Encrypted, and read by nobody without one of the store's two keys.
+  [WS_METHODS.loginsFile]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsPreview]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsChecks]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsActivity]: AuthOrchestrationReadScope,

@@ -335,6 +335,7 @@ import * as LinearTicketImport from "./issue/LinearTicketImport.ts";
 import { readProjectTickets } from "./issue/projectTickets.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as LoginStore from "./logins/LoginStore.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
@@ -3473,6 +3474,7 @@ const layerWsRpc = (
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
         const ticketImport = yield* LinearTicketImport.LinearTicketImport;
+        const logins = yield* LoginStore.LoginStore;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
@@ -3755,6 +3757,12 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersImportSources]: () => ticketImport.sources,
           [WS_METHODS.issueTrackersImport]: ({ projectId }) => ticketImport.status(projectId),
           [WS_METHODS.issueTrackersImportAct]: (input) => ticketImport.act(input),
+          [WS_METHODS.loginsList]: () => logins.list,
+          [WS_METHODS.loginsSave]: (input) =>
+            Effect.flatMap(signedInAs, ({ sessionId }) => logins.save(input, sessionId)),
+          [WS_METHODS.loginsDelete]: (input) =>
+            Effect.flatMap(signedInAs, ({ sessionId }) => logins.delete(input, sessionId)),
+          [WS_METHODS.loginsFile]: () => logins.file,
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
@@ -5303,6 +5311,7 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const ticketImport = yield* LinearTicketImport.LinearTicketImport;
+    const logins = yield* LoginStore.LoginStore;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5349,6 +5358,7 @@ export const layer = Layer.unwrap(
               Layer.provide([
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
                 Layer.succeed(LinearTicketImport.LinearTicketImport, ticketImport),
+                Layer.succeed(LoginStore.LoginStore, logins),
               ]),
               Layer.provide(OtlpEndpointCheck.layer),
               Layer.provide(

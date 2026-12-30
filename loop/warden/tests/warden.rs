@@ -163,6 +163,7 @@ fn round_trip(
         holds: None,
         session: None,
         settings: None,
+        confirmed: None,
     })
 }
 

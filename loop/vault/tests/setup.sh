@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Tries ../setup.sh, the unit and the store for real: users, systemd, a sealed key, the real warden, and
+# a stand-in for V3 Studio's server. It changes the machine, so only CI's throwaway one runs it, as root.
+#
+#   sudo LOOP_VAULT_CI=1 ./setup.sh WARDEN      (WARDEN is a built loop-warden)
+set -euo pipefail
+if [[ ${LOOP_VAULT_CI:-} != 1 || $EUID -ne 0 || -e /var/lib/loop-vault || -e /var/lib/loop-warden ]]; then
+  echo "setup.sh (test): only for CI, as root, on a machine with no store and no warden" >&2
+  exit 2
+fi
+warden=$(realpath -e "${1:?the warden\'s program}")
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+setup=$here/../setup.sh
+store=/var/lib/loop-vault/logins.age
+key=/etc/loop-vault/server-key.cred
+work=$(mktemp -d)
+began=$(date +%s)
+studio=
+cleanup() {
+  [[ -z $studio ]] || kill "$studio" 2>/dev/null || true
+  rm -rf "${work:?}"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL: $*" >&2
+  journalctl --unit loop-vault --unit loop-warden --since "@$began" --no-pager --output cat | tail -n 20 | sed 's/^/  | /' >&2
+  exit 1
+}
+trap 'fail "line $LINENO"' ERR
+test_() { echo "- $*"; }
+
+# Made up. No line of a log may hold one.
+password='tulip-Bucket-90210'
+setup_key=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+
+# A change's number says who made it, to the stand-in below: `a…` the owner's phone, `b…` a session
+# the owner hasn't confirmed, `c…` an agent's. Any other the server doesn't know.
+change() { printf '%s%063d' "$1" "$2"; }
+
+# Sends one line to the store's socket as a user, and prints its reply.
+ask() {
+  runuser -u "$1" -- python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(30); s.connect("/run/loop-vault/sock")
+s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
+print(s.makefile().read(), end="")' <<<"$2"
+}
+login() { printf '{"name":"%s","sites":["garden.example"],"user_name":"sam","password":"%s","setup_key":"%s"}' "$1" "$password" "$setup_key"; }
+add() { ask studio "{\"op\":\"add\",\"change\":\"$1\",\"login\":$(login "$2")}"; }
+names() { ask studio '{"op":"list"}' | python3 -I -c 'import json, sys; print(*[f"{x["id"]}:{x["name"]}" for x in json.load(sys.stdin)["logins"]])'; }
+answers() {
+  for _ in $(seq 50); do
+    [[ -S /run/loop-vault/sock ]] && names >/dev/null 2>&1 && return
+    sleep 0.2
+  done
+  fail "the store doesn't answer"
+}
+# Runs a command in a terminal of its own, types $1 there, and prints what it showed.
+in_terminal() {
+  local typed=$1
+  shift
+  printf '%s' "$typed" | script --quiet --return --command "$(printf '%q ' "$@")" /dev/null | tr -d '\r'
+}
+
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-warden
+useradd --create-home --shell /bin/bash studio
+useradd --create-home --shell /bin/bash loop-agent
+usermod --append --groups loop-warden studio
+install -d -m 0700 -o loop-warden -g loop-warden /var/lib/loop-warden /var/lib/loop-warden/policies
+private() { install -m 0600 -o loop-warden -g loop-warden /dev/stdin "/var/lib/loop-warden/$1"; }
+echo studio-read-token-0123 | private studio-token
+private policies/base.cedar <<<'permit (principal, action == Loop::Action::"comment", resource in Loop::Repo::"example/other");'
+openssl genrsa -traditional 2048 2>/dev/null | private app.pem
+private config.json <<END
+{ "callers": [$(id -u studio)],
+  "github": { "api": "http://127.0.0.1:3799/api/v3", "client_id": "42", "installations": { "example": 99 },
+    "private_key": "/var/lib/loop-warden/app.pem" },
+  "studio": { "url": "http://127.0.0.1:3799", "token": "/var/lib/loop-warden/studio-token" },
+  "gate": { "confirmed_sessions": ["phone"], "reviewers": 2,
+    "repos": { "example/other": { "required_checks": ["Check"] } } } }
+END
+install -m 0755 "$warden" /usr/local/bin/loop-warden
+install -m 0644 "$here/../../warden/loop-warden.service" /etc/systemd/system/
+runuser -u nobody -- python3 -I - 3799 <"$here/studio.py" &
+studio=$!
+systemctl daemon-reload
+systemctl start loop-warden
+
+test_ "without a terminal the setup makes no store, as nobody would see the recovery key"
+! setsid --wait "$setup" studio </dev/null >"$work/out" 2>&1 || fail "it went on without a terminal"
+grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reason"
+[[ ! -e $store && ! -e $key ]] || fail "it made something"
+
+test_ "the setup shows the recovery key once and starts the store"
+in_terminal '' "$setup" studio >"$work/out" || fail "the setup"
+recovery=$(grep -o 'AGE-SECRET-KEY-PQ-1[A-Z0-9]*' "$work/out") || fail "it showed no recovery key"
+answers
+before=$(sha256sum "$store" "$key")
+in_terminal '' "$setup" studio >"$work/out" || fail "the setup's second run"
+! grep -q 'AGE-SECRET-KEY' "$work/out" || fail "it showed a key again"
+[[ $(sha256sum "$store" "$key") == "$before" ]] || fail "the second run changed the store or its key"
+answers
+
+test_ "no other user reads the file, its key or the program's memory"
+pid=$(systemctl show --property MainPID --value loop-vault)
+[[ $(ps -o user:32= -p "$pid") == loop-vault ]] || fail "it runs as another user"
+[[ $(stat -c '%U %a' "$store") == "loop-vault 600" ]] || fail "the file's owner or mode"
+[[ $(stat -c '%U %a' "$key") == root\ ?00 ]] || fail "the key's owner or mode"
+for user in studio loop-agent loop-warden nobody; do
+  for path in "$store" "$key" /run/credentials/loop-vault.service/server-key "/proc/$pid/mem" "/proc/$pid/environ"; do
+    ! runuser -u "$user" -- head -c 1 "$path" >/dev/null 2>&1 || fail "$user reads $path"
+  done
+  ! runuser -u "$user" -- ls /var/lib/loop-vault >/dev/null 2>&1 || fail "$user lists the store's folder"
+done
+for user in loop-agent nobody; do
+  ! ask "$user" '{"op":"list"}' >/dev/null 2>&1 || fail "$user reaches the store"
+done
+
+test_ "a change counts from the owner's confirmed session alone"
+[[ $(add "$(change a 1)" "Garden shop") == '{"ok":true,"id":1}' ]] || fail "the owner's own change"
+[[ $(names) == "1:Garden shop" ]] || fail "the list after it"
+for who in b c d; do
+  for request in \
+    "{\"op\":\"add\",\"change\":\"$(change $who 2)\",\"login\":$(login Other)}" \
+    "{\"op\":\"change\",\"change\":\"$(change $who 3)\",\"id\":1,\"login\":{\"name\":\"Other\"}}" \
+    "{\"op\":\"delete\",\"change\":\"$(change $who 4)\",\"id\":1}"; do
+    reply=$(ask studio "$request")
+    [[ $reply == '{"ok":false,'* ]] || fail "it took a change of session $who"
+    [[ $reply != *"$password"* && $reply != *"$setup_key"* ]] || fail "a refusal holds a value"
+  done
+done
+systemctl stop loop-warden
+[[ $(add "$(change a 5)" Other) == *'"code":"unchecked"'* ]] || fail "it took a change with no warden to ask"
+systemctl start loop-warden
+[[ $(names) == "1:Garden shop" ]] || fail "a refused change changed the list"
+
+test_ "a kill loses nothing"
+kill -KILL "$(systemctl show --property MainPID --value loop-vault)"
+sleep 3
+answers
+[[ $(names) == "1:Garden shop" ]] || fail "the list after a kill"
+
+test_ "a downloaded file goes back with the recovery key, and with a wrong one nothing changes"
+ask studio '{"op":"file"}' | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["file"], end="")' >"$work/logins.age"
+grep -q '^-----BEGIN AGE ENCRYPTED FILE-----$' "$work/logins.age" || fail "the downloaded file"
+[[ $(ask studio "{\"op\":\"delete\",\"change\":\"$(change a 6)\",\"id\":1}") == '{"ok":true}' ]] || fail "the delete"
+[[ $(add "$(change a 7)" "Weather key") == '{"ok":true,"id":2}' ]] || fail "the second login"
+before=$(sha256sum "$store" "$key")
+wrong=$(/usr/local/bin/loop-vault key)
+for typed in "$wrong" "" "${recovery%?}"; do
+  # systemd counts five starts in ten seconds as a service that keeps failing. No one types this fast.
+  systemctl reset-failed loop-vault
+  ! in_terminal "$typed"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "it took a wrong key"
+  [[ $(sha256sum "$store" "$key") == "$before" ]] || fail "a wrong key changed the store or its key"
+  answers
+done
+systemctl reset-failed loop-vault
+in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore"
+answers
+[[ $(names) == "1:Garden shop" ]] || fail "the list after the restore"
+
+test_ "on a new machine, too: another sealed key, and no store"
+systemctl reset-failed loop-vault
+systemctl stop loop-vault
+rm "$key"
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store and no key"
+grep -q -- '--restore' "$work/out" || fail "it didn't name the way back"
+rm "$store"
+in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore on a new machine"
+answers
+[[ $(names) == "1:Garden shop" ]] || fail "the list on a new machine"
+[[ $(add "$(change a 8)" "Weather key") == '{"ok":true,"id":2}' ]] || fail "a change on a new machine"
+
+test_ "no log holds a value or a key"
+journalctl --since "@$began" --no-pager --output json >"$work/journal"
+grep -q 'Garden shop' "$work/journal" || fail "the log doesn't name the change"
+for value in "$password" "$setup_key" "$recovery" "$wrong"; do
+  ! grep -rqF -- "$value" "$work/journal" /var/lib/loop-warden /var/lib/loop-vault /etc/loop-vault /var/log 2>/dev/null ||
+    fail "a log or a file holds a value"
+done
+echo "all of it passed"

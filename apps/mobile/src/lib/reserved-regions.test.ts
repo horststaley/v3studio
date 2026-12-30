@@ -43,6 +43,19 @@ describe("content side insets around reserved regions", () => {
       }),
     ).toEqual({ left: 280, right: 72 });
   });
+
+  it("keeps a form clear of the bar at a folded Duo's side, and moves nothing without one", () => {
+    const folded: NativeLayoutMetrics = {
+      ...innerDisplay,
+      width: 466,
+      height: 678,
+      horizontalSizeClass: "compact",
+      safeArea: { top: 0, bottom: 34, left: 0, right: 72 },
+    };
+    expect(deriveContentSideInsets(folded)).toEqual({ left: 0, right: 72 });
+    const upright = { ...folded, safeArea: { top: 56, bottom: 34, left: 0, right: 0 } };
+    expect(deriveContentSideInsets(upright)).toEqual({ left: 0, right: 0 });
+  });
 });
 
 describe("a bar sharing the top band with the system status", () => {

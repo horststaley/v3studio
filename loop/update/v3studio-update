@@ -22,9 +22,10 @@ PROGRAMS=(
   /usr/local/libexec/loop-box/loop-box
   /usr/local/bin/loop-proxy
   /usr/local/bin/loop-warden
+  /usr/local/bin/loop-vault
 )
 # In the order they start. Each one's program is /usr/local/bin/<name>.
-SERVICES=(loop-warden loop-proxy)
+SERVICES=(loop-warden loop-proxy loop-vault)
 dry=0
 
 # Never fails: a full disk under the log mustn't pass for a step's answer.
@@ -166,10 +167,10 @@ build_steps() {
     --filter '@t3tools/loop-workflows...' --filter '@t3tools/scripts...'
   node_modules/.bin/vp run --filter t3 build
   mkdir bin
-  for crate in loop/boxes loop/boxes/proxy loop/warden; do
+  for crate in loop/boxes loop/boxes/proxy loop/warden loop/vault; do
     CARGO_TARGET_DIR=$HOME/target cargo build --release --locked --manifest-path "$crate/Cargo.toml"
   done
-  cp "$HOME"/target/release/loop-{box,proxy,warden} bin/
+  cp "$HOME"/target/release/loop-{box,proxy,warden,vault} bin/
   # What the server and the workflow files load at run time, without the build's tools: a third.
   find . -name node_modules -prune -exec rm -rf {} +
   npx --yes "$pnpm" install --prod --frozen-lockfile --filter-prod 't3...' \

@@ -260,6 +260,13 @@ import {
   TicketImportSources,
 } from "./ticketImport.ts";
 import {
+  LoginDeleteInput,
+  LoginFile,
+  LoginList,
+  LoginSaveInput,
+  LoginStoreError,
+} from "./login.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -836,6 +843,11 @@ export const WS_METHODS = {
   issueTrackersImportSources: "issueTrackers.importSources",
   issueTrackersImport: "issueTrackers.import",
   issueTrackersImportAct: "issueTrackers.importAct",
+
+  loginsList: "logins.list",
+  loginsSave: "logins.save",
+  loginsDelete: "logins.delete",
+  loginsFile: "logins.file",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1804,6 +1816,35 @@ const WsIssueTrackersImportActRpc = Rpc.make(WS_METHODS.issueTrackersImportAct, 
   payload: TicketImportActInput,
   success: Schema.NullOr(TicketImport),
   error: TicketImportRpcError,
+});
+
+const LoginRpcError = Schema.Union([LoginStoreError, EnvironmentAuthorizationError]);
+
+/** The logins the server's own store keeps for agents, without a password or key. */
+const WsLoginsListRpc = Rpc.make(WS_METHODS.loginsList, {
+  payload: Schema.Struct({}),
+  success: LoginList,
+  error: LoginRpcError,
+});
+
+/** Adds a login or changes one; only for a session the server's owner confirmed. */
+const WsLoginsSaveRpc = Rpc.make(WS_METHODS.loginsSave, {
+  payload: LoginSaveInput,
+  success: Schema.Void,
+  error: LoginRpcError,
+});
+
+const WsLoginsDeleteRpc = Rpc.make(WS_METHODS.loginsDelete, {
+  payload: LoginDeleteInput,
+  success: Schema.Void,
+  error: LoginRpcError,
+});
+
+/** The store's encrypted file, for the owner to keep a copy of. */
+const WsLoginsFileRpc = Rpc.make(WS_METHODS.loginsFile, {
+  payload: Schema.Struct({}),
+  success: LoginFile,
+  error: LoginRpcError,
 });
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
@@ -2935,6 +2976,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersImportSourcesRpc,
   WsIssueTrackersImportRpc,
   WsIssueTrackersImportActRpc,
+  WsLoginsListRpc,
+  WsLoginsSaveRpc,
+  WsLoginsDeleteRpc,
+  WsLoginsFileRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

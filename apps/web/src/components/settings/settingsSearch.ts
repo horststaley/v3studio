@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/logins"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -125,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/workflows": msg("Workflows"),
   "/settings/tools": msg("Tools"),
+  "/settings/logins": msg({ context: "noun, settings page of saved logins" })`Logins`,
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -172,6 +174,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/logins",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1963,6 +1966,18 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "logins",
+    title: msg({ context: "noun, settings page of saved logins" })`Logins`,
+    to: "/settings/logins",
+    searchTerms: [msg("password user name api key 2-factor code credentials vault")],
+  },
+  {
+    id: "logins-copy",
+    title: msg("Copy of the logins"),
+    to: "/settings/logins",
+    searchTerms: [msg("backup recovery key encrypted file download")],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -2011,6 +2026,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/workflows": null,
   "/settings/tools": null,
+  "/settings/logins": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

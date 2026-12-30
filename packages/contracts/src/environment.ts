@@ -292,6 +292,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectTickets: Schema.optionalKey(Schema.Boolean),
   /** Brings a Linear project's tickets over, by `issueTrackers.importAct`. */
   ticketImport: Schema.optionalKey(Schema.Boolean),
+  /** Answers `logins.*`: the server's store of logins for agents, and whether it has one. */
+  logins: Schema.optionalKey(Schema.Boolean),
   /** Follows the relay's signed mint key manifests; older servers trust only the key pinned at link. */
   cloudMintKeyManifests: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */

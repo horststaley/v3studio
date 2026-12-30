@@ -15,6 +15,7 @@ import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { LoginChange } from "./login.ts";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
@@ -303,6 +304,7 @@ export const EnvironmentResourceNotFoundReason = Schema.Literals([
   "thread_not_found",
   "workflow_run_not_found",
   "workflow_step_not_found",
+  "login_change_not_found",
 ]);
 export type EnvironmentResourceNotFoundReason = typeof EnvironmentResourceNotFoundReason.Type;
 
@@ -834,6 +836,18 @@ class EnvironmentWorkflowsHttpApi extends HttpApiGroup.make("workflows")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+export const EnvironmentLoginChangeParams = Schema.Struct({ change: Schema.String });
+
+/** What the loop's warden reads to tell who asked for a change to the server's logins. */
+class EnvironmentLoginsHttpApi extends HttpApiGroup.make("logins").add(
+  HttpApiEndpoint.get("change", "/api/logins/changes/:change", {
+    headers: OptionalBearerHeaders,
+    params: EnvironmentLoginChangeParams,
+    success: LoginChange,
+    error: [EnvironmentScopeRequiredError, EnvironmentResourceNotFoundError],
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
   .add(
     HttpApiEndpoint.get("snapshot", "/api/projects", {
@@ -1260,6 +1274,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMcpOAuthHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentWorkflowsHttpApi)
+  .add(EnvironmentLoginsHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)

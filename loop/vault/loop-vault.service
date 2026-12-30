@@ -1,0 +1,65 @@
+# The store of logins. setup.sh here installs it.
+[Unit]
+Description=Loop vault: keeps the logins V3 Studio's agents may use, encrypted
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/loop-vault serve --socket /run/loop-vault/sock --store /var/lib/loop-vault/logins.age --warden /run/loop-warden/sock
+Restart=on-failure
+RestartSec=2s
+
+User=loop-vault
+Group=loop-vault
+UMask=0077
+# /run/loop-vault: the socket, which members of the loop-vault group may connect to.
+RuntimeDirectory=loop-vault
+RuntimeDirectoryMode=0750
+# /var/lib/loop-vault: the encrypted file, for this user alone.
+StateDirectory=loop-vault
+StateDirectoryMode=0700
+# The key that opens it. systemd unseals it into memory that only this service reads.
+LoadCredentialEncrypted=server-key:/etc/loop-vault/server-key.cred
+# No value reaches the disk by a crash or by swap.
+LimitCORE=0
+MemorySwapMax=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+# Its own socket and the warden's; no network.
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap @clock @module
+SystemCallErrorNumber=EPERM
+
+# Bounds on what a flood of connections can take.
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

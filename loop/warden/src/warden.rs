@@ -14,6 +14,7 @@ use crate::answer::{
 };
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Reservation, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
+use crate::confirm::{ConfirmRequest, confirmed_session};
 use crate::credentials::{
     Credentials, Granted, MAX_RESERVATIONS, MAX_SESSION, NotAdded, ProxySession, RESERVATION_LIFE,
     SessionOf, SpendState, first_kept, push_random_hex, scrub, utc_day,
@@ -88,6 +89,10 @@ pub struct Reply {
     /// What the config holds that is safe to show, for a `settings` request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Shown>,
+    /// The confirmed session that asked for a login change, for an allowed `confirm`. No other reply
+    /// has it, and that one has no box's session.
+    #[serde(rename = "session", skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<String>,
 }
 
 /// The config's parts a `settings` request shows. Never a key, a token, an App or installation
@@ -145,6 +150,7 @@ impl Reply {
             holds: None,
             session: None,
             settings: None,
+            confirmed: None,
         }
     }
 }
@@ -313,6 +319,7 @@ impl Warden {
             Request::Permit(permit) => return self.permit(record, permit),
             Request::Gate(gate) => return self.gate(record, gate),
             Request::Hold(asked) => return self.hold(record, asked, peer),
+            Request::Confirm(asked) => return self.confirm(record, asked),
             Request::Release(asked) => return self.release(record, asked, peer),
             Request::Holds(asked) => {
                 record.policy_version = self.policy_version();
@@ -1484,6 +1491,32 @@ impl Warden {
         reply
     }
 
+    /// Whether a confirmed session asked for a change to the logins. It reads V3 Studio once and
+    /// changes nothing, so it takes no turn from the gate.
+    fn confirm(&self, mut record: Record, asked: &ConfirmRequest) -> Reply {
+        record.policy_version = self.policy_version();
+        let session = match &self.outside {
+            None => Err(GATE_NOT_CONFIGURED.to_owned()),
+            Some(outside) => confirmed_session(
+                outside.studio.as_ref(),
+                &asked.change,
+                &outside.config.confirmed_sessions,
+            ),
+        };
+        match &session {
+            Ok(session) => {
+                record.decision = Verdict::Allow;
+                record.reasons = vec![format!("the confirmed session {session} asked for it")];
+            }
+            Err(why) => record.reasons = vec![clip(why, MAX_REASON)],
+        }
+        let mut reply = self.record(record);
+        if reply.decision == Verdict::Allow {
+            reply.confirmed = session.ok();
+        }
+        reply
+    }
+
     /// Settles a reservation the egress proxy made, charging what the request cost in its place,
     /// to the reservation's project, past its floor if need be: the cost has happened. Each
     /// reservation is settled once, by a report for its own run and step.
@@ -1879,6 +1912,7 @@ fn describe(request: &Request, record: &mut Record) {
         }
         Request::Holds(asked) => record.pr = asked.pr.clone(),
         Request::Settings(_) => {}
+        Request::Confirm(asked) => record.subject = Some(format!("change {}", asked.change)),
         // Named once the ticket or session is found: the request holds only its key, and a
         // token.
         Request::Ticket(_) | Request::Renew(_) | Request::End(_) | Request::Revoke(_) => {}
@@ -2014,6 +2048,7 @@ fn op_name(request: &Request) -> &'static str {
         Request::Release(_) => "release",
         Request::Holds(_) => "holds",
         Request::Settings(_) => "settings",
+        Request::Confirm(_) => "confirm",
         Request::Ticket(_) => "ticket",
         Request::Renew(_) => "renew",
         Request::End(_) => "end",

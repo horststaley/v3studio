@@ -59,7 +59,7 @@ commit() {
   git -C "$work" rev-parse HEAD
 }
 behave() { echo "$1" >"$work/apps/server/behave.json"; }
-program() { echo "$1" | tee "$work"/loop/{boxes,boxes/proxy,warden}/version >/dev/null; }
+program() { echo "$1" | tee "$work"/loop/{boxes,boxes/proxy,warden,vault}/version >/dev/null; }
 
 git config --system safe.directory '*'
 git config --system user.name Test
@@ -70,7 +70,7 @@ mkdir -p /srv/checks /srv/tls "$work/apps/server"
 git init -q --bare /srv/repo.git
 git init -q "$work"
 git -C "$work" remote add origin /srv/repo.git
-mkdir -p "$work"/loop/{boxes/{proxy,image/browser},warden,workflows}
+mkdir -p "$work"/loop/{boxes/{proxy,image/browser},warden,vault,workflows}
 cp -R "$here/.." "$work/loop/update"
 cp "$here"/../../boxes/{home.sh,packages.sh} "$work/loop/boxes/"
 cp -R "$here/../../boxes/image/packages" "$work/loop/boxes/image/"

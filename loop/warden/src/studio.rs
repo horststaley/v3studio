@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::confirm::ChangeRead;
 use crate::http::{self, Base, encode_segment};
 use crate::object::{Object, object, objects};
 use crate::phones::OfferedKey;
@@ -297,6 +298,17 @@ impl HttpStudio {
             ));
         }
         Ok(list.steps)
+    }
+
+    /// The session that asked for a change to the logins, by the change's number.
+    pub fn login_change(&self, change: &str) -> Result<ChangeRead, LookupError> {
+        let parsed = self.get(
+            &format!("/api/logins/changes/{}", encode_segment(change)),
+            http::MAX_BODY,
+        )?;
+        serde_json::from_value(parsed)
+            .map(|Object(read)| read)
+            .map_err(|_| LookupError::Failed("its answer didn't parse".into()))
     }
 
     /// The keys that apps gave V3 Studio for its owner to add, each with the app's name. Its code isn't

@@ -66,6 +66,8 @@ One JSON object per line, answered by one JSON object per line:
   session" below.
 - `sites` is the egress proxy's too: the internet sites a project's dispatcher may reach; see "A
   dispatcher's sites" below.
+- `confirm` is the login store's: whether one of the owner's confirmed sessions asked for a change to the
+  logins; see "A change to the logins" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -254,6 +256,32 @@ whose `sites` isn't whole lists is unreadable, for every request that reads the 
 An allowed `sites` makes no audit record, as the proxy asks every few seconds while a box is busy;
 the proxy's own log has each site a box reached. A refusal is recorded, with its reason and never a
 site.
+
+## A change to the logins
+
+```json
+{"op":"confirm","change":"5d0c…"}
+{"decision":"allow","reasons":["the confirmed session session-phone asked for it"],"policy_version":"9f2c…","seq":14,"session":"session-phone"}
+```
+
+`loop-vault` keeps the logins the owner's agents may use (`loop/vault/README.md`). It asks this before it
+adds, changes or deletes one, so the rule for confirmed sessions stays here alone. `change` is the random
+number V3 Studio gave the change; V3 Studio's `GET /api/logins/changes/<change>` says once which session
+asked for it, while the change is under way. These are its rules:
+
+1. It allows only if all of this holds: the config has a gate; `change` is exactly 64 of `0-9a-f`; V3 Studio
+   answered 200 with a readable answer; that answer is for exactly this change; and its session is one of
+   `gate.confirmed_sessions`, to the letter.
+2. It denies everything else: a change V3 Studio doesn't know, another status, no answer in time, an answer
+   that is too long or doesn't parse, an unconfirmed session, and an empty list of them.
+3. A malformed `change` is refused before V3 Studio is asked, so nothing but 64 hex digits gets into the path.
+4. An allow names the session. A deny has no `session`, and its reasons don't quote the one V3 Studio named.
+5. Each request is one audit record, written before the reply: the change, the decision and, on an allow, the
+   session. If the record can't be written, it's a deny.
+6. It changes nothing: no policy, hold, spending, session or gate state. It takes no turn from the gate and
+   waits for none.
+7. Whoever may connect to the socket may ask. It hands out no credential, and only V3 Studio's server and
+   the store know a change's number.
 
 ## Spending
 

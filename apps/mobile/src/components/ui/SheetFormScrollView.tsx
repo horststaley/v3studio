@@ -7,11 +7,14 @@ import {
   View,
 } from "react-native";
 
+import { deriveContentSideInsets } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useSheetContentBottomInset } from "./useBarInset";
 
 /** A sheet's glass bar on iOS until it is measured; Android draws the bar above the content. */
 const EXPECTED_BAR_HEIGHT = Platform.OS === "ios" ? 56 : 0;
+
+const SIDE_PADDING = 20;
 
 export interface SheetFormHandle {
   /** Brings what starts at `top` in the content right under the sheet's bar. */
@@ -69,6 +72,9 @@ export function SheetFormScrollView({
 }) {
   const paddingBottom = useSheetContentBottomInset();
   const [scroll] = useState(sheetScroll);
+  // iOS insets a page that scrolls up and down at its top and bottom alone, and a folded Duo has the
+  // sheet's buttons and the clock at the side.
+  const [sides, setSides] = useState({ left: 0, right: 0 });
   useImperativeHandle(ref, () => ({ scrollToSection: scroll.scrollToSection }), [scroll]);
   return (
     <View className="flex-1">
@@ -79,8 +85,12 @@ export function SheetFormScrollView({
         automaticallyAdjustKeyboardInsets
         // Without it, focusing or scrolling to the first section leaves it under the sheet's bar.
         scrollToOverflowEnabled
-        contentContainerClassName="gap-6 px-5 pt-4"
-        contentContainerStyle={{ paddingBottom }}
+        contentContainerClassName="gap-6 pt-4"
+        contentContainerStyle={{
+          paddingBottom,
+          paddingLeft: SIDE_PADDING + sides.left,
+          paddingRight: SIDE_PADDING + sides.right,
+        }}
         // iOS reports each touch in a sheet twice, from the sheet and from its page. With "handled"
         // the second one lets the scroll view take the tap from a row to close the keyboard.
         keyboardShouldPersistTaps={Platform.OS === "ios" ? "always" : "handled"}
@@ -92,7 +102,12 @@ export function SheetFormScrollView({
       >
         {children}
       </ScrollView>
-      <NativeLayoutObserver onChange={({ safeArea }) => scroll.barMeasured(safeArea.top)} />
+      <NativeLayoutObserver
+        onChange={(metrics) => {
+          scroll.barMeasured(metrics.safeArea.top);
+          setSides(deriveContentSideInsets(metrics));
+        }}
+      />
     </View>
   );
 }

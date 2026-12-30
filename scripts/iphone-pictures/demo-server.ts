@@ -9,6 +9,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { startLinear } from "./demo-linear.ts";
+import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { addSeedOrder, askForLogin } from "./demo-secret.ts";
@@ -22,6 +23,8 @@ export interface Demo {
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
+  /** Brings back the logins that the walk deleted. */
+  readonly refillLogins: Effect.Effect<void>;
 }
 
 /**
@@ -45,6 +48,7 @@ export const startDemo = Effect.fn("startDemo")(
     );
 
     const linear = yield* startLinear(baseDir);
+    const loginStore = yield* startLogins(baseDir);
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -58,7 +62,7 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: linear.env,
+            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
             extendEnv: true,
           },
         ),
@@ -145,6 +149,7 @@ export const startDemo = Effect.fn("startDemo")(
         catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
       }),
       askMerge: (key) => ask("merge", key),
+      refillLogins: loginStore.refill,
     } satisfies Demo;
   },
   Effect.mapError((error) =>

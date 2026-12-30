@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::confirm::{ConfirmRequest, is_change};
 use crate::github::{RepoName, permissions_for};
 
 /// Longest request line, in bytes, without its newline.
@@ -31,6 +32,7 @@ pub enum Request {
     End(EndRequest),
     Revoke(RevokeRequest),
     Settings(SettingsRequest),
+    Confirm(ConfirmRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -565,6 +567,15 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             )),
         },
         Request::Settings(_) => Ok(()),
+        Request::Confirm(c) => {
+            if is_change(&c.change) {
+                Ok(())
+            } else {
+                Err(ParseError::Invalid(
+                    "change must be 64 lowercase hex digits".into(),
+                ))
+            }
+        }
         Request::Holds(h) => match &h.pr {
             Some(pr) => PrRef::parse(pr).map(|_| ()),
             None => Ok(()),
