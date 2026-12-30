@@ -13,7 +13,7 @@ const STAND_INS = String.raw`
 . "$1"
 STATE=$2 RUNS=$2/runs NODE=$3 crash=$4
 runuser() { cat "$STATE/warden"; }
-systemctl() { if [[ -e $STATE/going ]]; then echo active; else echo inactive; fi; }
+systemctl() { if [[ -e $STATE/going ]]; then echo loaded; else echo not-found; fi; }
 sha256sum() {
   if [[ $crash == before ]]; then kill -9 $$; fi
   command sha256sum "$@"
@@ -24,7 +24,7 @@ systemd-run() {
   while [[ $1 != /usr/bin/env ]]; do shift; done
   "$@" >>"$RUNS/$run/output" 2>&1 && echo "success 0" >"$RUNS/$run/ended"
 }
-inside run-1
+eval "$5"
 `;
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const SCRIPT = '#!/bin/bash\nprintf "<%s>" "$@"\necho "$HOME ${ODD:-clean}"\n';
@@ -49,10 +49,10 @@ const server = (change: object = {}) => {
   const at = (name: string) => NodePath.join(state, name);
   return {
     at,
-    run: (crash = "never") => {
+    run: (crash = "never", what = "inside run-1") => {
       const { stdout, stderr } = NodeChildProcess.spawnSync(
         "/bin/bash",
-        ["-c", STAND_INS, "test", PROGRAM, state, process.execPath, crash],
+        ["-c", STAND_INS, "test", PROGRAM, state, process.execPath, crash, what],
         { encoding: "utf8", env: { PATH: process.env["PATH"], ODD: "odd" } },
       );
       return stdout + stderr;
@@ -94,6 +94,26 @@ describe("root's command", () => {
     s.run("after");
     NodeFS.writeFileSync(s.at("going"), "");
     expect(s.run()).toBe("RESULT going\n");
+    expect(s.starts()).toBe(1);
+  });
+
+  it("says that nothing ran only when that is sure", () => {
+    const s = server();
+    const config = (before: string) => s.run("never", `${before} CONFIG=$STATE/none; read_config`);
+    const why = "must be a file only root can change";
+    expect(config("run=run-1;")).toMatch(new RegExp(`${why}; nothing ran\n$`));
+    expect(config("")).toMatch(new RegExp(`${why}\n$`));
+    s.run();
+    expect(config("run=run-1;")).toMatch(new RegExp(`${why}\n$`));
+  });
+
+  it("can be asked again when it couldn't note the start", () => {
+    const s = server();
+    expect(s.run("never", "sync() { return 1; }; find() { return 1; }; inside run-1")).toBe(
+      "v3studio-root: couldn't note the start; nothing ran\n",
+    );
+    expect(s.starts()).toBe(0);
+    expect(s.run()).toContain("RESULT success 0\n");
     expect(s.starts()).toBe(1);
   });
 

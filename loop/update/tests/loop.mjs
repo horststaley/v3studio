@@ -22,7 +22,7 @@ const read = (name) => {
 const routes = [
   [/^\/\.well-known\/t3\/environment$/, () => "{}"],
   [/^\/api\/workflows\/runs\/run-1\/steps\/setup$/, () => read("step.json")],
-  [/^\/api\/workflows\/runs\/root-\d+\/steps\/root$/, (path) => read(`${path.split("/")[5]}.json`)],
+  [/^\/api\/workflows\/runs\/root-\d+\/steps\/root$/, (path) => read(`${path.split("/")[4]}.json`)],
   [/^\/api\/v3\/app$/, () => '{"id":1234,"slug":"loop-app"}'],
   [/^\/api\/v3\/repos\/example\/[^/]+\/installation$/, () => read("installation.json")],
 ];

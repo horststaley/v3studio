@@ -15,8 +15,11 @@ const KIND = "root";
 const YES = "Run it";
 const WAITS = "1 day";
 
-/** How long it waits between looks while a command is at work, and how many looks it takes for another. */
-export const TIMES = { look: 10_000, looks: 90 };
+/**
+ * How long it waits before it asks root again, how often it asks while another command is at work, and
+ * how often when root can't tell, as when two start at one moment or root's command is killed.
+ */
+export const TIMES = { look: 10_000, looks: 90, untold: 3 };
 
 const Input = Schema.Struct({
   /** What it does and why, a sentence or two each, for the owner to read. */
@@ -57,6 +60,8 @@ const ending = (result: string, minutes: number) => {
       return `It was stopped after ${minutes === 1 ? "1 minute" : `${minutes} minutes`}, its limit.`;
     case "unknown":
       return "It isn't known whether it ended, or how. It is never started again: a second try needs a new card.";
+    case "untold":
+      return "Root's command didn't say whether it started, or how it ended. It is never started again: a second try needs a new card.";
     default:
       return `It was ended from outside (${result}).`;
   }
@@ -64,10 +69,15 @@ const ending = (result: string, minutes: number) => {
 
 /** Has root run it, however long that takes; asked again after a restart, it starts nothing twice. */
 const runOnce = Effect.fn("runOnce")(function* (runId: string, times: typeof TIMES) {
-  for (let busy = 0; ;) {
+  for (let busy = 0, untold = 0; ;) {
     const ran = yield* Effect.promise(() => program.run(runId));
-    if (typeof ran !== "string") return ran;
-    if (ran === "busy" && ++busy >= times.looks) {
+    if (typeof ran !== "string") {
+      if (ran.end !== "untold") return ran;
+      if (++untold >= times.untold) {
+        const log = program.logOf(runId);
+        return { end: "ran" as const, result: "untold", log, output: ran.said };
+      }
+    } else if (ran === "busy" && ++busy >= times.looks) {
       const why = "another command was at work until your Yes ran out";
       return { end: "refused" as const, why };
     }

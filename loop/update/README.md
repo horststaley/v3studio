@@ -191,8 +191,9 @@ read. A sign that isn't plain ASCII is a `?` there.
 
 - `v3studio-root` ends what is in the command's unit. What a command has another service start, as
   `systemctl start`, `systemd-run`, `su -` or a container's daemon do, goes on after it.
-- Nothing limits how much a command prints into its log, and the logs of `v3studio-root` stay until root
-  removes them. The folder of a run holds the note that it was started, so leave that for 15 minutes at least.
+- Nothing limits how much a command prints, and the folders in `/var/lib/v3studio-root/runs`, with each whole
+  output, stay until root removes them. A run's folder holds the note that its command was started, so leave it
+  for 15 minutes at least. In `/var/log/v3studio-root`, only the newest 20 logs stay.
 
 - A paid experiment can hold an update up for hours, and one that doesn't stop holds it up until it does:
   the owner is told of that.

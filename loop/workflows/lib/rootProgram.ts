@@ -21,12 +21,18 @@ export const Ran = Schema.Union([
 ]);
 export type Ran = typeof Ran.Type;
 
+/** Where all that a run's command prints is, for root alone. */
+export const logOf = (runId: string) => `/var/lib/v3studio-root/runs/${runId}/output`;
+
 /**
- * Runs it, or says how it went when it had started before: it never starts one twice. "busy" while
- * another command is at work, and "going" while this one still is.
+ * Runs it, or says how it went when it had started before: it never starts one twice, so asking again
+ * is always safe. "busy" while another command is at work, "going" while this one still is, and
+ * "untold", with what was said, when it can't be told whether it started.
  */
-export const run = async (runId: string): Promise<Ran | "busy" | "going"> => {
-  const { code, stdout, stderr } = await root(PROGRAM, ["run", runId], RUN_MS);
+export const run = async (
+  runId: string,
+): Promise<Ran | "busy" | "going" | { readonly end: "untold"; readonly said: string }> => {
+  const { stdout, stderr } = await root(PROGRAM, ["run", runId], RUN_MS);
   const said = /^RESULT (.+)\nLOG (.+)\nOUTPUT\n([^]*)$/m.exec(stdout);
   if (said !== null) {
     const [, result = "", log = "", output = ""] = said;
@@ -36,9 +42,9 @@ export const run = async (runId: string): Promise<Ran | "busy" | "going"> => {
   if (waits === "busy" || waits === "going") return waits;
   const all = `${stdout}\n${stderr}`;
   if (/confirmed sessions|outside the owner's apps/.test(all)) return { end: "no yes" };
-  // Each refusal says so. Without one, it may have started.
+  // Each refusal says so. Without that, it may have started.
   const why = /^(?:loop-warden|v3studio-root|sudo): (.+)$/m.exec(all)?.[1];
   return why !== undefined && (/nothing ran/.test(all) || /^sudo: /m.test(all))
     ? { end: "refused", why }
-    : { end: "ran", result: "unknown", log: "", output: code === 2 ? "" : all.slice(-4000) };
+    : { end: "untold", said: all.trim().slice(-4000) };
 };

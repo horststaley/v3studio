@@ -35,11 +35,12 @@ interface Said {
 const setup = (...answers: ReadonlyArray<Said>) => {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-root-"));
   const at = (name: string) => NodePath.join(folder, name);
-  answers.forEach(({ out = "", err = "", code = 0 }, nth) => {
+  const put = ({ out = "", err = "", code = 0 }: Said, nth: number) => {
     NodeFS.writeFileSync(at(`${nth + 1}.out`), out);
     NodeFS.writeFileSync(at(`${nth + 1}.err`), err);
     NodeFS.writeFileSync(at(`${nth + 1}.code`), String(code));
-  });
+  };
+  answers.forEach(put);
   NodeFS.writeFileSync(at("calls"), "");
   NodeFS.writeFileSync(
     at("sudo"),
@@ -61,6 +62,8 @@ cat "$n.out"; cat "$n.err" >&2; exit "$(cat "$n.code")"
   return {
     ...w,
     calls,
+    /** Changes the last answer, the one that repeats. */
+    now: (said: Said) => put(said, answers.length - 1),
     ended,
     serve: <A, E>(body: (workflows: Service) => Effect.Effect<A, E, Workflows.Workflows>) =>
       w.serve(
@@ -207,7 +210,31 @@ describe("one command as root", () => {
           text: expect.stringMatching(new RegExp(`^Nothing ran: .*${why.replaceAll(".", "\\.")}$`)),
         });
       }
-      expect(runs.at(-1)!.run.result).toMatchObject({ state: "ran", ok: false });
+      const last = runs.at(-1)!;
+      expect(last.run.result).toEqual({
+        state: "ran",
+        ok: false,
+        text: expect.stringContaining("didn't say whether it started"),
+        output: "v3studio-root: odd",
+        log: `/var/lib/v3studio-root/runs/${last.id}/output`,
+      });
+      expect(last.calls.filter((call) => call.endsWith(last.id))).toHaveLength(3);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "asks again when root's command was cut short, or lost to one that started at the same moment",
+    async () => {
+      const [read] = await whole(
+        ["Run it"],
+        { err: "Failed to start transient service unit: it was already loaded.\n", code: 1 },
+        { out: "RESULT busy\n", code: 4 },
+        { code: 137 },
+        ran("success 0"),
+      );
+      expect(read!.calls).toHaveLength(4);
+      expect(read!.run.result).toMatchObject({ state: "ran", ok: true });
     },
     TIMEOUT,
   );
@@ -239,26 +266,32 @@ describe("one command as root", () => {
   it(
     "after a restart of the server it asks root again how the same run went",
     async () => {
-      const s = setup({ out: "RESULT going\n", code: 4 }, ran("success 0"));
+      const s = setup({ out: "RESULT going\n", code: 4 });
       const read = await s.run(
         Effect.gen(function* () {
           const id = yield* s.serve(
             Effect.fn(function* (workflows) {
               const begun = yield* s.begin(workflows, {});
               yield* s.answer(workflows, begun, "Run it");
-              yield* Effect.promise(() => expect.poll(s.calls).toHaveLength(1));
+              yield* Effect.promise(() => expect.poll(s.calls).not.toHaveLength(0));
               return begun;
             }),
           );
+          const before = s.calls().length;
+          s.now(ran("success 0"));
           return yield* s.serve(
             Effect.fn(function* (workflows) {
               yield* s.ended(workflows, id);
-              return { id, run: (yield* workflows.get(id)).run };
+              return { id, before, calls: s.calls(), run: (yield* workflows.get(id)).run };
             }),
           );
         }),
       );
       expect(read.run.result).toMatchObject({ state: "ran", ok: true });
+      expect(read.calls.length).toBeGreaterThan(read.before);
+      expect(new Set(read.calls)).toEqual(
+        new Set([`-n /usr/local/sbin/v3studio-root run ${read.id}`]),
+      );
     },
     TIMEOUT,
   );

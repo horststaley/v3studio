@@ -799,9 +799,16 @@ v3studio workflow show RUN  # how it ended, and the last it printed
 - `command` is a list, a program and its arguments, and no shell reads it. For a pipe or a variable, send a
   script. The scripts are in the folder the command starts in: `["./restart.sh"]` or `["bash", "restart.sh"]`.
 - The card shows the agent's words, marked as its own, then the server's name, the exact command and each
-  script whole. A command over 1,000 characters as shown, more than 5 scripts, scripts over 8,000 characters
-  together, or more than 240 minutes get no card, and neither does text a card can't show as it is: a sign
-  that isn't plain ASCII, a backtick, `**` or `__`. The run stops and says which. Nothing is cut.
+  script whole. What a card can't show as it is gets none: the run stops and says which part. Nothing is cut.
+  - `does` and `reason`: 300 characters each, on one line, of letters, digits, single spaces and
+    `. / # , ( ) : + @ = ' & _ -`. An app could change how some of these look, so a `_` stands between letters
+    or digits, and no word starts with a `/`: name a file by its last part, and its path in the command.
+  - `command`: 100 words, and 1,000 characters as shown. The program's name has letters, digits and
+    `. / _ + -` only. No word has a tab or a line's end.
+  - `scripts`: 5, with 8,000 characters together and none empty. Each has a file name of its own, of 64
+    letters, digits and `. _ -`, that starts with a letter or digit and has a `_` only between two of them.
+  - The command and the scripts are plain ASCII, without a backtick, `**` or `__`.
+  - `minutes`: 1 to 240.
 - The card waits a day. Your Yes counts for 15 minutes, for one start, and only from a device the server's
   owner has confirmed. `v3studio-root` (`loop/update/README.md`) has the warden read it from the question, so
   nothing this workflow, its input or the agent says later changes what runs.

@@ -43,11 +43,13 @@ test_ "the setup installs it only when it is told to, with a sudo rule for this 
 [[ ! -e /usr/local/sbin/v3studio-root && ! -e /etc/sudoers.d/v3studio-root ]] || fail "it was there"
 ! "$here/../setup.sh" --other >"$out" 2>&1 || fail "the setup took an odd word"
 "$here/../setup.sh" --root-commands >"$out" 2>&1 || fail "the setup"
-! as_studio sudo -n /bin/bash /usr/local/sbin/v3studio-root 2>/dev/null || fail "the user can name a shell"
-! as_studio sudo -n BASH_ENV=/tmp/x v3studio-root run root-1 2>/dev/null || fail "the user can set root's environment"
+! as_studio sudo -n /bin/true 2>/dev/null || fail "the user can run more than this"
+ask root-1 "$once"
+! as_studio sudo -n BASH_ENV=/tmp/x v3studio-root run root-1 >"$out" 2>&1 || fail "the user can set root's environment"
+says "not allowed to set"
+[[ $(times) == 0 ]] || fail "it ran"
 
 test_ "it takes nothing but a run"
-ask root-1 "$once"
 for bad in "" -x --inside ../root-1 "root-1;id" "root 1" root-1/x; do nothing 2 usage run "$bad"; done
 nothing 2 usage
 nothing 2 usage run
@@ -74,6 +76,9 @@ ask root-1 '{"words":["./a.sh"],"scripts":[{"name":"a.sh","text":"true"}]}' \
 nothing 1 "didn't show the owner exactly" run root-1
 ask root-1 '{"words":["bash","-c","echo x >>/srv/ran"],"machine":"another-server"}'
 nothing 1 "names another server" run root-1
+chmod g+w /etc/v3studio-update.conf
+nothing 1 "only root can change; nothing ran" run root-1
+chmod g-w /etc/v3studio-update.conf
 
 test_ "it runs the card's words and scripts to the byte, as root, with a clean environment and no input"
 cat >/tmp/show.sh <<'END'
@@ -150,7 +155,7 @@ root run root-5 || status=$?
 says "^RESULT going$"
 systemctl kill --signal=KILL v3studio-root
 wait "$caller" || true
-until_ "[[ \$(systemctl show --property ActiveState --value v3studio-root) == inactive ]]"
+until_ "[[ \$(systemctl show --property LoadState --value v3studio-root) == not-found ]]"
 status=0
 root run root-5 || status=$?
 [[ $status == 4 ]] || fail "it forgot its command"

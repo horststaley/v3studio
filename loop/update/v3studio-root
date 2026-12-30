@@ -24,6 +24,12 @@ usage: sudo $NAME run RUN  run the command the owner said Yes to in RUN, or say 
 END
   exit 2
 }
+# Says that nothing ran only where that is sure: the workflow asks again otherwise.
+die() {
+  [[ -z $run || -e $RUNS/$run/started ]] || set -- "$*; nothing ran"
+  say "$NAME: $*" >&2
+  exit 1
+}
 # For the workflow: whether its own command is the one at work.
 busy() {
   if [[ -n $run && -e $RUNS/$run/started ]]; then say "RESULT going"; else say "RESULT busy"; fi
@@ -40,7 +46,8 @@ result() {
   say OUTPUT
   tail -c 4000 -- "$RUNS/$run/output" | LC_ALL=C tr -c '\t\n -~' '?'
 }
-idle() { [[ $(systemctl show --property ActiveState --value "$COMMAND") == inactive ]]; }
+# Until systemd has let go of an ended unit too, none can start under its name.
+idle() { [[ $(systemctl show --property LoadState --value "$COMMAND") == not-found ]]; }
 
 # The work itself, in the unit `in_unit` starts.
 inside() {
@@ -53,10 +60,10 @@ inside() {
   idle || busy
   # The warden says why not, on the line before.
   runuser -u loop-warden -- env -i PATH="$PATH" LC_ALL=C \
-    /usr/local/bin/loop-warden root "$run" --config "$WARDEN" </dev/null >"$agreed" 9>&- || die "nothing ran"
-  [[ $(json d.machine <"$agreed") == "$(</proc/sys/kernel/hostname)" ]] || die "the card names another server; nothing ran"
+    /usr/local/bin/loop-warden root "$run" --config "$WARDEN" </dev/null >"$agreed" 9>&- || die "the warden didn't find a Yes to run"
+  [[ $(json d.machine <"$agreed") == "$(</proc/sys/kernel/hostname)" ]] || die "the card names another server"
   minutes=$(json d.minutes <"$agreed")
-  [[ $minutes =~ ^[0-9]{1,3}$ ]] || die "the warden's answer isn't a command's; nothing ran"
+  [[ $minutes =~ ^[0-9]{1,3}$ ]] || die "the warden's answer isn't a command's"
 
   rm -rf "${at:?}"
   install -d -m 0700 "$at" "$at/files"
@@ -69,11 +76,14 @@ inside() {
     for (const { name, text } of JSON.parse(fs.readFileSync(0, "utf8")).scripts)
       fs.writeFileSync(name, text, { flag: "wx", mode: 0o700 });' <"$agreed"
   json 'd.scripts.map((one) => one.sha256 + "  " + one.name)' <"$agreed" >"$at/digests"
-  [[ ! -s $at/digests ]] || sha256sum --check --strict --quiet "$at/digests" || die "a script isn't the card's; nothing ran"
+  [[ ! -s $at/digests ]] || sha256sum --check --strict --quiet "$at/digests" || die "a script isn't the card's"
 
   # On the disk before the start: whatever happens from here on, it never starts again.
   : >"$at/started"
-  { find "$at" -exec sync {} + && sync "$RUNS"; } || die "couldn't note the start; nothing ran"
+  if ! { find "$at" -exec sync {} + && sync "$RUNS"; }; then
+    rm -f "$at/started"
+    die "couldn't note the start"
+  fi
   # systemd ends all of the unit's processes with it, by force after 10 seconds.
   # shellcheck disable=SC2016 # The unit's shell expands these, not this one.
   systemd-run --quiet --wait --collect --expand-environment=no --unit="$COMMAND" \

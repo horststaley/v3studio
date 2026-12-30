@@ -168,9 +168,13 @@ pub fn agreed(
         .as_object()
         .filter(|data| data.len() == 2)
         .ok_or("the question holds something else than a command and a body")?;
-    // Never serde's words: they quote what the question holds.
-    let command = Command::deserialize(data.get("command").unwrap_or(&Value::Null))
-        .map_err(|_| "the question's command isn't one".to_owned())?;
+    // Never serde's words: they quote what the question holds. Written again it must be the same, since
+    // serde also reads a list of values as a struct.
+    let held = data.get("command").unwrap_or(&Value::Null);
+    let command = Command::deserialize(held)
+        .ok()
+        .filter(|command| json!(command) == *held)
+        .ok_or("the question's command isn't one")?;
     if let Some(name) = command.problem() {
         return Err(format!("the question's {name} isn't one a card can show"));
     }
@@ -369,6 +373,15 @@ mod tests {
             }),
             ("command isn't one", |s| {
                 s.step.request["data"]["command"]["scripts"][0]["mode"] = 1.into();
+            }),
+            ("command isn't one", |s| {
+                let command = &mut s.step.request["data"]["command"];
+                let fields = ["does", "reason", "machine", "words", "scripts", "minutes"];
+                *command = fields.map(|field| command[field].clone()).to_vec().into();
+            }),
+            ("command isn't one", |s| {
+                let script = &mut s.step.request["data"]["command"]["scripts"][0];
+                *script = json!([script["name"], script["text"]]);
             }),
             ("command isn't one", |s| {
                 s.step.request["data"]["command"]["words"] = "reboot".into();
