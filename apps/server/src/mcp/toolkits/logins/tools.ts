@@ -17,17 +17,13 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const LoginsTool = Tool.make("t3_logins", {
   description:
-    "Sign in with a login the owner stored, without ever seeing its password or code. list: the logins, and your open browser tabs. use: ask the owner, on a card their phone signs, to use `login`, saying why in `reason`; the call waits for the answer. With `tabId`, V3 Studio types the login into that tab's page, whose site must be one of the login's; you then press the page's button. When the next page asks for the password or code, call again with the same tab: the same Yes goes on. With `mcpServer`, it saves the login's password as that server's header (default `Authorization: Bearer`), if its address is https on one of the login's sites. Load the page fresh and run no script in it first.",
+    "Sign in with a login the owner stored; you never see its values. Without `login`: lists the logins and your tabs. With it and a plain one-line `reason`, waits for the owner's Yes on a card. `tabId`: types it into that tab's sign-in page. `mcpServer`: saves it as that server's `header` (default `Authorization: Bearer`).",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "use"]),
-    login: Schema.optional(Schema.Int).annotate({ description: "Its `login` from list." }),
-    reason: Schema.optional(Schema.String).annotate({
-      description: "One plain line, at most 300 characters. The owner reads it.",
-    }),
+    login: Schema.optional(Schema.Int),
+    reason: Schema.optional(Schema.String),
     tabId: Schema.optional(TrimmedNonEmptyString),
-    mcpServer: Schema.optional(
-      Schema.Struct({ name: McpServerName, header: Schema.optional(TrimmedNonEmptyString) }),
-    ),
+    mcpServer: Schema.optional(McpServerName),
+    header: Schema.optional(TrimmedNonEmptyString),
   }),
   success: Schema.Struct({
     logins: Schema.optionalKey(
@@ -44,7 +40,7 @@ const LoginsTool = Tool.make("t3_logins", {
     tabs: Schema.optionalKey(
       Schema.Array(Schema.Struct({ tabId: Schema.String, url: Schema.String })),
     ),
-    /** For use: whether anything was typed or saved. */
+    /** For a use: whether anything was typed or saved. */
     done: Schema.optionalKey(Schema.Boolean),
     text: Schema.optionalKey(Schema.String),
   }),

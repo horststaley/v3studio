@@ -191,7 +191,7 @@ const call = (input: Record<string, unknown>) =>
 const use = (more: Record<string, unknown> = {}) =>
   call(
     Object.fromEntries(
-      Object.entries({ action: "use", login: SHOP.id, reason: REASON, tabId: TAB, ...more }).filter(
+      Object.entries({ login: SHOP.id, reason: REASON, tabId: TAB, ...more }).filter(
         ([, value]) => value !== undefined,
       ),
     ),
@@ -203,7 +203,7 @@ const quiet = (value: unknown) => {
 
 it.effect("lists the logins and the thread's tabs, and says when there is no store", () =>
   Effect.gen(function* () {
-    expect(yield* call({ action: "list" }).pipe(Effect.provide(bench().layer))).toEqual({
+    expect(yield* call({}).pipe(Effect.provide(bench().layer))).toEqual({
       logins: [
         {
           login: 3,
@@ -216,7 +216,7 @@ it.effect("lists the logins and the thread's tabs, and says when there is no sto
       tabs: [{ tabId: TAB, url: "https://shop.example/login" }],
     });
     const none = bench({ logins: { store: "missing", logins: [] } });
-    expect(yield* call({ action: "list" }).pipe(Effect.provide(none.layer))).toMatchObject({
+    expect(yield* call({}).pipe(Effect.provide(none.layer))).toMatchObject({
       logins: [],
       text: "This server has no store of logins.",
     });
@@ -383,11 +383,11 @@ it.effect("asks nothing for a login, site, page or reason that can't be used", (
       [{ origin: "https://shop.example:8443" }, {}, "shop.example:8443 is not a site"],
       [{ origin: "http://shop.example" }, {}, "without https"],
       [{}, { login: 9 }, "no such login"],
-      [{}, { login: undefined }, "needs `login` and `reason`"],
+      [{}, { reason: undefined }, "one line"],
       [{}, { reason: "a\n\nSite: other.example" }, "one line"],
       [{}, { reason: "**now**" }, "one line"],
       [{}, { tabId: undefined }, "either `tabId` or `mcpServer`"],
-      [{}, { mcpServer: { name: "orders" } }, "either `tabId` or `mcpServer`"],
+      [{}, { mcpServer: "orders" }, "either `tabId` or `mcpServer`"],
       [{}, { tabId: "a`b" }, "no such tab"],
       [{ thread: "thread:delegated-task:a%3Ab" }, {}, "can't ask for a login itself"],
     ];
@@ -443,7 +443,7 @@ const orders = (url: string, headers: ReadonlyArray<object> = []) => ({
   transport: { type: "http" as const, url, headers },
 });
 const giveKey = (more: Record<string, unknown> = {}) =>
-  use({ tabId: undefined, mcpServer: { name: "orders" }, ...more });
+  use({ tabId: undefined, mcpServer: "orders", ...more });
 
 it.effect("saves a key in an MCP server's settings as a stored secret, on a Yes for it", () =>
   Effect.gen(function* () {
@@ -490,7 +490,7 @@ it.effect("gives a project's own server its key there, in the header it names", 
       } as never,
     });
     yield* Effect.gen(function* () {
-      yield* giveKey({ mcpServer: { name: "orders", header: "X-Api-Key" } });
+      yield* giveKey({ header: "X-Api-Key" });
       expect(seen.uses[0]!.target).toEqual({
         server: "orders",
         header: "X-Api-Key",

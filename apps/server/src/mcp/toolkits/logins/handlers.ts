@@ -264,10 +264,8 @@ const notSaved = (site: string, { name, sites }: LoginSummary) =>
 
 const giveKey = Effect.fn("logins.giveKey")(function* (
   { asker, login, reason }: Asked,
-  {
-    name,
-    header = DEFAULT_HEADER,
-  }: { readonly name: McpServerName; readonly header?: string | undefined },
+  name: McpServerName,
+  header = DEFAULT_HEADER,
 ) {
   const { threadId, projectId } = asker;
   if (!/^[A-Za-z0-9-]{1,64}$/.test(header)) {
@@ -369,22 +367,18 @@ const signIn = Effect.fn("logins.signIn")(function* (
 });
 
 const useLogin = Effect.fn("logins.use")(function* (input: {
-  readonly login?: number | undefined;
+  readonly login: number;
   readonly reason?: string | undefined;
   readonly tabId?: string | undefined;
-  readonly mcpServer?:
-    | { readonly name: McpServerName; readonly header?: string | undefined }
-    | undefined;
+  readonly mcpServer?: McpServerName | undefined;
+  readonly header?: string | undefined;
 }) {
   const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
     Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "t3_logins")),
   );
   const { caller } = yield* readCaller();
   if (caller === undefined) return yield* unavailable();
-  if (input.login === undefined || input.reason === undefined) {
-    return yield* invalid("use needs `login` and `reason`.");
-  }
-  const reason = input.reason.trim();
+  const reason = input.reason?.trim() ?? "";
   if (!showsAsWritten(reason, REASON_LIMIT)) return yield* invalid(REASON_RULE);
   const { id: threadId, projectId } = caller;
   if (!showsAsWritten(threadId)) {
@@ -395,7 +389,7 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   const { logins } = yield* (yield* LoginStore.LoginStore).list.pipe(Effect.mapError(refused));
   const login = logins.find(({ id }) => id === input.login);
   if (login === undefined) {
-    return yield* invalid("There is no such login. The action list shows them.");
+    return yield* invalid("There is no such login. A call without `login` lists them.");
   }
   const project = yield* (yield* Project.ProjectService)
     .getById(projectId)
@@ -416,8 +410,9 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
       yield* signIn(asked, { threadId, tabId, agentSessionId: hostAssignmentKey(scope) }),
     );
   }
-  if (mcpServer !== undefined && tabId === undefined) return told(yield* giveKey(asked, mcpServer));
-  return yield* invalid("use needs either `tabId` or `mcpServer`.");
+  if (mcpServer !== undefined && tabId === undefined)
+    return told(yield* giveKey(asked, mcpServer, input.header));
+  return yield* invalid("A use needs either `tabId` or `mcpServer`.");
 });
 
 const list = Effect.gen(function* () {
@@ -443,8 +438,8 @@ const list = Effect.gen(function* () {
 export const layer = McpToolAccess.toLayer(LoginsToolkit, {
   t3_logins: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      if (input.action === "list") return yield* list;
-      return yield* useLogin(input);
+      if (input.login === undefined) return yield* list;
+      return yield* useLogin({ ...input, login: input.login });
     }),
   ),
 });
