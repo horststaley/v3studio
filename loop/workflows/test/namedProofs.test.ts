@@ -1,0 +1,525 @@
+// Proofs in an Aristotle project the settings name for a code folder, and the runs a ticket asks
+// for, end to end against the fake Aristotle CLI: no real run, key or credit.
+import { describe, expect, it } from "vite-plus/test";
+
+import { branchOf } from "../lib/decide.ts";
+import {
+  BASE,
+  builds,
+  dispatches,
+  type FakeProject,
+  type FakeTask,
+  issue,
+  REPO,
+  reviews,
+  runTicket,
+  type Scenario,
+  sha,
+  type Turn,
+  type World,
+} from "./harness.ts";
+
+const H1 = sha("first push");
+const H2 = sha("second push");
+const OTHER = sha("the other ticket's push");
+
+const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
+const RING_BEFORE = "int ring_push(struct ring *r, int v) { return -1; }\n";
+const HEADER = "struct ring { int head; int data[8]; };\n";
+const PARSE = "int parse(const char *s) { return s[0]; }\n";
+const PARSE_BEFORE = "int parse(const char *s) { return 0; }\n";
+
+const RING_PROJECT = "aaaaaaaa-0000-4000-8000-000000000001";
+const FOLDERS = [{ folder: "src", id: RING_PROJECT, name: "Ring proofs" }];
+
+/** The project the settings name, as an earlier ticket left it. */
+const ringProject = (over: Partial<FakeProject> = {}): FakeProject => ({
+  id: RING_PROJECT,
+  name: "Ring proofs",
+  conversation: true,
+  files: { "src/ring.c": RING_BEFORE, "src/ring.h": HEADER },
+  properties: [{ declaration_id: "d-old", name: "ring_pop_in_bounds", outcome: "proved" }],
+  ...over,
+});
+
+const OFFER = {
+  worth: true,
+  why: "ring_push indexes an array with a counter.",
+  files: ["src/ring.c"],
+  context: ["src/ring.h"],
+  properties: ["ring_push never writes past the end of data."],
+};
+
+const proved = (name = "ring_push_in_bounds"): FakeTask => ({
+  result: {
+    status: "COMPLETE",
+    summary: "Proved ring_push stays in bounds.",
+    properties: [{ name, outcome: "proved" }],
+  },
+});
+const refuted: FakeTask = {
+  result: {
+    status: "COMPLETE",
+    summary: `ring_push writes data[8]. See https://aristotle.harmonic.fun/projects/${RING_PROJECT}.`,
+    properties: [
+      {
+        name: "ring_push_in_bounds",
+        outcome: "refuted",
+        evidence_message: "head = 8 writes data[8]",
+        states: "For every head, ring_push writes only inside data.",
+        at: "src/ring.c",
+      },
+    ],
+  },
+};
+
+type Agent = (turn: Turn, world: World) => unknown;
+
+const scenario = ({
+  script = [proved()],
+  agent,
+  prove,
+  aristotle,
+  github,
+  answer,
+  ...rest
+}: Partial<Scenario> & {
+  readonly script?: ReadonlyArray<FakeTask>;
+  readonly agent?: Agent;
+  readonly prove?: Record<string, unknown>;
+}): Scenario => {
+  const heads = [H1, H2];
+  let pushed = 0;
+  /** The heads the gate was asked about: it wants the owner's Merge for each. */
+  const gated = new Set<string>();
+  return {
+    agent: (turn, world) => {
+      const own = agent?.(turn, world);
+      if (own !== undefined) return own;
+      if (turn.step === "dispatch") return dispatches();
+      if (turn.step === "build" || turn.step.startsWith("fix/"))
+        return builds(world, turn, heads[pushed++]!);
+      if (/^proof\/\d+\/offer$/.test(turn.step)) return OFFER;
+      return reviews(world, turn, "approve");
+    },
+    answer: (name, world, ticket) =>
+      answer?.(name, world, ticket) ??
+      (/^proof\/\d+\/ask/.test(name)
+        ? "Prove it"
+        : /^spec\/ask/.test(name)
+          ? "Check it"
+          : name.startsWith("merge/")
+            ? "Merge"
+            : undefined),
+    project: { prove: { wait: "1 hour", watch: "1 second", folders: FOLDERS, ...prove } },
+    warden: {
+      gate: ({ head }) => {
+        const asked = gated.has(head);
+        gated.add(head);
+        return asked
+          ? { allow: true, reasons: ["the owner answered merge"] }
+          : { allow: false, reasons: ["the owner answered no merge question for this head"] };
+      },
+    },
+    github: (state) => {
+      state.changed = ["src/ring.c", "README.md"];
+      state.files.set("src/ring.c", RING);
+      state.files.set("src/ring.h", HEADER);
+      github?.(state);
+    },
+    aristotle: { projects: [ringProject()], ...aristotle, script },
+    ...rest,
+  };
+};
+
+const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
+  ended.steps.map((step) => step.name);
+const sends = (world: World) =>
+  (world.aristotle()?.calls ?? []).filter(
+    (call) => (call[0] === "submit" || call[0] === "continue") && !call.includes("--dry-run"),
+  );
+const comments = (world: World, pr = 7) =>
+  (world.github.comments.get(pr) ?? []).map((comment) => comment.body);
+const card = (world: World, name: string, ticket?: string) =>
+  world.answered.find((each) => each.name === name && each.ticket === ticket)!.request as {
+    title: string;
+    data: { body: string };
+    links?: ReadonlyArray<{ url: string }>;
+  };
+const project = (world: World, id = RING_PROJECT) =>
+  world.aristotle()!.projects.find((each) => each.id === id)!;
+const prompt = (ended: { world: World }, step: string) =>
+  ended.world.turns.find((turn) => turn.step === step)!.prompt;
+/** Whatever the pull request, the ticket and the agents get names nothing of Aristotle's. */
+const namesNothing = (world: World) => {
+  const all = [
+    ...comments(world),
+    ...world.ticketComments,
+    ...world.turns.map((turn) => turn.prompt),
+  ].join("\n");
+  expect(all).not.toContain(RING_PROJECT);
+  expect(all).not.toMatch(/https?:\/\/aristotle/);
+  expect(all).not.toContain("Ring proofs");
+};
+
+describe("a proof of files in a folder whose Aristotle project the settings name", () => {
+  it("continues that project for a ticket new to it, sending again the file that is older there", async () => {
+    const ended = await runTicket(
+      scenario({
+        aristotle: {
+          script: [],
+          projects: [
+            ringProject({
+              files: {
+                "src/ring.c": RING_BEFORE,
+                "src/ring.h": HEADER,
+                "src/parse.c": PARSE_BEFORE,
+                "src/Proofs.lean": "theorem t : True := trivial\n",
+                "src/gone.c": "int gone;\n",
+                "docs/ring.md": "Old words.\n",
+              },
+            }),
+          ],
+        },
+        github: (state) => {
+          state.files.set("src/parse.c", PARSE);
+          state.files.set("docs/ring.md", "New words.\n");
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world).map(([command, id]) => [command, id])).toEqual([
+      ["continue", RING_PROJECT],
+    ]);
+    const [task] = project(ended.world).tasks;
+    expect(task!.files["src/ring.c"]).toBe(RING);
+    expect(task!.files["src/parse.c"]).toBe(PARSE);
+    expect(task!.prompt).toContain(
+      "The project held older versions of these files, which are sent again as they are at that commit: src/parse.c.",
+    );
+    expect(task!.prompt).toContain("leave them out of what you check: src/gone.c.");
+    const { data, links } = card(ended.world, "proof/1/ask");
+    expect(data.body).toContain("It continues the Aristotle project “Ring proofs”");
+    expect(data.body).toContain("Also sent, as the project holds older versions of them:");
+    expect(data.body).toContain("src/parse.c");
+    expect(data.body).toContain("src/gone.c");
+    expect(data.body).toContain("docs/ring.md");
+    expect(links).toEqual([
+      { label: "The project on Aristotle", url: `https://aristotle.test/${RING_PROJECT}` },
+    ]);
+    // The older ticket's property is no result of this proof.
+    const [comment] = comments(ended.world);
+    expect(comment).toContain("ring_push_in_bounds");
+    expect(comment).toMatch(/earlier[\s\S]*ring_pop_in_bounds/i);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("1 proved");
+    namesNothing(ended.world);
+  });
+
+  it.each([
+    ["Aristotle doesn't give the project's files", { archives: "refused" as const }, false],
+    ["GitHub cuts its list of the files short", {}, true],
+  ])("runs but never counts for the head when %s", async (_, aristotle, cut) => {
+    const ended = await runTicket(
+      scenario({
+        script: [refuted],
+        aristotle: { projects: [ringProject()], ...aristotle, script: [] },
+        github: (state) => {
+          state.cutTree = cut;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world, "proof/1/ask").data.body).toContain(
+      "The loop couldn't tell whether the project's other files are as they are at this version",
+    );
+    expect(comments(ended.world)[0]).toContain(`This is no proof of ${H1}.`);
+    // Its refutation may be of older files, so it sends nothing back.
+    expect(steps(ended)).not.toContain("fix/1");
+    expect(card(ended.world, `merge/${H1}`).title).toContain("No proof of this version");
+  });
+
+  it("goes as before for files outside every named folder, and for files in two projects", async () => {
+    const ended = await runTicket(
+      scenario({ prove: { folders: [{ ...FOLDERS[0]!, folder: "lib" }] } }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world).map(([command]) => command)).toEqual(["submit"]);
+    expect(steps(ended).filter((name) => /turn|look/.test(name))).toEqual([]);
+  });
+
+  it("says why it can't be used when the login can't change it, and goes on to the merge", async () => {
+    const ended = await runTicket(
+      scenario({ aristotle: { script: [], projects: [ringProject({ readOnly: true })] } }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toEqual([]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("No proof: couldn't look at");
+  });
+});
+
+describe("taking turns in one Aristotle project", () => {
+  const second = {
+    ...issue,
+    key: "GEN-90",
+    displayKey: "GEN-90",
+    title: "Add another thing",
+    url: "https://linear.app/team/issue/GEN-90",
+  } as typeof issue;
+
+  it("runs two tickets' proofs one after the other, the second saying what it waits for", async () => {
+    const ended = await runTicket(
+      scenario({
+        beside: second,
+        script: [
+          { ...proved("first_in_bounds"), hold: true, endOnWatch: 2 },
+          { ...proved("second_in_bounds"), hold: true, endOnWatch: 2 },
+        ],
+        agent: (turn, world) => {
+          if (turn.ticket !== "GEN-90") return undefined;
+          if (turn.step === "build") {
+            world.github.pulls.set(8, {
+              number: 8,
+              state: "open",
+              merged: false,
+              head: OTHER,
+              headRef: branchOf(second),
+              headRepo: REPO,
+              base: "main",
+            });
+            return { pr: 8, head: OTHER };
+          }
+          return turn.step.startsWith("review/")
+            ? { verdict: "approve", head: OTHER, findings: [] }
+            : undefined;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.second?.run.status).toBe("completed");
+    const { tasks } = project(ended.world);
+    expect(tasks).toHaveLength(2);
+    // No send came before the run before it had ended.
+    const calls = ended.world.aristotle()!.calls;
+    const [one, two] = calls.flatMap(([command], at) =>
+      command === "continue" && !calls[at]!.includes("--dry-run") ? [at] : [],
+    );
+    const watches = calls.flatMap((call, at) => (call.includes("--non-interactive") ? [at] : []));
+    expect(watches.filter((at) => at > one! && at < two!)).toHaveLength(2);
+    expect(watches.filter((at) => at > two!)).toHaveLength(2);
+    expect(watches.filter((at) => at < one!)).toEqual([]);
+    // Whichever came second said whose run it waits for.
+    const waits = [ended, ended.world.second!].flatMap(({ steps: all }, at) =>
+      all.flatMap((step) =>
+        step.name === "proof/1/turn" && step.result !== null ? [[at, step.result]] : [],
+      ),
+    );
+    expect(waits.length).toBeLessThanOrEqual(1);
+    for (const [at, ticket] of waits) expect(ticket).toBe(at === 0 ? "GEN-90" : "GEN-89");
+    // Each result counts only its own.
+    expect(comments(ended.world, 7)).toHaveLength(1);
+    expect(comments(ended.world, 8)).toHaveLength(1);
+  });
+
+  it("waits for a run someone else has going there, then looks at the files as that left them", async () => {
+    const ended = await runTicket(
+      scenario({
+        aristotle: {
+          script: [],
+          projects: [
+            ringProject({ otherRun: { looks: 2, files: { "src/parse.c": "int old;\n" } } }),
+          ],
+        },
+        github: (state) => {
+          state.files.set("src/parse.c", PARSE);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).toContain("proof/1/look/again/3");
+    expect(card(ended.world, "proof/1/ask").data.body).toContain("src/parse.c");
+    expect(sends(ended.world)).toHaveLength(1);
+  });
+
+  it("asks the owner about a run paused there once the wait is over, and can go on without", async () => {
+    const ended = await runTicket(
+      scenario({
+        prove: { wait: "1 second" },
+        aristotle: {
+          script: [],
+          projects: [ringProject({ otherRun: { looks: 1000, status: "PAUSED" } })],
+        },
+        answer: (name) => (name.endsWith("/late") ? "Go on without it" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const late = ended.world.answered.find(({ name }) => name.endsWith("/late"))!;
+    expect(card(ended.world, late.name).title).toContain("still waits for you");
+    expect(sends(ended.world)).toEqual([]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("another run was still going");
+  });
+
+  it("sends nothing to a project that changed after the owner's yes, looks again and asks no second time", async () => {
+    const ended = await runTicket(
+      scenario({ aristotle: { script: [], projects: [ringProject({ changesAtLook: 2 })] } }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).toContain("proof/1/start/2");
+    expect(ended.world.answered.map(({ name }) => name)).toEqual(["proof/1/ask", `merge/${H1}`]);
+    expect(sends(ended.world)).toHaveLength(1);
+  });
+
+  it("a restart while the proof runs sends nothing twice, and keeps its turn", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [{ ...proved(), hold: true, endOnWatch: 3 }],
+        restart: { when: (fake) => (fake.projects[0]?.tasks[0]?.watches ?? 0) >= 1 },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toHaveLength(1);
+    expect(project(ended.world).tasks).toHaveLength(1);
+    expect(comments(ended.world)).toHaveLength(1);
+  });
+
+  it("a restart while it waits for its turn sends once, after the wait", async () => {
+    const ended = await runTicket(
+      scenario({
+        aristotle: { script: [], projects: [ringProject({ otherRun: { looks: 3 } })] },
+        restart: {
+          when: (fake) => fake.calls.filter((call) => call[0] === "show").length >= 2,
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toHaveLength(1);
+  });
+});
+
+describe("a run the ticket asks for before the build", () => {
+  const SPEC = {
+    files: ["src/ring.c"],
+    context: ["src/ring.h"],
+    properties: ["ring_push never writes past the end of data."],
+  };
+  const asksSpec: Agent = (turn) =>
+    turn.step === "dispatch" ? { ...dispatches(), spec: SPEC } : undefined;
+  const nothingWorth: Agent = (turn) =>
+    asksSpec(turn, undefined as never) ??
+    (turn.step.endsWith("/offer")
+      ? { worth: false, why: "Nothing new.", files: [], context: [], properties: [] }
+      : undefined);
+
+  it.each([
+    ["in the project the settings name", FOLDERS, "continue"],
+    ["in a project of its own", [], "submit"],
+  ])(
+    "checks the base first, %s, and gives the builder all it found",
+    async (_, folders, command) => {
+      const ended = await runTicket(
+        scenario({ script: [refuted], agent: nothingWorth, prove: { folders } }),
+      );
+      expect(ended.run.status).toBe("completed");
+      const names = steps(ended);
+      expect(names.indexOf("spec/result")).toBeGreaterThan(-1);
+      expect(names.indexOf("spec/result")).toBeLessThan(names.indexOf("build"));
+      expect(sends(ended.world).map(([sent]) => sent)).toEqual([command]);
+      const asked = card(ended.world, "spec/ask");
+      expect(asked.title).toBe(
+        "Use Aristotle credits to check src/ring.c for GEN-89 before the build?",
+      );
+      expect(asked.data.body).toContain(SPEC.properties[0]);
+      expect(asked.data.body).toContain("GEN-89 asks for this.");
+      const sent = ended.world.aristotle()!.projects.at(-1)!.tasks[0]!;
+      expect(sent.prompt).toContain(`as they are at commit ${BASE}`);
+      const build = prompt(ended, "build");
+      expect(build).toContain("1. ring_push_in_bounds: refuted, at src/ring.c:12");
+      expect(build).toContain("States: For every head, ring_push writes only inside data.");
+      expect(build).toContain("Why: head = 8 writes data[8]");
+      expect(build).toContain("fix the bug in this pull request");
+      // An earlier ticket's property isn't among them.
+      expect(build).not.toContain("ring_pop_in_bounds");
+      expect(prompt(ended, "review/1/reviewer-1")).toContain("ring_push_in_bounds: refuted");
+      // There was no pull request yet to say it on.
+      expect(comments(ended.world)).toEqual([]);
+      namesNothing(ended.world);
+    },
+  );
+
+  it("builds without it when the owner skips, and tells the builder why", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: nothingWorth,
+        answer: (name) => (name === "spec/ask" ? "Skip" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toEqual([]);
+    expect(prompt(ended, "build")).toContain(
+      "There are no results from it: the owner said no to it.",
+    );
+  });
+
+  it("comes before the proof of the finished change, which goes on in the same project", async () => {
+    const ended = await runTicket(
+      scenario({ script: [refuted, proved()], agent: asksSpec, prove: { folders: [] } }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world).map(([command]) => command)).toEqual(["submit", "continue"]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("1 proved");
+  });
+
+  it("is asked of the planner only in a project that proves", async () => {
+    const proves = await runTicket(scenario({ agent: nothingWorth, script: [refuted] }));
+    expect(prompt(proves, "dispatch")).toContain("submit `spec`");
+    const plain = await runTicket(scenario({ project: {}, agent: asksSpec }));
+    expect(plain.run.status).toBe("completed");
+    expect(prompt(plain, "dispatch")).not.toContain("Aristotle");
+    expect(steps(plain).some((name) => name.startsWith("spec/"))).toBe(false);
+  });
+});
+
+describe("a proof the ticket asks for", () => {
+  it("is offered of the files it names at the approved head, though the change is only docs", async () => {
+    const ended = await runTicket(
+      scenario({
+        github: (state) => {
+          state.changed = ["docs/ring.md"];
+        },
+        agent: (turn) =>
+          turn.step === "dispatch"
+            ? {
+                ...dispatches(),
+                proof: {
+                  files: ["src/ring.c"],
+                  context: ["src/ring.h"],
+                  properties: ["ring_push never writes past the end of data."],
+                },
+              }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // The builder isn't asked for an offer: the ticket said what to prove.
+    expect(steps(ended)).not.toContain("proof/1/offer");
+    const asked = card(ended.world, "proof/1/ask");
+    expect(asked.title).toBe("Use Aristotle credits to prove src/ring.c for GEN-89?");
+    expect(asked.data.body).toContain("ring_push never writes past the end of data.");
+    expect(asked.data.body).toContain("GEN-89 asks for this.");
+    expect(sends(ended.world)).toHaveLength(1);
+    expect(comments(ended.world)[0]).toContain(`Aristotle checked src/ring.c at ${H1}.`);
+    expect(prompt(ended, "build")).toContain("the run asks the owner whether Aristotle proves");
+  });
+
+  it("leaves out one that names no files, and offers a proof as for any ticket", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: (turn) =>
+          turn.step === "dispatch"
+            ? { ...dispatches(), proof: { files: [], context: [], properties: ["It is right."] } }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).toContain("proof/1/offer");
+  });
+});

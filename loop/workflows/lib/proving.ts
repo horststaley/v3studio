@@ -1,7 +1,7 @@
-// The proof steps of a ticket run: once every reviewer approves a head, the builder says whether
-// part of it is worth proving; with the owner's yes, Aristotle proves it at that exact head, the
-// builder or the owner answers its questions, and the result goes on the PR. Every call to the
-// world is a step, so a restart replays what was journaled and only reads again where it was.
+// A ticket's runs on Aristotle, each with the owner's yes: the proof of a head every reviewer
+// approved, which the builder offers or the ticket asks for, and the check of the base branch a
+// ticket can ask for before the build. Every call to the world is a step, so a restart replays
+// what was journaled and only reads again where it was.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +12,7 @@ import {
   type Instruction,
   ownerSays,
   quoted,
+  type Spec,
   type Templates,
   type Ticket,
   ticketChanged,
@@ -23,19 +24,23 @@ import * as keys from "./keys.ts";
 import * as proof from "./proof.ts";
 import { type Project, PROOF_WATCH, span } from "./projects.ts";
 import {
+  type Asked,
+  CommitId,
   Offer,
   ProofChecked,
   ProofMissing,
   type ProofProgress,
+  ProofReady,
   ProofReply,
   ProofStarted,
   ProofWatched,
   ProofBefore,
   Pull,
+  SpecResults,
 } from "./schemas.ts";
 import { ARISTOTLE, kept, saved } from "./words.ts";
 
-const { step, agent, sleep, store } = T3;
+const { step, agent, sleep, store, within } = T3;
 
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
@@ -79,6 +84,8 @@ const CONFIRM = "10 minutes";
 const CONFIRM_WAIT = "1 minute";
 /** How long the run waits before sending again an answer Aristotle surely didn't take. */
 const RESEND = "20 seconds";
+/** How many times a proof asks to send to a project that changed between the look and the send. */
+const TRIES = 5;
 
 /** The shorter of two times, in milliseconds. */
 const shorter = (one: string, other: string) =>
@@ -91,11 +98,12 @@ interface At {
   readonly repo: string;
   readonly base: string;
   readonly branch: string;
-  readonly pr: number;
+  /** Absent before the build. */
+  readonly pr?: number | undefined;
   readonly head: string;
 }
 
-/** The builder's brief, with nothing to build: the plan is the reviewers' approval. */
+/** The builder's brief, with nothing to build: the plan says where the pull request stands. */
 const filled = (
   templates: Templates,
   ticket: Ticket,
@@ -105,13 +113,19 @@ const filled = (
   fill(templates.builder, {
     ...ticketValues(ticket, at.repo, at.base),
     branch: at.branch,
-    plan: quoted(`Pull request #${at.pr} is built, and every reviewer approved ${at.head}.`),
+    plan: quoted(
+      at.pr === undefined
+        ? `Nothing is built yet. Aristotle first checks the code as it is at ${at.head}.`
+        : `Pull request #${at.pr} is built, and every reviewer approved ${at.head}.`,
+    ),
   }) +
   ownerSays(instructions) +
   ticketChanged(ticket, instructions);
 
 const checkout = (at: At) =>
-  `Read ${at.repo}#${at.pr} at exactly ${at.head}: fetch it if this checkout isn't there (\`git fetch origin ${at.head}\`), and compare it with \`origin/${at.base}\` without changing the checkout.`;
+  at.pr === undefined
+    ? `Read ${at.repo} at exactly ${at.head}: fetch it if this checkout isn't there (\`git fetch origin ${at.head}\`), without changing the checkout.`
+    : `Read ${at.repo}#${at.pr} at exactly ${at.head}: fetch it if this checkout isn't there (\`git fetch origin ${at.head}\`), and compare it with \`origin/${at.base}\` without changing the checkout.`;
 
 const offerBrief = (
   templates: Templates,
@@ -163,8 +177,10 @@ interface Proving {
   readonly watch: string;
   readonly watchBefore: string;
   readonly runId: string;
-  readonly number: number;
-  readonly pr: string;
+  /** The Aristotle project of each code folder the settings name one for. */
+  readonly folders: ReadonlyArray<proof.FolderProject>;
+  /** The proof of the finished pull request the ticket asks for, in place of the builder's offer. */
+  readonly asked: Asked | undefined;
   /** The ticket as the run has it now. */
   readonly ticket: () => Ticket;
   readonly branch: string;
@@ -174,6 +190,29 @@ interface Proving {
   readonly builder: string;
   /** Keeps the worktree the server made for an agent's thread, for the cleanup. */
   readonly remember: (thread: { readonly worktree?: string | undefined }) => Remembered;
+}
+
+/** The run's pull request: its number, and its name on cards. */
+export interface PullName {
+  readonly number: number;
+  readonly pr: string;
+}
+
+/** One run on Aristotle: the proof of an approved head, or a check of the base before the build. */
+interface Job {
+  readonly purpose: proof.Purpose;
+  /** What its steps' names start with: never `review/`, which the warden counts as reviews. */
+  readonly at: string;
+  readonly head: string;
+  readonly group?: string | undefined;
+  /** Absent before the build. */
+  readonly pull?: PullName | undefined;
+}
+
+/** How a job's steps show together: under its round, and from the owner's yes on as one row. */
+interface Rows {
+  readonly group?: string;
+  readonly section?: { readonly text: string; readonly stopped: string };
 }
 
 /** The project a proof went to, its task, and the paths it was confirmed to hold. */
@@ -207,10 +246,24 @@ type Plan =
       readonly before: NonNullable<typeof ProofBefore.Type>;
       /** Those of its properties the result and the numbers count as an earlier proof's. */
       readonly reported: NonNullable<typeof ProofBefore.Type>["properties"];
+      /** For a project the settings name, which other tickets' proofs go to as well. */
+      readonly named?: Named;
     };
 
+/** A project the settings name, as the run last looked at it. */
+interface Named extends proof.Differs {
+  readonly name: string;
+  readonly seen: string;
+  /** Why the run can't tell which of its files are older; null when it can. */
+  readonly unsure: string | null;
+}
+
 /** How a head's proof went. Only `ended` with refuted properties sends work back. */
-type Proven =
+type Proven = Came & {
+  /** It was for a project the settings name, which no later proof takes for the run's own. */
+  readonly named?: true;
+};
+type Came =
   | { readonly kind: "none" }
   | { readonly kind: "moved" }
   | { readonly kind: "skipped" }
@@ -229,6 +282,8 @@ type Proven =
       readonly kind: "ended";
       readonly sent: Sent;
       readonly result: proof.View;
+      /** What a check before the build found, whole. */
+      readonly results?: SpecResults;
       /** The PR moved on, or closed, while Aristotle refuted something at this head. */
       readonly moved?: boolean;
     };
@@ -279,22 +334,31 @@ const Changed = Schema.Struct({
  */
 const gather = Effect.fn("gather")(function* (
   ctx: Proving,
-  head: string,
+  job: Job,
   offer: proof.Offered,
-  changed: ReadonlyArray<string>,
-  continued = false,
+  changed: ReadonlyArray<string> | null,
+  plan?: Plan,
 ) {
-  const named = proof.pathProblems(offer.files, offer.context, changed);
-  if (named.length > 0) return { state: "refused" as const, problems: named };
-  const { read, problems } = yield* github.filesAt(ctx.p.github, ctx.p.repo, head, [
+  const differs = plan?.kind === "continue" ? plan.named : undefined;
+  const older = differs?.older ?? [];
+  const wrong = proof.pathProblems(offer.files, offer.context, changed, older);
+  if (wrong.length > 0) return { state: "refused" as const, problems: wrong };
+  const { read, problems } = yield* github.filesAt(ctx.p.github, ctx.p.repo, job.head, [
     ...offer.files,
     ...offer.context,
+    ...older,
   ]);
   const bytes = read.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0);
   const prompt = proof.proofPrompt(
-    { repo: ctx.p.repo, pr: ctx.number, head, ticket: ctx.ticket().displayKey },
+    {
+      repo: ctx.p.repo,
+      pr: job.pull?.number,
+      head: job.head,
+      ticket: ctx.ticket().displayKey,
+    },
     offer,
-    continued,
+    plan?.kind !== "continue" ? false : differs === undefined ? "own" : "named",
+    differs,
   );
   const all = [
     ...problems,
@@ -352,8 +416,9 @@ const lookFor = Effect.fn("lookFor")(function* (ctx: Proving, name: string, plan
     return yield* aristotle.findByName(ctx.config, projectName(ctx, name));
   }
   const ids = yield* aristotle.taskIds(ctx.config, plan.earlier.project);
-  const task = ids?.find((id) => !plan.before.tasks.includes(id));
-  return task === undefined
+  const [task, ...others] = (ids ?? []).filter((id) => !plan.before.tasks.includes(id));
+  // With more than one new, the owner sent something there too: the run can't tell which is its own.
+  return task === undefined || others.length > 0
     ? ({ state: "unknown" } as const)
     : ({
         state: "started",
@@ -371,7 +436,7 @@ const planFor = Effect.fn("planFor")(function* (
   last: Last,
   unsent: ReadonlySet<string>,
   paths: ReadonlyArray<string>,
-  group: string,
+  rows: Rows,
 ) {
   if (last === undefined) {
     return {
@@ -394,7 +459,7 @@ const planFor = Effect.fn("planFor")(function* (
     stepName,
     {
       returns: ProofBefore,
-      label: { title: "Reading the last proof's project on Aristotle", group, ...kept },
+      label: { title: "Reading the last proof's project on Aristotle", ...rows, ...kept },
     },
     Effect.gen(function* () {
       const tasks = yield* aristotle.taskIds(ctx.config, last.project);
@@ -421,23 +486,142 @@ const planFor = Effect.fn("planFor")(function* (
   } satisfies Plan;
 });
 
+/** The turn in an Aristotle project the settings name, as its holder notes it. */
+const turnIn = (project: string) =>
+  store.entry(
+    keys.proofTurn(project),
+    Schema.Struct({ run: Schema.String, ticket: Schema.String }),
+  );
+const turnsOf = (runId: string) =>
+  store.entry(keys.proofTurnsOf(runId), Schema.Array(Schema.String));
+
+const takeTurn = (ctx: Proving, project: string) =>
+  Effect.andThen(
+    turnsOf(ctx.runId).update((all) => [...new Set([...Option.getOrElse(all, () => []), project])]),
+    turnIn(project).set({ run: ctx.runId, ticket: ctx.ticket().displayKey }),
+  );
+
+const leaveTurn = Effect.fn("leaveTurn")(function* (runId: string, project: string) {
+  const turn = turnIn(project);
+  if (Option.exists(yield* turn.get, ({ run }) => run === runId)) yield* turn.delete;
+});
+
+/** Forgets the turns a run took, once it ended. */
+export const leaveTurns = Effect.fn("leaveTurns")(function* (runId: string) {
+  const taken = turnsOf(runId);
+  for (const project of Option.getOrElse(yield* taken.get, (): ReadonlyArray<string> => [])) {
+    yield* leaveTurn(runId, project);
+  }
+  yield* taken.delete;
+});
+
+/** The plan that continues the project the settings name, as `found` has it. */
+const continuing = (
+  project: string,
+  name: string,
+  found: ProofReady & { readonly state: "ready" },
+  unsent: ReadonlySet<string>,
+) =>
+  ({
+    kind: "continue",
+    why: `It continues the Aristotle project “${name}”, which your settings name for this code folder. The project keeps its earlier properties: the result says which may be from an earlier version of the code.`,
+    earlier: {
+      project,
+      task: found.task,
+      paths: [],
+      updated: found.updated,
+      url: found.url,
+    },
+    before: found.before,
+    reported: found.before.properties.filter((property) => !unsent.has(property.id)),
+    named: {
+      name,
+      seen: found.seen,
+      older: found.older,
+      absent: found.absent,
+      stale: found.stale,
+      unsure: found.unsure,
+    },
+  }) satisfies Plan;
+
+/**
+ * An Aristotle project the settings name, as it stands: whether something runs there, whoever
+ * started it, and which of its files aren't as they are at the job's head.
+ */
+const ready = Effect.fn("ready")(function* (
+  ctx: Proving,
+  job: Job,
+  project: string,
+  offer: proof.Offered,
+  changed: ReadonlyArray<string> | null,
+) {
+  const now = yield* aristotle.projectNow(ctx.config, project);
+  if (now.state === "busy")
+    return { state: "busy", paused: now.paused, url: now.url } satisfies ProofReady;
+  if (now.state !== "idle") return { state: now.state, why: now.why } satisfies ProofReady;
+  const tasks = yield* aristotle.taskIds(ctx.config, project);
+  const properties = yield* aristotle.propertiesOf(ctx.config, project);
+  const questions = yield* aristotle.openIds(ctx.config, project, now.task);
+  if (tasks === null || properties === null) {
+    return {
+      state: "unread",
+      why: "Aristotle didn't list that project's tasks and properties",
+    } satisfies ProofReady;
+  }
+  const held = now.hasFiles ? yield* aristotle.filesHeld(ctx.config, project) : { files: {} };
+  const tree = yield* github.treeAt(ctx.p.github, ctx.p.repo, job.head);
+  const unsure =
+    "unread" in held
+      ? `Aristotle's CLI didn't give the project's files (${held.unread})`
+      : tree.cut
+        ? "the repository has more files than GitHub lists at once"
+        : null;
+  const differs =
+    "unread" in held || tree.cut
+      ? { older: [], absent: [], stale: [] }
+      : proof.differing(held.files, tree.files, [...offer.files, ...offer.context]);
+  const found = {
+    state: "ready",
+    seen: now.seen,
+    task: now.task,
+    updated: now.updated,
+    url: now.url,
+    before: { tasks, properties, ...(questions === null ? {} : { questions }) },
+    ...differs,
+    unsure,
+  } satisfies ProofReady;
+  if (differs.older.length === 0) return found;
+  // The older files go along, so they pass the same checks before the owner is asked.
+  const gathered = yield* gather(
+    ctx,
+    job,
+    offer,
+    changed,
+    continuing(project, "", found, new Set()),
+  );
+  return gathered.state === "refused"
+    ? ({ state: "refused", problems: gathered.problems } satisfies ProofReady)
+    : found;
+});
+
 /**
  * Sends the proof once, however often the step runs: the run notes the send before it goes, and
- * a try after a send looks for it on Aristotle rather than sending again.
+ * a try after a send looks for it on Aristotle rather than sending again. Nothing goes to a project
+ * the settings name that changed since the run looked at it.
  */
 const send = Effect.fn("send")(function* (
   ctx: Proving,
   name: string,
-  head: string,
+  job: Job,
   offer: proof.Offered,
-  changed: ReadonlyArray<string>,
+  changed: ReadonlyArray<string> | null,
   plan: Plan,
 ) {
   const noted = store.entry(keys.proofStarts(ctx.runId), Schema.Array(Schema.String));
   const found = () => lookFor(ctx, name, plan);
   const before = Option.getOrElse(yield* noted.get, (): ReadonlyArray<string> => []);
   if (before.includes(name)) return yield* found();
-  const gathered = yield* gather(ctx, head, offer, changed, plan.kind === "continue");
+  const gathered = yield* gather(ctx, job, offer, changed, plan);
   if (gathered.state === "refused") {
     return { state: "refused" as const, why: gathered.problems.join("; ") };
   }
@@ -460,6 +644,13 @@ const send = Effect.fn("send")(function* (
           state: "refused" as const,
           why: `Aristotle's CLI would send ${listed.join(", ") || "nothing"}, not ${meant.join(", ")}`,
         };
+      }
+      if (plan.kind === "continue" && plan.named !== undefined) {
+        // Last of all: the owner, or another tool of theirs, may use the project meanwhile.
+        const now = yield* aristotle.projectNow(ctx.config, plan.earlier.project);
+        if (now.state !== "idle" || now.seen !== plan.named.seen) {
+          return { state: "changed" as const };
+        }
       }
       yield* noted.update((names) => [...Option.getOrElse(names, () => []), name]);
       const sent =
@@ -487,14 +678,15 @@ const send = Effect.fn("send")(function* (
 const confirm = Effect.fn("confirm")(function* (
   ctx: Proving,
   stepName: string,
-  head: string,
+  job: Job,
   offer: proof.Offered,
-  changed: ReadonlyArray<string>,
+  changed: ReadonlyArray<string> | null,
+  plan: Plan,
   sent: Sent,
   since: { readonly updated: string | null } | undefined,
   earlier: ReadonlyArray<string> | null,
 ) {
-  const gathered = yield* gather(ctx, head, offer, changed);
+  const gathered = yield* gather(ctx, job, offer, changed, plan);
   if (gathered.state === "refused") return gathered.problems.join("; ");
   const looks = store.entry(
     keys.proofLooks(ctx.runId),
@@ -524,7 +716,9 @@ const confirm = Effect.fn("confirm")(function* (
 });
 
 /** A start as its step keeps it: with when it started, and its page linked. */
-const begun = Effect.fn("begun")(function* <E, R>(start: Effect.Effect<aristotle.Started, E, R>) {
+const begun = Effect.fn("begun")(function* <E, R>(
+  start: Effect.Effect<aristotle.Started | { readonly state: "changed" }, E, R>,
+) {
   const started = yield* start;
   if (started.state !== "started") return started;
   yield* onPage(started.url);
@@ -560,22 +754,108 @@ const timed = Effect.fn("timed")(function* (
 });
 
 /**
- * Proves part of `head`, approved in `round`, if the builder offers something worth proving and
- * the owner says yes. Every step is named under `proof/<round>/`, never `review/`, which the
- * warden counts as reviews.
+ * Waits until nothing runs in the Aristotle project `own`, whoever started it, and gives the plan
+ * that continues it, or how the job ended without one.
+ */
+const continueNamed = Effect.fn("continueNamed")(function* (
+  ctx: Proving,
+  job: Job,
+  own: proof.FolderProject,
+  offer: proof.Offered,
+  changed: ReadonlyArray<string> | null,
+  unsent: ReadonlySet<string>,
+  stepName: string,
+  rows: Rows,
+) {
+  const waitMs = Duration.toMillis(span(ctx.wait));
+  let waited = 0;
+  let unread = 0;
+  for (let look = 1; ; look++) {
+    const at = look === 1 ? stepName : `${stepName}/again/${look}`;
+    const now = yield* step(
+      at,
+      {
+        returns: ProofReady,
+        label: {
+          title: `Looking at the Aristotle project “${own.name}”`,
+          ...rows,
+          outcome: proof.lookedOutcome(own.name),
+          // Said once: the looks after it find the same.
+          bookkeeping: (read) => read.state === "ready" || (read.state === "busy" && look > 1),
+        },
+      },
+      Effect.tap(ready(ctx, job, own.id, offer, changed), (read) =>
+        onPage("url" in read ? read.url : null),
+      ),
+    );
+    if (now.state === "ready") return continuing(own.id, own.name, now, unsent);
+    if (now.state === "refused") {
+      return { kind: "refused", problems: now.problems } satisfies Came;
+    }
+    if (now.state === "gone" || (now.state === "unread" && ++unread > LOOKS)) {
+      return {
+        kind: "failed",
+        why: `couldn't look at the Aristotle project your settings name for ${own.folder === "." ? "the repository" : own.folder}: ${now.why}`,
+      } satisfies Came;
+    }
+    if (now.state === "busy") {
+      unread = 0;
+      if (waited >= waitMs) {
+        const on = yield* cards.proofBusy(
+          `${at}/late`,
+          {
+            purpose: job.purpose,
+            ticket: ctx.ticket().displayKey,
+            project: own.name,
+            paused: now.paused,
+            url: now.url,
+            waited: ctx.wait,
+            timeout: span(ctx.p.timeouts.question),
+          },
+          { title: "Asks you whether to wait on", ...rows },
+        );
+        if (!on) {
+          return {
+            kind: "failed",
+            why: "another run was still going in its Aristotle project",
+          } satisfies Came;
+        }
+        waited = 0;
+      }
+    }
+    const most = now.state === "busy" ? ctx.watch : LOOK_WAIT;
+    const pause = Math.max(1000, Math.min(shorter(most, ctx.watch), waitMs));
+    yield* sleep(`${at}/wait`, Duration.millis(pause), {
+      label: {
+        title:
+          now.state === "busy"
+            ? `Waiting for the run going in the Aristotle project “${own.name}”`
+            : "Waiting before looking again",
+        ...rows,
+        ...kept,
+      },
+    });
+    waited += pause;
+  }
+});
+
+/**
+ * Proves part of `head`, approved in `round`: what the ticket asks for, or what the builder offers,
+ * if that's worth proving. Only with the owner's yes.
  */
 const prove = Effect.fn("prove")(function* (
   ctx: Proving,
   round: number,
   head: string,
   group: string,
+  pull: PullName,
   last: Last,
   unsent: ReadonlySet<string>,
 ) {
   const p = ctx.p;
-  const name = (rest: string) => `proof/${round}/${rest}`;
-  const at: At = { repo: p.repo, base: p.base, branch: ctx.branch, pr: ctx.number, head };
-  const question = span(p.timeouts.question);
+  const job: Job = { purpose: "proof", at: `proof/${round}`, head, group, pull };
+  const name = (rest: string) => `${job.at}/${rest}`;
+  const at: At = { repo: p.repo, base: p.base, branch: ctx.branch, pr: pull.number, head };
 
   const files = yield* step(
     name("files"),
@@ -583,12 +863,16 @@ const prove = Effect.fn("prove")(function* (
       returns: Changed,
       label: { title: "Reading what the pull request changes", group, ...kept },
     },
-    github.changedFiles(p.github, p.repo, ctx.number, head),
+    github.changedFiles(p.github, p.repo, pull.number, head),
   );
-  if (files.moved) return { kind: "moved" } satisfies Proven;
+  if (files.moved) return { kind: "moved" } satisfies Came;
+  if (ctx.asked !== undefined) {
+    // The ticket names the files, whatever the pull request changes.
+    return yield* through(ctx, job, { ...ctx.asked, why: "" }, null, last, unsent);
+  }
   // Aristotle takes only C, C++, Rust and Verilog: a change in anything else has nothing to prove.
   // A list GitHub cut short may leave such a change out, so the builder is asked all the same.
-  if (!files.cut && !proof.provable(files.changed)) return { kind: "none" } satisfies Proven;
+  if (!files.cut && !proof.provable(files.changed)) return { kind: "none" } satisfies Came;
 
   const offered = yield* agent(name("offer"), {
     // The builder's model with the planner's rights, which only read. Not a reviewer's: a role's
@@ -603,7 +887,7 @@ const prove = Effect.fn("prove")(function* (
     timeout: span(p.timeouts.review),
     label: {
       title: proof.offerTitle(ctx.builder),
-      task: proof.offerTask(ctx.number, head),
+      task: proof.offerTask(pull.number, head),
       group,
       outcome: proof.offerOutcome(ctx.builder),
     },
@@ -615,59 +899,133 @@ const prove = Effect.fn("prove")(function* (
   );
   const offer = offered.value;
   if (!offer.worth || offer.files.length === 0 || offer.properties.length === 0) {
-    return { kind: "none" } satisfies Proven;
+    return { kind: "none" } satisfies Came;
   }
+  return yield* through(ctx, job, offer, files.changed, last, unsent);
+});
 
+/**
+ * One run on Aristotle, from the check of its files to its result. In a project the settings name
+ * it takes turns with every other ticket's, from the look at the project to the run's end.
+ */
+const through = Effect.fn("through")(function* (
+  ctx: Proving,
+  job: Job,
+  offer: proof.Offered,
+  changed: ReadonlyArray<string> | null,
+  last: Last,
+  unsent: ReadonlySet<string>,
+) {
+  const name = (rest: string) => `${job.at}/${rest}`;
+  const rows: Rows = job.group === undefined ? {} : { group: job.group };
   const checked = yield* step(
     name("check"),
     {
       returns: ProofChecked,
       label: {
         title: "Checking what would go to Aristotle",
-        group,
+        ...rows,
         outcome: proof.checkedOutcome,
         bookkeeping: (read) => read.state === "ok",
       },
     },
-    Effect.map(gather(ctx, head, offer, files.changed), (gathered): typeof ProofChecked.Type =>
+    Effect.map(gather(ctx, job, offer, changed), (gathered): typeof ProofChecked.Type =>
       gathered.state === "ok"
         ? { state: "ok", bytes: gathered.bytes }
         : { state: "refused", problems: gathered.problems },
     ),
   );
-  if (checked.state === "refused") {
-    return { kind: "refused", problems: checked.problems } satisfies Proven;
-  }
+  if (checked.state === "refused")
+    return { kind: "refused", problems: checked.problems } satisfies Came;
 
-  const paths = [...offer.files, ...offer.context].toSorted();
-  const plan = yield* planFor(ctx, name("project"), last, unsent, paths, group);
-  const yes = yield* cards.prove(
-    name("ask"),
+  const own = proof.folderOf(ctx.folders, offer.files);
+  if (own === undefined) return yield* runs(ctx, job, offer, changed, undefined, last, unsent);
+  yield* step(
+    name("turn"),
     {
-      ticket: ctx.ticket().displayKey,
-      pr: ctx.pr,
-      head,
-      files: offer.files,
-      context: offer.context,
-      properties: offer.properties,
-      why: offer.why,
-      project: plan.why,
-      timeout: question,
+      returns: Schema.NullOr(Schema.String),
+      label: {
+        title: `Looking who has the Aristotle project “${own.name}”`,
+        ...rows,
+        outcome: (ticket) =>
+          ticket === null
+            ? undefined
+            : `Waits for ${ticket}'s run in the Aristotle project “${own.name}”`,
+        bookkeeping: (ticket) => ticket === null,
+      },
     },
-    { title: "Asks you whether to prove it", group },
+    Effect.map(turnIn(own.id).get, (turn) =>
+      Option.getOrNull(
+        Option.map(
+          Option.filter(turn, ({ run }) => run !== ctx.runId),
+          ({ ticket }) => ticket,
+        ),
+      ),
+    ),
   );
-  if (!yes) return { kind: "skipped" } satisfies Proven;
+  const came = yield* within(
+    keys.proofTurns(own.id),
+    { limit: 1 },
+    Effect.gen(function* () {
+      yield* step(
+        name("turn/taken"),
+        { returns: Schema.Void, label: { title: "Noting whose turn it is", ...rows, ...kept } },
+        takeTurn(ctx, own.id),
+      );
+      const ran = yield* runs(ctx, job, offer, changed, own, last, unsent);
+      yield* step(
+        name("turn/left"),
+        { returns: Schema.Void, label: { title: "Giving its turn back", ...rows, ...kept } },
+        leaveTurn(ctx.runId, own.id),
+      );
+      return ran;
+    }),
+  );
+  return { ...came, named: true } satisfies Proven;
+});
 
+/** What the owner's card shows of how a project's files differ from the head's. */
+const asShown = ({ older, absent, stale, unsure }: Named) =>
+  [older, absent, stale, unsure === null ? [] : ["unsure"]]
+    .map((paths) => paths.join("\n"))
+    .join("\n\n");
+
+/** The run itself: where it goes, the owner's yes, the send, and what came of it. */
+const runs = Effect.fn("runs")(function* (
+  ctx: Proving,
+  job: Job,
+  offer: proof.Offered,
+  changed: ReadonlyArray<string> | null,
+  own: proof.FolderProject | undefined,
+  last: Last,
+  unsent: ReadonlySet<string>,
+) {
+  const p = ctx.p;
+  const { head, purpose, pull } = job;
+  const name = (rest: string) => `${job.at}/${rest}`;
+  const rows: Rows = job.group === undefined ? {} : { group: job.group };
+  const at: At = {
+    repo: p.repo,
+    base: p.base,
+    branch: pull === undefined ? p.base : ctx.branch,
+    pr: pull?.number,
+    head,
+  };
+  const question = span(p.timeouts.question);
+  const paths = [...offer.files, ...offer.context].toSorted();
   const watchMs = Duration.toMillis(span(ctx.watch));
   /** A wait of at most `most`, and never longer than a watch, as the project sets it. */
   const pause = (most: string) => Duration.millis(Math.min(Duration.toMillis(span(most)), watchMs));
 
   // From the owner's yes on, every step is part of the proof's one row.
-  const inProof = { group, ...(FOLDS ? { section: proof.provingSection(offer.files) } : {}) };
+  const inProof: Rows = {
+    ...rows,
+    ...(FOLDS ? { section: proof.provingSection(offer.files, purpose) } : {}),
+  };
   const asks = {
     ...inProof,
-    task: proof.proveTask(offer),
-    outcome: proof.startedOutcome(offer.files),
+    task: proof.proveTask(offer, purpose),
+    outcome: proof.startedOutcome(offer.files, purpose),
   };
   /** Sends it, and if Aristotle doesn't show whether it started, looks again for some minutes. */
   const startStep = Effect.fn("startStep")(function* (stepName: string, to: Plan) {
@@ -677,7 +1035,7 @@ const prove = Effect.fn("prove")(function* (
         returns: ProofStarted,
         label: { title: "Sending it to Aristotle", ...asks },
       },
-      begun(send(ctx, stepName, head, offer, files.changed, to)),
+      begun(send(ctx, stepName, job, offer, changed, to)),
     );
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
     for (let look = 1; look <= LOOKS && started.state === "unknown"; look++) {
@@ -695,23 +1053,77 @@ const prove = Effect.fn("prove")(function* (
     }
     return started;
   });
+
+  let plan: Plan;
+  let startName: string;
+  let started: typeof ProofStarted.Type;
+  // What the owner said yes to beyond the offer: files that differ since are asked about again.
+  let agreed: string | undefined;
+  for (let attempt = 1; ; attempt++) {
+    const nth = (rest: string) => name(attempt === 1 ? rest : `${rest}/${attempt}`);
+    const found =
+      own === undefined
+        ? yield* planFor(ctx, name("project"), last, unsent, paths, rows)
+        : yield* continueNamed(ctx, job, own, offer, changed, unsent, nth("look"), rows);
+    if (found.kind === "refused" || found.kind === "failed") return found;
+    plan = found;
+    const named = plan.kind === "continue" ? plan.named : undefined;
+    const shown = named === undefined ? "" : asShown(named);
+    if (agreed !== shown) {
+      const yes = yield* cards.prove(
+        nth("ask"),
+        {
+          purpose,
+          ticket: ctx.ticket().displayKey,
+          pr: pull?.pr,
+          head,
+          files: offer.files,
+          context: offer.context,
+          properties: offer.properties,
+          why: offer.why,
+          project: plan.why,
+          differs: named,
+          url: named === undefined || plan.kind !== "continue" ? undefined : plan.earlier.url,
+          timeout: question,
+        },
+        {
+          title:
+            purpose === "spec"
+              ? "Asks you whether to check it before the build"
+              : "Asks you whether to prove it",
+          ...rows,
+        },
+      );
+      if (!yes) return { kind: "skipped" } satisfies Came;
+      agreed = shown;
+    }
+    startName = nth("start");
+    started = yield* startStep(startName, plan);
+    if (started.state !== "changed") break;
+    if (attempt === TRIES) {
+      return {
+        kind: "failed",
+        why: "its Aristotle project changed each time before the send",
+      } satisfies Came;
+    }
+  }
   // The plan the send went by: a send again after a lost one starts a new project.
   let to: Plan = plan;
-  let started = yield* startStep(name("start"), plan);
   if (started.state === "unknown") {
     const again = yield* cards.proofLost(
       name("lost"),
       {
+        purpose,
         ticket: ctx.ticket().displayKey,
         look:
           plan.kind === "fresh"
-            ? `Look on Aristotle for a project named ${projectName(ctx, name("start"))}`
-            : `Look on Aristotle at the project ${plan.earlier.project} for this proof's prompt`,
+            ? `Look on Aristotle for a project named ${projectName(ctx, startName)}`
+            : `Look on Aristotle at the project ${plan.named?.name ?? plan.earlier.project} for this proof's prompt`,
         timeout: question,
       },
       { title: "Asks you whether to send it again", ...inProof },
     );
-    if (!again) return { kind: "lost", why: LOST } satisfies Proven;
+    if (!again) return { kind: "lost", why: LOST } satisfies Came;
     // The run can't tell what the project holds now, so the send again starts a new one.
     to = {
       kind: "fresh",
@@ -723,11 +1135,13 @@ const prove = Effect.fn("prove")(function* (
       return {
         kind: "lost",
         why: `${started.why}, and the first send may have reached Aristotle`,
-      } satisfies Proven;
+      } satisfies Came;
     }
   }
-  if (started.state === "unknown") return { kind: "lost", why: LOST } satisfies Proven;
-  if (started.state === "refused") return { kind: "failed", why: started.why } satisfies Proven;
+  // `changed` is only of a project the settings name, which the loop above took up.
+  if (started.state === "unknown" || started.state === "changed")
+    return { kind: "lost", why: LOST } satisfies Came;
+  if (started.state === "refused") return { kind: "failed", why: started.why } satisfies Came;
 
   // A proof is of this head only once Aristotle surely has its files.
   let missing: typeof ProofMissing.Type = started.files.kind === "older" ? started.files.why : null;
@@ -757,9 +1171,10 @@ const prove = Effect.fn("prove")(function* (
       confirm(
         ctx,
         name("confirm"),
-        head,
+        job,
         offer,
-        files.changed,
+        changed,
+        to,
         sent,
         reused && to.kind === "continue" ? to.earlier : undefined,
         earlier,
@@ -767,7 +1182,7 @@ const prove = Effect.fn("prove")(function* (
     );
   }
   if (missing !== null) {
-    return yield* older(ctx, name("older"), head, offer, missing, to, sent.url, inProof);
+    return yield* older(ctx, name("older"), job, offer, missing, to, sent.url, inProof);
   }
 
   const waitMs = Duration.toMillis(span(ctx.wait));
@@ -801,7 +1216,7 @@ const prove = Effect.fn("prove")(function* (
         returns: ProofWatched,
         label: {
           title: proof.waitingTitle(progress),
-          task: proof.waitingTask(offer.files, progress, started.at),
+          task: proof.waitingTask(offer.files, progress, started.at, purpose),
           ...inProof,
           outcome: proof.watchOutcome,
           // The question or the result has its own entry, so a watch shows only while it runs.
@@ -836,7 +1251,7 @@ const prove = Effect.fn("prove")(function* (
       waited += quietMs;
     }
     if (watched.state === "ended" && !stale) {
-      const changed =
+      const touched =
         to.kind === "continue" && !reused && sent.task !== null
           ? yield* step(
               name("events"),
@@ -854,20 +1269,35 @@ const prove = Effect.fn("prove")(function* (
               ),
             )
           : null;
-      const view =
+      const named = to.kind === "continue" ? to.named : undefined;
+      const view: proof.View =
         to.kind === "continue"
-          ? proof.since(watched.result, to.reported, changed ?? [])
+          ? {
+              ...proof.since(watched.result, to.reported, touched ?? []),
+              ...(named === undefined ? {} : { absent: named.absent.length }),
+              ...(typeof named?.unsure === "string" ? { uncounted: named.unsure } : {}),
+            }
           : watched.result;
-      const done = yield* ended(
-        ctx,
-        name("result"),
-        head,
-        offer,
-        { ...sent, updated: watched.result.updated },
-        view,
-        inProof,
-      );
-      if (proof.refutedPoints(view).length === 0) return done;
+      const final = { ...sent, updated: watched.result.updated };
+      const results =
+        purpose === "spec"
+          ? yield* step(
+              name("results"),
+              {
+                returns: SpecResults,
+                label: { title: "Reading all that Aristotle found", ...inProof, ...kept },
+              },
+              resultsOf(ctx, final, view),
+            )
+          : undefined;
+      const done = yield* ended(ctx, name("result"), job, offer, final, view, results, inProof);
+      if (
+        pull === undefined ||
+        view.uncounted !== undefined ||
+        proof.refutedPoints(view).length === 0
+      ) {
+        return done;
+      }
       // A proof can take hours: send its refutations back only if the PR still stands at `head`.
       const now = yield* step(
         name("after"),
@@ -875,12 +1305,12 @@ const prove = Effect.fn("prove")(function* (
           returns: Pull,
           label: {
             title: "Reading the pull request again",
-            group,
+            ...rows,
             outcome: (read) => proof.refutedLater(read, head),
             bookkeeping: (read) => proof.refutedLater(read, head) === undefined,
           },
         },
-        github.readPull(p.github, p.repo, ctx.number),
+        github.readPull(p.github, p.repo, pull.number),
       );
       return now.state === "open" && now.head === head ? done : { ...done, moved: true };
     }
@@ -900,7 +1330,7 @@ const prove = Effect.fn("prove")(function* (
           project: p.project,
           ...(p.environment === undefined ? {} : { environment: p.environment }),
           model: p.builder,
-          workspace: { type: "worktree", baseRef: ctx.branch, startFromOrigin: true },
+          workspace: { type: "worktree", baseRef: at.branch, startFromOrigin: true },
           brief: answerBrief(p.templates, ctx.ticket(), at, offer, open, ctx.instructions),
           returns: ProofReply,
           timeout: span(p.timeouts.review),
@@ -995,42 +1425,55 @@ const prove = Effect.fn("prove")(function* (
     if (waited >= waitMs) {
       const on = yield* cards.proofLate(
         name(`late/${watch}`),
-        { ticket: ctx.ticket().displayKey, waited: ctx.wait, timeout: question },
+        { purpose, ticket: ctx.ticket().displayKey, waited: ctx.wait, timeout: question },
         { title: "Asks you whether to wait on", ...inProof },
       );
       // Going on leaves the proof running: the loop never stops an Aristotle run.
-      if (!on) return { kind: "left", sent } satisfies Proven;
+      if (!on) return { kind: "left", sent } satisfies Came;
       waited = 0;
       looked = false;
     }
   }
 });
 
+/** Says `body` on the job's pull request, if there is one yet, once however often the step runs. */
+const tell = (ctx: Proving, stepName: string, job: Job, body: string) =>
+  job.pull === undefined
+    ? Effect.void
+    : github.comment(
+        ctx.p.github,
+        ctx.p.repo,
+        job.pull.number,
+        body,
+        keys.commentMarker(ctx.runId, stepName),
+      );
+
 /** Tells the PR that a run Aristotle may have started isn't of this head, and why. */
 const older = Effect.fn("older")(function* (
   ctx: Proving,
   stepName: string,
-  head: string,
+  job: Job,
   offer: proof.Offered,
   missing: NonNullable<typeof ProofMissing.Type>,
   to: Plan,
   page: string | null,
-  inProof: {
-    readonly group: string;
-    readonly section?: { readonly text: string; readonly stopped: string };
-  },
+  inProof: Rows,
 ) {
   const { why, unread, stands, url } =
     typeof missing === "string"
       ? { why: missing, unread: false, stands: undefined, url: page }
       : { ...missing, url: missing.url ?? page };
   const on: proof.RanOn = unread ? "unread" : to.kind === "fresh" ? "new" : "older";
+  const at = { head: job.head, files: offer.files, ticket: ctx.ticket().displayKey };
   yield* step(
     stepName,
     {
       returns: Schema.Void,
       label: {
-        title: "Telling the pull request it's no proof of this head",
+        title:
+          job.pull === undefined
+            ? "Noting it's no check of this version"
+            : "Telling the pull request it's no proof of this head",
         ...inProof,
         outcome: () => ({
           text: proof.olderOutcome(on),
@@ -1038,60 +1481,75 @@ const older = Effect.fn("older")(function* (
         }),
       },
     },
-    Effect.andThen(
-      onPage(url),
-      github.comment(
-        ctx.p.github,
-        ctx.p.repo,
-        ctx.number,
-        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket().displayKey }, why, on),
-        keys.commentMarker(ctx.runId, stepName),
-      ),
-    ),
+    Effect.andThen(onPage(url), tell(ctx, stepName, job, proof.olderComment(at, why, on))),
   );
   return {
     kind: "older",
     on,
     url,
     ...(stands === undefined ? {} : { stands }),
-  } satisfies Proven;
+  } satisfies Came;
 });
 
-/** Puts the result on the PR, once however often the step runs. */
+/** All a check before the build found, or what its result keeps where Aristotle won't say more. */
+const resultsOf = Effect.fn("resultsOf")(function* (ctx: Proving, sent: Sent, view: proof.View) {
+  const whole = yield* aristotle.inFull(ctx.config, sent.project, sent.task).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced(RESEND),
+      times: 2,
+      until: (read) => read !== null,
+    }),
+  );
+  const stated = new Map(whole?.properties.map((property) => [property.id, property]));
+  return {
+    summary: proof.nameless(whole?.summary ?? view.summary),
+    whole: whole !== null,
+    properties: view.properties.map((property) => {
+      const said = stated.get(property.id);
+      return {
+        name: proof.nameless(property.name),
+        outcome: property.outcome,
+        states: proof.nameless(said?.states ?? ""),
+        why: proof.nameless(said === undefined || said.why === "" ? property.why : said.why),
+        at: said?.at ?? null,
+      };
+    }),
+  } satisfies SpecResults;
+});
+
+/** Puts the result on the PR, if there is one yet, once however often the step runs. */
 const ended = Effect.fn("ended")(function* (
   ctx: Proving,
   stepName: string,
-  head: string,
+  job: Job,
   offer: proof.Offered,
   sent: Sent,
   result: proof.View,
-  inProof: {
-    readonly group: string;
-    readonly section?: { readonly text: string; readonly stopped: string };
-  },
+  results: SpecResults | undefined,
+  inProof: Rows,
 ) {
+  const at = { head: job.head, files: offer.files };
   yield* step(
     stepName,
     {
       returns: Schema.Void,
       label: {
-        title: "Putting the result on the pull request",
+        title:
+          job.pull === undefined
+            ? "Keeping the result for the builder"
+            : "Putting the result on the pull request",
         ...inProof,
         outcome: () => proof.resultOutcome(result),
       },
     },
-    Effect.andThen(
-      onPage(sent.url),
-      github.comment(
-        ctx.p.github,
-        ctx.p.repo,
-        ctx.number,
-        proof.resultComment({ head, files: offer.files }, result),
-        keys.commentMarker(ctx.runId, stepName),
-      ),
-    ),
+    Effect.andThen(onPage(sent.url), tell(ctx, stepName, job, proof.resultComment(at, result))),
   );
-  return { kind: "ended", sent, result } satisfies Proven;
+  return {
+    kind: "ended",
+    sent,
+    result,
+    ...(results === undefined ? {} : { results }),
+  } satisfies Came;
 });
 
 /** A run's proofs: what it needs, and what its proofs so far left. */
@@ -1118,7 +1576,7 @@ export interface Proofs {
  */
 export const proofsOf = (
   p: Project,
-  run: Omit<Proving, "p" | "config" | "wait" | "watch" | "watchBefore">,
+  run: Omit<Proving, "p" | "config" | "folders" | "wait" | "watch" | "watchBefore">,
 ): Proofs | undefined =>
   p.prove === undefined || p.aristotle === undefined
     ? undefined
@@ -1127,6 +1585,7 @@ export const proofsOf = (
           ...run,
           p,
           config: p.aristotle,
+          folders: p.prove.folders ?? [],
           wait: p.prove.wait,
           watch: p.prove.watch ?? PROOF_WATCH,
           watchBefore: p.prove.watch ?? WATCH_BEFORE,
@@ -1138,30 +1597,9 @@ export const proofsOf = (
         said: new Map(),
       };
 
-/**
- * After every reviewer approved `head`: `gate` it, review the `moved` head, or send the refuted
- * properties back to the builder like reviewers' points.
- */
-export const afterApproval = Effect.fn("afterApproval")(function* (
-  proofs: Proofs,
-  round: number,
-  head: string,
-  group: string,
-) {
-  // A head the run proved already, as one the builder answered without pushing, keeps that proof.
-  if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
-  const carried = new Set(proofs.unsent);
-  const proven = yield* prove(proofs.ctx, round, head, group, proofs.last, carried);
-  const moved = proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven);
-  // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
-  if (!moved) proofs.proved.add(head);
-  if (proven.kind === "skipped") proofs.skipped = true;
-  // A later proof continues this one's project only if the run knows what it holds.
+/** Keeps what a proof left for where the run's next one goes. */
+const keepLast = (proofs: Proofs, proven: Proven, moved: boolean) => {
   if (proven.kind === "ended") {
-    proofs.last =
-      proven.result.status === "PAUSED"
-        ? "the last proof's run is paused on Aristotle"
-        : proven.sent;
     // Refutations the PR moved past wait for the next proof: this result's, which hold the carried
     // ones still refuted. A standing head's proof reported them.
     proofs.unsent.clear();
@@ -1170,6 +1608,15 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
         if (property.outcome === "refuted" && property.id !== "") proofs.unsent.add(property.id);
       }
     }
+  }
+  // Every proof looks at a project the settings name afresh, and none takes it for the run's own.
+  if (proven.named === true) return;
+  // A later proof continues this one's project only if the run knows what it holds.
+  if (proven.kind === "ended") {
+    proofs.last =
+      proven.result.status === "PAUSED"
+        ? "the last proof's run is paused on Aristotle"
+        : proven.sent;
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") {
@@ -1181,10 +1628,89 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
   // A new project holds none of them, and proves its files afresh.
   if (typeof proofs.last === "string") proofs.unsent.clear();
+};
+
+/** What a ticket asks for, or undefined where it names no file or nothing to check. */
+export const askedFor = (asked: Asked | undefined) =>
+  asked === undefined || asked.files.length === 0 || asked.properties.length === 0
+    ? undefined
+    : asked;
+
+/**
+ * The run a ticket asks for before the build: Aristotle states and checks properties of the code as
+ * it is on the base branch, with the owner's yes. What it found, or why there is nothing, is for the
+ * builder and the reviewers.
+ */
+export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, asked: Asked) {
+  const { ctx } = proofs;
+  const { p } = ctx;
+  const head = yield* step(
+    "spec/base",
+    { returns: CommitId, label: { title: `Reading where ${p.base} is`, ...kept } },
+    github.branchHead(p.github, p.repo, p.base),
+  );
+  const job: Job = { purpose: "spec", at: "spec", head };
+  const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Set());
+  keepLast(proofs, proven, false);
+  const { files } = asked;
+  const none = (why: string): Spec => ({ kind: "none", head, files, why });
+  switch (proven.kind) {
+    case "ended": {
+      const { result, results } = proven;
+      // Read for every run before the build, so this is only for the types.
+      if (results === undefined) return none("what it found couldn't be read");
+      return {
+        kind: "found",
+        head,
+        files,
+        results,
+        ended: result.status,
+        left: (result.left ?? []).map(proof.nameless),
+        ...(result.uncounted === undefined ? {} : { uncounted: proof.nameless(result.uncounted) }),
+      } satisfies Spec;
+    }
+    case "skipped":
+      return none("the owner said no to it");
+    case "refused":
+      return none(`some files couldn't go to Aristotle: ${proven.problems.join("; ")}`);
+    case "failed":
+    case "lost":
+      return none(proof.nameless(proven.why));
+    case "older":
+      return none("Aristotle didn't show that it had these files");
+    case "left":
+      return none("it was still running when the build began");
+  }
+});
+
+/**
+ * After every reviewer approved `head`: `gate` it, review the `moved` head, or send the refuted
+ * properties back to the builder like reviewers' points.
+ */
+export const afterApproval = Effect.fn("afterApproval")(function* (
+  proofs: Proofs,
+  round: number,
+  head: string,
+  group: string,
+  pull: PullName,
+) {
+  // A head the run proved already, as one the builder answered without pushing, keeps that proof.
+  if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
+  const carried = new Set(proofs.unsent);
+  const proven = yield* prove(proofs.ctx, round, head, group, pull, proofs.last, carried);
+  const moved = proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven);
+  // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
+  if (!moved) proofs.proved.add(head);
+  if (proven.kind === "skipped") proofs.skipped = true;
+  keepLast(proofs, proven, moved);
   if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
   if (line !== undefined) proofs.said.set(head, { line, url: pageOf(proven) });
-  const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result, carried) : [];
+  // One that may be of older files is no finding on this head.
+  const refuted =
+    proven.kind === "ended" && proven.result.uncounted === undefined
+      ? proof.refutedPoints(proven.result, carried)
+      : [];
   return refuted.length === 0
     ? ({ kind: "gate" } as const)
     : ({

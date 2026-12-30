@@ -7,7 +7,10 @@ import {
   answerOutcome,
   checkedOutcome,
   contentProblems,
+  differing,
+  folderOf,
   mergeLine,
+  nameless,
   ownerOutcome,
   pathProblems,
   offerOutcome,
@@ -105,15 +108,15 @@ describe("what goes to Aristotle", () => {
     ]);
   });
 
-  it("needs a file the PR changes and a source, and at most 50 files", () => {
+  it("needs a file the PR changes and a source, and at most 100 files", () => {
     expect(pathProblems(["src/old.c"], [], ["src/new.c"])).toEqual([
       "none of the files to prove is one this pull request changes",
     ]);
     expect(pathProblems(["src/ring.h"], [], ["src/ring.h"])).toEqual([
       "no C, C++, Rust or Verilog source among them",
     ]);
-    const many = Array.from({ length: 51 }, (_, index) => `src/f${index}.c`);
-    expect(pathProblems(many, [], many)).toEqual(["51 files, more than 50"]);
+    const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.c`);
+    expect(pathProblems(many, [], many)).toEqual(["101 files, more than 100"]);
   });
 
   it("names the kind of secret a file holds, never its text", () => {
@@ -196,7 +199,7 @@ describe("how a result reads", () => {
     );
   });
 
-  it("puts each property under its outcome, with the summary's assumptions and the run's page", () => {
+  it("puts each property under its outcome, with the summary's assumptions and no link to the run", () => {
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, result);
     expect(comment).toContain(
       "**Proved**, under the assumptions in Aristotle's summary below:\n- in_bounds",
@@ -204,7 +207,7 @@ describe("how a result reads", () => {
     expect(comment).toContain("**Refuted**:\n- no_overflow: n = 2^31 - 1 overflows");
     expect(comment).toContain("**Unresolved**, so not verified:\n- terminates: OUT_OF_BUDGET");
     expect(comment).toContain("Nothing beyond these properties was verified.");
-    expect(comment).toContain("The run on Aristotle: https://aristotle.test/p-1");
+    expect(comment).not.toContain("https://aristotle.test/p-1");
     expect(comment).toContain("```text\nAssumes n < 8.\n```");
   });
 
@@ -621,5 +624,62 @@ describe("how a proof reads in the Workflows tab", () => {
       expect(text).not.toContain(status);
       expect(points[0]).toMatch(/ It may have used credits\.$/);
     }
+  });
+});
+
+describe("the Aristotle project of a code folder", () => {
+  const named = [
+    { folder: ".", id: "all", name: "All" },
+    { folder: "src/net", id: "net", name: "Net" },
+    { folder: "src", id: "src", name: "Src" },
+  ];
+
+  it("is the innermost folder's, only where every file has the same one", () => {
+    expect(folderOf(named, ["src/net/a.c"])?.id).toBe("net");
+    expect(folderOf(named, ["src/a.c", "src/ui/b.c"])?.id).toBe("src");
+    expect(folderOf(named, ["lib/a.c"])?.id).toBe("all");
+    expect(folderOf(named, ["src/a.c", "src/net/a.c"])).toBeUndefined();
+    // Beside it, not in it.
+    expect(folderOf(named.slice(1), ["src/network/a.c"])?.id).toBe("src");
+    expect(folderOf(named.slice(1), ["srcs/a.c"])).toBeUndefined();
+    expect(folderOf(named.slice(1), ["src/a.c", "lib/a.c"])).toBeUndefined();
+    expect(folderOf([], ["src/a.c"])).toBeUndefined();
+  });
+
+  it("holds files that are older, gone from the head, or no code, each told apart", () => {
+    const held = {
+      "src/same.c": "1",
+      "src/old.c": "1",
+      "src/sent.c": "1",
+      Makefile: "1",
+      "src/gone.c": "1",
+      "src/Proof.lean": "1",
+      "docs/a.md": "1",
+      ".env": "1",
+    };
+    const head = {
+      "src/same.c": "1",
+      "src/old.c": "2",
+      "src/sent.c": "2",
+      Makefile: "2",
+      "docs/a.md": "2",
+      ".env": "2",
+      "src/new.c": "1",
+    };
+    expect(differing(held, head, ["src/sent.c"])).toEqual({
+      older: ["Makefile", "src/old.c"],
+      absent: ["src/gone.c"],
+      // One named like a credential never goes, whatever it is.
+      stale: [".env", "docs/a.md"],
+    });
+  });
+
+  it("is named nowhere public: no link and no id of Aristotle's", () => {
+    const id = "0f0e0d0c-1111-4222-8333-444455556666";
+    expect(
+      nameless(
+        `See https://aristotle.harmonic.fun/projects/${id}, or project ${id}. In aristotle.toml.`,
+      ),
+    ).toBe("See [removed] or project [removed]. In aristotle.toml.");
   });
 });

@@ -1820,3 +1820,45 @@ it.effect("values from before a file declared its fields so are adopted once, as
     ]);
   }),
 );
+
+it.effect("a folder's picker lists what the workflow gives, and says so when it can't", () =>
+  Effect.gen(function* () {
+    const input = (choices: SettingsInput["choices"]): SettingsInput => ({
+      title: "Loop",
+      entries: "project",
+      fields: {
+        links: { kind: "choices", title: "Links", folders: "Ledger", optional: true },
+        labels: { kind: "choices", title: "Labels", options: ["a"], optional: true },
+      },
+      ...(choices === undefined ? {} : { choices }),
+    });
+    const asks = {
+      settings: "loop",
+      entry: "app",
+      field: "links",
+      from: "linked",
+      search: "b",
+    } as const;
+    const { service } = yield* loaded(
+      input(async ({ from, search }) => ({
+        choices: [{ value: from, label: search }],
+        problem: null,
+      })),
+    );
+    assert.deepStrictEqual(yield* service.folderChoices(asks), {
+      choices: [{ value: "linked", label: "b" }],
+      problem: null,
+    });
+    for (const wrong of [{ field: "labels" }, { settings: "other" }]) {
+      const none = yield* service.folderChoices({ ...asks, ...wrong });
+      assert.deepStrictEqual(none.choices, []);
+      assert.include(none.problem ?? "", "Open them again");
+    }
+    const failing = yield* loaded(input(() => Promise.reject(new Error("ENOENT /run/secret"))));
+    assert.deepStrictEqual(yield* failing.service.folderChoices(asks), {
+      choices: [],
+      problem: "The list couldn't be read just now. The server's log says why.",
+    });
+    assert.throws(() => declare("loop", input(undefined)), "needs `choices`");
+  }),
+);

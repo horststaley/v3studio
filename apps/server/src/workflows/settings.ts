@@ -5,6 +5,7 @@
 import {
   type WorkflowSettingsBlank,
   type WorkflowSettingsChange,
+  type WorkflowSettingsChoices,
   type WorkflowSettingsDeclaration,
   type WorkflowSettingsEntry,
   WorkflowSettingsError,
@@ -36,6 +37,11 @@ export interface FieldInput {
   readonly zone?: string;
   /** For a text: `outside` gives each entry's `choices` for it, so the app offers those to pick. */
   readonly found?: boolean;
+  /**
+   * For choices: each is a folder of the entry's repository and what is picked for it, as
+   * `{ folder, id, name }`, and this names the latter. The declaration's `choices` lists both.
+   */
+  readonly folders?: string;
   readonly default?: unknown;
   readonly optional?: boolean;
   /** What leaving an optional field empty means, which the app says for its empty choice. */
@@ -94,6 +100,14 @@ export const noReads: OutsideReads = {
   thread: () => Promise.resolve(undefined),
 };
 
+/** What a `folders` field's picker asks for: folders, or what can be `linked` to one. */
+export interface FolderChoices {
+  readonly from: "folders" | "linked";
+  readonly entry: string;
+  readonly field: string;
+  readonly search: string;
+}
+
 export interface SettingsInput {
   readonly title: string;
   readonly description?: string;
@@ -133,6 +147,14 @@ export interface SettingsInput {
     values: WorkflowSettingsValues,
     reads: OutsideReads,
   ) => WorkflowSettingsOutside | Promise<WorkflowSettingsOutside>;
+  /**
+   * What the app offers for a field with `folders`, read as someone opens its picker and with the
+   * values saved now. `problem` says in plain words why there is nothing to list.
+   */
+  readonly choices?: (
+    asked: FolderChoices,
+    values: WorkflowSettingsValues,
+  ) => Promise<WorkflowSettingsChoices>;
 }
 
 /** The values saved last, and the version they were saved as; 0 for none. */
@@ -189,6 +211,7 @@ export interface Declared {
   readonly declaration: WorkflowSettingsDeclaration;
   readonly check: SettingsInput["check"];
   readonly outside: SettingsInput["outside"];
+  readonly choices: SettingsInput["choices"];
   /** How `seed` names the workflow's files, whether they are there or not. */
   readonly filesName: string | undefined;
   /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
@@ -223,6 +246,7 @@ const FIELD_OPTIONS = [
   "when",
   "zone",
   "found",
+  "folders",
   "default",
   "optional",
   "empty",
@@ -336,6 +360,31 @@ const cantRun = (
 };
 
 /** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
+/** Whether `folder` names one from the repository's root as git does; "." is the root itself. */
+const isFolder = (folder: unknown): folder is string =>
+  typeof folder === "string" &&
+  (folder === "." ||
+    (!/[\\\p{Cc}]/u.test(folder) &&
+      folder.split("/").every((part) => part.trim() !== "" && part !== "." && part !== "..")));
+
+const foldersProblem = (field: WorkflowSettingsField, value: unknown) => {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (each: unknown) =>
+        isRecord(each) &&
+        Object.keys(each).length === 3 &&
+        isFolder(each["folder"]) &&
+        [each["id"], each["name"]].every((text) => typeof text === "string" && text.trim() !== ""),
+    )
+  ) {
+    return `${field.title}: pick a folder and its ${field.folders} for each.`;
+  }
+  const folders = value.map((each: { readonly folder: string }) => each.folder);
+  const twice = folders.find((folder, at) => folders.indexOf(folder) !== at);
+  return twice === undefined ? undefined : `${field.title} names the folder ${twice} twice.`;
+};
+
 const valueProblem = (
   field: WorkflowSettingsField,
   value: unknown,
@@ -372,6 +421,7 @@ const valueProblem = (
         ? undefined
         : `${field.title} is one of ${listed.join(", ")}.`;
     case "choices": {
+      if (field.folders !== undefined) return foldersProblem(field, value);
       if (
         !Array.isArray(value) ||
         !value.every((item) => typeof item === "string" && item.trim() !== "")
@@ -464,7 +514,20 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
       throw new Error(`${at}'s models are a list of names, as in ["claude-*"].`);
     }
   }
-  if (sources.length > 0 && input.options === undefined && input.from === undefined) {
+  if (input.folders !== undefined) {
+    if (input.kind !== "choices" || input.options !== undefined || input.from !== undefined) {
+      throw new Error(`${at}: only a choices field takes \`folders\`, in place of a list.`);
+    }
+    if (typeof input.folders !== "string" || input.folders.trim() === "") {
+      throw new Error(`${at}'s folders names what is picked for one, as in "Aristotle project".`);
+    }
+  }
+  if (
+    sources.length > 0 &&
+    input.options === undefined &&
+    input.from === undefined &&
+    input.folders === undefined
+  ) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
   }
   for (const text of ["help", "group", "project", "empty", "zone"] as const) {
@@ -537,6 +600,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.when === undefined ? {} : { when: [...input.when] }),
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
+    ...(input.folders === undefined ? {} : { folders: input.folders.trim() }),
     optional: input.optional === true,
     ...(input.empty === undefined ? {} : { empty: input.empty }),
     confirm: input.confirm === true,
@@ -1077,6 +1141,7 @@ export const declare = (
     "seed",
     "adopt",
     "outside",
+    "choices",
   ]);
   if (typeof input.title !== "string" || input.title.trim() === "") {
     throw new Error(`${where} needs a title, its name in plain words.`);
@@ -1103,6 +1168,9 @@ export const declare = (
       `${where}'s outside is a function of the values that returns what is set outside the app.`,
     );
   }
+  if (input.choices !== undefined && typeof input.choices !== "function") {
+    throw new Error(`${where}'s choices is a function that lists what a folder's picker offers.`);
+  }
   if (input.adopt !== undefined && typeof input.adopt !== "function") {
     throw new Error(`${where}'s adopt is a function of the saved values that returns them as now.`);
   }
@@ -1120,6 +1188,15 @@ export const declare = (
   const keys = [...declaration.shared, ...declaration.fields].map((field) => field.key);
   const twice = keys.find((key, at) => keys.indexOf(key) !== at);
   if (twice !== undefined) throw new Error(`${where} names the field "${twice}" twice.`);
+  if (declaration.shared.some((field) => field.folders !== undefined)) {
+    throw new Error(`${where}'s shared fields have no repository to pick \`folders\` of.`);
+  }
+  if (
+    input.choices === undefined &&
+    declaration.fields.some((field) => field.folders !== undefined)
+  ) {
+    throw new Error(`${where} has a field with \`folders\`, so it needs \`choices\` to list them.`);
+  }
 
   const given = input.seed?.();
   const seed =
@@ -1218,6 +1295,7 @@ export const declare = (
     declaration,
     check: input.check,
     outside: input.outside,
+    choices: input.choices,
     filesName: given?.from,
     seed,
     adopted,

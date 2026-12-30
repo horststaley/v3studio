@@ -2,6 +2,8 @@
 // separator, so one ticket's prefix never matches another's.
 import * as NodeCrypto from "node:crypto";
 
+import type { PROOF_TURNS as ProofTurns } from "@t3tools/contracts/workflow";
+
 /**
  * The run of the ticket workflow for an issue of a project entry. One started again after it ended
  * adds its number, in a form no tracker's scope or key has, so every run of a ticket starts with
@@ -55,6 +57,19 @@ export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
 
 /** How long, in milliseconds, each of a run's checks of a proof's files has looked, by step. */
 export const proofLooks = (runId: string) => `loop/proof-looks/${runId}/`;
+
+/**
+ * The pool the proofs in one Aristotle project take turns in, whatever ticket each is for. The apps
+ * tell by its start what a run waits for (`PROOF_TURNS` in the contracts).
+ */
+const PROOF_TURNS: typeof ProofTurns = "aristotle-project/";
+export const proofTurns = (aristotleProject: string) => `${PROOF_TURNS}${aristotleProject}`;
+
+/** Whose proof has the turn in an Aristotle project: a run waiting for it says which ticket's. */
+export const proofTurn = (aristotleProject: string) => `loop/proof-turn/${aristotleProject}/`;
+
+/** The Aristotle projects whose turn a run took, for its cleanup. */
+export const proofTurnsOf = (runId: string) => `loop/proof-turns/${runId}/`;
 
 /** The trainer jobs an experiment run recorded before submitting them, which its cleanup ends. */
 export const experimentJobs = (runId: string) => `archimedes/jobs/${runId}/`;

@@ -38,6 +38,8 @@ import {
   versionText,
   waitingEntries,
   withEntry,
+  withFolder,
+  withoutFolder,
   withField,
   withMovedSlot,
   withNewSlot,
@@ -157,6 +159,32 @@ describe("valueText", () => {
     ).toBe("Squash");
     expect(valueText(field("merge", "choice"), "rebase")).toBe("rebase");
     expect(valueText(field("rounds", "number"), undefined)).toBeNull();
+  });
+});
+
+describe("folders and what is picked for each", () => {
+  const folders = field("folders", "choices", { folders: "Aristotle project" });
+  const net = { folder: "src/net", id: "p2", name: "Net proofs" };
+  const ring = { folder: "src", id: "p1", name: "Ring proofs" };
+
+  it("reads as the folders and names, never an id", () => {
+    expect(valueText(folders, [ring, net])).toBe("src: Ring proofs, src/net: Net proofs");
+  });
+
+  it("sets one a folder, in the folders' order, and is unset once the last is taken out", () => {
+    expect(withFolder(undefined, net)).toEqual([net]);
+    expect(withFolder([net], ring)).toEqual([ring, net]);
+    expect(withFolder([ring, net], { ...ring, id: "p3", name: "New" })).toEqual([
+      { ...ring, id: "p3", name: "New" },
+      net,
+    ]);
+    // Moved to another folder, it leaves the one it had.
+    expect(withFolder([ring, net], { ...net, folder: "lib" }, "src/net")).toEqual([
+      { ...net, folder: "lib" },
+      ring,
+    ]);
+    expect(withoutFolder([ring, net], "src")).toEqual([net]);
+    expect(withoutFolder([ring], "src")).toBeUndefined();
   });
 });
 

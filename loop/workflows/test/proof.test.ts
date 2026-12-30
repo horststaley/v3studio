@@ -495,8 +495,8 @@ describe("proving a PR with Aristotle", () => {
             (turn.step === "proof/2/answer/1"
               ? { decision: "answer", answer: "No.", why: "The ticket says so." }
               : fixing(turn, world)),
-          answer: (name, world) =>
-            answer?.(name, world) ??
+          answer: (name, world, ticket) =>
+            answer?.(name, world, ticket) ??
             (/^proof\/\d+\/ask$/.test(name)
               ? "Prove it"
               : name === `merge/${H2}`
@@ -1555,8 +1555,8 @@ describe("proving a PR with Aristotle", () => {
           },
           agent: fixing,
           prove: { watch: "1 second", ...prove },
-          answer: (name, world) =>
-            answer?.(name, world) ??
+          answer: (name, world, ticket) =>
+            answer?.(name, world, ticket) ??
             (/^proof\/\d+\/ask$/.test(name)
               ? "Prove it"
               : name === `merge/${H2}`
@@ -1794,7 +1794,10 @@ const withoutProofs = () => {
   };
   const ticket = cut("ticket.ts", [
     [/\nimport \* as proving from "\.\/lib\/proving\.ts";/, ""],
-    [/\n {4}const proofs = proving\.proofsOf\([\s\S]*?\n {4}\}\);\n/, "\n"],
+    [/\n {4}const asksProof = [\s\S]*?proving\.beforeBuild\([^\n]*\n/, "\n"],
+    [/\n {6}spec,\n {6}proves: [^\n]*/, ""],
+    [/\n {14}spec,/, ""],
+    [/\n {2}yield\* proving\.leaveTurns\([^\n]*/, ""],
     [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
     [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
@@ -1806,7 +1809,7 @@ const withoutProofs = () => {
   ]);
   // Settings come through the app's declaration now: before proving, a project carried none.
   const settings = cut(NodePath.join("lib", "projects.ts"), [
-    [/\n {2}prove: Schema\.optional\([^\n]*/, ""],
+    [/\n {2}prove: Schema\.optional\([\s\S]*?\n {2}\),/, ""],
     [/\n {8}\.\.\.\(prove === undefined[^\n]*/, ""],
   ]);
   if (/proving|proofs/.test(ticket) || /\{ prove, aristotle \}/.test(settings)) {

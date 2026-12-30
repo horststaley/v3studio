@@ -44,6 +44,15 @@ export const WorkflowSettingsBlank = Schema.Struct({
 });
 export type WorkflowSettingsBlank = typeof WorkflowSettingsBlank.Type;
 
+/** A folder of a project's repository, "." being all of it, and what is picked for it. */
+export const WorkflowSettingsFolder = Schema.Struct({
+  folder: Schema.String,
+  id: Schema.String,
+  /** What `id` was called when it was picked. */
+  name: Schema.String,
+});
+export type WorkflowSettingsFolder = typeof WorkflowSettingsFolder.Type;
+
 export const WorkflowSettingsField = Schema.Struct({
   key: Schema.String,
   kind: WorkflowSettingsFieldKind,
@@ -62,6 +71,11 @@ export const WorkflowSettingsField = Schema.Struct({
   zone: Schema.optionalKey(Schema.String),
   /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
   found: Schema.optionalKey(Schema.Boolean),
+  /**
+   * For choices that are each a `WorkflowSettingsFolder`: what the other half of one is called, as
+   * in "Aristotle project". The server lists both halves, as `from: "folders"` and `"linked"`.
+   */
+  folders: Schema.optionalKey(Schema.String),
   default: Schema.optional(Schema.Json),
   /** The field may be left empty. */
   optional: Schema.Boolean,
@@ -151,7 +165,7 @@ export type WorkflowSettingsOutsideItem = typeof WorkflowSettingsOutsideItem.Typ
 export const WorkflowSettingsFound = Schema.Struct({
   value: Schema.String,
   label: Schema.String,
-  /** For a thread: when it was last used. */
+  /** For a thread, or what is picked for a folder: when it was last used. */
   usedAt: Schema.optionalKey(Schema.String),
 });
 export type WorkflowSettingsFound = typeof WorkflowSettingsFound.Type;
@@ -236,14 +250,34 @@ export const WorkflowSettingsSaveResult = Schema.Struct({ version: Schema.Number
 export type WorkflowSettingsSaveResult = typeof WorkflowSettingsSaveResult.Type;
 
 /** The values a project's remotes or tracker offer, which only the server can read. */
-export const WorkflowSettingsChoicesInput = Schema.Struct({
+export const WorkflowSettingsProjectChoicesInput = Schema.Struct({
   from: Schema.Literals(["repos", "tracker-labels", "tracker-states"]),
   project: Schema.String,
 });
+export type WorkflowSettingsProjectChoicesInput = typeof WorkflowSettingsProjectChoicesInput.Type;
+
+/** What the workflow itself lists for a field with `folders`, for the entry as it is saved. */
+export const WorkflowSettingsFolderChoicesInput = Schema.Struct({
+  from: Schema.Literals(["folders", "linked"]),
+  /** The declaration's name. */
+  settings: Schema.String,
+  entry: Schema.String,
+  field: Schema.String,
+  /** Only those with this in their name; empty for the first of them all. */
+  search: Schema.String,
+});
+export type WorkflowSettingsFolderChoicesInput = typeof WorkflowSettingsFolderChoicesInput.Type;
+
+export const WorkflowSettingsChoicesInput = Schema.Union([
+  WorkflowSettingsProjectChoicesInput,
+  WorkflowSettingsFolderChoicesInput,
+]);
 export type WorkflowSettingsChoicesInput = typeof WorkflowSettingsChoicesInput.Type;
 
 export const WorkflowSettingsChoices = Schema.Struct({
-  choices: Schema.Array(WorkflowSettingsOption),
+  choices: Schema.Array(WorkflowSettingsFound),
+  /** There are more than these, which a search finds. */
+  more: Schema.optionalKey(Schema.Boolean),
   /** Why the list could not be read; the field keeps its saved value. */
   problem: Schema.NullOr(Schema.String),
   /** The list was read and has nothing in it, so the value is typed instead. */

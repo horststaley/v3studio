@@ -4,6 +4,7 @@ import type { IssueRef } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
+  PROOF_TURNS,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
@@ -551,7 +552,9 @@ const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
 const workflowQueueText = (pool: string, resolve: M) =>
   pool.startsWith(`${PROJECT_SETUP_WORKFLOW}/`)
     ? resolve(msg("Waits for the setup of this project that is already going"))
-    : resolve(msg("Waiting for its turn"));
+    : pool.startsWith(PROOF_TURNS)
+      ? resolve(msg("Waits for another ticket's proof in the same Aristotle project"))
+      : resolve(msg("Waiting for its turn"));
 
 /**
  * What a step its workflow didn't title reads as, as the loop's untitled steps did before it

@@ -7,6 +7,7 @@ import type {
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
   WorkflowSettingsField,
+  WorkflowSettingsFolder,
   WorkflowSettingsFound,
   WorkflowSettingsGroup,
   WorkflowSettingsOutside,
@@ -432,6 +433,42 @@ export const withNewSlot = (slots: ReadonlyArray<ModelSlot>) => {
   return [...slots, { name, images: false }] as unknown as WorkflowSettingsJson;
 };
 
+/** The folders a field with `folders` holds, each with what is picked for it. */
+export const savedFolders = (value: unknown): ReadonlyArray<WorkflowSettingsFolder> =>
+  Array.isArray(value)
+    ? value.filter(
+        (each): each is WorkflowSettingsFolder =>
+          typeof each === "object" &&
+          each !== null &&
+          ["folder", "id", "name"].every((key) => typeof each[key] === "string"),
+      )
+    : [];
+
+/** A folder as the settings name it: "." is the whole repository. */
+export const folderName = (folder: string, resolve: M) =>
+  folder === "." ? resolve(msg`The whole repository`) : folder;
+
+/** `value` with `picked` for its folder, in place of `was` where that one is changed. */
+export const withFolder = (
+  value: unknown,
+  picked: WorkflowSettingsFolder,
+  was?: string,
+): WorkflowSettingsJson => {
+  const saved = savedFolders(value);
+  const others = saved.filter(({ folder }) => folder !== picked.folder && folder !== was);
+  return [...others, picked]
+    .sort((a, b) => (a.folder < b.folder ? -1 : 1))
+    .map(({ folder, id, name }) => ({ folder, id, name }));
+};
+
+/** `value` without `folder`; undefined once none is left, as for a field never set. */
+export const withoutFolder = (value: unknown, folder: string): WorkflowSettingsJson | undefined => {
+  const left = savedFolders(value).filter((each) => each.folder !== folder);
+  return left.length === 0
+    ? undefined
+    : left.map(({ folder: at, id, name }) => ({ folder: at, id, name }));
+};
+
 /**
  * A value in short, as a default or the history shows it, or null where the caller says it in
  * its own words: nothing set, a switch, a long text, or model slots.
@@ -446,6 +483,11 @@ export const valueText = (field: WorkflowSettingsField, value: unknown): string 
     case "model":
       return modelLabel(value);
     case "choices":
+      if (field.folders !== undefined) {
+        return savedFolders(value)
+          .map(({ folder, name }) => `${folder}: ${name}`)
+          .join(", ");
+      }
       return Array.isArray(value) ? value.join(", ") : null;
     case "choice": {
       const option = field.options?.find((candidate) => candidate.value === value);
@@ -468,6 +510,11 @@ export const saidValue = (
   if (field.kind === "long-text") return resolve(msg`edited`);
   const named = names.value(field, value);
   if (named !== undefined) return named;
+  if (field.folders !== undefined) {
+    return savedFolders(value)
+      .map(({ folder, name }) => `${folderName(folder, resolve)}: ${name}`)
+      .join(", ");
+  }
   // What it holds is an id, which says nothing to the person reading it.
   if (field.found === true || field.from === "projects") return resolve(msg`one not listed here`);
   return valueText(field, value) ?? resolve(msg`edited`);

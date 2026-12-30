@@ -6,12 +6,19 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { WorkflowSettingsValues } from "@t3tools/contracts/workflowSettings";
+import type {
+  WorkflowSettingsChoices,
+  WorkflowSettingsFound,
+  WorkflowSettingsValues,
+} from "@t3tools/contracts/workflowSettings";
 
+import { listProjects } from "./aristotle.ts";
 import { BLANKS } from "./briefs.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
+import { branchHead, treeAt } from "./github.ts";
 import { dispatcherThread, ticketRuns } from "./keys.ts";
 import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
+import { isCode } from "./proof.ts";
 import { DispatcherThreads } from "./schemas.ts";
 import { notSites } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
@@ -40,6 +47,13 @@ const Reviewers = Schema.Array(
     model: Model,
   }),
 ).check(Schema.isMinLength(2));
+
+/** A code folder ("." is the whole repository) and its Aristotle project, by its id and its name. */
+const FolderProject = Schema.Struct({
+  folder: Schema.String,
+  id: Schema.String,
+  name: Schema.String,
+});
 
 const Entry = Schema.Struct({
   /** The V3 Studio project's id (`v3studio project list`), whose tracker holds the tickets. */
@@ -88,9 +102,16 @@ const Entry = Schema.Struct({
   worktrees: Schema.optional(Schema.String),
   /**
    * Offers to have Aristotle prove part of an approved PR: how long the run waits for a result
-   * before it asks the owner, and how long one watch lasts. Without it, nothing is proved.
+   * before it asks the owner, how long one watch lasts, and the Aristotle project that proofs of a
+   * code folder's files go on in, for the folders that name one. Without it, nothing is proved.
    */
-  prove: Schema.optional(Schema.Struct({ wait: Span, watch: Schema.optional(Span) })),
+  prove: Schema.optional(
+    Schema.Struct({
+      wait: Span,
+      watch: Schema.optional(Span),
+      folders: Schema.optional(Schema.Array(FolderProject)),
+    }),
+  ),
 });
 
 // Absolute: a program runs in a folder of its own, where a relative path would mean another one.
@@ -366,6 +387,7 @@ interface Fields {
   readonly prove: boolean;
   readonly prove_wait: string;
   readonly prove_watch?: string;
+  readonly prove_folders?: ReadonlyArray<typeof FolderProject.Type>;
   readonly dispatcher?: boolean;
   readonly dispatcher_model?: typeof Model.Type;
   readonly dispatcher_runs?: number;
@@ -450,6 +472,7 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     prove: entry.prove === undefined ? undefined : true,
     prove_wait: inside(entry.prove, "wait"),
     prove_watch: inside(entry.prove, "watch"),
+    prove_folders: inside(entry.prove, "folders"),
     dispatcher: entry.dispatcher === undefined ? undefined : true,
     dispatcher_runs: inside(entry.dispatcher, "runs"),
     dispatcher_wakes: inside(entry.dispatcher, "wakes"),
@@ -638,6 +661,98 @@ const recordOf = async (
       )
       .toSorted((a, b) => b.usedAt.localeCompare(a.usedAt)),
   };
+};
+
+/** How many choices a picker gets at once: a search finds the others. */
+const CHOICES_SHOWN = 50;
+/** A list stays good this long, so that typing in a picker's search reads it once. */
+const LISTED_MS = 60_000;
+const lists = new Map<string, { readonly until: number; readonly list: Promise<unknown> }>();
+const listedOnce = <A>(key: string, read: () => Promise<A>): Promise<A> => {
+  const now = Date.now();
+  const kept = lists.get(key);
+  if (kept !== undefined && kept.until > now) return kept.list as Promise<A>;
+  const list = read();
+  lists.set(key, { until: now + LISTED_MS, list });
+  // A failed read is tried again the next time.
+  list.catch(() => lists.delete(key));
+  return list;
+};
+
+/** Every folder of `paths` with code Aristotle takes in it or below it, the repository's root first. */
+export const codeFolders = (paths: ReadonlyArray<string>) => {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    if (!isCode(path)) continue;
+    folders.add(".");
+    const parts = path.split("/").slice(0, -1);
+    parts.forEach((_, at) => folders.add(parts.slice(0, at + 1).join("/")));
+  }
+  return [...folders].toSorted((a, b) => (a === "." ? -1 : b === "." ? 1 : a < b ? -1 : 1));
+};
+
+type Asking = Parameters<NonNullable<Parameters<typeof T3.settings>[1]["choices"]>>[0];
+
+/** What the picker of a code folder and its Aristotle project offers. */
+const folderChoices = async (
+  { from, entry, search }: Asking,
+  values: WorkflowSettingsValues,
+): Promise<WorkflowSettingsChoices> => {
+  const none = (problem: string) => ({ choices: [], problem });
+  const fields = values.entries[entry]?.values as unknown as Fields | undefined;
+  const machine = loadMachine();
+  if (fields === undefined) return none("Save this project first, then pick its folders.");
+  if (machine === undefined) return none("The server has no settings file for the loop yet.");
+  const wanted = search.trim().toLowerCase();
+  const shown = (all: ReadonlyArray<WorkflowSettingsFound>, problem: string | null) => {
+    const found = all.filter(({ label }) => label.toLowerCase().includes(wanted));
+    return {
+      choices: found.slice(0, CHOICES_SHOWN),
+      problem,
+      ...(found.length > CHOICES_SHOWN ? { more: true } : {}),
+    };
+  };
+  if (from === "folders") {
+    const { repo, base } = fields;
+    const tree = await listedOnce(`folders ${repo} ${base}`, () =>
+      Effect.runPromise(
+        Effect.flatMap(branchHead(machine.github, repo, base), (head) =>
+          treeAt(machine.github, repo, head),
+        ),
+      ),
+    ).catch(() => null);
+    if (tree === null) return none(`GitHub didn't list the files of ${repo} just now.`);
+    const folders = codeFolders(Object.keys(tree.files));
+    if (folders.length === 0) {
+      return none(`${repo} has no C, C++, Rust or Verilog code on ${base}.`);
+    }
+    return shown(
+      folders.map((folder) => ({
+        value: folder,
+        label: folder === "." ? "The whole repository" : folder,
+      })),
+      tree.cut
+        ? "The repository is too large to list whole, so a folder may be missing here."
+        : null,
+    );
+  }
+  const { aristotle } = machine;
+  if (aristotle === undefined) return none("Aristotle isn't set up on the server yet.");
+  const listed = await listedOnce(`projects ${aristotle.config}`, async () => {
+    const read = await Effect.runPromise(listProjects(aristotle));
+    if (read === null) throw new Error("not listed");
+    return read;
+  }).catch(() => null);
+  if (listed === null) return none("Aristotle didn't list its projects just now.");
+  if (listed.projects.length === 0) return none("Aristotle has no projects yet.");
+  return shown(
+    listed.projects.map(({ id, name, updated }) => ({
+      value: id,
+      label: name,
+      ...(updated === null ? {} : { usedAt: updated }),
+    })),
+    listed.cut ? "Aristotle has more projects than were read, so one may be missing here." : null,
+  );
 };
 
 /**
@@ -881,6 +996,16 @@ export const LOOP = {
       ...PROOFS,
       when: ["prove"],
     },
+    prove_folders: {
+      kind: "choices",
+      title: "Aristotle projects",
+      help: "Proofs of a code folder's files go on in the Aristotle project you pick for it, whichever ticket they are for. One runs there at a time. A folder without one starts a new Aristotle project for each ticket.",
+      folders: "Aristotle project",
+      optional: true,
+      project: "project",
+      ...PROOFS,
+      when: ["prove"],
+    },
     dispatcher_wakes: {
       kind: "number",
       title: "Messages an hour",
@@ -994,6 +1119,7 @@ export const LOOP = {
   },
   check: problems,
   adopt,
+  choices: folderChoices,
   outside: async (values, reads) => {
     const machine = loadMachine();
     const read: Promise<WardenRead> =
@@ -1084,6 +1210,8 @@ export const readProject = (loop: Loop, name: string) =>
         ? {
             wait: fields.prove_wait,
             ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
+            // Left out where there are none, so a run's settings read as they did.
+            ...((fields.prove_folders ?? []).length === 0 ? {} : { folders: fields.prove_folders }),
           }
         : undefined;
       const reviewers = fields.reviewers ?? [];
