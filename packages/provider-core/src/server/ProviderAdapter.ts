@@ -490,6 +490,8 @@ export class ProviderAdapterTurnStartError extends Schema.TaggedError<ProviderAd
     cause: Schema.optional(Schema.Defect()),
     /** The agent received no part of the turn, so context staged for it is still unsent. */
     refusedBeforePrompt: Schema.optional(Schema.Boolean),
+    /** The agent no longer has the native session, and received no part of the turn. */
+    nativeSessionMissing: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -999,6 +1001,11 @@ export interface ProviderAdapterSessionRuntime {
     readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
     /** The native session is the only copy of the thread's imported history: fail when it is gone. */
     readonly importedNativeSession?: boolean;
+    /**
+     * The thread is a project's dispatcher, and its last delivered turn ran in this native session.
+     * A provider that runs in a box, whose home it cannot read, then leaves the resume to the agent.
+     */
+    readonly deliveredDispatcherSession?: boolean;
     /** The run this load is for, when it continues a run a server restart cut off. */
     readonly restartContinuationRunId?: RunId;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;

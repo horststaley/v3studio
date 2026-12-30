@@ -38,6 +38,7 @@ interface NativeTurnKeptCallView extends CallViewBase {
 interface ResumeThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string | undefined;
+  readonly deliveredDispatcherSession: boolean;
 }
 
 interface ResumeTurnCallView extends CallViewBase {
@@ -53,6 +54,8 @@ export interface StartTurnCallView extends CallViewBase {
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
   readonly pendingBackgroundTaskIds: ReadonlyArray<string>;
+  readonly nativeThreadId: string | undefined;
+  readonly nativeThreadHasTurns: boolean | undefined;
   readonly raw: ProviderAdapter.ProviderAdapterTurnInput;
 }
 
@@ -238,7 +241,13 @@ export const steerDeclined =
 
 /** `cause` may be the native error, such as a request the provider rejected. */
 export const startError =
-  (cause: unknown, options: { readonly refusedBeforePrompt?: boolean } = {}) =>
+  (
+    cause: unknown,
+    options: {
+      readonly refusedBeforePrompt?: boolean;
+      readonly nativeSessionMissing?: boolean;
+    } = {},
+  ) =>
   (call: StartTurnCallView): ProviderAdapter.ProviderAdapterTurnStartError =>
     new ProviderAdapter.ProviderAdapterTurnStartError({
       driver: call.driver,
@@ -249,6 +258,9 @@ export const startError =
       ...(options.refusedBeforePrompt === undefined
         ? {}
         : { refusedBeforePrompt: options.refusedBeforePrompt }),
+      ...(options.nativeSessionMissing === undefined
+        ? {}
+        : { nativeSessionMissing: options.nativeSessionMissing }),
     });
 
 export const interruptError =

@@ -1043,6 +1043,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const session = yield* openFakeCli(cli);
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
+      assert.isFalse(yield* session.started ?? Effect.succeed(true));
       if (Exit.isFailure(exit)) {
         assert.include(
           makeProviderFailure({ cause: exit.cause, class: "transport_error" }).message,

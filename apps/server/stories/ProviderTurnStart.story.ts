@@ -3,7 +3,7 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -186,6 +186,79 @@ describe("Spec: Provider turn startup", () => {
           assert.equal(
             contextTransfers[0]?.resolution?.strategy,
             canForkWhileSourceRunning ? "native_fork" : "portable_context",
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { role: "dispatcher", gone: false },
+    { role: "dispatcher", gone: true },
+    { role: "builder", gone: false },
+    { role: undefined, gone: false },
+  ] as const)(
+    "starts the next turn of a thread with role $role in its session, once it is unloaded; gone: $gone",
+    ({ role, gone }) => {
+      const thread = Thread.ref("lasting-session");
+      return Story.make({
+        name: "lasting-session",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.when(
+          Thread.create(
+            thread,
+            role === undefined
+              ? {}
+              : {
+                  workflowRun: {
+                    environmentId: EnvironmentId.make("story"),
+                    runId: "run",
+                    workflow: "dispatcher",
+                    step: "wake",
+                    role,
+                  },
+                },
+          ),
+        ),
+        Story.when(Thread.send(thread, "The owner asked for a parser")),
+        Story.turnStarts(thread, "The owner asked for a parser"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "2 runs ended")),
+        Story.call(Provider.resumeThread, {
+          threadId: thread,
+          deliveredDispatcherSession: role === "dispatcher",
+        }),
+        Story.succeed(Provider.resumeThread),
+        ...(gone
+          ? [
+              Story.call(Provider.startTurn, {
+                threadId: thread,
+                text: "2 runs ended",
+                nativeThreadId: /^(?!.*:fresh-)/u,
+                nativeThreadHasTurns: true,
+              }),
+              Story.fail(
+                Provider.startTurn,
+                Provider.startError("No conversation", { nativeSessionMissing: true }),
+              ),
+              Story.call(Provider.startTurn, {
+                threadId: thread,
+                text: /The owner asked for a parser[\s\S]*2 runs ended$/,
+                nativeThreadId: /:fresh-/u,
+                nativeThreadHasTurns: false,
+              }),
+              Story.succeed(Provider.startTurn),
+              Story.emit(Provider.turnRunning(thread)),
+            ]
+          : Story.turnStarts(thread, "2 runs ended")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed", "completed"]),
+        Story.projection(thread, ({ turnItems }) => {
+          assert.lengthOf(
+            turnItems.filter((item) => item.title === "Recovered context"),
+            gone ? 1 : 0,
           );
         }),
       );

@@ -1723,6 +1723,129 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const DISPATCHER_RUN = {
+    environmentId: EnvironmentId.make("environment-claude-test"),
+    runId: "run",
+    workflow: "dispatcher",
+    step: "wake",
+  };
+
+  // The server's own Claude folder has no transcript in any of these, as with a real box.
+  it.effect.each([
+    { name: "a boxed dispatcher with its session", continues: true },
+    { name: "a boxed dispatcher that never ran a turn in it", delivered: false },
+    { name: "a boxed builder", role: "builder" },
+    { name: "a boxed reviewer", role: "reviewer" },
+    { name: "a dispatcher outside a box", binaryPath: "claude" },
+  ] as ReadonlyArray<{
+    readonly name: string;
+    readonly continues?: true;
+    readonly delivered?: false;
+    readonly role?: "builder" | "reviewer";
+    readonly binaryPath?: string;
+  }>)("$name goes on in its session: $continues", ({ continues, delivered, role, binaryPath }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-box-" });
+      const h = yield* makeClaudeHarness({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          binaryPath: binaryPath ?? "/usr/local/bin/loop-box-claude",
+        },
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+      });
+      // The service names a dispatcher's session only.
+      const resumed = yield* h.harness.session
+        .resumeThread({
+          providerThread: h.providerThread,
+          ...(delivered === false || role !== undefined
+            ? {}
+            : { deliveredDispatcherSession: true }),
+        })
+        .pipe(Effect.result);
+      assert.equal(resumed._tag, continues ? "Success" : "Failure");
+      yield* h.startTurn("2 runs ended.", {
+        nativeThreadHasTurns: true,
+        appThread: { workflowRun: { ...DISPATCHER_RUN, role: role ?? "dispatcher" } },
+      });
+      const opened = h.claude.latestOptions();
+      assert.equal(opened?.resume, NATIVE_SESSION);
+      // Only a session that lasts is kept from growing to the model's whole window.
+      assert.equal(
+        typeof opened?.settings === "object" ? opened.settings.autoCompactWindow : undefined,
+        binaryPath === undefined && role === undefined ? 200_000 : undefined,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the owner's own compaction window for a boxed dispatcher", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          binaryPath: "/usr/local/bin/loop-box-claude",
+          autoCompactWindow: "500000",
+        },
+      });
+      yield* h.startTurn("2 runs ended.", {
+        appThread: { workflowRun: { ...DISPATCHER_RUN, role: "dispatcher" } },
+      });
+      const settings = h.claude.latestOptions()?.settings;
+      assert.equal(typeof settings === "object" ? settings.autoCompactWindow : undefined, 500_000);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a boxed dispatcher whose session is gone fails its start before the prompt", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "/usr/local/bin/loop-box-claude" },
+        query: {
+          // Claude Code exits only once asked, so a start that did not wait would send the prompt.
+          started: (ctrl, processIndex) =>
+            processIndex > 0
+              ? Effect.succeed(true)
+              : ctrl
+                  .failProcess(
+                    processIndex,
+                    new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+                      method: "fromAsyncIterable",
+                      cause: new ClaudeAdapter.ClaudeConversationNotFoundError({
+                        cause: new Error("Claude Code process exited with code 1"),
+                      }),
+                    }),
+                  )
+                  .pipe(Effect.as(false)),
+        },
+      });
+      const wake = {
+        nativeThreadHasTurns: true,
+        appThread: { workflowRun: { ...DISPATCHER_RUN, role: "dispatcher" as const } },
+      };
+      const error = yield* Effect.flip(h.startTurn("2 runs ended.", wake));
+      assert.equal(error._tag, "ProviderAdapterTurnStartError");
+      assert.isTrue(
+        error._tag === "ProviderAdapterTurnStartError" && error.nativeSessionMissing === true,
+      );
+      assert.lengthOf(h.claude.offers(), 0);
+
+      // The service then starts the same turn in a fresh session.
+      yield* h.startTurn("2 runs ended.", {
+        ...wake,
+        nativeThreadHasTurns: false,
+        providerThread: {
+          ...h.providerThread,
+          nativeThreadRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: "native-session-fresh",
+            strength: "strong",
+          },
+        },
+      });
+      assert.isUndefined(h.claude.latestOptions()?.resume);
+      assert.lengthOf(h.claude.offers(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("syncs session title only when changed and retries a timed-out rename next turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

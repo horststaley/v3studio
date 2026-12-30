@@ -124,6 +124,7 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  COMPACTION_SUGGESTION_MIN_TOKENS,
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
@@ -513,6 +514,12 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+// The program a boxed instance runs Claude Code through (loop/boxes). Claude's home is in the box,
+// where the server cannot read it.
+const BOXED_CLAUDE = "loop-box-claude";
+// A boxed dispatcher's session lasts for months, and most of its turns start with a cold prompt
+// cache, so unless the owner chose a window its context stays near this size on any model.
+const BOXED_DISPATCHER_COMPACT_WINDOW = String(COMPACTION_SUGGESTION_MIN_TOKENS);
 // Startup failures Claude Code always reports as a result, so they keep being handled as one. It
 // reports the others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
 const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
@@ -2708,6 +2715,12 @@ export const makeClaudeQueryRunner = (
                 type: "query.close",
               },
             }),
+          ),
+        ),
+        started: Effect.promise(() =>
+          queryRuntime.initializationResult().then(
+            () => true,
+            () => false,
           ),
         ),
         exited: Effect.promise(() => processExit ?? Promise.resolve()),
@@ -7286,6 +7299,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
+  const boxed = path.basename(adapterOptions.settings.binaryPath) === BOXED_CLAUDE;
+  // Of a run's boxes only the dispatcher's keeps its home, and so its Claude session, between turns.
+  const isBoxedDispatcher = (thread: Pick<OrchestrationV2AppThread, "workflowRun">) =>
+    boxed && thread.workflowRun?.role === "dispatcher";
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
@@ -7482,10 +7499,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     Effect.provideService(Path.Path, path),
   );
 
+  const settingsForThread = (
+    thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+  ): ClaudeSettings =>
+    isBoxedDispatcher(thread) &&
+    adapterOptions.settings.autoCompactWindow === "" &&
+    launchArgSettings?.autoCompactWindow === undefined &&
+    launchArgSettings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined &&
+    adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined
+      ? { ...adapterOptions.settings, autoCompactWindow: BOXED_DISPATCHER_COMPACT_WINDOW }
+      : adapterOptions.settings;
+
   const resolveAutoCompactWindow = Effect.fn("ClaudeAdapter.resolveAutoCompactWindow")(function* (
     cwd: string | null,
     modelSelection: ModelSelection,
     launchArgSettings: ClaudeSdkSettings | undefined,
+    configuredWindow: string,
   ) {
     const launchEnvString = (name: string) => {
       const value = launchArgSettings?.env?.[name];
@@ -7515,8 +7545,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       (entry) => typeof entry?.autoCompactEnabled === "boolean",
     );
     if (explicitEnabled?.autoCompactEnabled === false) return "";
-    if (adapterOptions.settings.autoCompactWindow !== "")
-      return adapterOptions.settings.autoCompactWindow;
+    if (configuredWindow !== "") return configuredWindow;
     const validWindow = (value: unknown) => {
       const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
       return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
@@ -17311,7 +17340,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
-            settings: adapterOptions.settings,
+            settings: settingsForThread(turnInput.appThread, launchArgSettings),
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
@@ -17899,6 +17928,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
+            if (isBoxedDispatcher(turnInput.appThread) && !querySession.receivedInit) {
+              // Only Claude Code, in the box, can tell whether the session is still there. Its
+              // answer is waited for, so the prompt never goes to a session that is gone.
+              const started = yield* (querySession.query.started ?? Effect.succeed(true)).pipe(
+                Effect.timeoutOrElse({
+                  duration: CLAUDE_BOOT_TIMEOUT,
+                  orElse: () => Effect.succeed(true),
+                }),
+              );
+              if (!started) {
+                yield* Deferred.await(querySession.closed).pipe(Effect.timeoutOption("10 seconds"));
+              }
+              const { exitCause } = querySession;
+              if (exitCause !== undefined && isClaudeConversationNotFound(exitCause)) {
+                return yield* new ClaudeConversationNotFoundError({
+                  cause: Cause.squash(exitCause),
+                });
+              }
+            }
             yield* applySessionTitle(
               querySession.query,
               querySession.nativeThreadId,
@@ -17908,6 +17956,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               querySession.settingsCwd,
               turnInput.modelSelection,
               querySession.launchArgSettings,
+              settingsForThread(turnInput.appThread, querySession.launchArgSettings)
+                .autoCompactWindow,
             );
             const context: ActiveClaudeTurnContext = {
               input:
@@ -18345,6 +18395,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    ...(Predicate.isTagged(cause, "ClaudeConversationNotFoundError")
+                      ? { nativeSessionMissing: true }
+                      : {}),
                   }),
               ),
             ),
@@ -19406,6 +19459,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             function* (threadInput: {
               readonly providerThread: OrchestrationV2ProviderThread;
               readonly importedNativeSession?: boolean;
+              readonly deliveredDispatcherSession?: boolean;
             }) {
               const nativeThreadId = threadInput.providerThread.nativeThreadRef?.nativeId;
               if (nativeThreadId !== undefined && nativeThreadId !== null) {
@@ -19426,10 +19480,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     detail: `Claude Code has no conversation ${nativeThreadId} to resume.`,
                   });
                 }
-                // An unreadable transcript leaves the resume to the CLI.
-                const transcript = yield* claudeTranscriptState(nativeThreadId).pipe(
-                  Effect.orElseSucceed(() => "unreadable" as const),
-                );
+                // An unreadable transcript leaves the resume to the CLI, and so does one in a box:
+                // startTurn then learns from Claude Code whether the session is gone.
+                const transcript =
+                  boxed && threadInput.deliveredDispatcherSession === true
+                    ? ("unreadable" as const)
+                    : yield* claudeTranscriptState(nativeThreadId).pipe(
+                        Effect.orElseSucceed(() => "unreadable" as const),
+                      );
                 // This home (CLAUDE_CONFIG_DIR) has no such conversation, e.g. after a move to
                 // another instance; failing hands the thread's history to a fresh session.
                 if (

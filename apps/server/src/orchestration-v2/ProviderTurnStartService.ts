@@ -357,7 +357,11 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpInputStreamEndedError",
 ] as const;
 
+const nativeSessionMissing = (error: unknown): boolean =>
+  isProviderAdapterTurnStartError(error) && error.nativeSessionMissing === true;
+
 const nativeSessionLoadFailed = (error: unknown): boolean =>
+  nativeSessionMissing(error) ||
   (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
@@ -2975,6 +2979,15 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
           );
+        const deliveredDispatcherSession =
+          projection.thread.workflowRun?.role === "dispatcher" &&
+          projection.attempts.some(
+            (source) =>
+              source.providerThreadId === providerThread.id &&
+              source.nativeThreadId !== undefined &&
+              source.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
+              deliveredAttemptIds.has(source.id),
+          );
         // The rollback already opened that fresh session; until something reaches it, it can take the recovery handoff.
         const nativeSessionUnprompted =
           nativeSessionLacksKeptTurns &&
@@ -3020,6 +3033,7 @@ export const layer: Layer.Layer<
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
+                ...(deliveredDispatcherSession ? { deliveredDispatcherSession } : {}),
                 ...(run.restartContinuationOfRunId === undefined
                   ? {}
                   : { restartContinuationRunId: run.id }),
@@ -3882,7 +3896,12 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          yield* startWithHandoffs({
+            ...turnInput,
+            providerThread: recoveredThread,
+            // The missing session had the turns; the new one is created, not resumed.
+            ...(nativeSessionMissing(error) ? { nativeThreadHasTurns: false } : {}),
+          });
           return recoveredThread;
         },
         Effect.mapError((cause) =>

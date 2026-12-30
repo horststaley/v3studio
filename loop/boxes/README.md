@@ -654,6 +654,10 @@ root's, and the launcher takes only one the boxes' user owns.
 - It outlives boxes, images and restarts of the machine. Turning a dispatcher off keeps it; only
   `--remove` deletes it. Turn the dispatcher off first: a box still running keeps the deleted home
   until it ends.
+- Claude Code keeps its session there, so a dispatcher's next wake goes on in it. The server can't
+  read the home and doesn't need to: it asks for the session, and if Claude Code in the box finds
+  none, that turn starts a new one with a recap of the thread. The session is compacted once it nears
+  200,000 tokens, unless the provider instance sets "Auto-compact after".
 - Its size is set when it's made. For another, copy out what matters, remove it and make it again.
 - Only the boxes' user can read it. It isn't backed up.
 

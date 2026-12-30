@@ -174,6 +174,10 @@ export const Thread = {
         OrchestrationV2Command,
         { type: "thread.create" }
       >["importedNativeThread"];
+      readonly workflowRun?: Extract<
+        OrchestrationV2Command,
+        { type: "thread.create" }
+      >["workflowRun"];
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -194,6 +198,7 @@ export const Thread = {
         ...(options.importedNativeThread === undefined
           ? {}
           : { importedNativeThread: options.importedNativeThread }),
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
         createdBy: "user",
         creationSource: "web",
       }),
