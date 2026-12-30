@@ -172,11 +172,12 @@ class T3SecretInputView(context: Context, appContext: AppContext) : ExpoView(con
   }
 
   fun setAutoComplete(value: String) {
-    autofillHint = AUTOFILL_HINTS[value]
+    val hint = AUTOFILL_HINTS[value]
+    autofillHint = hint
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    input.setAutofillHints(*listOfNotNull(autofillHint).toTypedArray())
+    if (hint != null) input.setAutofillHints(hint)
     input.importantForAutofill =
-      if (autofillHint == null) IMPORTANT_FOR_AUTOFILL_NO else IMPORTANT_FOR_AUTOFILL_YES
+      if (hint == null) IMPORTANT_FOR_AUTOFILL_NO else IMPORTANT_FOR_AUTOFILL_YES
   }
 
   /**
