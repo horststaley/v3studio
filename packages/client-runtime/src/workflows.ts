@@ -2,6 +2,7 @@ import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { IssueRef } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
@@ -30,6 +31,7 @@ import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { projectSetupUnfinished } from "./projectSetup.ts";
 import { oldGateRefusal, oldGateWords } from "./workflowGate.ts";
 
 export interface WorkflowQuestionChoice {
@@ -545,6 +547,12 @@ export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
 const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
   workflowText(step.outcome, OUTCOME_SHOWN);
 
+/** What a wait for a place in a pool reads as: a setup's is the one of its project's setups. */
+const workflowQueueText = (pool: string, resolve: M) =>
+  pool.startsWith(`${PROJECT_SETUP_WORKFLOW}/`)
+    ? resolve(msg("Waits for the setup of this project that is already going"))
+    : resolve(msg("Waiting for its turn"));
+
 /**
  * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
  * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
@@ -558,7 +566,7 @@ const untitledStepLabel = (
     : step.kind === "sleep"
       ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
       : step.kind === "queue"
-        ? resolve(msg("Waiting for its turn"))
+        ? workflowQueueText(step.name.replace("@pool:", ""), resolve)
         : readableWorkflowStepName(step.name);
 
 /** What a step reads as on its own row: its title, else its name made readable. */
@@ -594,7 +602,8 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: {
-    readonly run: Pick<WorkflowRun, "status" | "detail">;
+    readonly run: Pick<WorkflowRun, "status" | "detail"> &
+      Partial<Pick<WorkflowRun, "workflow" | "result">>;
     readonly questions: ReadonlyArray<unknown>;
     readonly children: ReadonlyArray<WorkflowRunNode>;
   },
@@ -641,7 +650,14 @@ export function workflowRunState(
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
-      return { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
+      return projectSetupUnfinished(run)
+        ? {
+            word: resolve(
+              msg({ context: "a project's setup that is still to go on" })`Not finished`,
+            ),
+            tone: "quiet",
+          }
+        : { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
     case "stopped":
       return { word: resolve(msg({ context: "workflow run status" })`Stopped`), tone: "quiet" };
     case "skipped":
@@ -920,7 +936,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: Workflo
           workflowWakes(step?.wakesAt, resolve, clock)
         );
       }
-      if (detail.startsWith("queue ")) return resolve(msg("Waiting for its turn"));
+      if (detail.startsWith("queue ")) return workflowQueueText(detail.slice(6), resolve);
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1

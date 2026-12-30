@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
 
+import type { AddProjectForSetup } from "./components/CommandPalette.logic";
 import type { DraftId } from "./composerDraftStore";
 import {
   dispatchCommandPalette,
@@ -18,6 +19,8 @@ export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
   /** With add-project: the draft the new project is picked for. */
   readonly draftId?: DraftId | null;
+  /** With add-project: set the project up for the workflows once it is added. */
+  readonly setup?: AddProjectForSetup;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }
@@ -32,6 +35,7 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
     dispatchCommandPalette({
       _tag: "OpenAddProject",
       ...(detail.draftId ? { draftId: detail.draftId } : {}),
+      ...(detail.setup ? { setup: detail.setup } : {}),
     });
   } else if (detail.query !== undefined) {
     dispatchCommandPalette({

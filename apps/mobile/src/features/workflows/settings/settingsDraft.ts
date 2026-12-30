@@ -120,6 +120,18 @@ export function useSettingsLeaving(
   return leaving;
 }
 
+/** Has an environment's forms show the entry their screen is asked for, not one picked before. */
+export function forgetPickedEntry(environmentId: EnvironmentId) {
+  const all = appAtomRegistry.get(draftsAtom);
+  const mine = Object.entries(all[environmentId] ?? {});
+  appAtomRegistry.set(draftsAtom, {
+    ...all,
+    [environmentId]: Object.fromEntries(
+      mine.map(([name, draft]) => [name, { ...draft, entry: null }]),
+    ),
+  });
+}
+
 /** Lets an environment's forms go, so the next visit starts from what the server has. */
 export function forgetSettingsDrafts(environmentId: EnvironmentId) {
   const { [environmentId]: _gone, ...rest } = appAtomRegistry.get(draftsAtom);

@@ -10,6 +10,11 @@ interface StackRoute {
 const firstParam = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
+/** Whether a project's setup opened Add project, which then goes back to it with the new project. */
+export const openedForSetup = (routes: ReadonlyArray<StackRoute>): boolean =>
+  routes.findLast((route) => !route.name.startsWith("AddProject"))?.name ===
+  "WorkflowSettingsSetup";
+
 /**
  * The draft whose project chooser opened Add project, so the added project is picked for it as
  * choosing one in the chooser is. Null when Add project opened from anywhere else.
