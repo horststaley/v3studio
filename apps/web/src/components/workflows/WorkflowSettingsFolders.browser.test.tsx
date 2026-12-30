@@ -77,7 +77,7 @@ describe("FoldersControl", () => {
     await expect.element(screen.getByText("Pump timing")).toBeVisible();
     expect(asked).toEqual([]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Add a folder" }));
     await expect
       .element(screen.getByRole("option", { name: "The whole repository" }))
       .toBeVisible();
@@ -86,7 +86,7 @@ describe("FoldersControl", () => {
     await userEvent.click(screen.getByRole("option", { name: "planner" }));
     expect(saved).toEqual([]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Aristotle project for planner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Aristotle project for planner" }));
     await expect.element(screen.getByText("There are more. Search to find them.")).toBeVisible();
     await userEvent.click(screen.getByRole("option", { name: "Season planner" }));
     const pump = { folder: "firmware/pump", id: "id-pump", name: "Pump timing" };
@@ -106,7 +106,7 @@ describe("FoldersControl", () => {
       folders: { choices: [], problem: "GitHub didn't list the files of demo/garden just now." },
     });
     await using screen = await render(<Control />);
-    await userEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Add a folder" }));
     await expect
       .element(screen.getByText("GitHub didn't list the files of demo/garden just now."))
       .toBeVisible();

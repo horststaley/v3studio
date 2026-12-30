@@ -682,5 +682,8 @@ describe("the Aristotle project of a code folder", () => {
         `See https://aristotle.harmonic.fun/projects/${id}, or project ${id}. In aristotle.toml.`,
       ),
     ).toBe("See [removed] or project [removed]. In aristotle.toml.");
+    expect(nameless("Ask your admin to allow aristotle.harmonic.fun.")).toBe(
+      "Ask your admin to allow [removed]",
+    );
   });
 });

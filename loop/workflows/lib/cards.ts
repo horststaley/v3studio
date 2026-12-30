@@ -358,6 +358,7 @@ export const refused = (
 
 /** What a ticket's run goes on to after a proof, and after a check before the build. */
 const NEXT: Readonly<Record<Purpose, string>> = { proof: "merge", spec: "build" };
+const NOUN: Readonly<Record<Purpose, string>> = { proof: "proof", spec: "check before the build" };
 
 const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
 
@@ -430,7 +431,7 @@ export const prove = (
       choices: [
         {
           value: yes,
-          description: `Send these files at ${asked.head.slice(0, 7)} to Aristotle, which uses its credits, and wait for ${spec ? "what it finds. The builder gets that" : "the proof"}.`,
+          description: `Send these files, as they are at commit ${asked.head.slice(0, 7)}, to Aristotle, which uses its credits, and wait for ${spec ? "what it finds. The builder gets that" : "the proof"}.`,
         },
         {
           value: "Skip",
@@ -606,11 +607,11 @@ export const proofLate = (
         ...label,
         outcome: (answer) =>
           chosen(answer) === "Wait on"
-            ? `Waiting up to ${asked.waited} more for the proof`
-            : "Went on without the proof, which keeps running and may use more credits",
+            ? `Waiting up to ${asked.waited} more for the ${NOUN[asked.purpose]}`
+            : `Went on without the ${NOUN[asked.purpose]}, which keeps running and may use more credits`,
       },
       title: cut(
-        `Aristotle hasn't finished ${asked.ticket}'s ${asked.purpose === "spec" ? "check before the build" : "proof"} in ${asked.waited}. Wait on?`,
+        `Aristotle hasn't finished ${asked.ticket}'s ${NOUN[asked.purpose]} in ${asked.waited}. Wait on?`,
         200,
       ),
       choices: [
@@ -646,10 +647,10 @@ export const proofLost = (
         outcome: (answer) =>
           chosen(answer) === "Send again"
             ? "Sending it once more"
-            : "Went on without the proof, which may have started and used credits",
+            : `Went on without the ${NOUN[asked.purpose]}, which may have started and used credits`,
       },
       title: cut(
-        `${asked.ticket}'s ${asked.purpose === "spec" ? "check before the build" : "proof"} may have started, but Aristotle doesn't show it. Send it again?`,
+        `${asked.ticket}'s ${NOUN[asked.purpose]} may have started, but Aristotle doesn't show it. Send it again?`,
         200,
       ),
       choices: [

@@ -231,6 +231,9 @@ interface Sent {
  */
 type Last = Sent | string | undefined;
 
+/** By Aristotle project, the ids of properties refuted there that never went back to the builder. */
+type Unsent = ReadonlyMap<string, ReadonlySet<string>>;
+
 /** Where a proof goes, and why, as the owner's question says. */
 type Plan =
   | { readonly kind: "fresh"; readonly why: string }
@@ -433,7 +436,7 @@ const planFor = Effect.fn("planFor")(function* (
   ctx: Proving,
   stepName: string,
   last: Last,
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
   paths: ReadonlyArray<string>,
   rows: Rows,
   purpose: proof.Purpose,
@@ -485,7 +488,7 @@ const planFor = Effect.fn("planFor")(function* (
     earlier: last,
     before,
     // Refutations never sent back count as this proof's, so a standing head's proof reports them.
-    reported: before.properties.filter((property) => !unsent.has(property.id)),
+    reported: before.properties.filter(({ id }) => unsent.get(last.project)?.has(id) !== true),
   } satisfies Plan;
 });
 
@@ -544,7 +547,7 @@ const continuing = (
   project: string,
   name: string,
   found: ProofReady & { readonly state: "ready" },
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
 ) =>
   ({
     kind: "continue",
@@ -557,7 +560,7 @@ const continuing = (
       url: found.url,
     },
     before: found.before,
-    reported: found.before.properties.filter((property) => !unsent.has(property.id)),
+    reported: found.before.properties.filter(({ id }) => unsent.get(project)?.has(id) !== true),
     named: {
       name,
       seen: found.seen,
@@ -621,7 +624,7 @@ const ready = Effect.fn("ready")(function* (
     job,
     offer,
     changed,
-    continuing(project, "", found, new Set()),
+    continuing(project, "", found, new Map()),
   );
   return gathered.state === "refused"
     ? ({ state: "refused", problems: gathered.problems } satisfies ProofReady)
@@ -787,7 +790,7 @@ const continueNamed = Effect.fn("continueNamed")(function* (
   own: proof.FolderProject,
   offer: proof.Offered,
   changed: ReadonlyArray<string> | null,
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
   stepName: string,
   rows: Rows,
 ) {
@@ -874,7 +877,7 @@ const prove = Effect.fn("prove")(function* (
   group: string,
   pull: PullName,
   last: Last,
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
 ) {
   const p = ctx.p;
   const job: Job = { purpose: "proof", at: `proof/${round}`, head, group, pull };
@@ -938,7 +941,7 @@ const through = Effect.fn("through")(function* (
   offer: proof.Offered,
   changed: ReadonlyArray<string> | null,
   last: Last,
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
 ) {
   const name = (rest: string) => `${job.at}/${rest}`;
   const rows: Rows = job.group === undefined ? {} : { group: job.group };
@@ -974,7 +977,7 @@ const through = Effect.fn("through")(function* (
         outcome: (ticket) =>
           ticket === null
             ? undefined
-            : `Waits for ${ticket}'s run in the Aristotle project “${own.name}”`,
+            : `Takes turns with ${ticket} in the Aristotle project “${own.name}”`,
         bookkeeping: (ticket) => ticket === null,
       },
     },
@@ -1015,7 +1018,7 @@ const runs = Effect.fn("runs")(function* (
   changed: ReadonlyArray<string> | null,
   own: proof.FolderProject | undefined,
   last: Last,
-  unsent: ReadonlySet<string>,
+  unsent: Unsent,
 ) {
   const p = ctx.p;
   const { head, purpose, pull } = job;
@@ -1579,10 +1582,10 @@ export interface Proofs {
   /** The heads the run has proved, or tried or declined to. */
   readonly proved: Set<string>;
   /**
-   * The ids of properties `last`'s project refuted at a head the PR moved past, which never went
-   * back to the builder: kept until a proof of a standing head reports them.
+   * Those refuted at a head the PR moved past: kept until a proof of a standing head in the same
+   * project reports them.
    */
-  readonly unsent: Set<string>;
+  readonly unsent: Map<string, ReadonlySet<string>>;
   /** What the merge question says of each head's proof, as a PR may come back to a head. */
   said: Map<string, { readonly line: string; readonly url: string | null }>;
 }
@@ -1610,7 +1613,7 @@ export const proofsOf = (
         skipped: false,
         last: undefined,
         proved: new Set(),
-        unsent: new Set(),
+        unsent: new Map(),
         said: new Map(),
       };
 
@@ -1619,12 +1622,11 @@ const keepLast = (proofs: Proofs, proven: Proven, moved: boolean) => {
   if (proven.kind === "ended") {
     // Refutations the PR moved past wait for the next proof: this result's, which hold the carried
     // ones still refuted. A standing head's proof reported them.
-    proofs.unsent.clear();
-    if (moved) {
-      for (const property of proven.result.properties) {
-        if (property.outcome === "refuted" && property.id !== "") proofs.unsent.add(property.id);
-      }
-    }
+    const refuted = proven.result.properties.filter(
+      ({ id, outcome }) => outcome === "refuted" && id !== "",
+    );
+    if (moved) proofs.unsent.set(proven.sent.project, new Set(refuted.map(({ id }) => id)));
+    else proofs.unsent.delete(proven.sent.project);
   }
   // Every proof looks at a project the settings name afresh, and none takes it for the run's own.
   if (proven.named === true) return;
@@ -1643,8 +1645,6 @@ const keepLast = (proofs: Proofs, proven: Proven, moved: boolean) => {
         : "the last proof's files didn't read back from Aristotle";
   }
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
-  // A new project holds none of them, and proves its files afresh.
-  if (typeof proofs.last === "string") proofs.unsent.clear();
 };
 
 /** What a ticket asks for, or undefined where it names no file or nothing to check. */
@@ -1667,7 +1667,7 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
     github.branchHead(p.github, p.repo, p.base),
   );
   const job: Job = { purpose: "spec", at: "spec", head };
-  const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Set());
+  const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Map());
   keepLast(proofs, proven, false);
   const { files } = asked;
   const none = (why: string): Spec => ({ kind: "none", head, files, why });
@@ -1713,7 +1713,7 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
 ) {
   // A head the run proved already, as one the builder answered without pushing, keeps that proof.
   if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
-  const carried = new Set(proofs.unsent);
+  const carried = new Map(proofs.unsent);
   const proven = yield* prove(proofs.ctx, round, head, group, pull, proofs.last, carried);
   const moved = proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven);
   // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
@@ -1726,7 +1726,7 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   // One that may be of older files is no finding on this head.
   const refuted =
     proven.kind === "ended" && proven.result.uncounted === undefined
-      ? proof.refutedPoints(proven.result, carried)
+      ? proof.refutedPoints(proven.result, carried.get(proven.sent.project))
       : [];
   return refuted.length === 0
     ? ({ kind: "gate" } as const)

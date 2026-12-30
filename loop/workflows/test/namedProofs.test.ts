@@ -22,6 +22,7 @@ import {
 
 const H1 = sha("first push");
 const H2 = sha("second push");
+const H3 = sha("third push");
 const OTHER = sha("the other ticket's push");
 
 const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
@@ -264,6 +265,60 @@ describe("a proof of files in a folder whose Aristotle project the settings name
     expect(steps(ended).filter((name) => /turn|look/.test(name))).toEqual([]);
   });
 
+  it("keeps what the run's own project refuted at a passed head while a proof goes to a named one", async () => {
+    const elsewhere = {
+      result: {
+        status: "COMPLETE",
+        summary: "parse reads past the end.",
+        properties: [{ name: "parse_in_bounds", outcome: "refuted" }],
+      },
+    } satisfies FakeTask;
+    const ended = await runTicket(
+      scenario({
+        project: {
+          rounds: 5,
+          prove: {
+            wait: "1 hour",
+            watch: "1 second",
+            folders: [{ ...FOLDERS[0]!, folder: "lib" }],
+          },
+        },
+        script: [refuted, elsewhere, proved("ring_pop_in_bounds")],
+        agent: (turn, world) =>
+          turn.step === "proof/2/offer"
+            ? { ...OFFER, files: ["lib/parse.c"], context: [] }
+            : turn.step === "fix/2"
+              ? builds(world, turn, H3)
+              : turn.step === "fix/3"
+                ? {
+                    pr: 7,
+                    head: H3,
+                    answers: [{ finding: 1, answer: "rejected", reason: "It holds here." }],
+                  }
+                : undefined,
+        github: (state) => {
+          state.changed = ["src/ring.c", "lib/parse.c"];
+          state.files.set("lib/parse.c", PARSE);
+        },
+        answer: (name, world) => {
+          if (name === "proof/1/ask") world.github.push(7, H2);
+          return undefined;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world).map(([command]) => command)).toEqual([
+      "submit",
+      "continue",
+      "continue",
+    ]);
+    expect(prompt(ended, "fix/2")).toContain("The property parse_in_bounds doesn't hold");
+    expect(prompt(ended, "fix/2")).not.toContain("ring_push_in_bounds doesn't hold");
+    expect(prompt(ended, "fix/3")).toContain("The property ring_push_in_bounds doesn't hold");
+    expect(prompt(ended, "fix/3")).toContain("at an earlier head the pull request moved past");
+    // Three proofs one after the other take most of the usual minute.
+  }, 120_000);
+
   it("says why it can't be used when the login can't change it, and goes on to the merge", async () => {
     const ended = await runTicket(
       scenario({ aristotle: { script: [], projects: [ringProject({ readOnly: true })] } }),
@@ -292,7 +347,7 @@ describe("taking turns in one Aristotle project", () => {
       { when: (fake: FakeAristotle) => (fake.projects[0]?.tasks[0]?.watches ?? 0) >= 1 },
     ],
   ])(
-    "runs two tickets' proofs in turn, the second saying whom it waits for%s",
+    "runs two tickets' proofs in turn, the second saying whom it takes turns with%s",
     async (_, watched, restart) => {
       const ended = await runTicket(
         scenario({
@@ -335,7 +390,7 @@ describe("taking turns in one Aristotle project", () => {
       expect(watches.filter((at) => at > one! && at < two!).length).toBeGreaterThanOrEqual(watched);
       expect(watches.filter((at) => at > two!)).toHaveLength(2);
       expect(watches.filter((at) => at < one!)).toEqual([]);
-      // Whichever came second said whose run it waits for.
+      // Whichever came second names the other.
       const waits = [ended, ended.world.second!].flatMap(({ steps: all }, at) =>
         all.flatMap((step) =>
           step.name === "proof/1/turn" && step.result !== null ? [[at, step.result]] : [],

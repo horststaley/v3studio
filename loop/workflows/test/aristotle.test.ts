@@ -498,6 +498,10 @@ describe("the projects a login has", () => {
       // Aristotle no longer waits for an answer to one left open months ago.
       const old = yield* started([asks], { conversation: "new", longAgo: true });
       expect(yield* now(old)).toBe("idle");
+      // Nor does a run in any other project once it ended, whatever it left open.
+      const left = yield* started([{ questions: asks.questions, endsAsking: 0, result }]);
+      yield* aristotle.watch(left.config, left.project, left.task, 5000);
+      expect(yield* now(left)).toBe("idle");
       // One that just ended with nothing open is free at once, in a project of either kind.
       for (const options of [{}, { conversation: "new" }] as const) {
         const ended = yield* started([{ result }], options);

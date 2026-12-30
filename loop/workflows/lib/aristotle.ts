@@ -212,8 +212,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** The most of an answer sent: 4 bytes a character at most keeps it well within one argument. */
 const ANSWER_MAX = 20_000;
 
-/** The last line the CLI wrote to stderr, where it says what went wrong, scrubbed and cut. */
-const said = (exit: Exit) => cut(scrub(exit.stderr.trim().split("\n").at(-1) ?? ""), 300);
+/** What the CLI says went wrong: its `Error:` line, which a hint may follow, else its last one. */
+const said = (exit: Exit) => {
+  const lines = exit.stderr.trim().split("\n");
+  return cut(scrub(lines.findLast((line) => line.startsWith("Error:")) ?? lines.at(-1) ?? ""), 300);
+};
 
 const failure = (what: string, exit: Exit) => {
   const last = said(exit);
@@ -731,8 +734,11 @@ export const projectNow = (config: AristotleConfig, project: string) =>
     const latest = text(field(task, "agent_task_id")) || null;
     const updated = text(field(task, "last_updated_at")) || null;
     // A conversation project's run that stopped for an answer reads COMPLETE, and goes on by itself
-    // without one: until then, a question still open says it may.
-    if (updated !== null && Date.now() - Date.parse(updated) < GOES_ON_MS) {
+    // without one: until then, a question still open says it may. Any other project's has ended.
+    const stopped =
+      latest === text(field(reply, "project_id")) &&
+      statuses.some((status) => ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status));
+    if (stopped && updated !== null && Date.now() - Date.parse(updated) < GOES_ON_MS) {
       const open = await openQuestions(config, project, latest, signal);
       if (open === null) {
         return { state: "unread", why: "Aristotle didn't list the questions open in that project" };

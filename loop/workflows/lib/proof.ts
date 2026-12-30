@@ -116,13 +116,14 @@ export const differing = (
 };
 
 const HOST = /(?:https?:\/\/)?[\w.-]*(?:aristotle|harmonic)[\w-]*\.[\w.-]+(?:\/[^\s)>\]"'`]*)?/gi;
+/** A name that ends as a site's does, unlike a file such as `aristotle.toml`. */
+const SITE = /\.(?:ai|app|com|dev|fun|io|net|org)\.?$/i;
 const UUID = /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi;
 /** `text` for a public page: without Aristotle's links, or an id of its projects, tasks and the like. */
 export const nameless = (text: string) =>
   text
     .replace(HOST, (found) =>
-      // A file such as `aristotle.toml` is no site.
-      /^https?:/i.test(found) || found.includes("/") ? "[removed]" : found,
+      /^https?:/i.test(found) || found.includes("/") || SITE.test(found) ? "[removed]" : found,
     )
     .replace(UUID, "[removed]");
 

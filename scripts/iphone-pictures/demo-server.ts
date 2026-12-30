@@ -137,9 +137,11 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    yield* askedLast(dbPath, "setup").pipe(
-      Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
-    );
+    for (const name of ["prove", "spec", "setup"]) {
+      yield* askedLast(dbPath, name).pipe(
+        Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
+      );
+    }
 
     return {
       address: `127.0.0.1:${port}`,

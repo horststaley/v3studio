@@ -256,7 +256,7 @@ of the run's own. With none named, nothing changes.
   card says so, and so do the merge question and the pull request. That proof never counts as the
   head's, and nothing it refutes goes back to the builder by itself.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
-  one waits, and its row in the app says for which ticket. A run the owner started there themselves is
+  one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing
   goes, and it looks again; the owner is asked again only if what the card showed changed.
