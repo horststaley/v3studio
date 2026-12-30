@@ -110,6 +110,6 @@ export const rootBody = ({ does, reason, machine, words, scripts, minutes }: Roo
       scripts.length === 0 ? "with nothing in it" : "with only the above in it"
     }. It gets no input, and is stopped after ${
       minutes === 1 ? "1 minute" : `${minutes} minutes`
-    }. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.`,
+    }. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.`,
     "This has all of the server's rights.",
   ].join("\n\n");

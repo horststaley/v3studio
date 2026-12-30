@@ -802,9 +802,9 @@ v3studio workflow show RUN  # how it ended, and the last it printed
   script whole. What a card can't show as it is gets none: the run stops and says which part. Nothing is cut.
   - `does` and `reason`: 300 characters each, on one line, of letters, digits, single spaces and
     `. / # , ( ) : + @ = ' & _ -`. An app could change how some of these look, so a `_` stands between letters
-    or digits, and no word starts with a `/`: name a file by its last part, and its path in the command.
+    or digits, and no path starts with a `/`: name a file by its last part, and its path in the command.
   - `command`: 100 words, and 1,000 characters as shown. The program's name has letters, digits and
-    `. / _ + -` only. No word has a tab or a line's end.
+    `. / _ + -` only, and doesn't start with `-`. No word has a tab or a line's end.
   - `scripts`: 5, with 8,000 characters together and none empty. Each has a file name of its own, of 64
     letters, digits and `. _ -`, that starts with a letter or digit and has a `_` only between two of them.
   - The command and the scripts are plain ASCII, without a backtick, `**` or `__`.

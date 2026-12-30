@@ -42,9 +42,14 @@ export const run = async (
   if (waits === "busy" || waits === "going") return waits;
   const all = `${stdout}\n${stderr}`;
   if (/confirmed sessions|outside the owner's apps/.test(all)) return { end: "no yes" };
-  // Each refusal says so. Without that, it may have started.
-  const why = /^(?:loop-warden|v3studio-root|sudo): (.+)$/m.exec(all)?.[1];
-  return why !== undefined && (/nothing ran/.test(all) || /^sudo: /m.test(all))
-    ? { end: "refused", why }
-    : { end: "untold", said: all.trim().slice(-4000) };
+  // Each refusal says so, or is sudo's own. Without that, it may have started: sudo also warns, as of a
+  // host name it can't look up, and then goes on.
+  const why = (
+    /; nothing ran$/m.test(all)
+      ? /^(?:loop-warden|v3studio-root): (.+)$/m
+      : /^sudo: (a password is required|.*: command not found)$/m
+  ).exec(all)?.[1];
+  return why === undefined
+    ? { end: "untold", said: all.trim().slice(-4000) }
+    : { end: "refused", why };
 };

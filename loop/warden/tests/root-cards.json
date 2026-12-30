@@ -23,7 +23,7 @@
         "systemctl restart example.service",
         "```",
         "",
-        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
         "",
         "This has all of the server's rights."
       ]
@@ -45,7 +45,7 @@
         "printf %s 'a b' '' 'it'\\''s' '$HOME' '*' 'a;b' '\\' --x=1 '\"' '~'",
         "```",
         "",
-        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 1 minute. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 1 minute. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
         "",
         "This has all of the server's rights."
       ]
@@ -66,7 +66,7 @@
         "echo 'a'\\'' '\\''b'",
         "```",
         "",
-        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+        "It starts in a new folder that only root can change, with nothing in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
         "",
         "This has all of the server's rights."
       ]
@@ -113,7 +113,7 @@
         "x",
         "```",
         "",
-        "It starts in a new folder that only root can change, with only the above in it. It gets no input, and is stopped after 240 minutes. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+        "It starts in a new folder that only root can change, with only the above in it. It gets no input, and is stopped after 240 minutes. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
         "",
         "This has all of the server's rights."
       ]
@@ -190,7 +190,7 @@
         "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
         "```",
         "",
-        "It starts in a new folder that only root can change, with only the above in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+        "It starts in a new folder that only root can change, with only the above in it. It gets no input, and is stopped after 5 minutes. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
         "",
         "This has all of the server's rights."
       ]

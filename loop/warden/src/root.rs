@@ -140,7 +140,7 @@ impl Command {
             parts.push(block(text));
         }
         parts.push(format!(
-            "It starts in a new folder that only root can change, {}. It gets no input, and is stopped after {}. The agent then sees how it ended and the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
+            "It starts in a new folder that only root can change, {}. It gets no input, and is stopped after {}. The agent then sees how it ended and at most the last 4000 characters it printed, so a secret in them reaches the agent. Your Yes counts for 15 minutes, for one start.",
             if self.scripts.is_empty() { "with nothing in it" } else { "with only the above in it" },
             if self.minutes == 1 { "1 minute".to_owned() } else { format!("{} minutes", self.minutes) },
         ));

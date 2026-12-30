@@ -183,9 +183,9 @@ question in V3 Studio, which `loop-warden root` reads by the rules a merge's Yes
   seconds.
 - One command runs at a time. It holds up no update and no project's setup, and may start either.
 
-The whole output is in `/var/lib/v3studio-root/runs/RUN/output`, for root alone. The last 4000 characters go
-to the workflow, and so to the agent that asked, and into `/var/log/v3studio-root`, for the server's user to
-read. A sign that isn't plain ASCII is a `?` there.
+The whole output is in `/var/lib/v3studio-root/runs/RUN/output`, for root alone. The last 4000 bytes go to
+the workflow, and so to the agent that asked, and into `/var/log/v3studio-root`, for the server's user to read.
+In both, each byte that isn't plain ASCII is a `?`.
 
 ## Known limits
 

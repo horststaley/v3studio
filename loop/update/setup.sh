@@ -29,7 +29,7 @@ done
 
 if [[ ! -e $CONFIG ]]; then
   install -m 0644 "$here/config.example" "$CONFIG"
-  say "Wrote $CONFIG. Put this machine's values in it, then run this again."
+  say "Wrote $CONFIG. Put this machine's values in it, then run this again: sudo $0${*:+ $*}"
   exit 0
 fi
 read_config

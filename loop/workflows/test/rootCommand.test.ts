@@ -17,6 +17,8 @@ const INPUT = {
   scripts: [{ name: "fix.sh", text: "systemctl restart example.service" }],
   minutes: 5,
 };
+/** What sudo may say before it does as it is told. */
+const WARNING = "sudo: unable to resolve host example: Name or service not known\n";
 let starts = 0;
 const PHONE = { label: "phone", sessionId: "phone" };
 type Service = Workflows.Workflows["Service"];
@@ -183,13 +185,13 @@ describe("one command as root", () => {
       const refused: ReadonlyArray<readonly [Said, string]> = [
         [
           {
-            err: `loop-warden: question "root" was answered from session "x", which isn't one of the owner's confirmed sessions\nv3studio-root: nothing ran\n`,
+            err: `loop-warden: question "root" was answered from session "x", which isn't one of the owner's confirmed sessions\nv3studio-root: the warden didn't find a Yes to run; nothing ran\n`,
           },
           "a device that the server's owner has confirmed.",
         ],
         [
           {
-            err: "loop-warden: the Yes was not given in the last 15 minutes\nv3studio-root: nothing ran\n",
+            err: "loop-warden: the Yes was not given in the last 15 minutes\nv3studio-root: the warden didn't find a Yes to run; nothing ran\n",
           },
           "the Yes was not given in the last 15 minutes.",
         ],
@@ -198,11 +200,13 @@ describe("one command as root", () => {
           "the card names another server.",
         ],
         [{ err: "sudo: a password is required\n" }, "a password is required."],
+        [{ err: "sudo: v3studio-root: command not found\n" }, "v3studio-root: command not found."],
+        [{ err: `${WARNING}v3studio-root: odd; nothing ran\n` }, "odd."],
       ];
       const runs = await whole(
         [...refused, ""].map(() => "Run it"),
         ...refused.map(([said]) => ({ ...said, code: 1 })),
-        { err: "v3studio-root: odd\n", code: 1 },
+        { err: `${WARNING}v3studio-root: odd\n`, code: 1 },
       );
       for (const [nth, [, why]] of refused.entries()) {
         expect(runs[nth]!.run.result).toMatchObject({
@@ -215,7 +219,7 @@ describe("one command as root", () => {
         state: "ran",
         ok: false,
         text: expect.stringContaining("didn't say whether it started"),
-        output: "v3studio-root: odd",
+        output: `${WARNING}v3studio-root: odd`,
         log: `/var/lib/v3studio-root/runs/${last.id}/output`,
       });
       expect(last.calls.filter((call) => call.endsWith(last.id))).toHaveLength(3);
