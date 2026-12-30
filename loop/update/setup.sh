@@ -104,3 +104,4 @@ for name in "${names[@]}"; do
 done
 visudo --check --quiet
 say "Done. $server_user can now run: sudo v3studio-update COMMIT, and sudo v3studio-project add RUN"
+[[ " ${names[*]} " != *" v3studio-root "* ]] || say "It can also run: sudo v3studio-root run RUN"

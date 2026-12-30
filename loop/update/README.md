@@ -79,7 +79,8 @@ sudo loop/update/setup.sh          # does the rest
 sudo systemctl restart v3studio    # when no agent is at work
 ```
 
-It sets up `v3studio-project` too (below), and `v3studio-root` only with `--root-commands`. It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
+It sets up `v3studio-project` too (below), and `v3studio-root` only with `--root-commands`; once that is
+there, every later setup brings its new version too. It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
 tracks and what was built from them, so no config or key in the checkout comes along), points the service
 at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule.
 
@@ -156,7 +157,7 @@ server's user to read; a try that ended with 3 or 4 leaves none. No update can s
 **Not to be installed yet.** V3 Studio keeps your answers as the server's own user, and a thread that isn't in
 a box runs as that user too, so such a thread could make up a Yes. A Yes to a root command will need your
 phone's signature, which the warden will check. Until it does, don't run the setup with `--root-commands`:
-without that it leaves this command out.
+without that it never puts this command on a server that hasn't got it.
 
 A third command runs one command as root, once you said Yes to exactly it in V3 Studio, so nobody types
 the server's password for it. The workflow `loop-root-command` puts up the card and runs it

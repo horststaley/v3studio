@@ -154,7 +154,10 @@ describe("one command as root", () => {
       const ends = {
         "exit-code 3": "exit status 3",
         "timeout TERM": "stopped after 5 minutes",
-        "signal KILL": "ended from outside",
+        "signal KILL": "signal KILL ended it",
+        "success TERM": "signal TERM ended it",
+        "oom-kill KILL": "memory ran out",
+        "resources ": "Systemd calls it resources.",
         unknown: "never started again",
       };
       const runs = await whole(

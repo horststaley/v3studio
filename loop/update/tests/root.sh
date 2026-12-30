@@ -95,7 +95,7 @@ command=$(node -e 'console.log(JSON.stringify({
   words: ["./show.sh", "a b", "$HOME", "${HOME}", "%n", "it\x27s", "", "*", "\\t", "--", "a=b"],
   scripts: [{ name: "show.sh", text: require("node:fs").readFileSync("/tmp/show.sh", "utf8") }] }))')
 ask root-1 "$command"
-BASH_ENV=/tmp/x ODD=1 root run root-1 || fail "the command"
+as_studio env BASH_ENV=/tmp/x ODD=1 sudo -n v3studio-root run root-1 >"$out" 2>&1 || fail "the command"
 says "^RESULT success 0$"
 sed '1,/^OUTPUT$/d' "$out" >/tmp/printed
 diff /tmp/printed - <<END || fail "it ran something else"
@@ -129,6 +129,10 @@ says "^?"
 ! grep -q '^1$' "$out" || fail "it gave back all of it"
 (($(sed '1,/^OUTPUT$/d' "$out" | wc -c) <= 4001)) || fail "it gave back too much"
 grep -q '^1$' "$runs/root-3/output" || fail "the log isn't whole"
+# shellcheck disable=SC2016 # The command's shell expands it.
+ask root-8 '{"words":["bash","-c","kill $$"]}'
+root run root-8 || fail "the command a signal ended"
+says "^RESULT success TERM$"
 
 test_ "the time limit ends all of its processes, also one that ignores it"
 ask root-4 '{"words":["./stay.sh"],"minutes":1,"scripts":[{"name":"stay.sh",

@@ -49,12 +49,13 @@ const Result = Schema.Union([
   }),
 ]);
 
+/** Systemd's words for an end without an error. A command that SIGTERM ends is a "success TERM". */
+const CLEAN = "success 0";
 /** How it ended, from systemd's word for it and its exit status or signal. */
 const ending = (result: string, minutes: number) => {
+  if (result === CLEAN) return "It ran and ended without an error.";
   const [how = "", status = ""] = result.split(" ");
   switch (how) {
-    case "success":
-      return "It ran and ended without an error.";
     case "exit-code":
       return `It ran and ended with exit status ${status}.`;
     case "timeout":
@@ -63,8 +64,12 @@ const ending = (result: string, minutes: number) => {
       return "It isn't known whether it ended, or how. It is never started again: a second try needs a new card.";
     case "untold":
       return "Root's command didn't say whether it started, or how it ended. It is never started again: a second try needs a new card.";
+    case "oom-kill":
+      return "It was ended because memory ran out.";
     default:
-      return `It was ended from outside (${result}).`;
+      return /^[A-Z]/.test(status)
+        ? `The signal ${status} ended it before it was done.`
+        : `It failed. Systemd calls it ${result.trim()}.`;
   }
 };
 
@@ -162,7 +167,7 @@ export const rootCommandWorkflow = (times = TIMES) =>
         return declined(`${ran.why.replace(/[;,] nothing ran$|\.$/, "")}.`);
       }
       const { result, output, log } = ran;
-      const ok = result.startsWith("success");
+      const ok = result === CLEAN;
       return { state: "ran", ok, text: ending(result, minutes), output, log } as const;
     }),
   );
