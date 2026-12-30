@@ -132,6 +132,7 @@ export const packageSearch = (archive: string = ARCHIVE) =>
   );
 
 const VARIABLE = /\$\{\{[^}]*\}\}|\$\{[^}]*\}|\$\w+/g;
+const PRINTED = /\$\(([^()]*)\)/g;
 /** A line for each command, with lines that go on in the next one joined. */
 const commandsIn = (text: string) =>
   text
@@ -143,12 +144,13 @@ const commandsIn = (text: string) =>
         `${indent}${key}${block.replace(/\s*\n\s*/g, " ").trim()}\n`,
     )
     .split("\n")
-    .flatMap((line) =>
-      line
-        .replace(/(?:^|\s)#.*$/, "")
-        .replace(VARIABLE, "...")
-        .split(/&&|\|\||[;|]/),
-    );
+    .map((line) => line.replace(/(?:^|\s)#.*$/, "").replace(VARIABLE, "..."))
+    // What a command prints for another one is a command of its own.
+    .flatMap((line) => [
+      line.replace(PRINTED, "..."),
+      ...[...line.matchAll(PRINTED)].map(([, command = ""]) => command),
+    ])
+    .flatMap((line) => line.split(/&&|\|\||[;|]/));
 /** Of text a person reads, what is a command: code in a line, and lines that begin with one. */
 const codeIn = (text: string) =>
   [
@@ -167,9 +169,11 @@ const wordsOf = (command: string) =>
     .split(/\s+/)
     .map((word) => word.replace(/^["'(]+|["'),]+$/g, ""))
     .filter((word) => word !== "");
-/** What follows a program's `install` but its options, each with the word that `-o` and such take. */
+/** The names after a program's `install`: no option or the word that `-o` and such take, and no variable. */
 const named = (words: ReadonlyArray<string>, takes: RegExp) =>
-  words.filter((word, at) => !word.startsWith("-") && !takes.test(words[at - 1] ?? ""));
+  words.filter(
+    (word, at) => !word.startsWith("-") && word !== "..." && !takes.test(words[at - 1] ?? ""),
+  );
 
 const aptIn = (words: ReadonlyArray<string>) => {
   const program = words.findIndex((word) => /^(?:.*\/)?(?:apt|apt-get|aptitude)$/.test(word));

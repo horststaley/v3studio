@@ -606,7 +606,7 @@ const rulesPick = (facts: Facts): Proposed => {
       : {
           packages: byRules(
             [],
-            "Its files couldn't be compared with Ubuntu's list, so add what it needs yourself.",
+            "What it needs couldn't be told from its files now, so add that yourself.",
           ),
         }),
   };

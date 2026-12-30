@@ -260,6 +260,8 @@ const plan = ({
       );
     next.box.projects.push(entry);
     if (wanted !== undefined) next.saved[repo] = { ...wantedAs(wanted, images), before: null };
+    // Left from when the project was here before.
+    else delete next.saved[repo];
   } else {
     const { images: now, ...has } = known;
     if (!same({ ...has, repo }, folders) || nameNow(box, saved, known) !== settings.workspace)
@@ -269,7 +271,9 @@ const plan = ({
     // Without a word on packages the project keeps those it has.
     const made = madeOf(saved, known);
     if (wanted !== undefined) move(next, known, wantedAs(wanted, images));
-    else if (packages?.length === 0 && made !== undefined && made.packages.length > 0)
+    // Its images were put in by hand since, and stay. The next rebuild mustn't add the old list to them.
+    else if (packages?.length === 0 && made === undefined) delete next.saved[repo];
+    else if (packages?.length === 0 && made.packages.length > 0)
       move(next, known, {
         workspace: workspace.name,
         packages: [],

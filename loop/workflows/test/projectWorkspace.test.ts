@@ -225,6 +225,36 @@ describe("setting up a project with a workspace of its own", () => {
   );
 
   it(
+    "builds it before the server's GitHub App is in, and then asks for that",
+    async () => {
+      const s = await setup(
+        (world) => {
+          inC(world);
+          world.github.gateIn = false;
+        },
+        { draft },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            yield* s.answer(workflows, run, "Set up");
+            yield* s.asks(workflows, run, "access/gate");
+            expect(s.world().server.built).toEqual([PICKED]);
+            s.say((world) => {
+              world.github.gateIn = true;
+            });
+            const { result } = yield* s.result(workflows, run);
+            expect(result.state).toBe("ready");
+            expect(partsOf(result)[0]).toMatchObject({ title: "Its workspace", state: "done" });
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "waits for another build",
     async () => {
       const s = await setup(

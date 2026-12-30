@@ -495,6 +495,26 @@ describe("a project's own workspace", () => {
     });
   });
 
+  it("forgets a list that was taken off, also when its images were put in by hand since", () => {
+    const { now } = setUp(server(), "7", ["xvfb"]);
+    const byHand = { builder: image("a"), reviewer: image("b") };
+    now.box.projects.find((one: { repo: string }) => one.repo === repo).images = byHand;
+    const outdated = (on: Server) => change(on, ["wanted", "all"]).stdout;
+    expect(outdated(now)).not.toBe("");
+    const none = agreed({ workspace: repo, packages: [] });
+    const off = change(now, ["plan"], none);
+    expect(off.status).toBe(0);
+    expect(imagesOf(off.now)).toEqual(byHand);
+    expect(outdated(off.now)).toBe("");
+
+    // So is one left from when the project was on the server before, with another standard workspace.
+    const gone = structuredClone(now);
+    gone.box.projects = gone.box.projects.filter((one: { repo: string }) => one.repo !== repo);
+    gone.box.workspaces[0].images = { ...gone.box.workspaces[0].images, builder: image("c") };
+    const anew = change(gone, ["plan"], agreed({ packages: undefined })).now;
+    expect(outdated(anew)).toBe("");
+  });
+
   it("follows the standard one it was made from, also through another project's", () => {
     const on = server();
     on.box.workspaces = [];

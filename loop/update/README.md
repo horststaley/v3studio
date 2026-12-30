@@ -154,7 +154,7 @@ What it adds, all or nothing:
   file that someone else changed meanwhile stays as they left it.
 - Run again, it adds what is missing, and does nothing when all is there. A dispatcher's home that is there
   but isn't mounted gets mounted.
-- It ends with 3 when the warden's GitHub App has no access to the repository.
+- `add` ends with 3 when the warden's GitHub App has no access to the repository. `build` needs none.
 
 ### A project's own workspace
 

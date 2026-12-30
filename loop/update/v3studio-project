@@ -229,7 +229,8 @@ set_up() {
   # The warden checked them. Here they become words of a command, so again.
   [[ $project =~ ^[a-z0-9][a-z0-9-]*$ && $repo =~ ^[a-z0-9-]+/[a-z0-9._-]+$ && $checkout == /* ]] ||
     die "the warden's answer isn't a project's; nothing changed"
-  if [[ $installation == none ]]; then
+  # A build needs no access. `add` comes after it, and says so.
+  if [[ $only == add && $installation == none ]]; then
     say "The warden's GitHub App has no access to $repo; nothing changed"
     result null
     exit 3

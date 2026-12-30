@@ -54,6 +54,8 @@ describe("what a project's files install", () => {
           pip install meson==1.4
           npm ci
           npm install -g prettier
+          sudo apt-get install $(cat packages.txt) $EXTRA
+          LINT=$(curl -s https://example.org/latest)
     `;
     expect(inCi(text)).toEqual({
       packages: [],
@@ -64,6 +66,7 @@ describe("what a project's files install", () => {
         "example.org/a.deb",
         "meson==1.4 (pip)",
         "prettier (npm)",
+        "example.org/latest",
       ],
     });
   });

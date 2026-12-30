@@ -137,8 +137,10 @@ installed() {
 }
 
 images() {
-  podman images --filter "label=$PREFIX" --format '{{.Repository}}@{{.Digest}} {{.Size}}' |
-    grep "^localhost/$PREFIX/" | sort -u || true
+  local all
+  all=$(podman images --filter "label=$PREFIX" --format '{{.Repository}}@{{.Digest}} {{.Size}}') ||
+    die "podman can't list its images"
+  grep "^localhost/$PREFIX/" <<<"$all" | sort -u || true
 }
 
 remove() {

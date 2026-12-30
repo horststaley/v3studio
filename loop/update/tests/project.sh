@@ -434,7 +434,10 @@ test_ "it is built as the boxes' user while agents work, and put in once none do
 : >"$builds/log"
 standard=$(images_of example/engine) other=$(images_of example/other)
 echo "box made-up" >/srv/loop/boxes
+# Nor does it need the App in the repository, which `add` asks for.
+mv /srv/loop/installation.json /srv/loop/away
 no_change 0 "is ready" build run-1
+mv /srv/loop/away /srv/loop/installation.json
 [[ $(grep build "$builds/log" | sort) == "$(printf 'loop-agent build %s g++ xvfb\n' 1 2 3)" ]] || fail "it built something else"
 no_change 4 "would cut into these" add run-1 --now
 rm /srv/loop/boxes

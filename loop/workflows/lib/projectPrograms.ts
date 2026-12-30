@@ -190,7 +190,8 @@ export const add = async (runId: string, now = false): Promise<Added> => {
 
 /** Why no workspace could be built, in the words of `packages.sh`, else the command's own. */
 const notBuilt = (all: string) =>
-  [...all.matchAll(/^packages\.sh: (.+)$/gm)].at(-1)?.[1] ?? refusalIn(all.split("\n"));
+  [...all.matchAll(/^packages\.sh: (.+)$/gm)].at(-1)?.[1] ??
+  refusalIn(all.split("\n")).replace(/^loop-warden: /, "");
 
 export const Built = Schema.Union([
   Schema.Struct({ end: Schema.Literal("done") }),
