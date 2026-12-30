@@ -16,7 +16,7 @@ name=v3studio-project/archive-test
 # As long as tests/image.rs gives an image.
 IMAGE_LIMIT=12m
 work=$(mktemp -d)
-made=() archives=() built='' building=''
+made=() archives=() building=''
 
 cleanup() {
   local archive image
@@ -25,7 +25,9 @@ cleanup() {
     wait "$building" || true
   fi
   for archive in "${archives[@]}"; do kill "$archive" 2>/dev/null || true; done
-  [[ -z $built ]] || "$boxes/packages.sh" remove "$built" || true
+  for image in $("$boxes/packages.sh" images | cut -d ' ' -f 1 | grep "^localhost/$name@"); do
+    "$boxes/packages.sh" remove "$image" || true
+  done
   for image in "${made[@]}"; do podman image rm --force "$image" >/dev/null 2>&1 || true; done
   rm -rf "${work:?}"
 }
@@ -76,7 +78,6 @@ archive refusing 503 60
 image dropping &
 building=$!
 workspace refusing || fail "the workspace"
-built=$(<"$work/workspace.image")
 wait "$building" || fail "the image"
 building=''
 for asked in "dropping.asked:drop" "refusing.asked:503"; do
@@ -86,7 +87,7 @@ for asked in "dropping.asked:drop" "refusing.asked:503"; do
 done
 podman run --rm --network=none --entrypoint=/usr/bin/python3 localhost/archive-test:image --version >/dev/null ||
   fail "the image has no Python"
-"$boxes/packages.sh" installed "$built" | grep -qx jq || fail "the workspace has no jq"
+"$boxes/packages.sh" installed "$(<"$work/workspace.image")" | grep -qx jq || fail "the workspace has no jq"
 
 test_ "without an archive both wait about five minutes, end and say why"
 archive gone 503 inf
