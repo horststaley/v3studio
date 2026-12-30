@@ -56,7 +56,7 @@ export type TicketsMoved =
   /** Runs are going about its tickets on the list it would leave, so nothing changed. */
   | { readonly state: "busy"; readonly runs: number };
 
-export const samePlace = (a: TicketPlace | null | undefined, b: TicketPlace | null | undefined) =>
+const samePlace = (a: TicketPlace | null | undefined, b: TicketPlace | null | undefined) =>
   a?.tracker === b?.tracker && a?.scope.toLowerCase() === b?.scope.toLowerCase();
 const placeOf = (binding: IssueTrackerProjectBinding | undefined): TicketPlace | undefined =>
   binding === undefined ? undefined : { tracker: binding.tracker, scope: binding.scope };
