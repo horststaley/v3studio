@@ -93,7 +93,7 @@ try() {
 }
 
 build() {
-  local standard=$1 name=$2 key image work free
+  local standard=$1 name=$2 key image work free ended
   pinned "$standard"
   [[ $name =~ ^$PREFIX/[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "$name isn't a name for such an image"
   read_names
@@ -125,7 +125,9 @@ build() {
     --build-arg BASE="localhost/$BUILDING" --build-arg UBUNTU_SNAPSHOT="$UBUNTU_SNAPSHOT" \
     --label "$PREFIX=$name" --tag "localhost/$BUILDING-new" "$work" </dev/null 2>&1 |
     tee "$work/log" | sed -u 's/^/  | /' >&2 || {
-    if ((PIPESTATUS[0] == 124)); then
+    ended=${PIPESTATUS[0]}
+    # 137 is a build that had to be killed, at the limit or by the machine before it.
+    if ((ended == 124 || (ended == 137 && SECONDS >= MINUTES * 60))); then
       ! unanswered "$work/log" || die "it took longer than $MINUTES minutes: $NO_ARCHIVE"
       die "it took longer than $MINUTES minutes"
     fi

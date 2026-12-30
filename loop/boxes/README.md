@@ -583,9 +583,9 @@ boxes, never as root, once for each image the project's roles have:
   `UBUNTU_SNAPSHOT` in `image/browser/pins`. apt checks each package against Ubuntu's signed index. Other
   archives, npm, pip, downloads and services that run as root are not for this.
 - **A short outage of the archive** is waited out: apt tries each failed download again for about five minutes,
-  here and in the browser's and the dispatcher's images. After that the build ends and says that the
-  archive couldn't be read, and the setup in V3 Studio tries again by itself. A name Ubuntu doesn't have
-  fails at once.
+  here and in the browser's and the dispatcher's images. After that an image's build ends with apt's own
+  error. `packages.sh` says that the archive couldn't be read, and the setup in V3 Studio builds the
+  workspace again by itself. A name Ubuntu doesn't have fails at once.
 - **Two stages.** The first has a network, which isn't limited to Ubuntu's archive, and only downloads. The
   second installs, which runs the packages' own scripts as root of the build's container, and has no
   network.

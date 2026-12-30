@@ -16,10 +16,14 @@ name=v3studio-project/archive-test
 # As long as tests/image.rs gives an image.
 IMAGE_LIMIT=12m
 work=$(mktemp -d)
-made=() archives=() built=''
+made=() archives=() built='' building=''
 
 cleanup() {
   local archive image
+  if [[ -n $building ]]; then
+    kill "$building" 2>/dev/null || true
+    wait "$building" || true
+  fi
   for archive in "${archives[@]}"; do kill "$archive" 2>/dev/null || true; done
   [[ -z $built ]] || "$boxes/packages.sh" remove "$built" || true
   for image in "${made[@]}"; do podman image rm --force "$image" >/dev/null 2>&1 || true; done
@@ -53,9 +57,10 @@ archive() {
   made+=("localhost/archive-test:$1")
   podman build --quiet --tag "localhost/archive-test:$1" "$context" >/dev/null
 }
-# The dispatcher's image and a workspace with jq, on the standard image $1.
+# The dispatcher's image and a workspace with jq, on the standard image $1. The image is built in the
+# background, so `exec` makes its process the one that cleanup ends.
 image() {
-  timeout "$IMAGE_LIMIT" podman build --pull=never --layers=false --force-rm --build-arg BUILDER="localhost/archive-test:$1" \
+  exec timeout "$IMAGE_LIMIT" podman build --pull=never --layers=false --force-rm --build-arg BUILDER="localhost/archive-test:$1" \
     -f "$boxes/image/dispatcher/Containerfile" -t localhost/archive-test:image "$boxes" >"$work/image.said" 2>&1
 }
 workspace() {
@@ -73,6 +78,7 @@ building=$!
 workspace refusing || fail "the workspace"
 built=$(<"$work/workspace.image")
 wait "$building" || fail "the image"
+building=''
 for asked in "dropping.asked:drop" "refusing.asked:503"; do
   for file in InRelease '[.]deb'; do
     grep -q "^${asked#*:} .*$file\$" "$work/${asked%:*}" || fail "${asked%.*} wasn't out for $file"
@@ -91,6 +97,7 @@ building=$!
 ((SECONDS >= 240 && SECONDS <= 600)) || fail "the workspace took $SECONDS seconds"
 grep -qxF "packages.sh: Ubuntu's archive couldn't be read" "$work/workspace.said" || fail "the workspace doesn't say why"
 ! wait "$building" || fail "it built an image"
+building=''
 ((SECONDS >= 240 && SECONDS <= 600)) || fail "the image took $SECONDS seconds"
 grep -q '^E: Failed to fetch https://snapshot.ubuntu.com/.* 503  Service Unavailable' "$work/image.said" ||
   fail "the image doesn't say why"
