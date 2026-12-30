@@ -153,6 +153,9 @@ status=0
 root run root-5 || status=$?
 [[ $status == 4 ]] || fail "it didn't say that it goes on"
 says "^RESULT going$"
+root run root-1 || fail "it forgot one that ended before"
+says "^RESULT success 0$"
+says "<a b>"
 systemctl kill --signal=KILL v3studio-root
 wait "$caller" || true
 until_ "[[ \$(systemctl show --property LoadState --value v3studio-root) == not-found ]]"

@@ -30,8 +30,12 @@ die() {
   say "$NAME: $*" >&2
   exit 1
 }
-# For the workflow: whether its own command is the one at work.
+# For the workflow, while some command is at work: how its own ended, or whether it may be that one.
 busy() {
+  if [[ -n $run && -s $RUNS/$run/ended ]]; then
+    result
+    exit
+  fi
   if [[ -n $run && -e $RUNS/$run/started ]]; then say "RESULT going"; else say "RESULT busy"; fi
   exit 4
 }

@@ -97,6 +97,15 @@ describe("root's command", () => {
     expect(s.starts()).toBe(1);
   });
 
+  it("tells how its own ended while another is at work", () => {
+    const s = server();
+    const first = s.run();
+    NodeFS.writeFileSync(s.at("going"), "");
+    expect(s.run()).toBe(first);
+    // What it says when the other one has the unit too.
+    expect(s.run("never", "run=run-1; busy; echo on")).toBe(first);
+  });
+
   it("says that nothing ran only when that is sure", () => {
     const s = server();
     const config = (before: string) => s.run("never", `${before} CONFIG=$STATE/none; read_config`);
