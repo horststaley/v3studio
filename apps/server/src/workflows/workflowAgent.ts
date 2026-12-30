@@ -780,6 +780,11 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
     const links = (options.links ?? []).map((link) => readLink(name, link));
     const values = choices.map((choice) => choice.value);
     const needReason = choices.filter((choice) => choice.requireReason).map((c) => c.value);
+    if (needReason.length > 0 && workflowKindSigned(kind)) {
+      throw new Error(
+        `ask("${name}")'s kind is one that the owner's phone signs, so its choices take no \`requireReason\`: the phone neither shows nor signs a reason.`,
+      );
+    }
     const free = values.filter((value) => !needReason.includes(value));
     const answer = (picks: ReadonlyArray<string>, reason: Schema.Top) =>
       Schema.Struct({ choice: Schema.Literals(picks), reason, ...answeredFields });

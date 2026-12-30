@@ -35,9 +35,8 @@ export function PhoneKeySettings() {
               ? error.message
               : String(error),
       );
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   if (key === null) {

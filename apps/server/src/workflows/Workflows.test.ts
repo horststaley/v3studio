@@ -861,10 +861,15 @@ const sorted = [
   /** Asks with choices that say what they do, one of them only with a reason, and a link. */
   workflow(
     "described",
-    { version: 1, payload: Schema.Struct({}), returns: Schema.Json },
-    Effect.fn(function* () {
+    {
+      version: 1,
+      payload: Schema.Struct({ kind: Schema.optional(Schema.String) }),
+      returns: Schema.Json,
+    },
+    Effect.fn(function* ({ kind }) {
       const answer = yield* ask("wanted", {
         title: "Build this?",
+        ...(kind === undefined ? {} : { kind }),
         links: [{ label: "The request", url: "https://example.com/issues/1" }],
         choices: [
           "Later",
@@ -4459,6 +4464,14 @@ it.effect("a Yes to a kind the owner's phone signs needs a signature of this hou
         assert.equal((yield* workflows.questions).length, 3);
 
         yield* yes({ signature, signedAt: signedAt(3500) });
+        // A choice that needs a reason, which no phone shows or signs.
+        const reasoned = yield* workflows.start(
+          "described",
+          { kind: "root" },
+          { idempotencyKey: "reasoned" },
+        );
+        const unasked = yield* workflows.waitFor(reasoned.runId, status("paused"));
+        assert.include(unasked.detail ?? "", "take no `requireReason`");
         yield* workflows.answer(login.runId, "sort", { choice: "No", asking: login.asking });
         yield* workflows.answer(merge.runId, "sort", { choice: "Yes", asking: merge.asking });
         for (const { runId } of [root, login, merge]) {
