@@ -1796,6 +1796,30 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a window the launch arguments give for the dispatcher's model alone", () =>
+    Effect.gen(function* () {
+      const window = Effect.fnUntraced(function* (model: string) {
+        const modelSettings = { [model]: { autoCompactWindow: 300_000 } };
+        const h = yield* makeClaudeHarness({
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            binaryPath: "/usr/local/bin/loop-box-claude",
+            launchArgs: `--settings '${JSON.stringify({ modelSettings })}'`,
+          },
+        });
+        yield* h.startTurn("2 runs ended.", {
+          appThread: { workflowRun: { ...DISPATCHER_RUN, role: "dispatcher" } },
+        });
+        const settings = h.claude.latestOptions()?.settings;
+        return typeof settings === "object"
+          ? settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+          : undefined;
+      });
+      assert.isUndefined(yield* window(CLAUDE_TEST_MODEL_SELECTION.model));
+      assert.equal(yield* window("another-model"), "125000");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a boxed dispatcher whose session is gone fails its start before the prompt", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({

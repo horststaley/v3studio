@@ -208,6 +208,36 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect.each(["declined", "unread"] as const)(
+    "keeps the line of a workflow's message whose steer went %s, once it is queued again",
+    (outcome) => {
+      const t1 = Thread.ref(`steer-headline-${outcome}`);
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "The runs.", { headline: "2 runs ended" })),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "The runs." }),
+        ...(outcome === "declined"
+          ? [Story.fail(Provider.steerTurn, Provider.steerDeclined())]
+          : [
+              Story.succeed(Provider.steerTurn),
+              Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+            ]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "The runs."),
+        Story.projection(t1, (p) => {
+          const { userMessageId } = p.runs.at(-1)!;
+          assert.equal(p.messages.find(({ id }) => id === userMessageId)?.headline, "2 runs ended");
+          const rows = p.turnItems.filter((item) => item.type === "user_message");
+          assert.equal(
+            rows.findLast((item) => item.messageId === userMessageId)?.headline,
+            "2 runs ended",
+          );
+        }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
   it.effect("returns declined promotions to their places ahead of a newer message", () => {
     const t1 = Thread.ref("promote-declined-overlap");
     return story(
