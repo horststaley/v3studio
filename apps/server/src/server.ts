@@ -292,6 +292,7 @@ import * as BuiltInIssueBackup from "./issue/BuiltInIssueBackup.ts";
 import * as SecretsWithoutConnect from "./cloud/secretsWithoutConnect.ts";
 import * as DispatcherSites from "./workflows/dispatcherSites.ts";
 import * as WorkflowHttp from "./workflows/http.ts";
+import * as PhoneKeys from "./workflows/phoneKeys.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
 const HTTP_ROUTER_CONFIG = {
@@ -1047,6 +1048,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(
         WorkflowHttp.layer.pipe(
           Layer.provide(WorkflowHttp.layerStepReader.pipe(Layer.provide(DispatcherSites.layer))),
+          Layer.provide(PhoneKeys.layer),
         ),
       ),
       Layer.provide(Layer.merge(PullRequestHttp.layer, LoginHttp.layer)),

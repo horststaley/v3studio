@@ -8,6 +8,12 @@ import * as Schema from "effect/Schema";
  */
 export const PROJECT_PROPOSAL_WORKFLOW = "loop-project-proposal";
 export const PROJECT_SETUP_WORKFLOW = "loop-project-setup";
+/**
+ * Finds packages of Ubuntu's by a part of a name or of what one is. A run of it ends `skipped`, so the
+ * server keeps few of them: what it found is the `result` of its one step, `PACKAGE_SEARCH_STEP`.
+ */
+export const PACKAGE_SEARCH_WORKFLOW = "loop-package-search";
+export const PACKAGE_SEARCH_STEP = "search";
 /** The question of a setup run that shows all of the setup: its Yes is `Set up`. */
 export const PROJECT_SETUP_QUESTION = "setup";
 
@@ -58,8 +64,16 @@ const fields = {
   /** A ticket filed at the end of the setup, such as one that adds the `Test` check. */
   firstTicket: Schema.NullOr(ProjectSetupTicket),
 };
+/**
+ * Ubuntu packages added to the workspace for this project alone, by their names in Ubuntu's archive:
+ * at most 100. Left out, a new project has none, and one that is set up keeps those it has.
+ */
+const packages = Schema.Array(Schema.String);
 /** All that the owner may choose. */
-export const ProjectSetupChoices = Schema.Struct(fields);
+export const ProjectSetupChoices = Schema.Struct({
+  ...fields,
+  packages: Schema.optional(packages),
+});
 export type ProjectSetupChoices = typeof ProjectSetupChoices.Type;
 
 /** A choice filled in: `value` is null when only the owner can make it, and `why` says so. */
@@ -76,6 +90,8 @@ export const ProjectSetupNote = Schema.Struct({
   text: Schema.String,
   todo: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
+  /** The choice it is about, by its name above. */
+  choice: Schema.optional(Schema.String),
 });
 export type ProjectSetupNote = typeof ProjectSetupNote.Type;
 
@@ -110,6 +126,8 @@ export const ProjectProposal = Schema.Struct({
     done: proposed(fields.done),
     instructions: proposed(fields.instructions),
     firstTicket: proposed(fields.firstTicket),
+    /** Left out when this server can't build a project a workspace of its own. */
+    packages: Schema.optionalKey(proposed(packages)),
   }),
   /** What the choices may be. The setup refuses others. */
   lists: Schema.Struct({
@@ -126,6 +144,16 @@ export const ProjectProposal = Schema.Struct({
     sites: Schema.Array(Schema.Struct({ name: Schema.String, opens: Schema.Array(Schema.String) })),
     labels: Schema.Array(Schema.String),
     states: Schema.Array(Schema.String),
+    /** Why each package is there: those picked, and others the project seems to need. */
+    packages: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          why: Schema.String,
+          by: Schema.Literals(["rules", "model"]),
+        }),
+      ),
+    ),
   }),
   /** What must be put right before a setup can start: it refuses while one is left. */
   blocked: Schema.Array(ProjectSetupNote),
@@ -162,9 +190,22 @@ export const ProjectSetupResult = Schema.Union([
       Schema.Struct({
         title: Schema.String,
         state: Schema.Literals(["done", "missing"]),
+        /** Its `choice` is the one to change when it is missing for what was chosen. */
         ...ProjectSetupNote.fields,
       }),
     ),
   }),
 ]);
 export type ProjectSetupResult = typeof ProjectSetupResult.Type;
+
+/** 2 to 60 characters. */
+export const PackageSearchInput = Schema.Struct({ query: Schema.String });
+export type PackageSearchInput = typeof PackageSearchInput.Type;
+
+/** What a search found, the closest first. */
+export const PackageSearchResult = Schema.Struct({
+  packages: Schema.Array(Schema.Struct({ name: Schema.String, summary: Schema.String })),
+  /** There are more than these: a longer word finds fewer. */
+  more: Schema.Boolean,
+});
+export type PackageSearchResult = typeof PackageSearchResult.Type;

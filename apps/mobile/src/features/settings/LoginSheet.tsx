@@ -95,6 +95,8 @@ export function LoginSheet(props: {
             label={gt`User name`}
             value={draft.userName}
             keyboard="verbatim"
+            secret={false}
+            autofill="username"
             disabled={busy}
             onChangeText={(userName) => update({ userName })}
           />
@@ -102,6 +104,7 @@ export function LoginSheet(props: {
             label={gt`Password or key`}
             value={draft.password}
             secret
+            autofill="password"
             stored={login !== null}
             saving={busy || !open}
             disabled={busy}

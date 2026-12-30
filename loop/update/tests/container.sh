@@ -16,8 +16,10 @@ cleanup() {
   rm -rf "${context:?}"
 }
 trap cleanup EXIT
-mkdir -p "$context/loop/boxes" "$context/loop/warden/tests"
-cp "$loop/boxes/home.sh" "$context/loop/boxes/"
+mkdir -p "$context/loop/boxes/image/browser" "$context/loop/warden/tests"
+cp "$loop/boxes/home.sh" "$loop/boxes/packages.sh" "$context/loop/boxes/"
+cp -R "$loop/boxes/image/packages" "$context/loop/boxes/image/"
+cp "$loop/boxes/image/browser/pins" "$context/loop/boxes/image/browser/"
 if [[ -n ${2:-} ]]; then
   test=project.sh
   cp "$loop/warden/tests/project-cards.json" "$context/loop/warden/tests/"

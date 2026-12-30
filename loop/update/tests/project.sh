@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries setup.sh and v3studio-project for real, as root on a machine with systemd, with the loop's own
-# warden, proxy and launcher. GitHub, V3 Studio and home.sh are stand-ins. It makes users and units, so
-# it runs only in the container that container.sh starts.
+# warden, proxy and launcher. GitHub, V3 Studio, home.sh and packages.sh are stand-ins. It makes users and
+# units, so it runs only in the container that container.sh starts.
 set -euo pipefail
 if [[ ${UPDATE_TEST:-} != 1 || $EUID -ne 0 || -e /opt/v3studio ]]; then
   echo "project.sh: only for the container that container.sh starts" >&2
@@ -28,7 +28,10 @@ fail() {
 trap 'fail "line $LINENO"' ERR
 test_() { echo "- $*"; }
 as_studio() { sudo -u studio -H -- "$@"; }
-project() { as_studio sudo -n v3studio-project "$@" >"$out" 2>&1; }
+# As the server's user, without a password. Going back takes one, so that is run by root.
+project() {
+  if [[ ${1:-} == back ]]; then sudo -n v3studio-project "$@"; else as_studio sudo -n v3studio-project "$@"; fi >"$out" 2>&1
+}
 says() { grep -q -- "$1" "$out" || fail "it didn't say '$1'"; }
 sql() { as_studio node --no-warnings -e \
   'new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 5000 }).exec(process.argv[2])' "$database" "$1"; }
@@ -130,7 +133,7 @@ echo '{"id":99,"app_id":1234,"suspended_at":null,"permissions":{"contents":"writ
 
 test_ "the setup installs it, with a sudo rule for this command alone"
 "$loop/update/setup.sh" >"$out" 2>&1
-sed -i -e 's#^REPO=.*#REPO=owner/studio#' -e 's#/home/OWNER#/home/studio#' -e 's#^BOX_USER=.*#BOX_USER=#' /etc/v3studio-update.conf
+sed -i -e 's#^REPO=.*#REPO=owner/studio#' -e 's#/home/OWNER#/home/studio#' -e 's#^BOX_USER=.*#BOX_USER=loop-agent#' /etc/v3studio-update.conf
 "$loop/update/setup.sh" >"$out" 2>&1 || fail "the setup's second run"
 ! as_studio sudo -n true 2>/dev/null || fail "the user can run anything as root"
 ! as_studio sudo -n /bin/bash /usr/local/sbin/v3studio-project 2>/dev/null || fail "the user can name a shell"
@@ -141,11 +144,43 @@ if [[ $1 == --remove ]]; then rm -r "/var/lib/loop-homes/${2:?}"; else
   mkdir -p "/var/lib/loop-homes/$1" && { [[ -e /var/lib/loop-homes/$1/disk.img ]] || echo "$2" >"/var/lib/loop-homes/$1/disk.img"; }; fi
 END
 sed -i 's/^HOME_GIB=20$/HOME_GIB=1/' /usr/local/sbin/v3studio-project
+for file in packages.sh image/packages/Containerfile image/packages/add-packages image/browser/pins; do
+  cmp "$loop/boxes/$file" "/usr/local/libexec/v3studio-project/$file" || fail "the setup didn't install $file"
+done
+# The real one builds images, which loop/boxes/tests/packages.sh tries. This one fails or takes long when
+# `next` says so, and notes who ran it and with what.
+builds=/srv/loop/builds
+install -d -o loop-agent "$builds"
+cat >/usr/local/libexec/v3studio-project/packages.sh <<'END'
+set -euo pipefail
+cd /srv/loop/builds
+touch images
+case $1 in
+  build)
+    names=$(xargs)
+    echo "$(id -un) build ${2: -1} $names" >>log
+    case $(cat /srv/loop/next 2>/dev/null) in
+      fail) echo "packages.sh: Ubuntu has no package called xvfb" >&2 && exit 1 ;;
+      slow) sleep 60 ;;
+    esac
+    made=localhost/$3@sha256:$(sha256sum <<<"$2 $names" | cut -c 1-64)
+    grep -qx "$made" images || echo "$made" >>images
+    echo "$made"
+    ;;
+  installed) echo git && [[ $2 != *4 ]] || echo tree ;;
+  images) sed 's/$/ 1 GB/' images ;;
+  remove) grep -vxF "$(printf '%s\n' "${@:2}")" images >left || true && mv left images ;;
+  clean) echo clean >>log ;;
+esac
+END
+printf '#!/bin/sh\ncat /srv/loop/boxes 2>/dev/null || true\n' >/usr/local/bin/podman
+chmod +x /usr/local/bin/podman
 
 test_ "it lists the workspaces and the site lists"
 project list || fail "the list"
 says '"name":"node","roles":\["builder","dispatcher","reviewer"\]'
 says '"name":"default","opens":\["registry.npmjs.org","api.anthropic.com"\]'
+says '"packages":{"snapshot":"20[0-9]*T[0-9]*Z"}'
 ! grep -qE 'sha256|/home|/var|phone' "$out" || fail "it said more than names"
 
 # --- What it refuses ---
@@ -160,6 +195,15 @@ unchanged 2 usage list --now
 unchanged 2 usage --inside run-1
 unchanged 2 usage --after now
 unchanged 2 usage list run-1
+# shellcheck disable=SC2016 # the text itself is what is refused
+for bad in "" -x "a/b/c" "../x" 'a/$(id)' example; do unchanged 2 usage back "$bad"; done
+for bad in "" -x ../run-1 "run-1;id"; do unchanged 2 usage build "$bad"; done
+unchanged 2 usage images --all
+unchanged 2 usage images --now
+unchanged 2 usage build run-1 --now
+unchanged 2 usage back --now
+unchanged 2 usage packages 'node;id'
+unchanged 1 "no such workspace" packages constructor
 
 test_ "it does nothing without the owner's Yes to exactly this"
 unchanged 1 "no such run" add run-2
@@ -313,7 +357,7 @@ says "only adds"
 # --- After a power cut ---
 
 # As a cut leaves it once the files are in place: all of them, or with one the owner has edited since.
-cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
+power_cut() { printf 'project=engine\nrepo=example/engine\nat=example/engine\nchanged="warden policy proxy box home"\nplaced=1\nby=earlier\n' >"$state/journal"; }
 work() {
   install -d "$state/work/new"
   cp "/srv${settings[0]}" "$state/work/warden" && cp "${settings[0]}" "$state/work/new/warden"
@@ -323,7 +367,7 @@ work() {
 }
 test_ "after a power cut it waits for agents, then puts all back but what someone changed since"
 work
-cut
+power_cut
 echo >>"${settings[2]}"
 sql "UPDATE workflow_steps SET status = 'running'"
 status=0
@@ -340,5 +384,133 @@ ask 0
 project add run-1 || fail "it doesn't go on after a recovery"
 project --recover || fail "nothing to recover"
 says "Nothing is unfinished"
+
+# --- A project's own workspace ---
+
+saved=$state/workspaces.json
+all() { kept; sha256sum "$saved" "$policy"; pids; }
+# The images of a repository's builder, reviewer and dispatcher, by each one's last sign.
+images_of() {
+  node -e 'const box = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    console.log(Object.values(box.projects.find(({ repo }) => repo === process.argv[2]).images).join(" "));' "${settings[2]}" "$1"
+}
+# The command ends with $1 and says $2, and nothing of the server's is another.
+no_change() {
+  local ends=$1 why=$2 before status=0
+  shift 2
+  before=$(all)
+  project "$@" || status=$?
+  [[ $status == "$ends" ]] || fail "it ended with $status, not $ends"
+  says "$why"
+  [[ $(all) == "$before" && ! -e $state/journal ]] || fail "it changed something"
+}
+test_ "it names what a workspace has in all of its images"
+project packages node || fail "the packages"
+[[ $(<"$out") == git ]] || fail "these aren't its packages"
+
+test_ "a workspace that can't be built changes nothing, and says why"
+ask 2
+echo fail >/srv/loop/next
+no_change 1 "packages.sh: Ubuntu has no package called xvfb" build run-1
+no_change 1 "couldn't be built; nothing changed" add run-1
+ask 2 '{"choice":"No"}'
+no_change 1 "didn't say Yes" build run-1
+ask 2
+
+test_ "one that is killed changes nothing, and a second one doesn't start while it runs"
+echo slow >/srv/loop/next
+: >"$builds/log"
+before=$(all)
+as_studio sudo -n v3studio-project build run-1 >"$out.first" 2>&1 &
+caller=$!
+timeout 60 bash -c "until grep -q build $builds/log; do sleep 0.1; done" || fail "it never began"
+no_change 4 "another update is at work" build run-1
+no_change 4 "another update is at work" images --remove
+systemctl kill --signal=KILL v3studio-project
+! wait "$caller" || fail "it said all went well"
+[[ $(all) == "$before" ]] || fail "it changed something"
+timeout 20 bash -c "until grep -qx clean $builds/log; do sleep 0.1; done" || fail "it didn't clean up"
+timeout 20 bash -c 'while systemctl is-active --quiet v3studio-project; do sleep 0.1; done'
+rm /srv/loop/next
+
+test_ "it is built as the boxes' user while agents work, and put in once none does"
+: >"$builds/log"
+standard=$(images_of example/engine) other=$(images_of example/other)
+echo "box made-up" >/srv/loop/boxes
+# Nor does it need the App in the repository, which `add` asks for.
+mv /srv/loop/installation.json /srv/loop/away
+no_change 0 "is ready" build run-1
+mv /srv/loop/away /srv/loop/installation.json
+[[ $(grep build "$builds/log" | sort) == "$(printf 'loop-agent build %s g++ xvfb\n' 1 2 3)" ]] || fail "it built something else"
+no_change 4 "would cut into these" add run-1 --now
+rm /srv/loop/boxes
+running=$(pids)
+project add run-1 || fail "the switch"
+first=$(images_of example/engine)
+[[ $first != "$standard" && $first == *localhost/v3studio-project/example-engine-* ]] || fail "it has the old workspace"
+[[ $(images_of example/other) == "$other" ]] || fail "it changed another project's"
+[[ $(pids) == "$running" ]] || fail "it restarted a service"
+no_change 0 "in its settings already" add run-1
+project list
+says '"repo":"example/engine","workspace":"node","packages":\["g++","xvfb"\]'
+
+test_ "it goes back to the one before, and to this one again"
+for now in "" --now; do
+  ! as_studio sudo -n v3studio-project back example/engine $now >"$out" 2>&1 || fail "it goes back without a password"
+  says "a password is required"
+done
+[[ $(images_of example/engine) == "$first" ]] || fail "it went back without a password"
+project back Example/Engine || fail "the way back"
+[[ $(images_of example/engine) == "$standard" ]] || fail "it has another one"
+cp "${settings[2]}" "$state/before.box" && cp "$saved" "$state/before.saved"
+project back example/engine || fail "the way back again"
+[[ $(images_of example/engine) == "$first" ]] || fail "it has another one"
+no_change 1 "no workspace from before" back example/other
+
+test_ "after a power cut the images too wait for agents before they go back"
+for one in box saved; do cp "$state/before.$one" "$state/work/$one"; done
+cp "${settings[2]}" "$state/work/new/box" && cp "$saved" "$state/work/new/saved"
+printf 'project=\nrepo=example/engine\nat=\nchanged="saved box "\nplaced=1\nby=earlier\n' >"$state/journal"
+echo "box made-up" >/srv/loop/boxes
+status=0
+project --recover || status=$?
+[[ $status == 4 && $(images_of example/engine) == "$first" && -e $state/journal ]] || fail "it didn't wait"
+: >/srv/loop/boxes
+project --recover || fail "the recovery"
+[[ $(images_of example/engine) == "$standard" && ! -e $state/journal ]] || fail "the images aren't back"
+project back example/engine || fail "the way back after it"
+[[ $(images_of example/engine) == "$first" ]] || fail "it has another one"
+
+test_ "it is built again when the standard one changed, and stays when that fails"
+no_change 0 "is built on its standard one" rebuild
+sed -i "s#$(digest 1)#$(digest 5)#" "${settings[2]}"
+echo fail >/srv/loop/next
+no_change 1 "those projects keep the one they have" rebuild
+rm /srv/loop/next
+echo "box made-up" >/srv/loop/boxes
+no_change 4 "would cut into these" rebuild --now
+as_studio sudo -n v3studio-project rebuild >"$out" 2>&1 &
+caller=$!
+timeout 60 bash -c "until grep -qs 'Waiting for' $out; do sleep 0.1; done" || fail "it doesn't wait"
+rm /srv/loop/boxes
+wait "$caller" || fail "the rebuild"
+says "^example/engine$"
+second=$(images_of example/engine)
+[[ $second != "$first" && $(images_of example/other) == "$other" ]] || fail "it isn't on the new standard one"
+no_change 0 "is built on its standard one" rebuild
+
+test_ "without packages it has the standard one again, and images no project uses can be removed"
+ask 3
+project add run-1 || fail "the standard one"
+[[ $(images_of example/engine) == *"$(digest 5)"* ]] || fail "it hasn't the standard one"
+project images || fail "the list of images"
+# Those of the workspace before this one can be gone back to.
+for image in $second; do ! grep -qF "$image" "$out" || fail "it lists one to go back to"; done
+gone=$(cut -d ' ' -f 1 "$out")
+[[ -n $gone ]] || fail "it lists none"
+project images --remove || fail "the removal"
+for image in $gone; do ! grep -qxF "$image" "$builds/images" || fail "$image is still there"; done
+for image in $second; do grep -qxF "$image" "$builds/images" || fail "it removed one to go back to"; done
+no_change 0 "Every image built here is in use" images --remove
 
 echo "project.sh: passed"

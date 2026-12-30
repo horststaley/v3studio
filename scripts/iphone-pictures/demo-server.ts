@@ -12,6 +12,7 @@ import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
+import { addSeedOrder, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -28,7 +29,7 @@ export interface Demo {
 
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * seven questions waiting, until the scope closes.
+ * eight questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -107,7 +108,9 @@ export const startDemo = Effect.fn("startDemo")(
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
+    yield* addSeedOrder(dbPath, garden);
     yield* serve;
+    yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
     // First, so they stand below what the other pictures look for.
     for (const kind of ["done", "going", "card"]) {
@@ -122,6 +125,7 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
+    yield* ask("signed", "signed");
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);

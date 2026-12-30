@@ -242,6 +242,11 @@ vi.mock("../native/SelectableMarkdownText", () => ({
 // ThreadFeed imports the keyboard controller, whose package entry requires React Native's own source.
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardController: { dismiss: vi.fn(async () => {}), isVisible: () => false },
+  KeyboardEvents: { addListener: () => ({ remove: () => {} }) },
+}));
+// ThreadFeed takes only this height from the control, whose glass needs native modules.
+vi.mock("../features/threads/floating-working-control", () => ({
+  FLOATING_WORKING_CONTROL_COVERAGE: 58,
 }));
 vi.mock("@legendapp/list/keyboard", () => ({
   KeyboardAwareLegendList: (props: {
@@ -251,9 +256,6 @@ vi.mock("@legendapp/list/keyboard", () => ({
     props.data.map((item, index) =>
       createElement("div", { key: item.id }, props.renderItem({ item, index })),
     ),
-}));
-vi.mock("react-native-keyboard-controller", () => ({
-  KeyboardController: { dismiss: vi.fn() },
 }));
 vi.mock("react-native-nitro-modules", () => ({
   NitroModules: { hasHybridObject: () => false },

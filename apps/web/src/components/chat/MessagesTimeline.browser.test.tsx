@@ -3333,3 +3333,97 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+it("lets a password manager fill a secret request, which only the user's own press sends", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const item = {
+    id: TurnItemId.make("secret-login-1"),
+    threadId: ThreadId.make("thread-secret-login"),
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "Sign in to the seed shop",
+    reason: "To order the seeds.",
+    url: "https://shop.example.test/login",
+    fields: [
+      { name: "user", label: "User name", kind: "username" },
+      { name: "pass", label: "Password", kind: "password" },
+      { name: "otp", label: "Code", kind: "code" },
+      { name: "token", label: "API key", kind: "key", optional: true },
+    ],
+    secretStatus: "pending" as const,
+  };
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+  expect(document.querySelector("form")?.textContent).toContain("shop.example.test");
+  const inputs = [...document.querySelectorAll<HTMLInputElement>("form input")];
+  expect(
+    inputs.map((input) => [input.type, input.autocomplete, input.hasAttribute("data-1p-ignore")]),
+  ).toEqual([
+    ["text", "username", false],
+    ["password", "current-password", false],
+    ["text", "one-time-code", false],
+    ["password", "off", true],
+  ]);
+
+  for (const [index, value] of ["fixture-user", "made-up", "424242"].entries()) {
+    await userEvent.fill(inputs[index]!, value);
+  }
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(save.disabled).toBe(false);
+  // No server answers here, so a card that was sent says that it could not be answered.
+  const wasSent = () => document.querySelector('form [role="alert"]') !== null;
+  const values = () => inputs.map((input) => input.value);
+  // As a password manager's extension presses the button, or submits the form it filled.
+  await act(() => save.click());
+  await act(() => save.form?.requestSubmit());
+  // Sending empties the card until its answer comes.
+  expect(values()).toEqual(["fixture-user", "made-up", "424242", ""]);
+  expect(wasSent()).toBe(false);
+
+  await userEvent.click(save);
+  await vi.waitFor(() => expect(wasSent()).toBe(true));
+  expect(values()).toEqual(["fixture-user", "made-up", "424242", ""]);
+});
+
+it("sends a secret request with Enter in its field", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const item = {
+    id: TurnItemId.make("secret-enter-1"),
+    threadId: ThreadId.make("thread-secret-enter"),
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+  await userEvent.type(document.querySelector<HTMLInputElement>("form input")!, "made-up{Enter}");
+  await vi.waitFor(() => expect(document.querySelector('form [role="alert"]')).not.toBeNull());
+});

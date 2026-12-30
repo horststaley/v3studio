@@ -392,6 +392,7 @@ const withService = <A, E>(
           label: "GitHub token",
           reason: "Used as GH_TOKEN.",
           url: "https://github.com/settings/tokens",
+          kind: "key",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
           ...(options.fields === undefined ? {} : { fields: options.fields }),
           secretStatus: "pending",
@@ -436,6 +437,7 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
         type: "secret_request.record",
         secretStatus: "saved",
         url: "https://github.com/settings/tokens",
+        kind: "key",
       });
       assert.notInclude(Object.values(record).map(String), "ghp_secret");
 

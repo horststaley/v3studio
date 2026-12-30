@@ -19,6 +19,7 @@ import {
   type WorkflowRunStartInput,
   type WorkflowStepPicture,
   readableWorkflowStepName,
+  UNSIGNED_CHOICE,
   workflowPausedBy,
   workflowStepWaiting,
   workflowResultCut,
@@ -74,10 +75,15 @@ const text = (value: unknown): string | null =>
 
 /**
  * What a question shows. `request` is whatever the workflow handed `ask`, so a part that is
- * missing or of another shape is left out instead of failing the whole list.
+ * missing or of another shape is left out instead of failing the whole list. Of a signed question
+ * these are the choices that need no signature; `readSignedQuestion` has them all.
  */
 export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuestionView {
-  const choices = field(question.request, "choices");
+  const asked = field(question.request, "choices");
+  const choices =
+    question.signed !== undefined && Array.isArray(asked)
+      ? asked.filter((choice) => choice === UNSIGNED_CHOICE)
+      : asked;
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
   const pictures = field(field(question.request, "data"), "pictures");
@@ -179,14 +185,21 @@ export function workflowPictureMark(
 /**
  * What answers `question` with `choice`, and `reason` unless it is empty. It names the question's
  * asking, so an asking opened since under the same name refuses it. An older server names none.
+ * `signed` is what the phone adds to a signed question's answer.
  */
-export function workflowAnswerInput(question: WorkflowQuestion, choice: string, reason: string) {
+export function workflowAnswerInput(
+  question: WorkflowQuestion,
+  choice: string,
+  reason: string,
+  signed?: { readonly signature: string; readonly signedAt: string },
+) {
   return {
     runId: question.runId,
     name: question.name,
     asking: question.asking ?? "",
     choice,
     ...(reason === "" ? {} : { reason }),
+    ...signed,
   };
 }
 

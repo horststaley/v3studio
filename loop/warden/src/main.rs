@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use loop_warden::audit::AuditLog;
 use loop_warden::config::Config;
+use loop_warden::phones::Phones;
 use loop_warden::policy::Policies;
 use loop_warden::server::{Limits, serve, unix_now};
 use loop_warden::warden::Warden;
@@ -32,10 +33,21 @@ const USAGE: &str =
        loop-warden project RUN --config FILE
 
   As the warden's own user: print the settings of the project the owner said Yes to in RUN, and
-  what the App may do in its repo, or say why there are none. Changes nothing.";
+  what the App may do in its repo, or say why there are none. Changes nothing.
+
+       loop-warden phone add CODE [--config FILE]
+       loop-warden phone list [--config FILE]
+       loop-warden phone remove CODE [--config FILE]
+
+  As root: add the phone whose key has the CODE it shows in Settings, Sharing & access, list the
+  phones added, or remove one. Their signature makes the owner's Yes to a command as root or a
+  login count. --config is /var/lib/loop-warden/config.json unless given.";
 
 /// Where the warden listens, and the command line sends, unless `--socket` says otherwise.
 const DEFAULT_SOCKET: &str = "/run/loop-warden/sock";
+
+/// The config whose owner's phones `loop-warden phone` keeps, unless `--config` says otherwise.
+const DEFAULT_CONFIG: &str = "/var/lib/loop-warden/config.json";
 
 /// Longest a CLI request waits for its reply: a hold waits for a gate that is posting, which
 /// can take a gate's whole read of its run.
@@ -92,6 +104,22 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args.first().is_some_and(|word| word == "phone") {
+        let Some((asked, config)) = phone_request(&args[1..]) else {
+            eprintln!("loop-warden: expected phone add CODE, list or remove CODE\n{USAGE}");
+            return ExitCode::from(2);
+        };
+        return match phone(&asked, &config) {
+            Ok(said) => {
+                println!("{said}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("loop-warden: {why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let options = match parse_args(args.into_iter()) {
         Ok(Some(options)) => options,
         Ok(None) => {
@@ -131,6 +159,73 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
         *slot = PathBuf::from(args.next().ok_or_else(|| format!("{arg} needs a value"))?);
     }
     Ok(Some(options))
+}
+
+enum PhoneRequest {
+    Add(String),
+    List,
+    Remove(String),
+}
+
+/// What `loop-warden phone` is asked, and the config it is for. A code may be typed with spaces.
+fn phone_request(args: &[String]) -> Option<(PhoneRequest, PathBuf)> {
+    let mut config = PathBuf::from(DEFAULT_CONFIG);
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--config" {
+            config = PathBuf::from(rest.next()?);
+        } else {
+            words.push(arg.as_str());
+        }
+    }
+    let asked = match words.as_slice() {
+        ["list"] => PhoneRequest::List,
+        ["add", code @ ..] if !code.is_empty() => PhoneRequest::Add(code.concat()),
+        ["remove", code @ ..] if !code.is_empty() => PhoneRequest::Remove(code.concat()),
+        _ => return None,
+    };
+    Some((asked, config))
+}
+
+fn phone(asked: &PhoneRequest, config: &Path) -> Result<String, String> {
+    become_owner_of(config)?;
+    // SAFETY: umask only sets this process's file creation mask.
+    unsafe { libc::umask(0o077) };
+    let read = Config::load(config)?;
+    let mut phones = Phones::load(config)?;
+    match asked {
+        PhoneRequest::Add(code) => phones.add(code, &read.phone_keys()?),
+        PhoneRequest::Remove(code) => phones.remove(code),
+        PhoneRequest::List => Ok(match phones.lines() {
+            lines if lines.is_empty() => "No phone is added.".into(),
+            lines => lines.join("\n"),
+        }),
+    }
+}
+
+/// Goes on as the config's own user, for good, when root asks: the warden reads only what is its
+/// user's, so that user has to write it. Anyone else goes on as themselves, and can read neither.
+fn become_owner_of(config: &Path) -> Result<(), String> {
+    if euid() != 0 {
+        return Ok(());
+    }
+    let meta = fs::symlink_metadata(config).map_err(|e| format!("{}: {e}", config.display()))?;
+    // SAFETY: each only changes who this process is, and has no other preconditions; no thread
+    // runs beside it yet. An empty list of groups may be null.
+    let changed = unsafe {
+        libc::setgroups(0, std::ptr::null()) == 0
+            && libc::setgid(meta.gid()) == 0
+            && libc::setuid(meta.uid()) == 0
+    };
+    if !changed {
+        return Err(format!(
+            "can't go on as the owner of {}: {}",
+            config.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
 }
 
 /// The socket and the holds, hold or release request the command line asks for.

@@ -1,0 +1,13 @@
+# A project's own box image: a standard one with Ubuntu packages added. `packages.sh` builds it, with
+# the folder's `add-packages` and a list, `packages`, beside this file. The first stage has a network
+# and runs apt alone, which checks each package against Ubuntu's signed index. The second runs the
+# packages' own scripts, as root of the build's container, with no network.
+ARG BASE
+
+FROM ${BASE} AS fetch
+ARG UBUNTU_SNAPSHOT
+COPY add-packages packages /tmp/loop-packages/
+RUN ["/bin/sh", "/tmp/loop-packages/add-packages", "fetch"]
+
+FROM ${BASE}
+RUN --network=none --mount=type=bind,from=fetch,source=/tmp/loop-packages,target=/tmp/loop-packages ["/bin/sh", "/tmp/loop-packages/add-packages", "install"]

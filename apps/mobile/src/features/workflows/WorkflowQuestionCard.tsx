@@ -19,6 +19,7 @@ import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SignedQuestionCard } from "../signed-yes/SignedQuestionCard";
 import { WorkflowMarkdown, type WorkflowProject } from "./WorkflowMarkdown";
 import { Card, reportFailure } from "./WorkflowStepCard";
 import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
@@ -71,8 +72,7 @@ function WorkflowAdvice(props: {
   );
 }
 
-/** A workflow question answered in place: on its run's page, and in Needs you. */
-export function WorkflowQuestionCard(props: {
+interface WorkflowQuestionCardProps {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
   /** Where the links in its text open; null when its run names no project. */
@@ -92,7 +92,25 @@ export function WorkflowQuestionCard(props: {
   readonly reason: WorkflowQuestionReason | null;
   readonly onReason: (reason: WorkflowQuestionReason) => void;
   readonly onAnswered?: () => void;
-}) {
+}
+
+/** A workflow question answered in place: on its run's page, and in Needs you. */
+export function WorkflowQuestionCard(props: WorkflowQuestionCardProps) {
+  const { question } = props;
+  if (question.signed === undefined) return <PlainQuestionCard {...props} />;
+  return (
+    <SignedQuestionCard
+      key={`${question.runId}:${question.name}:${question.asking}`}
+      environmentId={props.environmentId}
+      question={question}
+      canAnswer={props.canAnswer}
+      {...(props.inline === undefined ? {} : { inline: props.inline })}
+      {...(props.onAnswered === undefined ? {} : { onAnswered: props.onAnswered })}
+    />
+  );
+}
+
+function PlainQuestionCard(props: WorkflowQuestionCardProps) {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const gt = useGT();

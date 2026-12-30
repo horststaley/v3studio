@@ -23,7 +23,9 @@ head the warden gated.
   `loop-project-setup` (see "Setting up a project"). `projectFacts.ts` reads what is so,
   `projectRules.ts` decides from it with no call to the world, `projectCard.ts` has the card's one text,
   `projectPrograms.ts` runs `gh`, `git` and root's command, and `projectGitHub.ts` and
-  `projectFiles.ts` make the changes.
+  `projectFiles.ts` make the changes. `projectPackages.ts` reads Ubuntu's list of packages, searches it
+  and suggests some for a project's workspace, and `projectRebuild.ts` holds `loop-workspace-rebuild`,
+  which builds those workspaces again when their standard one changed.
 
 ## A ticket's run
 
@@ -904,36 +906,51 @@ its folder.
   It gets the README and the build and CI files as quoted text. It is the planner of the first project set
   up here, else a model of the server's own. A pick that isn't in its list, or text a card can't show, is
   dropped, and the rules fill in the choice or leave it to you.
+- What its workspace lacks: rules read what the CI, the README and the build files install with apt, the
+  model names what else the project needs, and code keeps what Ubuntu 24.04 has and the picked workspace
+  doesn't (`v3studio-project packages`). What the CI gets from elsewhere is named as left out.
 - A repository without checks is proposed one named `Test`, builders that may change the checks, and a
   first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
 - After a setup that ended with something missing, it proposes what you chose then.
 
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
 
-1. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
-   adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no agent
-   is at work, for a day or so if it has to.
-2. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
+1. **Its workspace,** if you picked packages for it: root's `v3studio-project build` has it built and tried
+   (`loop/boxes/README.md`, "A project's own packages"). If that fails, nothing changes, and the part says
+   why, with the package if it was one.
+2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
+   adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
+   agent is at work, for a day or so if it has to.
+3. **GitHub access:** each of the two GitHub Apps has to reach the repository. If this server's sign-in
    can't let one in, a card has the link, and the run goes on by itself once it is in.
-3. **The first commit,** for an empty repository: a README with its name.
-4. **Folders and instructions:** the worktrees' folder, and the project's briefs, which are
+4. **The first commit,** for an empty repository: a README with its name.
+5. **Folders and instructions:** the worktrees' folder, and the project's briefs, which are
    `briefs.example/` with the instructions at the end, beside the other projects' briefs.
-5. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
+6. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
    project dispatcher, stays with you.
-6. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
+7. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
    GitHub", for the project's base.
-7. **The first ticket,** if there is one.
+8. **The first ticket,** if there is one.
 
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
-there. It never changes what is set already, so a choice that differs is refused before the card. Two setups
-of one project take turns from the third part on, so nothing is added twice.
+there. It never changes what is set already, so a choice that differs is refused before the card. The one
+exception is the packages: another proposal and setup of the same project change them. Two setups of one project
+take turns on all that comes after GitHub access, so nothing is added twice.
+
+Two more runs belong to it. `loop-package-search` looks in Ubuntu's list for the page: each search is a run
+that ends as skipped, with its answer in the step `search`, so the server keeps the newest 500 and deletes
+older ones about an hour after they ended. `loop-workspace-rebuild` builds each project's own workspace
+again once a day if its standard one changed. Ubuntu's list, 28 MB from `snapshot.ubuntu.com`, is read once
+after each start of the server and kept in memory.
 
 Known limits:
 
 - It works with github.com only, not with a GitHub of your own.
-- A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand.
-- A label the tracker doesn't have, and a workspace, are not made.
+- A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand, packages for its
+  workspace too.
+- A label the tracker doesn't have, and a standard workspace, are not made.
+- Packages come from Ubuntu's `main` and `universe` alone.
 - A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
   are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the
   settings; without one, look at them there yourself once there is an issue.

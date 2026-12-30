@@ -104,6 +104,7 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workflowsGet)).toBe(AuthOrchestrationReadScope);
     for (const method of [
       WS_METHODS.workflowsAnswer,
+      WS_METHODS.workflowsRegisterPhoneKey,
       WS_METHODS.workflowsResume,
       WS_METHODS.workflowsCancel,
     ]) {

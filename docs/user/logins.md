@@ -17,6 +17,7 @@ The setup shows a **recovery key**, once. Keep it somewhere other than the serve
 3. Fill in the form and save. For an API key, leave the user name empty and put the key in the password field.
 
 - A saved password is never shown. To replace it, type a new one; leave the field empty to keep it.
+- Your password manager can fill in the user name and the password, on the web and above the phone's keyboard. Filling never saves the form.
 - For 2-factor codes, paste the setup key the site shows as text, or its `otpauth://` link.
 - Only a device you confirmed as your own can change logins: one in `gate.confirmed_sessions` of the loop's [warden](../../loop/warden/README.md). Other devices of yours see the list and are refused a change.
 

@@ -101,7 +101,12 @@ import {
 } from "./workflowInbox.logic";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { RelativeLabel, WorkflowAdvice, WorkflowQuestionPictures } from "./WorkflowQuestionCard";
+import {
+  RelativeLabel,
+  WorkflowAdvice,
+  WorkflowQuestionPictures,
+  WorkflowSignedNote,
+} from "./WorkflowQuestionCard";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
@@ -1714,6 +1719,7 @@ function InboxPreview({
                 />
               </div>
             )}
+            <WorkflowSignedNote question={ask.question} />
             <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
               {view.choices.map((choice, index) => {
                 const isArmed = choice.value === armed;

@@ -23,6 +23,7 @@ const LINE: usize = 100;
 const TITLE: usize = 200;
 const INSTRUCTIONS: usize = 6000;
 const TICKET: usize = 4000;
+const PACKAGES: usize = 100;
 const CENT: u64 = 10_000;
 const DOLLAR: u64 = 1_000_000;
 
@@ -42,6 +43,14 @@ pub struct Settings {
     pub builder: Model,
     pub reviewers: Vec<Model>,
     pub workspace: String,
+    /// The Ubuntu packages the server adds to that workspace for this project alone. Left out, the
+    /// project keeps what it has, and the card says nothing of them.
+    #[serde(
+        default,
+        deserialize_with = "listed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub packages: Option<Vec<String>>,
     pub sites: String,
     pub labels: Vec<String>,
     #[serde(deserialize_with = "named")]
@@ -90,6 +99,14 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(d)
+}
+
+/// A list that may be left out but not null.
+fn listed<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Vec::deserialize(d).map(Some)
 }
 
 fn all(text: &str, allowed: fn(u8) -> bool) -> bool {
@@ -168,6 +185,15 @@ fn word(text: &str) -> bool {
     text.len() <= LINE
         && all(text, |b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         && !loose(text)
+}
+
+/// A package's name as Ubuntu has them, which apt can't take for an option, nor a shell for more.
+fn package(text: &str) -> bool {
+    (2..=100).contains(&text.len())
+        && all(text, |b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b)
+        })
+        && !text.starts_with(['+', '.', '-'])
 }
 
 /// 1 to `most` of them, no two the same.
@@ -263,6 +289,13 @@ impl Settings {
                 "reviewers",
             ),
             (line(&self.workspace, 140), "workspace"),
+            (
+                self.packages.as_ref().is_none_or(|names| {
+                    names.is_empty()
+                        || some_unlike(names, PACKAGES) && names.iter().all(|name| package(name))
+                }),
+                "packages",
+            ),
             (line(&self.sites, LINE), "sites"),
             (
                 some_unlike(&self.labels, 10) && self.labels.iter().all(|l| line(l, LINE)),
@@ -325,6 +358,11 @@ impl Settings {
             lines.push(format!("- Reviewer {}: {}", at + 1, reviewer.words()));
         }
         lines.push(format!("- Workspace: {}", self.workspace));
+        let names = self.packages.as_deref().map(|names| names.join(", "));
+        if let Some(names) = &names {
+            let names = if names.is_empty() { "none" } else { names };
+            lines.push(format!("- Ubuntu packages added to it: {names}"));
+        }
         lines.push(format!("- Sites its agents may reach: {}", self.sites));
         lines.extend(each("Its tickets have the label", &self.labels));
         lines.push(match &self.started {
@@ -347,6 +385,9 @@ impl Settings {
                 &format!("{}\n\n{}", ticket.title, ticket.body),
             )),
             None => lines.extend(["", "This files no first ticket."].map(String::from)),
+        }
+        if names.is_some_and(|names| !names.is_empty()) {
+            lines.extend(["", "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive."].map(String::from));
         }
         lines.push(String::new());
         lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.".into());
@@ -373,11 +414,29 @@ impl Settings {
     }
 }
 
+/// Whether the settings and each model, option and ticket in them is an object: serde would also take a
+/// list of its fields in their order.
+fn names_its_fields(settings: &Value) -> bool {
+    fn each(list: &Value) -> impl Iterator<Item = &Value> {
+        list.as_array().into_iter().flatten()
+    }
+    let ticket = &settings["firstTicket"];
+    settings.is_object()
+        && [&settings["planner"], &settings["builder"]]
+            .into_iter()
+            .chain(each(&settings["reviewers"]))
+            .all(|model| model.is_object() && each(&model["options"]).all(Value::is_object))
+        && (ticket.is_null() || ticket.is_object())
+}
+
 /// The settings `value` holds, if it is a project's and a card can show each as written.
 pub fn parse(value: &Value) -> Result<Settings, String> {
     // Never serde's words: they quote what the question holds.
-    let settings = Settings::deserialize(value)
-        .map_err(|_| "the question's settings aren't a project's".to_owned())?;
+    let none = || "the question's settings aren't a project's".to_owned();
+    if !names_its_fields(value) {
+        return Err(none());
+    }
+    let settings = Settings::deserialize(value).map_err(|_| none())?;
     match settings.problem() {
         Some(name) => Err(format!("the question's {name} isn't one a card can show")),
         None => Ok(settings),
@@ -506,10 +565,40 @@ mod tests {
     }
 
     #[test]
+    fn packages_are_written_out_as_they_were_agreed() {
+        let cards = cards();
+        let written = |settings: &Settings| serde_json::to_value(settings).unwrap();
+        let old = parse(&cards["settings"]).unwrap();
+        assert_eq!(old.packages, None);
+        assert!(written(&old).get("packages").is_none());
+        let longest = "a".repeat(100);
+        let most: Vec<String> = (0..100).map(|n| format!("p{n}")).collect();
+        let mut bodies = BTreeSet::from([old.body()]);
+        for packages in [
+            json!([]),
+            json!(["none"]),
+            json!(["xvfb", "g++"]),
+            json!(["g++", "xvfb"]),
+            json!(["7zip", "ab", "libstdc++-13-dev", longest]),
+            json!(most),
+        ] {
+            let settings = parse(&changed(&cards, &json!({"packages": packages}))).unwrap();
+            assert_eq!(written(&settings)["packages"], packages);
+            assert_eq!(parse(&written(&settings)).unwrap(), settings);
+            assert!(
+                bodies.insert(settings.body()),
+                "{packages} has another's body"
+            );
+        }
+    }
+
+    #[test]
     fn settings_of_another_shape_are_none() {
         let cards = cards();
-        let take = |value: Value| serde_json::from_value::<Settings>(value).is_ok();
-        assert!(take(cards["settings"].clone()));
+        let none = |value: &Value| {
+            parse(value) == Err("the question's settings aren't a project's".to_owned())
+        };
+        assert!(parse(&cards["settings"]).is_ok());
         let builder = |options| {
             let model = json!({"instanceId": "a", "model": "b", "options": options});
             parse(&changed(&cards, &json!({"builder": model}))).unwrap()
@@ -524,17 +613,54 @@ mod tests {
             json!({"dailyUsdMicros": -1}),
             json!({"dailyUsdMicros": "20000000"}),
             json!({"checks": "Test"}),
+            json!({"packages": null}),
+            json!({"packages": "g++"}),
+            json!({"packages": {}}),
+            json!({"packages": ["g++", 1]}),
+            json!({"packages": ["g++", null]}),
             json!({"buildersChangeChecks": "false"}),
             json!({"planner": {"instanceId": "a", "model": "b", "image": "c"}}),
             json!({"builder": {"instanceId": "a", "model": "b", "options": [{"id": "x", "value": 1}]}}),
+            json!({"planner": ["a", "b"]}),
+            json!({"builder": ["a", "b", []]}),
+            json!({"reviewers": [{"instanceId": "a", "model": "b"}, ["a", "c"]]}),
+            json!({"builder": {"instanceId": "a", "model": "b", "options": [["x", true]]}}),
+            json!({"reviewers": [{"instanceId": "a", "model": "b", "options": [["x", "y"]]}]}),
+            json!({"firstTicket": ["t", "b"]}),
         ] {
-            assert!(!take(changed(&cards, &change)), "{change}");
+            assert!(none(&changed(&cards, &change)), "{change}");
         }
         for field in cards["settings"].as_object().unwrap().keys() {
             let mut settings = cards["settings"].clone();
             settings.as_object_mut().unwrap().remove(field);
-            assert!(!take(settings), "{field} left out");
+            assert!(none(&settings), "{field} left out");
         }
+        // All of them as a list, in the order of the fields.
+        let named = parse(&changed(&cards, &json!({"packages": ["g++"]}))).unwrap();
+        let listed = json!([
+            named.project,
+            named.name,
+            named.repo,
+            named.checkout,
+            named.worktrees,
+            named.base,
+            named.daily_usd_micros,
+            named.checks,
+            named.builders_change_checks,
+            named.planner,
+            named.builder,
+            named.reviewers,
+            named.workspace,
+            named.packages,
+            named.sites,
+            named.labels,
+            named.started,
+            named.done,
+            named.instructions,
+            named.first_ticket
+        ]);
+        assert_eq!(Settings::deserialize(&listed).unwrap(), named);
+        assert!(none(&listed));
     }
 
     struct One(StepRead);
@@ -600,6 +726,15 @@ mod tests {
             }),
             ("exactly its settings", |s| {
                 s.step.request["data"]["settings"]["dailyUsdMicros"] = 30_000_000.into();
+            }),
+            ("exactly its settings", |s| {
+                s.step.request["data"]["settings"]["packages"] = json!(["g++"]);
+            }),
+            ("exactly its settings", |s| {
+                s.step.request["data"]["settings"]["packages"] = json!([]);
+            }),
+            ("packages isn't one", |s| {
+                s.step.request["data"]["settings"]["packages"] = json!(["-y"]);
             }),
             ("exactly its settings", |s| {
                 let body = &mut s.step.request["data"]["body"];

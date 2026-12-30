@@ -1,0 +1,149 @@
+{
+  "phone": {
+    "key": "0419a2646fb8e892fed60225352975361adcfed04f720a0e35d1e67467cb3e3df3530cbef6ca698d6378768097c2077cbd699cb88eb3cd69c98d0eae5556ddb407",
+    "code": "SMYN-6TNG-H64V-Q1ZJ-12JQ"
+  },
+  "other_phone": {
+    "key": "0452c55d6e6fd0f0bd7163bb8f74c81d6446d9c6af07d7cdcb19726800dfa49a4066892b9e50670f8df84a9f3193b5cdf2f8ce0e89bc7410f1d890ea392640cac2",
+    "code": "TM9F-VE47-10VV-3CDE-8ZYJ"
+  },
+  "examples": [
+    {
+      "name": "a command as root",
+      "server": "garden-server",
+      "run": "run-1",
+      "question": "root",
+      "asking": "0f1e2d3c",
+      "choice": "Run it",
+      "signedAt": "2026-12-29T10:00:00Z",
+      "request": {
+        "title": "Run a command as root on garden-server?",
+        "choices": ["Run it", "No"],
+        "choiceDetails": [
+          {
+            "value": "Run it",
+            "description": "Run it once, exactly as written, with all rights."
+          },
+          {
+            "value": "No",
+            "description": "Nothing runs."
+          }
+        ],
+        "kind": "root",
+        "data": {
+          "command": {
+            "words": ["./restart.sh"]
+          },
+          "body": "What it does, in the agent's words: Restarts the example service.\n\nOn garden-server, once, exactly this:\n\n```text\n./restart.sh 'a b' --at=7:30\n```\n\nThe script restart.sh, whole:\n\n```text\n#!/bin/bash\n\nsystemctl restart \"$1\"  # 2:lines\n\techo *done*\n```\n\nThis has all of the server's rights."
+        }
+      },
+      "bytes": [
+        "v3studio signed yes 1",
+        "13:garden-server",
+        "5:run-1",
+        "4:root",
+        "8:0f1e2d3c",
+        "6:Run it",
+        "20:2026-12-29T10:00:00Z",
+        "39:Run a command as root on garden-server?",
+        "288:What it does, in the agent's words: Restarts the example service.",
+        "",
+        "On garden-server, once, exactly this:",
+        "",
+        "```text",
+        "./restart.sh 'a b' --at=7:30",
+        "```",
+        "",
+        "The script restart.sh, whole:",
+        "",
+        "```text",
+        "#!/bin/bash",
+        "",
+        "systemctl restart \"$1\"  # 2:lines",
+        "\techo *done*",
+        "```",
+        "",
+        "This has all of the server's rights.",
+        "6:Run it",
+        "49:Run it once, exactly as written, with all rights.",
+        "2:No",
+        "13:Nothing runs.",
+        ""
+      ],
+      "signature": "304502200cc624aa8d75909bca1ac444d339ee8c5a8cc0b763d05e5e21d50177c393d1a7022100c687a69f1637853e12af8a031d90af52041de76bc17f74996d552688b8b080c9"
+    },
+    {
+      "name": "a login, with a choice that has no description",
+      "server": "garden-server",
+      "run": "run-2",
+      "question": "login",
+      "asking": "77",
+      "choice": "Use it",
+      "signedAt": "2028-02-29T23:59:59Z",
+      "request": {
+        "title": "Use a stored login?",
+        "choices": ["Use it", "Use it once", "No"],
+        "choiceDetails": [
+          {
+            "value": "Use it once",
+            "description": "Then ask again."
+          }
+        ],
+        "kind": "login",
+        "data": {
+          "body": "The login is example.com, for the garden project."
+        }
+      },
+      "bytes": [
+        "v3studio signed yes 1",
+        "13:garden-server",
+        "5:run-2",
+        "5:login",
+        "2:77",
+        "6:Use it",
+        "20:2028-02-29T23:59:59Z",
+        "19:Use a stored login?",
+        "49:The login is example.com, for the garden project.",
+        "6:Use it",
+        "0:",
+        "11:Use it once",
+        "15:Then ask again.",
+        "2:No",
+        "0:",
+        ""
+      ],
+      "signature": "30450221008f59a31cc9a90d451ec86aa1d548762932ced0738a0d8d2963798dcc438b6ce902201a5ce0d8f3d203e3fd1baecd2af59b1ad4d0d8ea85f14fd2eb4aa317637c1489"
+    }
+  ],
+  "by_the_other_phone": "30460221008eddf2d79e7a7ce452f769a93fda83be2cbd11fb6c359de91689550e3e4625af022100d46b6e0fb7a373ce2143521f9576e9bf755c1df84f3321731054a258aa534186",
+  "bodies the phone won't sign": [
+    "",
+    " ",
+    "Two  spaces",
+    "**Bold**",
+    "A `word`",
+    "[a](https://example.com)",
+    "_a_",
+    "# *a*",
+    "<b>a</b>",
+    "a\\b",
+    "One line\nand the next",
+    "Ends with a line\n",
+    "\n\nStarts with one",
+    "One\n\n\n\nTwo",
+    "A caf\u00e9",
+    "Right\u202eleft",
+    "Zero\u200bwidth",
+    "a\rb",
+    "```text\nnever closed",
+    "```text\n\n```",
+    "```sh\nls\n```",
+    "```text\na`b\n```",
+    "```text\na**b\n```",
+    "```text\na__b\n```",
+    "```text\nls\n``` more",
+    "```text\nls\n```\nmore",
+    "````text\nls\n````",
+    "```text\ncaf\u00e9\n```"
+  ]
+}

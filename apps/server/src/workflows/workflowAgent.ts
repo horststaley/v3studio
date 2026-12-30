@@ -33,6 +33,11 @@ import {
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import {
+  signedYesOutOfTime,
+  UNSIGNED_CHOICE,
+  workflowKindSigned,
+} from "@t3tools/contracts/workflow";
 import { WorkflowAgentRole } from "@t3tools/contracts/orchestrationV2";
 import { checkLabel, labelStart, type StepLabel } from "./stepLabel.ts";
 
@@ -681,6 +686,10 @@ export type AskAnswer<Choice extends string> = {
   readonly answeredAt?: string;
   /** The asking of the question it answers: a question asked again is a new asking. */
   readonly asking?: string;
+  /** The owner's phone's, for a kind of question that needs one. Only the loop's warden checks it. */
+  readonly signature?: string;
+  /** The time that the phone signed with it, by its own clock. */
+  readonly signedAt?: string;
 };
 
 const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout", "label"];
@@ -692,6 +701,8 @@ const answeredFields = {
   answeredBySession: Schema.optional(Schema.String),
   answeredAt: Schema.optional(Schema.String),
   asking: Schema.optional(Schema.String),
+  signature: Schema.optional(Schema.String),
+  signedAt: Schema.optional(Schema.String),
 };
 const givenReason = Schema.String.check(Schema.isPattern(/\S/));
 
@@ -769,6 +780,11 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
     const links = (options.links ?? []).map((link) => readLink(name, link));
     const values = choices.map((choice) => choice.value);
     const needReason = choices.filter((choice) => choice.requireReason).map((c) => c.value);
+    if (needReason.length > 0 && workflowKindSigned(kind)) {
+      throw new Error(
+        `ask("${name}")'s kind is one that the owner's phone signs, so its choices take no \`requireReason\`: the phone neither shows nor signs a reason.`,
+      );
+    }
     const free = values.filter((value) => !needReason.includes(value));
     const answer = (picks: ReadonlyArray<string>, reason: Schema.Top) =>
       Schema.Struct({ choice: Schema.Literals(picks), reason, ...answeredFields });
@@ -803,14 +819,32 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
 
 /**
  * Why `value` does not answer a question asked with `request`, in words that name the choice, or
- * undefined when nothing in it is missing. The wait's schema refuses it as well, in less plain words.
+ * undefined when nothing in it is missing at `now`, in milliseconds since 1970. The wait's schema
+ * refuses a missing reason as well, in less plain words.
  */
-export const answerProblem = (request: unknown, value: unknown): string | undefined => {
+export const answerProblem = (
+  request: unknown,
+  value: unknown,
+  now: number,
+): string | undefined => {
   const field = (from: unknown, key: string): unknown =>
     typeof from === "object" && from !== null ? (from as Record<string, unknown>)[key] : undefined;
   const choice = field(value, "choice");
   const reason = field(value, "reason");
   const details = field(request, "choiceDetails");
+  if (workflowKindSigned(field(request, "kind")) && choice !== UNSIGNED_CHOICE) {
+    const signedAt = field(value, "signedAt");
+    if (typeof field(value, "signature") !== "string" || typeof signedAt !== "string") {
+      return "Answer this on your phone, in its newest app: it signs the answer. Only No needs no signature.";
+    }
+    const outOfTime = signedYesOutOfTime(signedAt, now);
+    if (outOfTime === "old") {
+      return "This Yes has run out: by your phone's clock it is more than an hour old. Answer again. If that doesn't help, check the phone's clock.";
+    }
+    if (outOfTime === "ahead") {
+      return "Your phone's clock is more than 5 minutes ahead of the server's, so this Yes doesn't count. Set the clock, then answer again.";
+    }
+  }
   if (typeof choice !== "string" || !Array.isArray(details)) return undefined;
   const needed = details.some(
     (detail) => field(detail, "value") === choice && field(detail, "requireReason") === true,

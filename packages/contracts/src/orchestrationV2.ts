@@ -2185,6 +2185,12 @@ export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretReq
 export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
 
 /**
+ * What a value is, for the password manager that may fill it. Any string, so a card still shows in
+ * an app that doesn't know a newer server's kind.
+ */
+const OrchestrationV2SecretRequestKind = Schema.String;
+
+/**
  * One input of a multi-value card. `secret: false` shows what the user types, such as an email.
  * `optional: true` may be left empty; the answer then omits it.
  */
@@ -2194,6 +2200,7 @@ export const OrchestrationV2SecretRequestField = Schema.Struct({
   placeholder: Schema.optional(Schema.String),
   secret: Schema.optional(Schema.Boolean),
   optional: Schema.optional(Schema.Boolean),
+  kind: Schema.optional(OrchestrationV2SecretRequestKind),
 });
 export type OrchestrationV2SecretRequestField = typeof OrchestrationV2SecretRequestField.Type;
 
@@ -2204,6 +2211,8 @@ const OrchestrationV2SecretRequestFields = {
   url: Schema.optional(Schema.String),
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
+  /** The kind of a card without `fields`. */
+  kind: Schema.optional(OrchestrationV2SecretRequestKind),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
@@ -4550,6 +4559,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     url: Schema.optional(Schema.String),
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
+    kind: Schema.optional(OrchestrationV2SecretRequestKind),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),

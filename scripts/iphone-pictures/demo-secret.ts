@@ -1,0 +1,87 @@
+import * as Effect from "effect/Effect";
+import * as NodeSqlite from "node:sqlite";
+
+import { ScenarioError } from "../scenarios/shell.ts";
+import { clock } from "./demo-dispatcher.ts";
+
+const THREAD = "seed-order";
+
+const change = (dbPath: string, make: (db: NodeSqlite.DatabaseSync) => void) =>
+  Effect.try({
+    try: () => {
+      const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
+      try {
+        make(db);
+      } finally {
+        db.close();
+      }
+    },
+    catch: (cause) => new ScenarioError({ message: `The seed order has no card: ${cause}` }),
+  });
+
+/** A thread in which an agent needs a login, which the server reads on its next start. */
+export const addSeedOrder = (dbPath: string, project: string) =>
+  Effect.flatMap(clock, (minutesAgo) =>
+    change(dbPath, (db) => {
+      db.prepare(
+        `INSERT INTO projection_threads (
+           thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+           latest_turn_id, latest_user_message_at, created_at, updated_at
+         ) VALUES (?, ?, 'Order the spring seeds', ?, 'full-access', 'default', ?, ?, ?, ?)`,
+      ).run(
+        THREAD,
+        project,
+        '{"instanceId":"claudeAgent","model":"claude-opus-5-6"}',
+        `${THREAD}-turn`,
+        minutesAgo(1500),
+        minutesAgo(1500),
+        minutesAgo(1499),
+      );
+      db.prepare(
+        `INSERT INTO projection_thread_messages (
+           message_id, thread_id, turn_id, role, text, is_streaming, created_at, updated_at
+         ) VALUES (?, ?, ?, 'user', 'Please order the seeds for spring.', 0, ?, ?)`,
+      ).run(`${THREAD}-0`, THREAD, `${THREAD}-turn`, minutesAgo(1500), minutesAgo(1500));
+    }),
+  );
+
+/** Its private card, with a field of each kind. A server that starts closes the cards it finds. */
+export const askForLogin = (dbPath: string) =>
+  Effect.flatMap(clock, (minutesAgo) =>
+    change(dbPath, (db) => {
+      const at = minutesAgo(1499);
+      const card = {
+        id: `${THREAD}-card`,
+        threadId: THREAD,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 100,
+        status: "waiting",
+        title: "Sign in to the seed shop",
+        startedAt: at,
+        completedAt: null,
+        updatedAt: at,
+        type: "secret_request",
+        label: "Sign in to the seed shop",
+        reason: "To order the seeds on your list.",
+        url: "https://seeds.example.com/login",
+        delivery: "file",
+        fields: [
+          { name: "username", label: "User name", kind: "username" },
+          { name: "password", label: "Password", kind: "password" },
+          { name: "code", label: "One-time code", kind: "code" },
+          { name: "key", label: "API key", kind: "key", optional: true },
+        ],
+        secretStatus: "pending",
+      };
+      db.prepare(
+        `INSERT INTO orchestration_v2_projection_turn_items (
+           turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(card.id, THREAD, card.ordinal, card.type, card.status, at, JSON.stringify(card));
+    }),
+  );

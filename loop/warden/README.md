@@ -338,11 +338,11 @@ last five hours, so a report after a restart still settles.
 loop-warden project RUN --config FILE
 ```
 
-reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints
-the settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as
-`loop-warden`, before it changes a file. The command is a reader: it changes nothing, writes no
-record, and doesn't talk to the running warden. The Yes counts by the rules a merge's does (see "The
-owner's answers"), and only when all of these hold:
+reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints the
+settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as `loop-warden`,
+before it changes a file, and so does `build RUN`, before it builds. The command is a reader: it changes
+nothing, writes no record, and doesn't talk to the running warden. The Yes counts by the rules a merge's
+does (see "The owner's answers"), and only when all of these hold:
 
 - the run is one of `loop-project-setup`, and is `running` or `waiting`;
 - its step `setup` is a question of kind `project`, answered `Set up`, from a confirmed session, to
@@ -352,6 +352,10 @@ owner's answers"), and only when all of these hold:
 - `body` is, to the letter, the text the warden writes for those settings: what you decide on in short
   words, then every exact name;
 - they name at least `gate.reviewers` reviewers.
+
+One field may be left out, as apps from before it do: `packages`, the Ubuntu packages added to the project's
+workspace. Each is a package's name of 2 to 100 small letters, digits, `+`, `.` and `-`, the first a letter or
+digit, so none is an option. There are at most 100, no two the same, and the text names every one.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.
@@ -731,6 +735,93 @@ exactly this, with nothing around it:
 The match is exact: a body that holds the text among other Markdown, or shows another policy,
 PR, base or head, is refused, never taken as consent. Workflows that ask these questions put any
 explanation in the question's title or its choices' descriptions, not the body.
+
+### Signed answers
+
+V3 Studio could make up an answer, and so could anything that runs as its user. Where that is too much to
+risk, the owner's phone signs the Yes with a key that no server ever has. `src/signed.rs` checks it. These
+are its rules; `tests/signed-yes.json` holds the phones' code and the warden's to the same bytes.
+
+**Which answers.** Every answer but `No` to a question of kind `root` (a command as root) or `login` (a stored
+login). A `No` needs no signature, as it lets nothing happen, but it still has to pass all the checks above. The
+list is a constant in `src/signed.rs`. Nothing in a question, an answer or the config adds to it or takes
+from it. A question of another kind is answered as ever, and a signature on it is not read.
+
+**What is signed.** All of this, in this order, as the warden itself read it from the question:
+
+1. the server's name, which is the kernel's host name (after a change of it, restart V3 Studio and the warden);
+2. the run's id;
+3. the question's name;
+4. the question's asking;
+5. the choice;
+6. the time by the phone's own clock, in UTC and whole seconds, as `2026-12-29T10:00:00Z`;
+7. the question's title;
+8. its `data.body`, whole;
+9. for each of its choices, in order, the choice and then its description (empty when it has none).
+
+The bytes are the line `v3studio signed yes 1`, then each text as its length in bytes, a colon, the text and a
+line feed:
+
+```text
+v3studio signed yes 1
+13:garden-server
+5:run-1
+4:root
+```
+
+and so on. The length comes first, so no text can pass for two, or for the next one. A question whose title
+or body isn't text, whose choices aren't a list of texts, or whose choices don't hold the answer has no such
+bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
+a signed Yes must hold that data to the body, to the letter, as `project` does.
+
+The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is
+beside it as `signedAt`. A key is its 65-byte uncompressed point, as lower-case hex. `ring` checks the one with
+the other.
+
+**When it is refused.** The signature is one more condition: all of those above still hold, so the answer
+also names this asking and comes from a confirmed session. There is no Yes when
+
+- there is no signature, or it isn't lower-case hex;
+- it was made with a key that isn't one of the owner's phones here, one that was removed among them;
+- it is too old: at the moment something acts on the Yes, more than one hour has passed since the time
+  signed. It is also refused when that time is more than 5 minutes ahead of the server's clock, missing, or
+  written in any other way. Both limits are constants in `src/signed.rs`;
+- the server, the run, the question, the asking, the choice, the time, the title, the body or any choice or its
+  description differs in one byte from what was signed. So a server that shows one text and keeps another
+  gets nothing;
+- it was used before: it is good for the one asking of the one run it names. A Yes acts once for a run, which
+  whoever acts on it notes for good before it starts;
+- there is no phone here, or the file of phones can't be read, isn't the warden's alone or isn't whole.
+
+A caller that doesn't hand over the phones gets no Yes to these kinds at all.
+
+**How a phone is added and removed.** Root on the server does either, and nobody else can but the warden's
+own user:
+
+```sh
+sudo loop-warden phone add CODE     # CODE is on the phone: Settings, Sharing & access
+sudo loop-warden phone list
+sudo loop-warden phone remove CODE
+```
+
+- The phone makes the key in its own security chip, which signs only after Face ID, a fingerprint or the
+  passcode, each time, and never gives the key out. It gives V3 Studio the public half.
+- `add` asks V3 Studio for the keys it was given and works each one's code out itself. It adds the one key
+  that has CODE and shows its code and the phone's name. Without one it adds nothing. The name is what V3
+  Studio says; the code is what counts.
+- The code is the first 100 bits of the SHA-256 of the line `v3studio phone key 1`, a line feed and the
+  key's 65 bytes, as 20 of the signs `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. A server that wants another key added
+  would have to find one with the same 100 bits. Case, spaces and `-` don't matter in what is typed;
+  everything else does.
+- The phones are in `phones.json` beside the config, of mode 0600 and the warden's user's own. The commands
+  write it as that user. The running warden never does, and nothing has to be restarted.
+- A phone that lost its key, as after its passcode was turned off, makes another one and is added again.
+  Remove the old one, and remove a phone that is lost or sold.
+
+**What it rests on:** the phone, its system and our app on it; root on the server. **What it doesn't stop:**
+someone who has the phone and its passcode; a V3 Studio that holds a Yes back and lets it through within
+the hour, in the same live run, though the owner has taken it for failed; and two servers with the same
+host name, which one phone can't tell apart.
 
 ## The audit log
 

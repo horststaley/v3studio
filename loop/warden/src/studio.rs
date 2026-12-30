@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::confirm::ChangeRead;
 use crate::http::{self, Base, encode_segment};
+use crate::object::{Object, object, objects};
+use crate::phones::OfferedKey;
 use crate::secret::{Matcher, Secret};
 
 /// One step of one run, as V3 Studio has it now.
@@ -113,7 +115,9 @@ pub trait Studio: Send + Sync {
 /// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StepRead {
+    #[serde(deserialize_with = "object")]
     pub run: RunRead,
+    #[serde(deserialize_with = "object")]
     pub step: StepState,
     /// The role of the step's own thread, which only V3 Studio's server writes. An answer
     /// without it names none.
@@ -269,7 +273,7 @@ impl HttpStudio {
             ),
             http::MAX_BODY,
         )?;
-        let read: StepRead = serde_json::from_value(parsed)
+        let Object(read): Object<StepRead> = serde_json::from_value(parsed)
             .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
         if read.run.run_id != run || read.step.name != step {
             return Err(LookupError::Failed(
@@ -302,12 +306,30 @@ impl HttpStudio {
             &format!("/api/logins/changes/{}", encode_segment(change)),
             http::MAX_BODY,
         )?;
-        // serde takes a struct from an array of its fields too.
-        if !parsed.is_object() {
-            return Err(LookupError::Failed("its answer isn't an object".into()));
-        }
         serde_json::from_value(parsed)
+            .map(|Object(read)| read)
             .map_err(|_| LookupError::Failed("its answer didn't parse".into()))
+    }
+
+    /// The keys that apps gave V3 Studio for its owner to add, each with the app's name. Its code isn't
+    /// among them: `crate::phones` works that out from the key.
+    pub fn phone_keys(&self) -> Result<Vec<OfferedKey>, String> {
+        #[derive(Deserialize)]
+        struct Offered {
+            #[serde(deserialize_with = "objects")]
+            keys: Vec<OfferedKey>,
+        }
+        let parsed = self
+            .get("/api/workflows/phone-keys", http::MAX_BODY)
+            .map_err(|why| match why {
+                LookupError::NotFound => {
+                    "this V3 Studio passes no phones' keys on; update it first".to_owned()
+                }
+                why => why.to_string(),
+            })?;
+        serde_json::from_value(parsed)
+            .map(|Object(Offered { keys })| keys)
+            .map_err(|_| "V3 Studio's list of phones' keys didn't parse".to_owned())
     }
 
     /// GETs `path`, read up to `limit`, as JSON, refused if any of it quotes the warden's token.
