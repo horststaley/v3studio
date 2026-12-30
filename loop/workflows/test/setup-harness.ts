@@ -502,7 +502,7 @@ export const setup = async (
 
 const listed = (...values: ReadonlyArray<string>) => ({
   choices: values.map((value) => ({ value, label: value })),
-  problem: null,
+  problem: null as string | null,
 });
 /** The lists of tickets a project that was never bound can use, as this server has them. */
 export const LISTS = (() => {

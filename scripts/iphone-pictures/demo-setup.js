@@ -19,25 +19,31 @@ const DEEPSEEK = {
 };
 const picked = (value, why, by = "rules") => ({ value, why, by });
 
-const own = (scope, isNew, labels, why) => ({
+const own = (scope, isNew, labels, why, whyList) => ({
   tracker: "v3studio",
   scope,
   isNew,
   labels,
   states: ["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"],
   picks: {
+    tickets: picked(
+      { tracker: "v3studio", scope },
+      whyList ??
+        `V3 Studio's own list, with numbers that start with ${scope}.${isNew ? " The setup makes it." : ""}`,
+    ),
     labels: picked(["loop"], why),
     started: picked("In Progress", "The tracker's state for work that started."),
     done: picked("Done", "The tracker's state for finished work."),
   },
 });
-const LOOP = "Only tickets with this label are worked on.";
+const LIST_WHY = "V3 Studio's own list. The project had none of its own yet.";
+const LABEL_WHY = "Only tickets with this label are worked on.";
 /** A prefix there is, new ones from the project's name, and GitHub, each with its own labels. */
 const ticketLists = (name) => [
-  own("DEMO", false, ["bug", "loop"], LOOP),
-  own(name.slice(0, 4).toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
-  own(name.toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
-  own(name.slice(0, 3).toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
+  own("DEMO", false, ["bug", "loop"], LABEL_WHY, LIST_WHY),
+  own(name.slice(0, 4).toUpperCase(), true, ["loop"], `${LABEL_WHY} The setup makes it.`),
+  own(name.toUpperCase(), true, ["loop"], `${LABEL_WHY} The setup makes it.`),
+  own(name.slice(0, 3).toUpperCase(), true, ["loop"], `${LABEL_WHY} The setup makes it.`),
   {
     tracker: "github",
     scope: `demo/${name.toLowerCase()}`,
@@ -45,7 +51,11 @@ const ticketLists = (name) => [
     labels: ["enhancement", "help wanted", "loop"],
     states: ["open", "closed"],
     picks: {
-      labels: picked(["loop"], LOOP),
+      tickets: picked(
+        { tracker: "github", scope: `demo/${name.toLowerCase()}` },
+        `GitHub's issues of demo/${name.toLowerCase()}.`,
+      ),
+      labels: picked(["loop"], LABEL_WHY),
       started: picked(
         null,
         "No state of the tracker is clearly the one for work that started, so a ticket stays where it is.",
@@ -84,10 +94,7 @@ const proposalFor = (project, name) => ({
       "Its files need these, and the workspace Standard doesn't have them.",
       "model",
     ),
-    tickets: picked(
-      { tracker: "v3studio", scope: "DEMO" },
-      "V3 Studio's own list. The project had none of its own yet.",
-    ),
+    tickets: picked({ tracker: "v3studio", scope: "DEMO" }, LIST_WHY),
   },
   lists: {
     repos: [`demo/${name.toLowerCase()}`],

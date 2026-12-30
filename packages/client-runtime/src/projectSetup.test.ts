@@ -610,7 +610,12 @@ describe("where a project's tickets live", () => {
     isNew,
     labels: [label, "more"],
     states: [state, "Ended"],
-    picks: { labels: picked([label]), started: picked(null), done: picked(state) },
+    picks: {
+      tickets: { ...picked({ tracker, scope }), why: `${scope}'s own words.` },
+      labels: picked([label]),
+      started: picked(null),
+      done: picked(state),
+    },
   });
   const GEN = { tracker: "v3studio", scope: "GEN" };
   const GITHUB = { tracker: "github", scope: "sam/garden" };
@@ -663,6 +668,8 @@ describe("where a project's tickets live", () => {
       started: null,
       done: "closed",
     });
+    expect(rows(before).get("tickets")?.field.help).toBe("GEN's own words.");
+    expect(rows(values).get("tickets")?.field.help).toBe("sam/garden's own words.");
     expect(optionsOf(values, "labels")).toEqual(["bug", "more"]);
     expect(optionsOf(values, "done")).toEqual(["closed", "Ended"]);
     expect(completeSetupChoices(withLists, values)?.tickets).toEqual(GITHUB);

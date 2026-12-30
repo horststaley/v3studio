@@ -65,12 +65,20 @@ describe("proposing where a project's tickets live", () => {
       expect(lists.labels).toEqual(["bug", "loop"]);
       expect(lists.tickets).toMatchObject([
         // The only label it has.
-        { ...GEN, isNew: false, picks: { labels: { value: ["area: web"] } } },
+        {
+          ...GEN,
+          isNew: false,
+          picks: { tickets: choices.tickets, labels: { value: ["area: web"] } },
+        },
         {
           ...ENGI,
           isNew: true,
           labels: ["loop"],
           picks: {
+            tickets: {
+              value: ENGI,
+              why: "V3 Studio's own list, with numbers that start with ENGI. The setup makes it.",
+            },
             labels: {
               value: ["loop"],
               why: "Only tickets with this label are worked on. The setup makes it.",
@@ -86,6 +94,7 @@ describe("proposing where a project's tickets live", () => {
           labels: ["bug", "loop"],
           states: ["open", "closed"],
           picks: {
+            tickets: { value: GITHUB, why: `GitHub's issues of ${GITHUB.scope}.` },
             labels: { value: ["loop"] },
             started: { value: null },
             done: { value: "closed" },
@@ -105,6 +114,29 @@ describe("proposing where a project's tickets live", () => {
         value: ENGI,
         why: "Its tickets live there already.",
       });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says so when the list it proposes can't be read, and lets another be picked",
+    async () => {
+      const team = { tracker: "linear", scope: "TEAM" };
+      const broken = { choices: [], problem: "The credential was refused." };
+      const s = await world({
+        now: team,
+        bound: true,
+        lists: [...LISTS.lists, { ...team, isNew: false, labels: broken, states: broken }],
+      });
+      const read = await s.run(s.serve((workflows) => setUp(s, workflows, { tickets: ENGI })));
+      expect(read.proposal.choices.tickets?.value).toEqual(team);
+      expect(read.proposal.notYet).toContainEqual({
+        text: "The labels or states of TEAM in Linear can't be read now.",
+        todo: "If it has no ticket yet, add one there and look again, or pick another list.",
+        choice: "tickets",
+      });
+      expect(read.result.state).toBe("ready");
+      expect(s.moves).toMatchObject([{ tickets: ENGI, from: team }]);
     },
     TIMEOUT,
   );

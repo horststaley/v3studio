@@ -111,6 +111,7 @@ const TicketList = Schema.Struct({
   labels: Texts,
   states: Texts,
   picks: Schema.Struct({
+    tickets: proposed(Tickets),
     labels: proposed(fields.labels),
     started: proposed(fields.started),
     done: proposed(fields.done),

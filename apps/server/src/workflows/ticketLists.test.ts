@@ -51,7 +51,8 @@ const shell = (id: ProjectId, title: string): OrchestrationProjectShell => ({
       remoteUrl: `https://github.com/owner/${id}.git`,
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: `owner/${id}`,
+    // As its remote has it: GitHub takes any case.
+    displayName: `Owner/${id}`,
   },
   defaultModelSelection: null,
   scripts: [],
@@ -96,7 +97,7 @@ const linear: StandaloneIssueTrackerApi = {
     credential: { label: "Personal API key", helpUrl: null },
   },
   parseIssueUrl: () => null,
-  probeCredential: () => Effect.succeed({ account: "Ada Example", scopes: [] }),
+  probeCredential: ({ token }) => Effect.succeed({ account: `Ada at ${token}`, scopes: [] }),
 };
 
 const server = Layer.merge(IssueService.layer, IssueTrackerConnections.layer).pipe(
@@ -263,6 +264,30 @@ describe("a project's tickets", () => {
         now: TEAM,
       });
       expect((yield* read()).now).toEqual(TEAM);
+    }).pipe(Effect.provide(server)),
+  );
+
+  it.effect("moves a project off another tracker, also one on an added account", () =>
+    Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* connections.connect({ tracker: LINEAR, token: "work" });
+      const { accountId } = yield* connections.connect({
+        tracker: LINEAR,
+        token: "home",
+        addAccount: true,
+      });
+      for (const account of [{}, { accountId }]) {
+        for (const [to, key] of [
+          [TAIL, /^TAIL-/],
+          [REPOSITORY, /^7$/],
+        ] as const) {
+          yield* connections.bindProject({ projectId: NEW, binding: { ...TEAM, ...account } });
+          expect(yield* read()).toMatchObject({ now: TEAM, bound: true });
+          expect(yield* move(to, { from: TEAM })).toEqual({ state: "done" });
+          expect((yield* read()).now).toEqual(to);
+          expect(yield* file()).toEqual({ tracker: to.tracker, key: expect.stringMatching(key) });
+        }
+      }
     }).pipe(Effect.provide(server)),
   );
 

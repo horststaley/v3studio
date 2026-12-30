@@ -58,6 +58,9 @@ export type TicketsMoved =
 
 const samePlace = (a: TicketPlace | null | undefined, b: TicketPlace | null | undefined) =>
   a?.tracker === b?.tracker && a?.scope.toLowerCase() === b?.scope.toLowerCase();
+/** GitHub takes a repository's name in any case; a setup writes it in small letters. */
+const small = <A extends TicketPlace>(place: A): A =>
+  place.tracker === GITHUB ? { ...place, scope: place.scope.toLowerCase() } : place;
 const placeOf = (binding: IssueTrackerProjectBinding | undefined): TicketPlace | undefined =>
   binding === undefined ? undefined : { tracker: binding.tracker, scope: binding.scope };
 
@@ -110,7 +113,9 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
     const place = yield* Effect.option(issues.projectScope(id));
     const now =
       mine ??
-      (place._tag === "Some" ? { tracker: place.value.tracker, scope: place.value.scope } : null);
+      (place._tag === "Some"
+        ? small({ tracker: place.value.tracker, scope: place.value.scope })
+        : null);
 
     const own = (listed.trackers.find(({ tracker }) => tracker === OWN)?.scopes ?? []).map(
       ({ key }) => key,
@@ -162,7 +167,7 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
         : yield* Effect.all([read("tracker-labels"), read("tracker-states")], {
             concurrency: "unbounded",
           });
-      lists.push({ tracker: GITHUB, scope: repository, isNew: false, labels, states });
+      lists.push(small({ tracker: GITHUB, scope: repository, isNew: false, labels, states }));
     }
     if (now !== null && !lists.some((one) => samePlace(one, now))) {
       lists.push({ ...now, isNew: false, ...current });

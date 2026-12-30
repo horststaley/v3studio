@@ -167,8 +167,9 @@ export const ProjectProposal = Schema.Struct({
           isNew: Schema.Boolean,
           labels: Schema.Array(Schema.String),
           states: Schema.Array(Schema.String),
-          /** What is proposed with this list, in place of the three choices of these names. */
+          /** What is proposed with this list, in place of the choices of these names. */
           picks: Schema.Struct({
+            tickets: proposed(ProjectSetupTickets),
             labels: proposed(fields.labels),
             started: proposed(fields.started),
             done: proposed(fields.done),

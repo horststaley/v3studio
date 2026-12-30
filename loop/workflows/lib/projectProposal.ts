@@ -21,6 +21,7 @@ import {
   serverOf,
   ticketsFor,
   unread,
+  unreadIn,
   WORKSPACE_GUIDE,
 } from "./projectRules.ts";
 import { Choices, Facts, type Note, Proposal, Tool } from "./projectSchemas.ts";
@@ -215,7 +216,7 @@ export const proposalOf = (
     ...picks,
     ...(found === undefined ? {} : { packages: packagesPicked(found, workspace) }),
   });
-  const tickets = ticketsFor(facts, last);
+  const tickets = ticketsFor(facts, last, choices.tickets);
   const others = found?.others ?? [];
   const added: ReadonlyArray<Note> =
     missing !== null && choices.workspace.value === null
@@ -252,6 +253,7 @@ export const proposalOf = (
     notYet: [
       ...added,
       ...left,
+      ...unreadIn(facts, choices.tickets?.value),
       ...notYetIn(facts, { base: choices.base.value, workspace: choices.workspace.value }),
     ],
   };

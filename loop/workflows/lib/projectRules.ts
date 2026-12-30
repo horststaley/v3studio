@@ -5,6 +5,7 @@ import {
   cardProblems,
   DAILY,
   isFolder,
+  listWords,
   MOST,
   OWN_LIST,
   sameList,
@@ -231,9 +232,9 @@ export const problemsOf = (all: Facts, choices: Choices): ReadonlyArray<Problem>
     );
     need(picked !== undefined, "tickets", "The project can't use that list of tickets.");
     need(
-      picked === undefined || !(unread(picked.labels) || unread(picked.states)),
+      picked === undefined || !unreadList(picked),
       "tickets",
-      "The labels or states of that list can't be read. If it has no ticket yet, add one there and look again, or pick another list.",
+      `The labels or states of that list can't be read. ${TODO_UNREAD}`,
     );
   }
   need(
@@ -267,6 +268,9 @@ const accountOf = (repo: string) => repo.split("/")[0] ?? "";
 /** Whether a list couldn't be read at all. One that is `typed` was read, and has nothing in it. */
 export const unread = (list: Facts["labels"]) =>
   !list.typed && list.problem !== null && list.values.length === 0;
+const unreadList = ({ labels, states }: Pick<Facts, "labels" | "states">) =>
+  unread(labels) || unread(states);
+const TODO_UNREAD = "If it has no ticket yet, add one there and look again, or pick another list.";
 /** Whether the tracker has one of them, as far as can be told. */
 const has = (list: Facts["labels"], name: string) =>
   list.typed || unread(list) || list.values.includes(name);
@@ -425,6 +429,16 @@ export const blockedIn = (
   }
   return found;
 };
+
+/** Said with the choice, since another list can be picked: the one proposed can't be read. */
+export const unreadIn = (facts: Facts, tickets: Tickets | null | undefined): ReadonlyArray<Note> =>
+  (ticketLists(facts) ?? [])
+    .filter((list) => sameList(list, tickets) && unreadList(list))
+    .map((list) => ({
+      text: `The labels or states of ${listWords(list)} can't be read now.`,
+      todo: TODO_UNREAD,
+      choice: "tickets",
+    }));
 
 /** What the project can't do yet once it is set up so. */
 export const notYetIn = (
@@ -760,6 +774,7 @@ export const choicesFor = (
 export const ticketsFor = (
   facts: Facts,
   kept: Choices | undefined,
+  proposed: Proposed["tickets"],
 ): ReadonlyArray<TicketList> | undefined => {
   const last =
     kept === undefined || facts.tickets?.now == null
@@ -778,7 +793,18 @@ export const ticketsFor = (
       isNew,
       labels: [...new Set(listed)],
       states: states.values,
-      picks: { labels: picks.labels, started: picks.started, done: picks.done },
+      picks: {
+        tickets:
+          proposed !== undefined && sameList(proposed.value, { tracker, scope })
+            ? proposed
+            : byRules(
+                { tracker, scope },
+                `${listWords({ tracker, scope })}.${isNew ? " The setup makes it." : ""}`,
+              ),
+        labels: picks.labels,
+        started: picks.started,
+        done: picks.done,
+      },
     };
   });
 };
