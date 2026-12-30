@@ -71,7 +71,9 @@ export class StoredLoginPages {
   close(tab: object, secrets: ReadonlyArray<string>) {
     const document = this.current.get(tab)!;
     const before = this.typed.has(document);
-    for (const secret of secrets) this.secrets.set(secret, dottedPattern([secret])!);
+    // Also as a title or a field's label has it, where spaces are joined.
+    for (const secret of secrets.flatMap((value) => [value, value.trim().replace(/\s+/g, " ")]))
+      if (secret !== "") this.secrets.set(secret, dottedPattern([secret])!);
     this.typed.add(document);
     return { document, undo: () => void (before || this.typed.delete(document)) };
   }

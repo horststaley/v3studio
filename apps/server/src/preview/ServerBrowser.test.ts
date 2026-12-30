@@ -3822,8 +3822,8 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       const { browser, tabId, page, open, ask, fill, value } = yield* agentLoginPage;
       yield* open(
         `${SIGN_IN_SITE}/login`,
-        `<form><input name="user" autocomplete="username"><input name="pass" type="password">
-          <input name="otp" autocomplete="one-time-code"><button type="button" onclick="
+        `<form><input name="user" autocomplete="username"><input name="pass" type="password"
+          onchange="document.title = 'Got ' + this.value"><input name="otp" autocomplete="one-time-code"><button type="button" onclick="
             const pass = document.querySelector('[name=pass]');
             pass.type = 'text';
             document.querySelector('[name=copy]').value = pass.value;
@@ -3832,6 +3832,8 @@ it.live("types a stored login for an agent, which then can't read it in any way 
           ">Show password</button><input name="copy"><p></p></form>`,
       );
       expect(yield* browser.loginPage(agentTab(tabId))).toBe(SIGN_IN_SITE);
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
       expect(
         yield* fill({
           username: SIGN_IN.username,
@@ -3847,8 +3849,25 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       )?.[1];
       yield* ask("click", { locator: `aria-ref=${button}` });
       expect(yield* value("[name=copy]")).toBe(SIGN_IN.password);
-      const told = [first, yield* ask("snapshot"), yield* ask("status")];
-      expect(told[1]!.title).toMatch(/^Typed \S+$/);
+      const told: Array<unknown> = [first];
+      // The list of tabs is told each new title, the one the page set as the login was typed too.
+      for (const title of ["Got ••••••••", "Typed ••••••••"]) {
+        let event = yield* PubSub.take(events);
+        while (
+          event.type !== "navigated" ||
+          !("title" in event.snapshot.navStatus) ||
+          event.snapshot.navStatus.title !== title
+        ) {
+          told.push(event);
+          event = yield* PubSub.take(events);
+        }
+      }
+      told.push(yield* manager.list({ threadId: scope.thread.threadId }));
+      for (const operation of ["snapshot", "status"]) {
+        const answer = yield* ask(operation);
+        expect(answer.title).toBe("Typed ••••••••");
+        told.push(answer);
+      }
       // What the page shows of it is dots, in a picture too.
       const dots = (selector: string) =>
         Effect.promise(() =>
@@ -3874,7 +3893,7 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       ] as const) {
         const refused = yield* Effect.flip(ask(operation, input));
         expect(refused.message, operation).toContain("typed a stored login");
-        told.push({ ...refused, message: refused.message } as never);
+        told.push({ ...refused, message: refused.message });
       }
       const seen = JSON.stringify(told);
       for (const secret of [SIGN_IN.password, SIGN_IN.code])

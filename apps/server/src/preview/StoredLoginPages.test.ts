@@ -149,6 +149,9 @@ describe("what a page says", () => {
     }
     pages.close(opener, ["424242"]);
     expect(pages.hide("a b&c 424242 4242")).toBe("•••••••• •••••••• 4242");
+    // A title has its spaces joined.
+    pages.close(opener, [" two  words ", "  "]);
+    expect(pages.hide("Typed two words")).toBe("Typed ••••••••");
   });
 
   it("has it hidden however a browser encodes it", () => {

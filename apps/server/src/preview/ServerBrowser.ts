@@ -968,7 +968,7 @@ const make = Effect.gen(function* () {
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
-    const title = truncatePreviewTitle(await tab.page.title().catch(() => ""));
+    const title = await tab.page.title().catch(() => "");
     if (
       tab.navigationGeneration !== generation ||
       tab.loadError !== loadError ||
@@ -979,9 +979,10 @@ const make = Effect.gen(function* () {
     report(tab, {
       _tag: "Success",
       url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
-      title,
+      // Agents list the tabs too. Hidden before the cut, which could leave a value's start.
+      title: truncatePreviewTitle(tab.storedLogins.hide(title)),
     });
-    void watchTitle(tab, title);
+    void watchTitle(tab, truncatePreviewTitle(title));
   };
 
   // A title change fires no page event, so one watch per document reports the next one. It
@@ -1837,7 +1838,7 @@ const make = Effect.gen(function* () {
       }
       const saved: ServerDownload = {
         id,
-        fileName: download.suggestedFilename().slice(0, 255) || "download",
+        fileName: tab.storedLogins.hide(download.suggestedFilename()).slice(0, 255) || "download",
         path,
         sizeBytes: size,
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
@@ -1903,7 +1904,7 @@ const make = Effect.gen(function* () {
     tab.fileChooser = {
       id: NodeCrypto.randomUUID(),
       chooser,
-      accept: accept.slice(0, 1024),
+      accept: tab.storedLogins.hide(accept).slice(0, 1024),
       offeredTo: null,
     };
     pushFileChooser(tab);
@@ -2531,18 +2532,18 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
+    const shown = (text: string) => tab.storedLogins.hide(text);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
         : tab.page.viewportSize(),
-      // A page can put what it holds in its title. A snapshot has the title with the login hidden.
-      statusUrl === null || tab.dialog || tab.storedLogins.holdsLogin(tab)
+      statusUrl === null || tab.dialog
         ? null
         : withinStatusDeadline(
             tab.page.title().catch(() => ""),
             () => "",
-          ).then((title) => title || null),
+          ).then((title) => shown(title) || null),
     ]);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
@@ -2562,7 +2563,7 @@ const make = Effect.gen(function* () {
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
       },
-      dialog: dialogStatus(tab, (text) => tab.storedLogins.hide(text)),
+      dialog: dialogStatus(tab, shown),
       fileChooser: tab.fileChooser
         ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
         : null,
