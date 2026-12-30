@@ -1,5 +1,8 @@
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_PROPOSAL_WORKFLOW } from "@t3tools/contracts/projectSetup";
+import {
+  PACKAGE_SEARCH_WORKFLOW,
+  PROJECT_PROPOSAL_WORKFLOW,
+} from "@t3tools/contracts/projectSetup";
 import type {
   WorkflowRun,
   WorkflowRunsSnapshot,
@@ -174,8 +177,10 @@ export function workflowList(
   }
   for (const node of roots) {
     const { run } = node;
-    // The page that asked for a proposal shows it, and one that failed.
-    if (run.workflow === PROJECT_PROPOSAL_WORKFLOW && run.status !== "paused") continue;
+    // The page that asked for a proposal or a search shows it, and one that failed.
+    const asked =
+      run.workflow === PROJECT_PROPOSAL_WORKFLOW || run.workflow === PACKAGE_SEARCH_WORKFLOW;
+    if (asked && run.status !== "paused") continue;
     const { row, projectKey } = rowOf(node);
     // One its owner cancelled can go on, but isn't work under way.
     const goesOn = row.unfinishedSetup !== undefined && run.status !== "cancelled";

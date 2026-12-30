@@ -72,6 +72,7 @@ export const Note = Schema.Struct({
   text: Text,
   todo: Schema.optional(Text),
   url: Schema.optional(Text),
+  choice: Schema.optional(Text),
 });
 export type Note = typeof Note.Type;
 
@@ -145,7 +146,6 @@ export const Part = Schema.Struct({
   title: Text,
   state: Schema.Literals(["done", "missing"]),
   ...Note.fields,
-  choice: Schema.optional(Text),
 });
 export type Part = typeof Part.Type;
 export const Result = Schema.Union([

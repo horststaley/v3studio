@@ -29,14 +29,20 @@ import {
   setupEdit,
   setupLeftText,
   setupModelsText,
+  setupNeedsChange,
+  setupNotesAt,
   setupProblemsAt,
   setupRunResult,
+  setupTools,
   setupValues,
   startProjectSetup,
   startProposal,
+  toolQuery,
+  toolSearchView,
   typedUsdMicros,
   unfinishedSetupOf,
   withSetupEdit,
+  withTool,
 } from "./projectSetup.ts";
 import { modelSlots, withMovedSlot, withNewSlot, withSlot } from "./workflowSettings.ts";
 
@@ -595,4 +601,115 @@ it("names who builds and who reviews once every model is picked", () => {
     setupModelsText(setupValues(proposal, { edits: change }), providers, "en", mSource);
   expect(said({})).toBe("b builds. Reviewed by A and b.");
   expect(said({ reviewers: [model("a"), model("")] })).toBeNull();
+});
+
+describe("a project's tools", () => {
+  const withTools: ProjectProposal = {
+    ...proposal,
+    choices: { ...proposal.choices, packages: picked(["xvfb"]) },
+    lists: {
+      ...proposal.lists,
+      packages: [
+        { name: "xvfb", why: "Its tests open windows.", by: "model" },
+        { name: "graphviz", why: "Installed in ci.yml.", by: "rules" },
+      ],
+    },
+  };
+  const choicesIn = (from: ProjectProposal) =>
+    projectSetupForm(from, setupValues(from, { edits: {} }), mSource).first.map(
+      ({ choice }) => choice,
+    );
+
+  it("have a row below the workspace, unless the server can't add any", () => {
+    expect(choicesIn(withTools).slice(-2)).toEqual(["workspace", "packages"]);
+    expect(choicesIn(proposal).at(-1)).toBe("workspace");
+  });
+
+  it("are switched on and off, and one of the owner's own stays when it is off", () => {
+    let values = setupValues(withTools, { edits: {} });
+    const toggle = (name: string, on: boolean) => {
+      values = { ...values, ...withTool(values, name, on) };
+    };
+    const shown = (off: ReadonlyArray<string> = []) =>
+      setupTools(withTools, values, off, mSource).map(({ name, on }) => [name, on]);
+    toggle("jq", true);
+    toggle("xvfb", false);
+    expect(shown()).toEqual([
+      ["xvfb", false],
+      ["graphviz", false],
+      ["jq", true],
+    ]);
+    expect(values.packages).toEqual(["jq"]);
+    toggle("jq", false);
+    expect(shown(["xvfb", "jq"]).at(-1)).toEqual(["jq", false]);
+    expect(completeSetupChoices(withTools, values)?.packages).toEqual([]);
+  });
+
+  it("aren't sent once a new proposal has none to choose", () => {
+    const values = setupValues(proposal, { edits: { packages: ["jq"], base: "next" } });
+    expect(values).not.toHaveProperty("packages");
+    expect(values.base).toBe("next");
+  });
+
+  it("show what went wrong with one, and what can't be added, beside them", () => {
+    const text = "Ubuntu has no package called jq.";
+    const missing: ProjectSetupResult = {
+      state: "incomplete",
+      parts: [
+        { title: "Its workspace", state: "missing", text, choice: "packages" },
+        { title: "The key", state: "missing", text: "It has no key." },
+      ],
+    };
+    const at = (choice: "packages" | "workspace" | null, changed: ReadonlyArray<"packages"> = []) =>
+      setupProblemsAt({ before: missing, proposal: withTools }, choice, changed);
+    expect(at("packages")).toEqual([text]);
+    expect(at("packages", ["packages"])).toEqual([]);
+    expect([...at("workspace"), ...at(null)]).toEqual([]);
+    expect([missing, incomplete].map(setupNeedsChange)).toEqual([true, false]);
+
+    const note = { text: "It also gets a linter.", choice: "packages" };
+    const other = { text: "Nothing checks it on a Mac.", todo: "Look yourself." };
+    const noted = { ...withTools, notYet: [note, other] };
+    expect(setupNotesAt(noted, "packages")).toEqual([note]);
+    expect(setupNotesAt(noted, "workspace")).toEqual([]);
+    expect(setupNotesAt(noted, null)).toEqual([other]);
+    // A proposal without that choice still says it.
+    expect(setupNotesAt({ ...proposal, notYet: [note] }, null)).toEqual([note]);
+  });
+
+  it("are searched for once enough is typed", () => {
+    expect([" G ", "", "  GTK   4 "].map(toolQuery)).toEqual([null, null, "gtk 4"]);
+    expect(toolQuery("a".repeat(70))).toHaveLength(60);
+  });
+
+  it("say how a search goes", () => {
+    const idle = { data: null, error: null, isPending: false };
+    const found = {
+      packages: [
+        { name: "xvfb", summary: "A display" },
+        { name: "xvkbd", summary: "A keyboard" },
+      ],
+      more: true,
+    };
+    const view = (typed: string, asked: string | null, search: Partial<typeof idle> | object) =>
+      toolSearchView(typed, asked, { ...idle, ...search }, { packages: ["xvfb"] }, mSource);
+    expect(view("x", null, {}).state).toBe("waiting");
+    // What is found belongs to the word before until the typing stops.
+    expect(view("xvk", "xv", { data: found })).toMatchObject({ state: "searching", tools: [] });
+    expect(view("xv", "xv", { isPending: true }).state).toBe("searching");
+    expect(view("xv", "xv", { error: "It is gone." })).toMatchObject({
+      state: "failed",
+      text: "It is gone.",
+    });
+    expect(view("xv", "xv", { error: "It is gone.", isPending: true }).state).toBe("searching");
+    expect(view("xv", "xv", { data: { packages: [], more: false } }).text).toContain("Nothing");
+    expect(view("XV", "xv", { data: found })).toEqual({
+      state: "found",
+      text: "There are more. A longer word finds fewer.",
+      tools: [
+        { name: "xvfb", why: "A display", on: true },
+        { name: "xvkbd", why: "A keyboard", on: false },
+      ],
+    });
+  });
 });

@@ -1,4 +1,4 @@
-// Stand-ins for the two workflows that set a project up, whose answers "Set up a project" shows.
+// Stand-ins for the workflows that set a project up and find tools for it, whose answers "Set up a project" shows.
 // They read and change nothing. demo-loop.ts puts them below demo-workflow.js, whose names they use.
 /* global T3, Effect, Schema, workflow, ask, title, sleep, did, forever */
 
@@ -43,6 +43,11 @@ const proposalFor = (project, name) => ({
       "model",
     ),
     firstTicket: picked(null, "It has checks already, so none is needed."),
+    packages: picked(
+      ["graphviz", "libcairo2-dev"],
+      "Its files need these, and the workspace Standard doesn't have them.",
+      "model",
+    ),
   },
   lists: {
     repos: [`demo/${name.toLowerCase()}`],
@@ -65,9 +70,20 @@ const proposalFor = (project, name) => ({
     ],
     labels: ["bug", "loop"],
     states: ["Todo", "In Progress", "Done"],
+    packages: [
+      { name: "graphviz", why: "Draws the plan of the beds.", by: "model" },
+      { name: "libcairo2-dev", why: "Installed in .github/workflows/test.yml.", by: "rules" },
+    ],
   },
   blocked: [],
-  notYet: [{ text: "Nothing here checks it on a phone or a Mac." }],
+  notYet: [
+    {
+      text: "Its checks also get tools that can't be added here: plant-lint (npm).",
+      todo: "Look whether the workspace has them. If not, its agents can't run what needs them.",
+      choice: "packages",
+    },
+    { text: "Nothing here checks it on a phone or a Mac." },
+  ],
 });
 
 const setupTags = (project) => T3.tags([`project:${project}`]);
@@ -94,8 +110,38 @@ export const setupProposal = workflow(
   }),
 );
 
+const TOOLS = [
+  { name: "graphviz", summary: "rich set of graph drawing tools" },
+  { name: "libcairo2-dev", summary: "Development files for the Cairo 2D graphics library" },
+  { name: "librsvg2-bin", summary: "command-line utility to convert SVG files" },
+  { name: "xvfb", summary: "Virtual Framebuffer 'fake' X server" },
+];
+export const toolSearch = workflow(
+  "loop-package-search",
+  {
+    version: 1,
+    title: "Find a tool for a project's workspace",
+    listed: "background",
+    payload: Schema.Struct({ query: Schema.String }),
+  },
+  Effect.fn(function* ({ query }) {
+    const found = TOOLS.filter(({ name, summary }) =>
+      `${name} ${summary}`.toLowerCase().includes(query.toLowerCase()),
+    );
+    yield* did("search", { title: "Looking in Ubuntu's list" }, { packages: found, more: false });
+    return yield* T3.skip("A search, whose answer the setup page has read");
+  }),
+);
+
 // The words of the real setup's steps and parts, in its order.
 const PARTS = [
+  {
+    id: "workspace/1",
+    step: "Building its workspace",
+    outcome: "It is built, and it starts",
+    title: "Its workspace",
+    text: "It is built, and it has all that you picked.",
+  },
   {
     id: "server",
     step: "Adding it to the server when it is idle",
@@ -159,6 +205,7 @@ const cardFor = (project, name, choices) =>
       : "- Its builders may not change the files that define the checks",
     ...modelLines(choices, modelWords),
     `- Workspace: ${choices.workspace}`,
+    `- Ubuntu packages added to it: ${choices.packages.toSorted().join(", ") || "none"}`,
     `- Sites its agents may reach: ${choices.sites}`,
     ...choices.labels.map((label) => `- Its tickets have the label: ${label}`),
     choices.started === null

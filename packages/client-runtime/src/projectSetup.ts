@@ -4,7 +4,9 @@ import {
   ProjectProposal,
   ProjectSetupResult,
   type ProjectSetupChoices,
+  type PackageSearchResult,
   type ProjectSetupModel,
+  type ProjectSetupNote,
 } from "@t3tools/contracts/projectSetup";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -42,7 +44,7 @@ export type ProjectSetupChoice = keyof ProjectSetupChoices;
 
 /** The choices as a page shows them: null where only the owner can choose. */
 export type ProjectSetupValues = {
-  readonly [K in ProjectSetupChoice]: ProjectSetupChoices[K] | null;
+  readonly [K in keyof ProjectSetupChoices]: ProjectSetupChoices[K] | null;
 };
 
 /** Whether this server can set up a project: an older one, or one without the loop, can't. */
@@ -531,7 +533,11 @@ export function setupValues(
   const proposed = Object.fromEntries(
     Object.entries(proposal.choices).map(([key, { value }]) => [key, value]),
   ) as ProjectSetupValues;
-  const values = { ...proposed, ...edits };
+  // A choice that this proposal doesn't have can't be sent, though an earlier one had it.
+  const kept = Object.fromEntries(
+    Object.entries(edits).filter(([key]) => Object.hasOwn(proposed, key)),
+  );
+  const values = { ...proposed, ...kept };
   // The owner files the first ticket or not. Which one it is, the latest proposal says.
   return values.firstTicket === null ? values : { ...values, firstTicket: proposed.firstTicket };
 }
@@ -599,25 +605,47 @@ export function setupLeftText(
     : resolve(msg("Pick a different model for each reviewer first."));
 }
 
+/** The choice something is about; null for none, and for one this app or the proposal doesn't have. */
+const choiceAt = (
+  { choices }: ProjectProposal,
+  choice: string | null | undefined,
+): ProjectSetupChoice | null =>
+  choice != null && Object.hasOwn(choices, choice) ? (choice as ProjectSetupChoice) : null;
+
 /**
  * What the last setup said is wrong with a choice, or with none in particular for null: no change
  * of a choice puts that right.
  */
-export const setupProblemsAt = (
+export function setupProblemsAt(
   { before, proposal }: Pick<ProjectSetupChoosing, "before" | "proposal">,
   choice: ProjectSetupChoice | null,
   changed: ReadonlyArray<ProjectSetupChoice>,
-): ReadonlyArray<string> =>
-  before?.state !== "refused"
-    ? []
-    : before.problems.flatMap((problem) => {
-        // One about a choice this app doesn't know is said for all of them, so it isn't lost.
-        const at =
-          problem.choice !== null && Object.hasOwn(proposal.choices, problem.choice)
-            ? (problem.choice as ProjectSetupChoice)
-            : null;
-        return at === choice && (at === null || !changed.includes(at)) ? [problem.text] : [];
-      });
+): ReadonlyArray<string> {
+  const problems =
+    before?.state === "refused"
+      ? before.problems
+      : before?.state === "incomplete"
+        ? before.parts.filter((part) => part.state === "missing" && part.choice !== undefined)
+        : [];
+  return problems.flatMap((problem) => {
+    // One about a choice this app doesn't know is said for all of them, so it isn't lost.
+    const at = choiceAt(proposal, problem.choice);
+    return at === choice && (at === null || !changed.includes(at)) ? [problem.text] : [];
+  });
+}
+
+/** Whether a setup can only go on once a choice is another one. */
+export const setupNeedsChange = (result: ProjectSetupResult | null | undefined): boolean =>
+  result?.state === "refused" ||
+  (result?.state === "incomplete" &&
+    result.parts.some((part) => part.state === "missing" && part.choice !== undefined));
+
+/** What a project can't do yet because of a choice, or for null what isn't about one. */
+export const setupNotesAt = (
+  proposal: ProjectProposal,
+  choice: ProjectSetupChoice | null,
+): ReadonlyArray<ProjectSetupNote> =>
+  proposal.notYet.filter((note) => choiceAt(proposal, note.choice) === choice);
 
 const MICROS = 1_000_000;
 const AMOUNTS = [5, 10, 20, 50, 100, 200].map((dollars) => dollars * MICROS);
@@ -688,7 +716,7 @@ export function projectSetupForm(
     field: {
       key: choice,
       title,
-      help: choices[choice].why,
+      help: choices[choice]?.why ?? "",
       optional: false,
       confirm: false,
       ...more,
@@ -728,6 +756,16 @@ export function projectSetupForm(
         ),
         empty: resolve(msg("Choose a workspace")),
       }),
+      // Its control is its own: each tool has a reason, and others are found by a search.
+      ...(choices.packages === undefined
+        ? []
+        : [
+            row(
+              "packages",
+              resolve(msg({ context: "programs added to a project's workspace" })`Tools`),
+              { kind: "choices" },
+            ),
+          ]),
     ],
     models: [
       row("planner", resolve(msg("Planner")), { kind: "model", ...models(lists.models.planner) }),
@@ -825,4 +863,104 @@ export function setupEdit(
     default:
       return { [choice]: value ?? null };
   }
+}
+
+/** A tool on a project's page: one that was proposed or picked, or one a search found. */
+export interface SetupTool {
+  readonly name: string;
+  /** What it is for or what it is, in one line. */
+  readonly why: string;
+  readonly on: boolean;
+}
+
+/**
+ * The tools of a project's page: those the proposal names, then the owner's own. One of theirs that
+ * was turned off is in `off`, so it stays to be turned on again.
+ */
+export function setupTools(
+  { lists }: ProjectProposal,
+  { packages }: Pick<ProjectSetupValues, "packages">,
+  off: ReadonlyArray<string>,
+  resolve: M,
+): ReadonlyArray<SetupTool> {
+  const picked = packages ?? [];
+  const listed = lists.packages ?? [];
+  const own = [...new Set([...picked, ...off])].filter(
+    (name) => !listed.some((tool) => tool.name === name),
+  );
+  return [
+    ...listed.map(({ name, why }) => ({ name, why, on: picked.includes(name) })),
+    ...own.map((name) => ({
+      name,
+      why: resolve(msg("You added it.")),
+      on: picked.includes(name),
+    })),
+  ];
+}
+
+/** The change that turns a tool on or off. */
+export const withTool = (
+  { packages }: Pick<ProjectSetupValues, "packages">,
+  name: string,
+  on: boolean,
+): Partial<ProjectSetupValues> => ({
+  packages: [...(packages ?? []).filter((other) => other !== name), ...(on ? [name] : [])],
+});
+
+/** What is typed as a search for tools takes it; null while it is too short for one. */
+export const toolQuery = (typed: string): string | null => {
+  const query = typed.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 60).trim();
+  return query.length < 2 ? null : query;
+};
+
+export interface ToolSearchView {
+  readonly state: "waiting" | "searching" | "failed" | "found";
+  /** What to say of it, null when the tools found say enough. */
+  readonly text: string | null;
+  readonly tools: ReadonlyArray<SetupTool>;
+}
+
+/** A search for tools as a page shows it. `asked` is the query `search` is for: it follows `typed`. */
+export function toolSearchView(
+  typed: string,
+  asked: string | null,
+  search: {
+    readonly data: PackageSearchResult | null;
+    readonly error: string | null;
+    readonly isPending: boolean;
+  },
+  { packages }: Pick<ProjectSetupValues, "packages">,
+  resolve: M,
+): ToolSearchView {
+  const query = toolQuery(typed);
+  if (query === null) {
+    return {
+      state: "waiting",
+      text: resolve(msg("Type a tool's name, or a word for what it does.")),
+      tools: [],
+    };
+  }
+  if (query !== asked || search.isPending || (search.data === null && search.error === null)) {
+    return {
+      state: "searching",
+      text: resolve(msg("Searching. The first search can take half a minute.")),
+      tools: [],
+    };
+  }
+  if (search.data === null) return { state: "failed", text: search.error, tools: [] };
+  const { packages: found, more } = search.data;
+  return {
+    state: "found",
+    text:
+      found.length === 0
+        ? resolve(msg("Nothing found. Try another word."))
+        : more
+          ? resolve(msg("There are more. A longer word finds fewer."))
+          : null,
+    tools: found.map(({ name, summary }) => ({
+      name,
+      why: summary,
+      on: (packages ?? []).includes(name),
+    })),
+  };
 }

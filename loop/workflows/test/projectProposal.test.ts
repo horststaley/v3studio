@@ -225,6 +225,7 @@ describe("proposing a project's setup", () => {
       expect(proposal.notYet[0]).toMatchObject({
         text: "No workspace here has GTK 4.",
         todo: expect.stringContaining("server's settings for boxes"),
+        choice: "workspace",
       });
     },
     TIMEOUT,

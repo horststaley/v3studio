@@ -1,4 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
+import { setupNeedsChange } from "@t3tools/client-runtime/project-setup";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectSetupNote, ProjectSetupResult } from "@t3tools/contracts/projectSetup";
 import { isWebUrl } from "@t3tools/shared/url";
@@ -17,7 +18,11 @@ import { forgetPickedEntry } from "../settings/settingsDraft";
 import { useProjectsSetUp, useTurnOnProject } from "./useProjectSetup";
 
 /** What is missing, what to do about it, and where. */
-export function ProjectSetupNotes({ notes }: { readonly notes: ReadonlyArray<ProjectSetupNote> }) {
+export function ProjectSetupNotes({
+  notes,
+}: {
+  readonly notes: ReadonlyArray<Omit<ProjectSetupNote, "choice">>;
+}) {
   const gt = useGT();
   return notes.map((note) => {
     const { url } = note;
@@ -229,7 +234,7 @@ export function ProjectSetupOutcome({
         tone="primary"
         fullWidth
         label={
-          result?.state === "refused"
+          setupNeedsChange(result)
             ? gt`Change the choices`
             : result?.state === "declined"
               ? gt`Look at the choices again`

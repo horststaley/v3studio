@@ -222,6 +222,7 @@ export const proposalOf = (
             text: `No workspace here has ${missing}.`,
             todo: "Build one with it and name it in the server's settings for boxes, or pick one that comes close.",
             url: WORKSPACE_GUIDE,
+            choice: "workspace",
           },
         ]
       : [];
@@ -230,8 +231,9 @@ export const proposalOf = (
       ? []
       : [
           {
-            text: `Its checks also get things that are no Ubuntu packages, which the setup leaves out: ${others.join(", ")}.`,
+            text: `Its checks also get tools that can't be added here: ${others.join(", ")}.`,
             todo: "Look whether the workspace has them. If not, its agents can't run what needs them.",
+            choice: "packages",
           },
         ];
   return {

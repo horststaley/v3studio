@@ -90,6 +90,8 @@ export const ProjectSetupNote = Schema.Struct({
   text: Schema.String,
   todo: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
+  /** The choice it is about, by its name above. */
+  choice: Schema.optional(Schema.String),
 });
 export type ProjectSetupNote = typeof ProjectSetupNote.Type;
 
@@ -188,9 +190,8 @@ export const ProjectSetupResult = Schema.Union([
       Schema.Struct({
         title: Schema.String,
         state: Schema.Literals(["done", "missing"]),
+        /** Its `choice` is the one to change when it is missing for what was chosen. */
         ...ProjectSetupNote.fields,
-        /** The choice to change when it is missing for what was chosen, by its name above. */
-        choice: Schema.optional(Schema.String),
       }),
     ),
   }),

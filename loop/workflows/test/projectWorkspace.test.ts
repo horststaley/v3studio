@@ -64,7 +64,10 @@ describe("proposing what a project's workspace needs", () => {
         { name: "libgtk-4-dev", why: "It is built with GTK 4.", by: "model" },
         { name: "xvfb", why: "Installed in .github/workflows/ci.yml.", by: "rules" },
       ]);
-      expect(notYet[0]?.text).toContain("which the setup leaves out: example.org/lint.tar.gz.");
+      expect(notYet[0]).toMatchObject({
+        text: "Its checks also get tools that can't be added here: example.org/lint.tar.gz.",
+        choice: "packages",
+      });
       expect(s.prompts[0]).toContain("Ubuntu packages can be added to it");
     },
     TIMEOUT,
