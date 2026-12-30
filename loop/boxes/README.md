@@ -588,8 +588,9 @@ boxes, never as root, once for each image the project's roles have:
 - **Tried before it counts.** The new image is started as a box is, with no network, and must have every
   package of the list. Only then it gets its name, `localhost/v3studio-project/<project>`, and the config
   names it by its digest. A build that fails or is cut off leaves no such image.
-- A build needs 6 GiB of free disk and an hour at most. It says which package it failed at and why. The same
-  list on the same image isn't built twice.
+- A build needs 6 GiB of free disk and an hour at most, and there is one for each different image of the
+  workspace's roles. It says which package it failed at and why. The same list on the same image isn't built
+  twice.
 
 The images take `loop-agent`'s disk, so look now and then for those no project uses:
 `sudo v3studio-project images`, and with `--remove` they go.

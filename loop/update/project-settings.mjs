@@ -325,11 +325,15 @@ const back = ({ box, saved }, repo) => {
 
 /** Which of the images built here no project uses, now or to go back to. */
 const unused = ({ box, saved }, images) => {
+  // What was saved of a project that is gone from the box's settings counts no more.
+  const there = new Set(box.projects.map(({ repo }) => repo.toLowerCase()));
   const kept = new Set([
     ...box.projects.flatMap((project) => Object.values(project.images)),
     ...(box.workspaces ?? []).flatMap((one) => Object.values(one.images)),
-    ...Object.values(saved).flatMap(({ images: now, from, before }) =>
-      [now, from, before?.images, before?.from].flatMap((all) => Object.values(all ?? {})),
+    ...Object.entries(saved).flatMap(([repo, { images: now, from, before }]) =>
+      there.has(repo)
+        ? [now, from, before?.images, before?.from].flatMap((all) => Object.values(all ?? {}))
+        : [],
     ),
   ]);
   return images.filter((image) => !kept.has(image.split(" ")[0]));

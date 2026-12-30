@@ -164,8 +164,8 @@ then make an image for each role from the standard one and these packages, as `B
 `BOX_USER` the setup offers none.
 
 - `workspaces.json` keeps, for each project, the standard workspace, the packages, the standard images it was
-  made from, its own images, and the same of the one it had before. The launcher reads only its own config,
-  which names the images by their digests.
+  made from, its own images, and the same of the one it had before, if there was one. The launcher reads only
+  its own config, which names the images by their digests.
 - **Building disturbs nobody.** It needs no idle moment and changes no setting. If one image can't be built,
   none is put in. One build or update runs at a time: a second one ends with 4.
 - **Switching waits.** A project that is set up gets its new images once no agent is at work anywhere on the

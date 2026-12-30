@@ -934,7 +934,7 @@ Then it reads all of it back. It ends "Set up.", or says what is missing and wha
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
 there. It never changes what is set already, so a choice that differs is refused before the card. The one
 exception is the packages: another proposal and setup of the same project change them. Two setups of one project
-take turns from the first commit on, so nothing is added twice.
+take turns on all that comes after GitHub access, so nothing is added twice.
 
 Two more runs belong to it. `loop-package-search` looks in Ubuntu's list for the page: each search is a run
 that ends as skipped, with its answer in the step `search`, so the server keeps the newest 500 and deletes

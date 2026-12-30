@@ -100,7 +100,8 @@ printf '%s\n' build-essential pkg-config python3 gettext appstream libgtk-4-dev 
   fonts-noto-color-emoji libxtst6 libgl1-mesa-dri | build || fail "the workspace"
 gtk=$(<"$work/image")
 made+=("$gtk")
-# As loop-box starts a box, but for its relay. An address a sanitizer needs may be taken now and then.
+# As loop-box starts a box, but for its relay. Each of the five runs has to pass: a sanitizer whose address is
+# taken fails only now and then, and a project's tests would meet that here.
 for _ in 1 2 3 4 5; do
   tar -C "$here/gtk-app" -cf - . | podman run --rm --interactive --init --pull=never --network=none \
     --userns=keep-id --user "$(id -u):$(id -g)" --cap-drop=all --security-opt=no-new-privileges --read-only \

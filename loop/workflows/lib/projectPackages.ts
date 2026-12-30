@@ -75,6 +75,7 @@ const FOUND = 50;
 /** The packages with every word of `query` in their name or line, the closest name first. */
 export const search = (index: Index, query: string): PackageSearchResult => {
   const text = query.trim().toLowerCase();
+  if (text === "") return { packages: [], more: false };
   const words = text.split(/\s+/);
   const rank = (name: string, summary: string) => {
     if (name === text) return 0;

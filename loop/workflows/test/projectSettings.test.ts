@@ -527,14 +527,21 @@ describe("a project's own workspace", () => {
     const first = setUp(server(), "7", ["xvfb"]).now;
     const second = setUp(first, "8", ["g++"]).now;
     const third = setUp(second, "9", ["git"]).now;
-    const folder = folderOf(third, agreed());
     const name = /v3studio-project\/[a-z0-9-]+/.exec(third.saved[repo].images.builder)![0];
-    const images = ["7", "8", "9"].map((digit) => `localhost/${name}@sha256:${digit.repeat(64)}`);
-    const { stdout } = NodeChildProcess.spawnSync(
-      process.execPath,
-      [PROGRAM, "unused", ...["box", "saved"].map((one) => NodePath.join(folder, one))],
-      { encoding: "utf8", input: images.map((one) => `${one} 1.2 GB\n`).join("") },
+    const images = ["7", "8", "9"].map(
+      (digit) => `localhost/${name}@sha256:${digit.repeat(64)} 1.2 GB\n`,
     );
-    expect(stdout).toBe(`${images[0]} 1.2 GB\n`);
+    const unused = (on: Server) => {
+      const folder = folderOf(on, agreed());
+      return NodeChildProcess.spawnSync(
+        process.execPath,
+        [PROGRAM, "unused", ...["box", "saved"].map((one) => NodePath.join(folder, one))],
+        { encoding: "utf8", input: images.join("") },
+      ).stdout;
+    };
+    expect(unused(third)).toBe(images[0]);
+    // The owner took the project out of the box's settings by hand.
+    third.box.projects = third.box.projects.filter((one: { repo: string }) => one.repo !== repo);
+    expect(unused(third)).toBe(images.join(""));
   });
 });

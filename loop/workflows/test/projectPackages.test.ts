@@ -109,6 +109,7 @@ describe("the search in Ubuntu's list", () => {
     expect(names("gtk dev")).toEqual(["libgtk-4-dev"]);
     expect(names("framebuffer")).toEqual(["xvfb"]);
     expect(search(index, "(none").packages).toEqual([]);
+    expect(search(index, "  ")).toEqual({ packages: [], more: false });
   });
 
   it("gives at most 50, and says that there are more", () => {
