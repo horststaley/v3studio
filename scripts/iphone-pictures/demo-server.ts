@@ -22,6 +22,8 @@ export interface Demo {
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
+  /** Brings back the logins that the walk deleted. */
+  readonly refillLogins: Effect.Effect<void>;
 }
 
 /**
@@ -59,7 +61,7 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore },
+            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
             extendEnv: true,
           },
         ),
@@ -143,6 +145,7 @@ export const startDemo = Effect.fn("startDemo")(
         catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
       }),
       askMerge: (key) => ask("merge", key),
+      refillLogins: loginStore.refill,
     } satisfies Demo;
   },
   Effect.mapError((error) =>

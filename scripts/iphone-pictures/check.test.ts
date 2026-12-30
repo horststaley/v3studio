@@ -90,6 +90,7 @@ const walk = Effect.fnUntraced(function* (
     address: "127.0.0.1:1",
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
+    refillLogins: Effect.sync(() => void calls.push("refill the logins")),
   };
   const noted = yield* Ref.make({
     lostPresses: 0,
@@ -162,6 +163,19 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const next = calls.indexOf("screenshot duo-open/6-answered-light.png");
       assert.isAbove(failed, 0);
       assert.include(calls.slice(failed, next), "app io.github.horststaley.v3studio");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("brings back what a step deleted before it is tried again", () =>
+    Effect.gen(function* () {
+      let tries = 0;
+      const press = "ax-action activate Merge DEMO-12";
+      const { calls, missed } = yield* walk((call) => call.includes(press) && ++tries === 1, {
+        steps: ["duo-open card"],
+      });
+      assert.deepEqual(missed, []);
+      const between = calls.slice(calls.indexOf(press), calls.lastIndexOf(press));
+      assert.include(between, "refill the logins");
     }).pipe(Effect.scoped),
   );
 

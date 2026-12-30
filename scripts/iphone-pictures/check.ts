@@ -367,6 +367,8 @@ export const photograph = Effect.fn("photograph")(function* (
       Effect.match({ onSuccess: ({ stdout }) => stdout, onFailure: says }),
     );
     endedByWalk = !NOTHING_TO_END.test(answer);
+    // A step that is tried again finds what it deleted.
+    yield* demo.refillLogins;
     // Whether it shows what it should is for the step to find out, so this only waits.
     for (let tries = 0; tries < FRONT_TRIES; tries++) {
       // Now and then a start is lost, most often of a fresh install.

@@ -31,9 +31,6 @@
       "control:Logins",
       "control:Garden shop",
       "control:Delete login",
-      "control:Delete",
-      "control:Weather key",
-      "control:Delete login",
       "control:Delete"
     ],
     "shows": "No logins yet",

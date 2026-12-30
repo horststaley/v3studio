@@ -40,7 +40,8 @@ const answer = (logins: Array<Stored>, { op, id, login }: Asked): object => {
   if (op === "file") return { ok: true, file: "-----BEGIN AGE ENCRYPTED FILE-----\nmade up\n" };
   if (op !== "add" && at < 0) return { ok: false, code: "not_found" };
   if (op === "delete") {
-    logins.splice(at, 1);
+    // All at once: a row that is pressed while the form for the one before still closes does nothing.
+    logins.length = 0;
   } else if (login !== undefined) {
     const { setup_key: key, name, sites, user_name } = login;
     const has_code = key === undefined ? (logins[at]?.has_code ?? false) : key !== null;
@@ -56,7 +57,7 @@ const answer = (logins: Array<Stored>, { op, id, login }: Asked): object => {
   return { ok: true };
 };
 
-/** A stand-in for the server's login store, with two made-up logins; gives its socket's path. */
+/** A stand-in for the server's login store, with two made-up logins, which `refill` brings back. */
 export const startLogins = Effect.fn("startLogins")(function* (folder: string) {
   const socketPath = (yield* Path.Path).join(folder, "logins.sock");
   const logins = [...LOGINS];
@@ -78,5 +79,8 @@ export const startLogins = Effect.fn("startLogins")(function* (folder: string) {
     }),
     (server) => Effect.sync(() => server.close()),
   );
-  return socketPath;
+  const refill = Effect.sync(() => {
+    logins.splice(0, logins.length, ...LOGINS);
+  });
+  return { socketPath, refill };
 });
