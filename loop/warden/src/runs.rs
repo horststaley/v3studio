@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::confirm::ChangeRead;
 use crate::studio::{self, HttpStudio, LookupError};
 
 /// A workflow run as the gate sees it: the steps it read, by name.
@@ -42,6 +43,10 @@ pub trait Runs: Send + Sync {
     fn step(&self, run_id: &str, name: &str) -> Result<Option<StepRead>, String>;
     /// The name of every step of run `run_id`, whole; none when the run doesn't exist.
     fn step_names(&self, run_id: &str) -> Result<Option<Vec<String>>, String>;
+    /// Who asked for the login change numbered `change`; none when no such change is under way.
+    fn login_change(&self, _change: &str) -> Result<Option<ChangeRead>, String> {
+        Err("it can't be asked for login changes".into())
+    }
 }
 
 /// Longest the gate spends reading one run, however many steps that takes, checked before and
@@ -162,6 +167,14 @@ impl Runs for HttpStudio {
     fn step_names(&self, run_id: &str) -> Result<Option<Vec<String>>, String> {
         match HttpStudio::step_names(self, run_id) {
             Ok(names) => Ok(Some(names)),
+            Err(LookupError::NotFound) => Ok(None),
+            Err(why) => Err(why.to_string()),
+        }
+    }
+
+    fn login_change(&self, change: &str) -> Result<Option<ChangeRead>, String> {
+        match HttpStudio::login_change(self, change) {
+            Ok(read) => Ok(Some(read)),
             Err(LookupError::NotFound) => Ok(None),
             Err(why) => Err(why.to_string()),
         }

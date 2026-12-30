@@ -5,6 +5,7 @@
 pub mod answer;
 pub mod audit;
 pub mod config;
+pub mod confirm;
 pub mod credentials;
 pub mod digest;
 pub mod gate;

@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::confirm::ChangeRead;
 use crate::http::{self, Base, encode_segment};
 use crate::secret::{Matcher, Secret};
 
@@ -293,6 +294,16 @@ impl HttpStudio {
             ));
         }
         Ok(list.steps)
+    }
+
+    /// The session that asked for a change to the logins, by the change's number.
+    pub fn login_change(&self, change: &str) -> Result<ChangeRead, LookupError> {
+        let parsed = self.get(
+            &format!("/api/logins/changes/{}", encode_segment(change)),
+            http::MAX_BODY,
+        )?;
+        serde_json::from_value(parsed)
+            .map_err(|_| LookupError::Failed("its answer didn't parse".into()))
     }
 
     /// GETs `path`, read up to `limit`, as JSON, refused if any of it quotes the warden's token.
