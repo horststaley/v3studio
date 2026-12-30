@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts/projectSetup";
 
 import { projectFirstTicket, projectSetupTurns } from "./keys.ts";
-import { cardBody, type ProjectSettings } from "./projectCard.ts";
+import { cardBody, listWords, type ProjectSettings, sameList } from "./projectCard.ts";
 import { asked, readFacts } from "./projectFacts.ts";
 import * as files from "./projectFiles.ts";
 import * as github from "./projectGitHub.ts";
@@ -39,7 +39,7 @@ import {
 import { loadMachine, type Loop } from "./projects.ts";
 import { sameText } from "./sameText.ts";
 
-const { step, ask, sleep, stop, questionEnd, withdraw, within, store, issues } = T3;
+const { step, ask, sleep, stop, questionEnd, withdraw, within, store, issues, bindTickets } = T3;
 
 const SETUP: typeof PROJECT_SETUP_WORKFLOW = "loop-project-setup";
 const QUESTION: typeof PROJECT_SETUP_QUESTION = "setup";
@@ -67,6 +67,7 @@ const PARTS = {
   app: "GitHub access for the workflows",
   commit: "The repository's first commit",
   files: "Its folders and instructions",
+  tickets: "Where its tickets live",
   settings: "The workflows' settings",
   rules: "GitHub's branch rules",
   ticket: "The first ticket",
@@ -75,7 +76,7 @@ const PARTS = {
 type PartName = keyof typeof PARTS;
 /** The line of a step whose part is missing: the list shows a tick beside it all the same. */
 const missed = (name: PartName) =>
-  `Missing: ${PARTS[name].replace(/^(The|Its|Reading) /, (word) => word.toLowerCase())}`;
+  `Missing: ${PARTS[name].replace(/^(The|Its|Reading|Where) /, (word) => word.toLowerCase())}`;
 
 const Ready = Schema.Struct({
   settings: Settings,
@@ -423,7 +424,7 @@ const statesOf = Effect.fn("statesOf")(function* ({ project, states }: Facts) {
   return values.length === 0 ? states : { values, problem: null, typed: false };
 });
 
-const READ_BACK = ["server", "app", "files", "settings", "states", "rules"] as const;
+const READ_BACK = ["server", "app", "files", "tickets", "settings", "states", "rules"] as const;
 /** The parts whose effect is no longer to be seen, read again from where each is kept. */
 const readBack = Effect.fn("readBack")(function* (
   loop: Loop,
@@ -440,7 +441,9 @@ const readBack = Effect.fn("readBack")(function* (
         ? "The server's settings couldn't be read"
         : "problem" in facts.app
           ? facts.app.problem.text
-          : undefined;
+          : choices.tickets !== undefined && facts.tickets === undefined
+            ? "V3 Studio couldn't tell where its tickets live"
+            : undefined;
   if (facts === null || unread !== undefined) return yield* Effect.fail(new Error(unread));
   const { held } = facts;
   // By what is set alone: a list to pick from may have changed since the Yes.
@@ -458,6 +461,9 @@ const readBack = Effect.fn("readBack")(function* (
   const app = "found" in facts.app ? facts.app.found : undefined;
   if (app?.reaches !== true || app.id !== ready.app.id) wrong.push("app");
   if (!files.filesThere(settings)) wrong.push("files");
+  if (choices.tickets !== undefined && !sameList(choices.tickets, facts.tickets?.now)) {
+    wrong.push("tickets");
+  }
   if (
     !files.inList(settings.name) ||
     !right([
@@ -479,11 +485,39 @@ const readBack = Effect.fn("readBack")(function* (
   return wrong;
 });
 
-const notStarted = (first: "workspace" | "server" | "app" | "commit" | "files" | "settings") =>
+const notStarted = (
+  first: "workspace" | "server" | "app" | "commit" | "files" | "tickets" | "settings",
+) =>
   missing(
     `Not started, as this comes first: ${PARTS[first].replace(/^(?!GitHub)./, (letter) => letter.toLowerCase())}.`,
     AGAIN,
   );
+
+/** Has its tickets live where the owner chose, unless they were put elsewhere or are worked on. */
+const placeTickets = Effect.fn("placeTickets")(function* (
+  tickets: NonNullable<ProjectSettings["tickets"]>,
+) {
+  const moved = yield* bindTickets();
+  switch (moved.state) {
+    case "done":
+      return done(`Its tickets live in ${listWords(tickets)}.`);
+    case "elsewhere":
+      return {
+        ...missing(
+          moved.now === null
+            ? "Its tickets don't live any more where they did when you said Yes, so nothing changed."
+            : `By now its tickets live in ${line(listWords(moved.now))}, and they stay there.`,
+          "Look at the project again, choose where its tickets should live, and start a new setup.",
+        ),
+        choice: "tickets",
+      };
+    case "busy":
+      return missing(
+        `The workflows are at work on ${moved.runs === 1 ? "one of its tickets" : `${moved.runs} of its tickets`} where they live now, so they stay there.`,
+        `Wait until that is done, or stop it. Then: ${AGAIN}`,
+      );
+  }
+});
 
 /** The first ticket, filed once: also by a run cut short between filing it and noting so. */
 const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings) {
@@ -598,10 +632,23 @@ const theRest = Effect.fn("theRest")(function* (
     ),
   );
 
+  if (settings.tickets !== undefined) {
+    // The settings name labels and states of this list, so it comes before them.
+    came.set(
+      "tickets",
+      yield* part("tickets", "Choosing where its tickets live", placeTickets(settings.tickets)),
+    );
+  }
+
+  const first = !isDone("files")
+    ? "files"
+    : settings.tickets !== undefined && !isDone("tickets")
+      ? "tickets"
+      : undefined;
   came.set(
     "settings",
-    !isDone("files")
-      ? notStarted("files")
+    first !== undefined
+      ? notStarted(first)
       : yield* part(
           "settings",
           "Adding it to the workflows' settings",
@@ -794,7 +841,7 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
           const facts = yield* readFacts(loop, project, choices);
           if (facts === null) return null;
           const problems = [
-            ...blockedIn(facts).map(({ text, todo }) => ({
+            ...blockedIn(facts, choices.tickets !== undefined).map(({ text, todo }) => ({
               choice: null,
               text: todo === undefined ? text : `${text} ${todo}`,
             })),
@@ -881,8 +928,17 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
       ]);
       if (!("gateApp" in server) || server.gateApp === undefined) {
         // Without root's part nobody has read the Yes, so nothing else may change.
-        for (const name of ["app", "commit", "files", "settings", "rules", "ticket"] as const) {
+        for (const name of [
+          "app",
+          "commit",
+          "files",
+          "tickets",
+          "settings",
+          "rules",
+          "ticket",
+        ] as const) {
           if (name === "commit" && !checked.bare) continue;
+          if (name === "tickets" && settings.tickets === undefined) continue;
           if (name === "ticket" && settings.firstTicket === null) continue;
           came.set(name, notStarted(built.done ? "server" : "workspace"));
         }

@@ -18,15 +18,24 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import {
+  moveTickets,
+  type ProjectTickets,
+  readTickets,
+  type TicketMove,
+  type TicketsMoved,
+} from "./ticketLists.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** All that bounds a model call without tools: its prompt, each try's time, and how many tries. */
@@ -57,6 +66,8 @@ export interface WorkflowProject {
   readonly repos: WorkflowSettingsChoices;
   readonly labels: WorkflowSettingsChoices;
   readonly states: WorkflowSettingsChoices;
+  /** Where its tickets live and could live; null when that couldn't be read. */
+  readonly tickets: ProjectTickets | null;
 }
 
 export interface GenerateRequest<S extends Schema.Top> {
@@ -77,6 +88,8 @@ export class WorkflowProjects extends Context.Service<
   {
     /** The project with this id; null when this server has none. */
     readonly read: (project: string) => Effect.Effect<WorkflowProject | null>;
+    /** Moves a project's tickets to the list its owner said Yes to, making that list first. */
+    readonly moveTickets: (move: TicketMove) => Effect.Effect<TicketsMoved, WorkflowProjectsError>;
     /**
      * One answer in the schema from a model that has no tools, in an empty folder. Its cost is
      * the server's, in no project's daily limit.
@@ -96,6 +109,8 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const projects = yield* ProjectService.ProjectService;
     const issues = yield* IssueService.IssueService;
+    const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+    const sql = yield* SqlClient.SqlClient;
     const vcs = yield* VcsDriverRegistry.VcsDriverRegistry;
     const config = yield* ServerConfig.ServerConfig;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -141,6 +156,11 @@ export const layer = Layer.effect(
         { concurrency: "unbounded" },
       );
       const root = path.resolve(workspaceRoot);
+      const tickets = yield* readTickets(
+        { issues, connections },
+        { id: found.value.id, title },
+        { labels, states },
+      ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return {
         id,
         title,
@@ -150,8 +170,21 @@ export const layer = Layer.effect(
         repos,
         labels,
         states,
+        tickets,
       };
     });
+
+    const move = (input: TicketMove) =>
+      moveTickets(connections, input).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(
+          (cause) =>
+            new WorkflowProjectsError({
+              reason: "V3 Studio couldn't change where the project's tickets live.",
+              cause,
+            }),
+        ),
+      );
 
     /** Whether `instance` can take a call without tools on `model` now. */
     const ready = Effect.fn("WorkflowProjects.ready")(function* (
@@ -245,6 +278,6 @@ export const layer = Layer.effect(
       return { value, model: selection.model };
     });
 
-    return WorkflowProjects.of({ read, generate });
+    return WorkflowProjects.of({ read, moveTickets: move, generate });
   }),
 );

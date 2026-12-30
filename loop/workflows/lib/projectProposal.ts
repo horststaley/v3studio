@@ -19,6 +19,7 @@ import {
   notYetIn,
   problemsOf,
   serverOf,
+  ticketsFor,
   unread,
   WORKSPACE_GUIDE,
 } from "./projectRules.ts";
@@ -214,6 +215,7 @@ export const proposalOf = (
     ...picks,
     ...(found === undefined ? {} : { packages: packagesPicked(found, workspace) }),
   });
+  const tickets = ticketsFor(facts, last);
   const others = found?.others ?? [];
   const added: ReadonlyArray<Note> =
     missing !== null && choices.workspace.value === null
@@ -244,6 +246,7 @@ export const proposalOf = (
     lists: {
       ...listsOf(facts),
       ...(choices.packages === undefined ? {} : { packages: toolsOf(choices.packages, found) }),
+      ...(tickets === undefined ? {} : { tickets }),
     },
     blocked: blockedIn(facts),
     notYet: [

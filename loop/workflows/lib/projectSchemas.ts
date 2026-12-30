@@ -32,9 +32,13 @@ const fields = {
   instructions: Text,
   firstTicket: Schema.NullOr(Schema.Struct({ title: Text, body: Text })),
 };
+/** One list of tickets: a tracker, and the prefix, repository or team on it. */
+export const Tickets = Schema.Struct({ tracker: Text, scope: Text });
+export type Tickets = typeof Tickets.Type;
 export const Choices = Schema.Struct({
   ...fields,
   packages: Schema.optional(Texts),
+  tickets: Schema.optional(Tickets),
 }) satisfies Codec<contract.ProjectSetupChoices>;
 export type Choices = typeof Choices.Type;
 export type Choice = keyof Choices;
@@ -56,12 +60,16 @@ export const Held = Schema.Struct({
   done: Schema.optional(fields.done),
   instructions: Schema.optional(fields.instructions),
   packages: Schema.optional(Texts),
+  tickets: Schema.optional(Tickets),
 });
 export type Held = typeof Held.Type;
 
 export const Settings = Schema.Struct({
   ...fields,
   packages: Schema.optional(Texts),
+  tickets: Schema.optional(Tickets),
+  /** The list the project was bound to and leaves; left out for one bound to none. */
+  from: Schema.optional(Tickets),
   project: Text,
   name: Text,
   checkout: Text,
@@ -96,6 +104,20 @@ const ModelList = Schema.Struct({
 const Workspaces = Schema.Array(Schema.Struct({ name: Text, roles: Texts }));
 const Sites = Schema.Array(Schema.Struct({ name: Text, opens: Texts }));
 
+/** A list the tickets can live in, with what is proposed for them there. */
+const TicketList = Schema.Struct({
+  ...Tickets.fields,
+  isNew: Schema.Boolean,
+  labels: Texts,
+  states: Texts,
+  picks: Schema.Struct({
+    labels: proposed(fields.labels),
+    started: proposed(fields.started),
+    done: proposed(fields.done),
+  }),
+});
+export type TicketList = typeof TicketList.Type;
+
 export const Lists = Schema.Struct({
   repos: Texts,
   branches: Texts,
@@ -108,6 +130,7 @@ export const Lists = Schema.Struct({
   labels: Texts,
   states: Texts,
   packages: Schema.optional(Schema.Array(Tool)),
+  tickets: Schema.optional(Schema.Array(TicketList)),
 });
 export type Lists = typeof Lists.Type;
 
@@ -132,6 +155,7 @@ export const Proposal = Schema.Struct({
     instructions: proposed(fields.instructions),
     firstTicket: proposed(fields.firstTicket),
     packages: Schema.optionalKey(proposed(Texts)),
+    tickets: Schema.optionalKey(proposed(Tickets)),
   }),
   lists: Lists,
   blocked: Schema.Array(Note),
@@ -237,6 +261,19 @@ export const Facts = Schema.Struct({
   repos: Listed,
   labels: Listed,
   states: Listed,
+  /** Where its tickets live, as V3 Studio has it; left out when that couldn't be read. */
+  tickets: Schema.optional(
+    Schema.Struct({
+      now: Schema.NullOr(Tickets),
+      /** Somebody picked that list for it. */
+      bound: Schema.Boolean,
+      lists: Schema.Array(
+        Schema.Struct({ ...Tickets.fields, isNew: Schema.Boolean, labels: Listed, states: Listed }),
+      ),
+      /** The warden can read that choice on a card. Without, it is offered to nobody. */
+      shown: Schema.Boolean,
+    }),
+  ),
   /** The repository it is for; null when the project has none on GitHub. */
   repo: Schema.NullOr(Text),
   /** What its clone on this server says: whether it is one, and whether it has commits. */

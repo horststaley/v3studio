@@ -1,7 +1,15 @@
 // What a project's setup may be, by rules: the choices there are, what is wrong with some, what
 // stands in the way of a setup, and what is picked with no model. No call to the world.
 import type { ProjectSettings } from "./projectCard.ts";
-import { cardProblems, DAILY, isFolder, MOST, showsAsWritten } from "./projectCard.ts";
+import {
+  cardProblems,
+  DAILY,
+  isFolder,
+  MOST,
+  OWN_LIST,
+  sameList,
+  showsAsWritten,
+} from "./projectCard.ts";
 import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
 import type {
   Choice,
@@ -14,6 +22,8 @@ import type {
   Proposal,
   Repository,
   Server,
+  TicketList,
+  Tickets,
 } from "./projectSchemas.ts";
 
 const GUIDE = "https://github.com/horststaley/v3studio/blob/main/loop";
@@ -28,6 +38,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const plain = (choice: Choice, value: unknown) => {
   if (choice === "checks" || choice === "labels" || choice === "packages")
     return sorted(value as ReadonlyArray<string>);
+  if (choice === "tickets") {
+    const { tracker, scope } = value as Tickets;
+    return [tracker, scope.toLowerCase()];
+  }
   const model = (one: Model) => [
     one.instanceId,
     one.model,
@@ -46,6 +60,22 @@ export const serverOf = (facts: Facts): Server | undefined =>
   "found" in facts.server ? facts.server.found : undefined;
 export const githubOf = (facts: Facts): Repository | undefined =>
   "found" in facts.github ? facts.github.found : undefined;
+
+/** The lists that the project's tickets can live in; undefined where a setup can't choose one. */
+const ticketLists = ({ tickets }: Facts) =>
+  tickets?.shown === true && tickets.lists.length > 0 ? tickets.lists : undefined;
+/** The facts as they are once the tickets live in `list`: the labels and states are its own. */
+const factsAt = (facts: Facts, tickets: Tickets | undefined): Facts => {
+  const list = facts.tickets?.lists.find((one) => sameList(one, tickets));
+  return facts.tickets === undefined || list === undefined
+    ? facts
+    : {
+        ...facts,
+        labels: list.labels,
+        states: list.states,
+        tickets: { ...facts.tickets, now: { tracker: list.tracker, scope: list.scope } },
+      };
+};
 
 /** What each choice may be. */
 export const listsOf = (facts: Facts): Lists => {
@@ -68,8 +98,19 @@ export const listsOf = (facts: Facts): Lists => {
 };
 
 /** All of a setup: the choices, and what code works out beside them. */
-export const settingsOf = (facts: Facts, { packages, ...choices }: Choices): ProjectSettings => ({
+export const settingsOf = (
+  facts: Facts,
+  { packages, tickets, ...choices }: Choices,
+): ProjectSettings => ({
   ...choices,
+  ...(tickets === undefined ? {} : { tickets }),
+  // One that nobody picked a list for has none to leave: it only had its repository's issues.
+  ...(tickets !== undefined &&
+  facts.tickets?.bound === true &&
+  facts.tickets.now !== null &&
+  !sameList(facts.tickets.now, tickets)
+    ? { from: facts.tickets.now }
+    : {}),
   ...(packages === undefined ? {} : { packages: sorted(packages) }),
   project: facts.project,
   name: facts.name,
@@ -92,7 +133,8 @@ const allows = (allowed: ReadonlyArray<string> | null, model: string) =>
   allowed.some((one) => (one.endsWith("*") ? model.startsWith(one.slice(0, -1)) : model === one));
 
 /** What is wrong with the choices, each with the choice it is about. */
-export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Problem> => {
+export const problemsOf = (all: Facts, choices: Choices): ReadonlyArray<Problem> => {
+  const facts = factsAt(all, choices.tickets);
   const lists = listsOf(facts);
   // What couldn't be read at all is said once, by `blockedIn`, and refutes no choice.
   const [github, server] = [githubOf(facts), serverOf(facts)];
@@ -104,11 +146,17 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     const choice = key as Choice;
     // The one setting another setup may change.
     if (choice === "packages") continue;
+    // An app from before this choice doesn't send it, and then the tickets stay where they are.
+    if (choice === "tickets" && choices.tickets === undefined) continue;
     if (value === undefined || same(plain(choice, value), plain(choice, choices[choice]))) continue;
     found.push({
       choice,
       text: `The project has another one already. A setup only adds, so change it ${
-        ON_THE_SERVER.has(choice) ? "by hand on the server" : "in the workflows' settings"
+        choice === "tickets"
+          ? "under Issue trackers in V3 Studio's settings"
+          : ON_THE_SERVER.has(choice)
+            ? "by hand on the server"
+            : "in the workflows' settings"
       } first, or pick the one it has.`,
     });
   }
@@ -173,8 +221,25 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     "sites",
     "This server has no such list of sites.",
   );
+  if (choices.tickets !== undefined) {
+    const lists = ticketLists(all);
+    const picked = lists?.find((list) => sameList(list, choices.tickets));
+    need(
+      lists !== undefined,
+      "tickets",
+      "This server can't choose where a project's tickets live now. Look again in a moment. If it stays so, update the server.",
+    );
+    need(picked !== undefined, "tickets", "The project can't use that list of tickets.");
+    need(
+      picked === undefined || !(unread(picked.labels) || unread(picked.states)),
+      "tickets",
+      "The labels or states of that list can't be read. If it has no ticket yet, add one there and look again, or pick another list.",
+    );
+  }
   need(
-    choices.labels.every((label) => has(facts.labels, label)),
+    // The setup makes the labels that V3 Studio's own list lacks.
+    choices.tickets?.tracker === OWN_LIST ||
+      choices.labels.every((label) => has(facts.labels, label)),
     "labels",
     facts.labels.problem === null
       ? "The project's tracker has no such label."
@@ -186,14 +251,14 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     "started",
     "The project's tracker has no such state.",
   );
-  const shown = cardProblems(settingsOf(facts, choices)).map(({ choice, text }) => ({
+  const shown = cardProblems(settingsOf(all, choices)).map(({ choice, text }) => ({
     choice: Object.hasOwn(choices, choice) ? choice : null,
     text,
   }));
   // One word on each choice is enough: the first says the most.
-  const all = [...found, ...shown];
-  return all.filter(
-    (one, at) => one.choice === null || all.findIndex((each) => each.choice === one.choice) === at,
+  const said = [...found, ...shown];
+  return said.filter(
+    (one, at) => one.choice === null || said.findIndex((each) => each.choice === one.choice) === at,
   );
 };
 
@@ -229,8 +294,14 @@ const unnamed = (facts: Facts) => {
   );
 };
 
-/** What must be put right before a setup can start. */
-export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
+/**
+ * What must be put right before a setup can start. One that picks where its tickets live goes by
+ * that list alone, so nothing of the one they are in now is in its way.
+ */
+export const blockedIn = (
+  facts: Facts,
+  picksTickets: boolean = ticketLists(facts) !== undefined,
+): ReadonlyArray<Note> => {
   const found: Array<Note> = [];
   const { repo } = facts;
   const stop = (stops: boolean, note: Note) => {
@@ -340,6 +411,7 @@ export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
     text: "The project's folder on this server lies in the folder of its own worktrees.",
     todo: "Move it out of there first.",
   });
+  if (picksTickets) return found;
   if (unread(facts.labels)) {
     found.push({
       text: "Its tickets can't be read, so nothing could be picked up.",
@@ -440,8 +512,24 @@ const usual = (values: ReadonlyArray<string>, first: ReadonlyArray<RegExp>) => {
   return null;
 };
 
-/** What the rules pick, before what a model drafts and what was chosen before. */
-const rulesPick = (facts: Facts): Proposed => {
+/** Where the rules have a project's tickets live: where somebody put them, else on V3 Studio's own. */
+const rulesTickets = ({ tickets }: Facts) => {
+  if (tickets === undefined) return byRules(null, "");
+  if (tickets.bound) return byRules(tickets.now, "Its tickets live there already.");
+  const own = tickets.lists.find(({ tracker, isNew }) => tracker === OWN_LIST && !isNew);
+  return own === undefined
+    ? byRules(tickets.now, "The project's own repository.")
+    : byRules(
+        { tracker: own.tracker, scope: own.scope },
+        "V3 Studio's own list. The project had none of its own yet.",
+      );
+};
+
+/**
+ * What the rules pick, before what a model drafts and what was chosen before. `makes` when the setup
+ * makes the labels that aren't there.
+ */
+const rulesPick = (facts: Facts, makes: boolean): Proposed => {
   const lists = listsOf(facts);
   const server = serverOf(facts);
   const github = githubOf(facts);
@@ -484,7 +572,11 @@ const rulesPick = (facts: Facts): Proposed => {
   );
   const enough = reviews.length >= lists.fewestReviewers;
 
-  const label = facts.labels.typed ? "loop" : usual(facts.labels.values, [/^loop$/i]);
+  const { values: labels } = facts.labels;
+  const label = facts.labels.typed
+    ? "loop"
+    : (usual(labels, [/^loop$/i]) ??
+      (makes ? ((labels.length === 1 ? usual(labels, [/./]) : null) ?? "loop") : null));
   const done = facts.states.typed
     ? "Done"
     : usual(facts.states.values, [/^done$/i, /^(?:completed|merged|closed)$/i]);
@@ -569,7 +661,9 @@ const rulesPick = (facts: Facts): Proposed => {
           : facts.labels.problem === null
             ? "The tracker has no label named loop. Add one there, or pick another."
             : "Not all of the tracker's labels could be read, and none of those read is named loop."
-        : "Only tickets with this label are worked on.",
+        : makes && !labels.includes(label)
+          ? "Only tickets with this label are worked on. The setup makes it."
+          : "Only tickets with this label are worked on.",
     ),
     started: byRules(
       started,
@@ -609,6 +703,7 @@ const rulesPick = (facts: Facts): Proposed => {
             "What it needs couldn't be told from its files now, so add that yourself.",
           ),
         }),
+    ...(ticketLists(facts) === undefined ? {} : { tickets: rulesTickets(facts) }),
   };
 };
 
@@ -624,17 +719,23 @@ export const choicesFor = (
   facts: Facts,
   kept: Choices | undefined,
   drafted: Partial<Proposed>,
+  makes = false,
 ): Proposed => {
   const gone = new Set(
     kept === undefined ? [] : problemsOf(facts, kept).map(({ choice }) => choice),
   );
-  const fresh: Proposed = { ...rulesPick(facts), ...drafted };
+  // What was chosen for another list of tickets says nothing of this one.
+  const elsewhere =
+    kept?.tickets !== undefined && !sameList(kept.tickets, facts.tickets?.now)
+      ? new Set<Choice>(["labels", "started", "done"])
+      : undefined;
+  const fresh: Proposed = { ...rulesPick(facts, makes), ...drafted };
   return Object.fromEntries(
     Object.entries(fresh).map(([name, own]) => {
       const choice = name as Choice;
       if (choice === "firstTicket" && facts.filed) return [name, own];
       const held = choice === "firstTicket" ? undefined : facts.held[choice];
-      const last = kept?.[choice];
+      const last = elsewhere?.has(choice) === true ? undefined : kept?.[choice];
       // It may differ from what the project has, so what was asked for last counts first.
       if (choice === "packages" && last !== undefined && !gone.has(choice)) {
         return [name, byRules(last, LAST_TIME)];
@@ -646,10 +747,38 @@ export const choicesFor = (
         const again = last !== undefined && same(plain(choice, held), plain(choice, last));
         return [name, byRules(held, again ? LAST_TIME : HAS_ALREADY)];
       }
-      if (kept === undefined || (choice === "packages" && last === undefined)) return [name, own];
+      // One from before a choice was there, too.
+      if (kept === undefined || last === undefined) return [name, own];
       return gone.has(choice)
         ? [name, { ...own, why: `What you chose last time isn't possible any more. ${own.why}` }]
         : [name, byRules(last, LAST_TIME)];
     }),
   ) as Proposed;
+};
+
+/** Each list the tickets can live in, with the labels and states proposed for them there. */
+export const ticketsFor = (
+  facts: Facts,
+  kept: Choices | undefined,
+): ReadonlyArray<TicketList> | undefined => {
+  const last =
+    kept === undefined || facts.tickets?.now == null
+      ? kept
+      : { ...kept, tickets: kept.tickets ?? facts.tickets.now };
+  // One that is set up keeps its list, since its settings name that one's labels and states.
+  const { tickets: held } = facts.held;
+  const lists = ticketLists(facts)?.filter((list) => held === undefined || sameList(list, held));
+  return lists?.map(({ tracker, scope, isNew, labels, states }) => {
+    const own = tracker === OWN_LIST;
+    const picks = choicesFor(factsAt(facts, { tracker, scope }), last, {}, own);
+    const listed = [...labels.values, ...(own ? ["loop"] : []), ...(picks.labels.value ?? [])];
+    return {
+      tracker,
+      scope,
+      isNew,
+      labels: [...new Set(listed)],
+      states: states.values,
+      picks: { labels: picks.labels, started: picks.started, done: picks.done },
+    };
+  });
 };

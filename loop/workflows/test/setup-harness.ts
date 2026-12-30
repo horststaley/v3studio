@@ -27,9 +27,10 @@ import {
   WorkflowProjects,
   WorkflowProjectsError,
 } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
+import type { TicketMove, TicketsMoved } from "../../../apps/server/src/workflows/ticketLists.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { Draft } from "../lib/projectProposal.ts";
-import { world as studio } from "./dispatcher-harness.ts";
+import { permittingWarden, world as studio } from "./dispatcher-harness.ts";
 
 type Service = Workflows.Workflows["Service"];
 const HERE = import.meta.dirname;
@@ -181,6 +182,10 @@ export const setup = async (
     readonly models?: Record<string, ReadonlyArray<string>>;
     /** Ubuntu's archive can't be read. */
     readonly noArchive?: boolean;
+    /** What the warden says of its settings; without, no warden answers. */
+    readonly warden?: Record<string, unknown>;
+    /** What a move of its tickets comes to; it is done by default. */
+    readonly moves?: (move: TicketMove) => TicketsMoved;
   } = {},
 ) => {
   const folder = NodeFS.realpathSync(
@@ -285,7 +290,11 @@ export const setup = async (
     choices: values.map((value) => ({ value, label: value })),
     problem: null,
   });
-  const project: WorkflowProject = {
+  /** The moves of its tickets that a setup asked for. */
+  const moves: Array<TicketMove> = [];
+  const warden =
+    options.warden === undefined ? undefined : await permittingWarden({ settings: options.warden });
+  let project: WorkflowProject = {
     id: PROJECT,
     title: "Engine",
     root: at("engine"),
@@ -293,6 +302,7 @@ export const setup = async (
     repos: list(REPO),
     labels: list("bug", "loop"),
     states: list("Todo", "In Progress", "Done", "Canceled"),
+    tickets: null,
     ...options.project,
   };
   const draft = "draft" in options ? options.draft : DRAFT;
@@ -303,8 +313,34 @@ export const setup = async (
       app: { client_id: "Iv-test", private_key: at("app.pem"), installation: 42 },
       gate_app: "gate-app[bot]",
     },
+    ...(warden === undefined ? {} : { warden: warden.port }),
     projects: WorkflowProjects.of({
       read: (id) => Effect.succeed(id === PROJECT ? project : null),
+      moveTickets: (move) =>
+        Effect.sync(() => {
+          moves.push(move);
+          const moved = options.moves?.(move) ?? { state: "done" };
+          const { tickets } = project;
+          const to = tickets?.lists.find((one) => one.scope === move.tickets.scope);
+          if (moved.state !== "done" || tickets === null || to === undefined) return moved;
+          // As the server does it: what the setup then reads and files is on that list.
+          const made = to.tracker === "v3studio" ? move.labels : [];
+          const labels = list(
+            ...new Set([...to.labels.choices.map(({ value }) => value), ...made]),
+          );
+          const now = { ...to, isNew: false, labels };
+          project = {
+            ...project,
+            labels,
+            states: to.states,
+            tickets: {
+              now: move.tickets,
+              bound: to.tracker !== "github",
+              lists: tickets.lists.map((one) => (one === to ? now : one)),
+            },
+          };
+          return moved;
+        }),
       generate: (request) => {
         prompts.push(request.prompt);
         return draft === undefined
@@ -434,7 +470,10 @@ export const setup = async (
     world: read,
     say,
     /** Changes what the project's tracker says from now on. */
-    track: (change: Partial<WorkflowProject>) => void Object.assign(project, change),
+    track: (change: Partial<WorkflowProject>) => {
+      project = { ...project, ...change };
+    },
+    moves,
     prompts,
     archiveReads,
     calls,
@@ -454,19 +493,55 @@ export const setup = async (
         process.env["PATH"] = path;
         delete process.env["SETUP_ARCHIVE"];
         api.close();
+        warden?.close();
         for (const name of ["world.json", "calls.jsonl"]) left.set(name, textOf(name));
         NodeFS.rmSync(folder, { recursive: true, force: true });
       }),
   };
 };
 
+const listed = (...values: ReadonlyArray<string>) => ({
+  choices: values.map((value) => ({ value, label: value })),
+  problem: null,
+});
+/** The lists of tickets a project that was never bound can use, as this server has them. */
+export const LISTS = (() => {
+  const own = (scope: string, isNew: boolean, ...labels: ReadonlyArray<string>) => ({
+    tracker: "v3studio",
+    scope,
+    isNew,
+    labels: listed(...labels),
+    states: listed("Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"),
+  });
+  const github = {
+    tracker: "github",
+    scope: REPO,
+    isNew: false,
+    labels: listed("bug", "loop"),
+    states: listed("open", "closed"),
+  };
+  return {
+    now: { tracker: "github", scope: REPO },
+    bound: false,
+    lists: [own("GEN", false, "area: web"), own("ENGI", true), own("ENG", true), github],
+  };
+})();
+
 /** All of a proposal's choices, for a setup that keeps them; throws while one is open. */
 export const keep = (
-  { choices }: ProjectProposal,
+  { choices, lists }: ProjectProposal,
   change: Partial<ProjectSetupChoices> = {},
 ): ProjectSetupChoices => {
   const all = {
     ...Object.fromEntries(Object.entries(choices).map(([name, { value }]) => [name, value])),
+    // With the list picked for its tickets, what is proposed for them there.
+    ...Object.fromEntries(
+      Object.entries(
+        lists.tickets?.find(
+          ({ scope }) => scope === (change.tickets ?? choices.tickets?.value)?.scope,
+        )?.picks ?? {},
+      ).map(([name, { value }]) => [name, value]),
+    ),
     ...change,
   };
   return decodeInput({ project: PROJECT, choices: all }).choices;

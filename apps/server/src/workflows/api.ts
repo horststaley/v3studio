@@ -10,6 +10,7 @@ export * as Schema from "effect/Schema";
 export { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 export { issues, pullRequests } from "./forgeApi.ts";
 export {
+  bindTickets,
   cancel,
   experiment,
   generate,
