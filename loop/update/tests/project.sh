@@ -462,9 +462,24 @@ done
 [[ $(images_of example/engine) == "$first" ]] || fail "it went back without a password"
 project back Example/Engine || fail "the way back"
 [[ $(images_of example/engine) == "$standard" ]] || fail "it has another one"
+cp "${settings[2]}" "$state/before.box" && cp "$saved" "$state/before.saved"
 project back example/engine || fail "the way back again"
 [[ $(images_of example/engine) == "$first" ]] || fail "it has another one"
 no_change 1 "no workspace from before" back example/other
+
+test_ "after a power cut the images too wait for agents before they go back"
+for one in box saved; do cp "$state/before.$one" "$state/work/$one"; done
+cp "${settings[2]}" "$state/work/new/box" && cp "$saved" "$state/work/new/saved"
+printf 'project=\nrepo=example/engine\nat=\nchanged="saved box "\nplaced=1\nby=earlier\n' >"$state/journal"
+echo "box made-up" >/srv/loop/boxes
+status=0
+project --recover || status=$?
+[[ $status == 4 && $(images_of example/engine) == "$first" && -e $state/journal ]] || fail "it didn't wait"
+: >/srv/loop/boxes
+project --recover || fail "the recovery"
+[[ $(images_of example/engine) == "$standard" && ! -e $state/journal ]] || fail "the images aren't back"
+project back example/engine || fail "the way back after it"
+[[ $(images_of example/engine) == "$first" ]] || fail "it has another one"
 
 test_ "it is built again when the standard one changed, and stays when that fails"
 no_change 0 "is built on its standard one" rebuild

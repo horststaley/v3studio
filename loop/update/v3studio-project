@@ -191,9 +191,9 @@ put_back() {
   return 1
 }
 
-# One an earlier run left. Its services may have started with the new settings and serve agents now.
+# One an earlier run left. Agents may be at work with the new settings now, whichever files they are.
 finish_earlier() {
-  local project='' repo='' at='' changed='' placed=0 moves=false
+  local project='' repo='' at='' changed='' placed=0 moves=true
   [[ -e $STATE/journal ]] || return 0
   # shellcheck source=/dev/null
   . "$STATE/journal"

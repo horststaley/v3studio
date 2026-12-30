@@ -614,6 +614,7 @@ const rulesPick = (facts: Facts): Proposed => {
 
 export const LAST_TIME = "You chose this last time.";
 export const HAS_ALREADY = "The project has this already.";
+const NONE_ADDED = "Nothing was added to its workspace yet.";
 
 /**
  * All choices filled in: what the project's settings have, else what the last setup got its Yes
@@ -639,6 +640,9 @@ export const choicesFor = (
         return [name, byRules(last, LAST_TIME)];
       }
       if (held !== undefined) {
+        if (choice === "packages" && facts.held.packages?.length === 0) {
+          return [name, byRules(held, NONE_ADDED)];
+        }
         const again = last !== undefined && same(plain(choice, held), plain(choice, last));
         return [name, byRules(held, again ? LAST_TIME : HAS_ALREADY)];
       }

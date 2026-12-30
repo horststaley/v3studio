@@ -244,7 +244,10 @@ describe("setting up a project with a workspace of its own", () => {
             expect(result.state).toBe("incomplete");
             const { already, choices, lists } = yield* s.propose(workflows);
             expect(already).toBe(true);
-            expect(choices.packages).toMatchObject({ value: [] });
+            expect(choices.packages).toMatchObject({
+              value: [],
+              why: "Nothing was added to its workspace yet.",
+            });
             expect(lists.packages?.map(({ name }) => name).toSorted()).toEqual(PICKED);
           }),
         ),

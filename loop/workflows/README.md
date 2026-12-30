@@ -917,7 +917,7 @@ its folder.
 
 1. **Its workspace,** if you picked packages for it: root's `v3studio-project build` has it built and tried
    (`loop/boxes/README.md`, "A project's own packages"). If that fails, nothing changes, and the part says
-   which package it was.
+   why, with the package if it was one.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
    adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
    agent is at work, for a day or so if it has to.
