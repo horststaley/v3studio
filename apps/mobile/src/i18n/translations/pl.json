@@ -2908,6 +2908,8 @@
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
   "eadcd9d874460781": "V3 Studio nie mogło połączyć się z serwerem.",
   "f48963baf9866116": "Serwer nie odpowiedział, więc mogło się już zacząć. Spróbuj ponownie: nigdy nie rusza dwa razy.",
+  "d90343e006c2e141": "Najpierw wybierz to, co jeszcze puste.",
+  "65b578a13154fdf0": "Najpierw wybierz inny model dla każdego recenzenta.",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -8276,7 +8278,6 @@
   "588c4d07a6ca9c35": "Dolary dziennie",
   "3441bf396df8a4b6": ["Od ", ["least"], " do ", ["most"], "."],
   "d9b3a5e69dfdeafc": "V3 Studio przegląda projekt i wypełnia wszystko. Zmień, co chcesz, a potem się zgódź: wcześniej nic nie zostanie skonfigurowane.",
-  "ba4ac99f8cf179a7": "Najpierw wybierz to, co jeszcze puste.",
   "bc6edbd81c28458c": "Najpierw pokazuje wszystko, co zrobi, i prosi o Twoją zgodę.",
   "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
   "4c2cd9cc5b2f23ed": "Nowe zgłoszenie",

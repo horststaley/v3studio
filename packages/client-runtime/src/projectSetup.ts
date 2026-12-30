@@ -538,18 +538,66 @@ export function setupValues(
 
 const MAY_BE_NULL: ReadonlyArray<string> = ["started", "firstTicket"];
 
+/** Whether a choice has nothing in it, or less than the server takes. */
+function isEmptyChoice(
+  { lists }: ProjectProposal,
+  values: ProjectSetupValues,
+  choice: ProjectSetupChoice,
+): boolean {
+  if (values[choice] === null) return !MAY_BE_NULL.includes(choice);
+  switch (choice) {
+    case "checks":
+    case "labels":
+      return values[choice]?.length === 0;
+    case "instructions":
+      return values.instructions?.trim() === "";
+    case "reviewers":
+      return !(
+        values.reviewers !== null &&
+        values.reviewers.length >= lists.fewestReviewers &&
+        values.reviewers.every(isModelPicked)
+      );
+    default:
+      return false;
+  }
+}
+
+/** Whether two reviewers have one model: the server wants a different one for each. */
+const isReviewedTwice = ({ reviewers }: ProjectSetupValues) => {
+  const models = (reviewers ?? []).filter(isModelPicked).map(({ model }) => model);
+  return new Set(models).size < models.length;
+};
+
 /** The choices still to be made. */
-export const setupChoicesLeft = (values: ProjectSetupValues): ReadonlyArray<ProjectSetupChoice> =>
-  (Object.keys(values) as ProjectSetupChoice[]).filter((key) =>
-    values[key] === null
-      ? !MAY_BE_NULL.includes(key)
-      : (key === "checks" && values.checks?.length === 0) ||
-        (key === "reviewers" && values.reviewers?.every(isModelPicked) !== true),
+export const setupChoicesLeft = (
+  proposal: ProjectProposal,
+  values: ProjectSetupValues,
+): ReadonlyArray<ProjectSetupChoice> =>
+  (Object.keys(values) as ProjectSetupChoice[]).filter(
+    (choice) =>
+      isEmptyChoice(proposal, values, choice) ||
+      (choice === "reviewers" && isReviewedTwice(values)),
   );
 
 /** The values as a run takes them, or null while one is still to be chosen. */
-export const completeSetupChoices = (values: ProjectSetupValues): ProjectSetupChoices | null =>
-  setupChoicesLeft(values).length === 0 ? (values as ProjectSetupChoices) : null;
+export const completeSetupChoices = (
+  proposal: ProjectProposal,
+  values: ProjectSetupValues,
+): ProjectSetupChoices | null =>
+  setupChoicesLeft(proposal, values).length === 0 ? (values as ProjectSetupChoices) : null;
+
+/** What to do before it can be set up, or null once every choice is made. */
+export function setupLeftText(
+  proposal: ProjectProposal,
+  values: ProjectSetupValues,
+  resolve: M,
+): string | null {
+  const left = setupChoicesLeft(proposal, values);
+  if (left.length === 0) return null;
+  return left.some((choice) => isEmptyChoice(proposal, values, choice))
+    ? resolve(msg("Choose what is still empty first."))
+    : resolve(msg("Pick a different model for each reviewer first."));
+}
 
 /**
  * What the last setup said is wrong with a choice, or with none in particular for null: no change
@@ -618,6 +666,11 @@ export interface ProjectSetupForm {
 // A reviewer just added has no model until one is picked for it.
 const NO_MODEL: ProjectSetupModel = { instanceId: "", model: "" };
 const isModelPicked = ({ model }: ProjectSetupModel) => model !== "";
+/** As many reviewers as the server wants at least, those still to be picked empty. */
+const withFewest = (reviewers: ReadonlyArray<ProjectSetupModel>, fewest: number) => [
+  ...reviewers,
+  ...Array.from({ length: Math.max(0, fewest - reviewers.length) }, () => NO_MODEL),
+];
 
 /** The choices as rows, but for the project and what it may spend, which have controls of their own. */
 export function projectSetupForm(
@@ -683,7 +736,7 @@ export function projectSetupForm(
         "reviewers",
         resolve(msg("Reviewers")),
         { kind: "model-slots", min: lists.fewestReviewers, ...models(lists.models.reviewers) },
-        (values.reviewers ?? []).map((model, at) => ({
+        withFewest(values.reviewers ?? [], lists.fewestReviewers).map((model, at) => ({
           name: String(at + 1),
           ...(isModelPicked(model) ? { model } : {}),
         })),

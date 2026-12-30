@@ -10,6 +10,7 @@ import {
   type ProjectSetupRow,
   type ProjectSetupValues,
   setupChoicesLeft,
+  setupLeftText,
   setupEdit,
   setupModelsText,
   setupProblemsAt,
@@ -391,7 +392,7 @@ function Choices({
   const { proposal, values, before, stopped, locked } = view;
   const [more, setMore] = useState(false);
   const form = projectSetupForm(proposal, values, m);
-  const left = setupChoicesLeft(values);
+  const left = setupChoicesLeft(proposal, values);
   const problemsOf = (choice: ProjectSetupChoice | null) =>
     setupProblemsAt(view, choice, draft.changed);
   const marked =
@@ -463,7 +464,8 @@ function Choices({
   const modelsText = setupModelsText(values, providers, locale, m);
   const models = gt({ context: "heading: the AI models a project's agents use" })`Models`;
   const [repo, base, ...others] = form.first;
-  const choices = completeSetupChoices(values);
+  const choices = completeSetupChoices(proposal, values);
+  const leftText = setupLeftText(proposal, values, m);
   return (
     <>
       {before?.state === "incomplete" ? (
@@ -566,11 +568,7 @@ function Choices({
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            {choices === null ? (
-              <T>Choose what is still empty first.</T>
-            ) : (
-              <T>It first shows all it will do, and asks for your Yes.</T>
-            )}
+            {leftText ?? <T>It first shows all it will do, and asks for your Yes.</T>}
           </p>
         </div>
       )}

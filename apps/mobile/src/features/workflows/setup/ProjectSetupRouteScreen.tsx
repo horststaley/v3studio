@@ -11,6 +11,7 @@ import {
   type ProjectSetupValues,
   setupChoicesLeft,
   setupEdit,
+  setupLeftText,
   setupModelsText,
   setupProblemsAt,
   typedUsdMicros,
@@ -426,7 +427,7 @@ function Choices({
   const [more, setMore] = useState(false);
   const providers = useEnvironmentServerConfig(environmentId)?.providers ?? [];
   const form = projectSetupForm(proposal, values, m);
-  const left = setupChoicesLeft(values);
+  const left = setupChoicesLeft(proposal, values);
   const problemsOf = (choice: ProjectSetupChoice | null) =>
     setupProblemsAt(view, choice, draft.changed);
   const marked =
@@ -489,7 +490,8 @@ function Choices({
     );
   };
   const [repo, base, ...others] = form.first;
-  const choices = completeSetupChoices(values);
+  const choices = completeSetupChoices(proposal, values);
+  const leftText = setupLeftText(proposal, values, m);
   return (
     <>
       {before?.state === "incomplete" ? (
@@ -581,11 +583,7 @@ function Choices({
             onPress={() => (choices === null ? undefined : onStart(choices))}
           />
           <Text className="px-1 text-center text-sm text-foreground-muted">
-            {choices === null ? (
-              <T>Choose what is still empty first.</T>
-            ) : (
-              <T>It first shows all it will do, and asks for your Yes.</T>
-            )}
+            {leftText ?? <T>It first shows all it will do, and asks for your Yes.</T>}
           </Text>
           {locked ? null : <Button tone="text" fullWidth label={gt`Look again`} onPress={onLook} />}
         </View>

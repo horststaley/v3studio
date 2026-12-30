@@ -27,6 +27,7 @@ import {
   settledSetupDraft,
   setupChoicesLeft,
   setupEdit,
+  setupLeftText,
   setupModelsText,
   setupProblemsAt,
   setupRunResult,
@@ -119,7 +120,7 @@ const incomplete: ProjectSetupResult = {
 };
 
 const choicesOf = (edit: Parameters<typeof withSetupEdit>[1] = {}) =>
-  completeSetupChoices(setupValues(proposal, { edits: edit }))!;
+  completeSetupChoices(proposal, setupValues(proposal, { edits: edit }))!;
 
 function starting(
   replies: ReadonlyArray<Awaited<ReturnType<ProjectSetupStarter["start"]>>>,
@@ -173,10 +174,13 @@ describe("the choices sent", () => {
       ...proposal,
       choices: { ...proposal.choices, workspace: picked(null), checks: picked([]) },
     };
-    expect(setupChoicesLeft(setupValues(open, { edits: {} }))).toEqual(["checks", "workspace"]);
-    expect(completeSetupChoices(setupValues(open, { edits: {} }))).toBeNull();
+    expect(setupChoicesLeft(open, setupValues(open, { edits: {} }))).toEqual([
+      "checks",
+      "workspace",
+    ]);
+    expect(completeSetupChoices(open, setupValues(open, { edits: {} }))).toBeNull();
     const edits = { workspace: "sam/shop", checks: ["Test"] };
-    expect(completeSetupChoices(setupValues(open, { edits }))).toMatchObject(edits);
+    expect(completeSetupChoices(open, setupValues(open, { edits }))).toMatchObject(edits);
   });
 });
 
@@ -214,16 +218,50 @@ describe("a row's control", () => {
     const reviewers = form().find((row) => row.choice === "reviewers")!.value;
     const edits = setupEdit(proposal, "reviewers", withNewSlot(modelSlots(reviewers)));
     const values = setupValues(proposal, { edits });
-    expect(setupChoicesLeft(values)).toEqual(["reviewers"]);
+    expect(setupChoicesLeft(proposal, values)).toEqual(["reviewers"]);
     const shown = form(values).find((row) => row.choice === "reviewers")!.value;
     const picked = setupEdit(
       proposal,
       "reviewers",
       withSlot(modelSlots(shown), "3", { model: model("c") }),
     );
-    expect(completeSetupChoices(setupValues(proposal, { edits: picked }))?.reviewers).toEqual(
-      ["a", "b", "c"].map(model),
-    );
+    expect(
+      completeSetupChoices(proposal, setupValues(proposal, { edits: picked }))?.reviewers,
+    ).toEqual(["a", "b", "c"].map(model));
+  });
+
+  it("holds the setup until there are as many different reviewers as the server wants", () => {
+    const first: ProjectProposal = {
+      ...proposal,
+      choices: { ...proposal.choices, reviewers: picked(null) },
+    };
+    const shown = (values: ReturnType<typeof setupValues>) => {
+      const { models } = projectSetupForm(first, values, mSource);
+      return modelSlots(models.find((row) => row.choice === "reviewers")!.value);
+    };
+    // Each is picked in one of the two empty places that are there from the start.
+    let values = setupValues(first, { edits: {} });
+    const pick = (place: string, name: string) => {
+      const slots = withSlot(shown(values), place, { model: model(name) });
+      values = setupValues(first, { edits: setupEdit(first, "reviewers", slots) });
+      return [setupChoicesLeft(first, values), setupLeftText(first, values, mSource)];
+    };
+    expect(shown(values)).toEqual([{ name: "1" }, { name: "2" }]);
+    expect(pick("1", "a")).toEqual([["reviewers"], "Choose what is still empty first."]);
+    expect(pick("2", "a")).toEqual([
+      ["reviewers"],
+      "Pick a different model for each reviewer first.",
+    ]);
+    expect(completeSetupChoices(first, values)).toBeNull();
+    expect(pick("2", "b")).toEqual([[], null]);
+    // One alone, as a newer proposal can leave it when the server wants more than before.
+    const one = setupValues(first, { edits: { reviewers: [model("a")] } });
+    expect(setupChoicesLeft(first, one)).toEqual(["reviewers"]);
+  });
+
+  it("holds the setup while a list or a text the server needs is empty", () => {
+    const values = setupValues(proposal, { edits: { labels: [], instructions: " " } });
+    expect(setupChoicesLeft(proposal, values)).toEqual(["labels", "instructions"]);
   });
 
   it("sends the reviewers in the order they were moved to", () => {

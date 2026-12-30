@@ -2881,6 +2881,8 @@
   "964bf1f1730cb384": [["provider"], " n’est pas installé"],
   "eadcd9d874460781": "V3 Studio n’a pas pu joindre le serveur.",
   "f48963baf9866116": "Le serveur n’a pas répondu : cela a peut-être démarré. Réessayez : rien ne démarre jamais deux fois.",
+  "d90343e006c2e141": "Choisissez d’abord ce qui est encore vide.",
+  "65b578a13154fdf0": "Choisissez d’abord un modèle différent pour chaque relecteur.",
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7648,7 +7650,6 @@
   "588c4d07a6ca9c35": "Dollars par jour",
   "3441bf396df8a4b6": ["De ", ["least"], " à ", ["most"], "."],
   "d9b3a5e69dfdeafc": "V3 Studio examine le projet et remplit tout. Modifiez ce que vous voulez, puis dites oui : rien n’est configuré avant.",
-  "ba4ac99f8cf179a7": "Choisissez d’abord ce qui est encore vide.",
   "bc6edbd81c28458c": "Tout ce qui sera fait s’affiche d’abord, puis votre oui est demandé.",
   "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
   "4c2cd9cc5b2f23ed": "Nouveau ticket",

@@ -2881,6 +2881,8 @@
   "964bf1f1730cb384": [["provider"], " no está instalado"],
   "eadcd9d874460781": "V3 Studio no pudo conectar con el servidor.",
   "f48963baf9866116": "El servidor no respondió, así que puede que haya empezado. Vuelve a intentarlo: nunca empieza dos veces.",
+  "d90343e006c2e141": "Elige primero lo que aún está vacío.",
+  "65b578a13154fdf0": "Elige primero un modelo distinto para cada revisor.",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requiere ", ["providerName"], " ", ["version"], " o posterior, pero el cask de Homebrew claude-code solo tiene ", ["latestVersion"], ". Cambia al cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7626,7 +7628,6 @@
   "588c4d07a6ca9c35": "Dólares al día",
   "3441bf396df8a4b6": ["De ", ["least"], " a ", ["most"], "."],
   "d9b3a5e69dfdeafc": "V3 Studio examina el proyecto y lo rellena todo. Cambia lo que quieras y luego di que sí: antes de eso no se configura nada.",
-  "ba4ac99f8cf179a7": "Elige primero lo que aún está vacío.",
   "bc6edbd81c28458c": "Primero muestra todo lo que hará y pide tu sí.",
   "64b5c14d5a8933cd": "No se pudo crear la incidencia.",
   "4c2cd9cc5b2f23ed": "Nueva incidencia",

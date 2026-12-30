@@ -2875,6 +2875,8 @@
   "964bf1f1730cb384": [["provider"], " isn't installed"],
   "eadcd9d874460781": "V3 Studio couldn't reach the server.",
   "f48963baf9866116": "The server didn't answer, so it may have started. Try again: it never starts twice.",
+  "d90343e006c2e141": "Choose what is still empty first.",
+  "65b578a13154fdf0": "Pick a different model for each reviewer first.",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7136,7 +7138,6 @@
   "588c4d07a6ca9c35": "Dollars a day",
   "3441bf396df8a4b6": ["From ", ["least"], " to ", ["most"], "."],
   "d9b3a5e69dfdeafc": "V3 Studio looks at the project and fills everything in. Change what you want, then say yes: nothing is set up before that.",
-  "ba4ac99f8cf179a7": "Choose what is still empty first.",
   "bc6edbd81c28458c": "It first shows all it will do, and asks for your Yes.",
   "64b5c14d5a8933cd": "The issue could not be filed.",
   "4c2cd9cc5b2f23ed": "New issue",
