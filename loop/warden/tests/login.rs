@@ -253,7 +253,7 @@ fn a_use_is_allowed_only_while_v3_studio_asks_for_it() {
         ("unknown", 404, json!({"use": USE, "run": RUN})),
         ("failed", 500, json!({"use": USE, "run": RUN})),
     ] {
-        let setup = setup(name, Ok(vec![]), status, body);
+        let setup = setup(&format!("use-{name}"), Ok(vec![]), status, body);
         assert_eq!(ask(&setup.warden, &asked).decision, Verdict::Deny, "{name}");
     }
 }
