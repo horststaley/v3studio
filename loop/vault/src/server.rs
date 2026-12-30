@@ -5,9 +5,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::request::MAX_LINE;
+use crate::request::{Code, MAX_LINE};
 use crate::store::{self, Saved};
 use crate::vault::{Outside, Vault};
 
@@ -21,6 +21,8 @@ const WARDEN: Duration = Duration::from_secs(20);
 /// The machine the service runs on.
 pub struct Machine {
     pub store: PathBuf,
+    /// The file of the owner's Yeses.
+    pub uses: PathBuf,
     pub warden: PathBuf,
 }
 
@@ -35,6 +37,23 @@ impl Outside for Machine {
 
     fn save(&self, file: &[u8]) -> Saved {
         store::replace(&self.store, file)
+    }
+
+    fn read_uses(&self) -> Result<Option<Vec<u8>>, Code> {
+        match std::fs::read(&self.uses) {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Code::Damaged),
+        }
+    }
+
+    fn save_uses(&self, file: &[u8]) -> Saved {
+        store::replace(&self.uses, file)
+    }
+
+    fn now(&self) -> u64 {
+        // A clock before 1970 is before every Yes, so none is live.
+        UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs())
     }
 
     fn log(&self, line: &str) {

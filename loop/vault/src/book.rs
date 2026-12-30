@@ -68,6 +68,10 @@ impl Book {
         self.logins.iter().map(shown).collect()
     }
 
+    pub fn login(&self, id: u64) -> Option<&Login> {
+        self.logins.iter().find(|login| login.id == id)
+    }
+
     /// Makes a change whose fields are checked, or leaves the book as it is and says why.
     pub fn apply(&mut self, change: Change) -> Result<Changed, Code> {
         match change {

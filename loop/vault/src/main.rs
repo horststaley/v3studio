@@ -102,7 +102,15 @@ fn warn(saved: Saved) {
 }
 
 fn run(socket: &Path, store: PathBuf, warden: PathBuf) -> Result<(), String> {
-    let vault = Vault::new(server_key()?, Machine { store, warden });
+    let vault = Vault::new(
+        server_key()?,
+        Machine {
+            // Beside the store, in the folder that is this service's alone.
+            uses: store.with_file_name("uses.json"),
+            store,
+            warden,
+        },
+    );
     let at = |e: io::Error| format!("{}: {e}", socket.display());
     // One left by a killed service: systemd runs only one at a time.
     if fs::symlink_metadata(socket).is_ok_and(|meta| meta.file_type().is_socket()) {

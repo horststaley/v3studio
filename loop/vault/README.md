@@ -179,4 +179,4 @@ cargo fmt -- --check && cargo clippy --locked --all-targets -- -D warnings && ca
 ```
 
 CI also runs `tests/setup.sh` as root on its own throwaway machine: the setup, the unit, the sealed key, the real
-warden, and what other users can read.
+warden, a use on a Yes that a made-up phone signed, and what other users can read.

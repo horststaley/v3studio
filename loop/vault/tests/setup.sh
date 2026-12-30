@@ -13,12 +13,15 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 setup=$here/../setup.sh
 store=/var/lib/loop-vault/logins.age
 key=/etc/loop-vault/server-key.cred
+uses=/var/lib/loop-vault/uses.json
 work=$(mktemp -d)
+# What the stand-in for V3 Studio reads, as a user of its own.
+shown=$(mktemp -d)
 began=$(date +%s)
 studio=
 cleanup() {
   [[ -z $studio ]] || kill "$studio" 2>/dev/null || true
-  rm -rf "${work:?}"
+  rm -rf "${work:?}" "${shown:?}"
 }
 trap cleanup EXIT
 
@@ -48,6 +51,9 @@ print(s.makefile().read(), end="")' <<<"$2"
 }
 login() { printf '{"name":"%s","sites":["garden.example"],"user_name":"sam","password":"%s","setup_key":"%s"}' "$1" "$password" "$setup_key"; }
 add() { ask studio "{\"op\":\"add\",\"change\":\"$1\",\"login\":$(login "$2")}"; }
+# A use's number says which run it is on, to the stand-in: `a…` one whose Yes the owner's phone signed,
+# `b…` one signed by another key, `c…` one with a No. Any other V3 Studio doesn't ask for.
+use() { ask "${4:-studio}" "{\"op\":\"use\",\"use\":\"$(change "$1" 1)\",\"run\":\"$2\",\"login\":1,\"site\":\"$3\",\"thread\":\"$thread\",\"target\":{\"tab\":\"tab-1\"}}"; }
 names() { ask studio '{"op":"list"}' | python3 -I -c 'import json, sys; print(*[f"{x["id"]}:{x["name"]}" for x in json.load(sys.stdin)["logins"]])'; }
 answers() {
   for _ in $(seq 50); do
@@ -80,9 +86,18 @@ private config.json <<END
   "gate": { "confirmed_sessions": ["phone"], "reviewers": 2,
     "repos": { "example/other": { "required_checks": ["Check"] } } } }
 END
+cp "$here/../../warden/tests/login-cards.json" "$shown"
+thread=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["use"]["thread"])' "$shown/login-cards.json")
+# Made up here, for this run alone.
+for one in phone other; do
+  openssl ecparam -name prime256v1 -genkey -noout -out "$shown/$one.pem"
+done
+chmod -R a+rX "$shown"
+point=$(openssl ec -in "$shown/phone.pem" -pubout -outform DER 2>/dev/null | tail -c 65 | od -An -v -tx1 | tr -d ' \n')
+private phones.json <<<"{\"phones\":[{\"key\":\"$point\",\"name\":\"phone\"}]}"
 install -m 0755 "$warden" /usr/local/bin/loop-warden
 install -m 0644 "$here/../../warden/loop-warden.service" /etc/systemd/system/
-runuser -u nobody -- python3 -I - 3799 <"$here/studio.py" &
+runuser -u nobody -- python3 -I - 3799 "$shown" <"$here/studio.py" &
 studio=$!
 systemctl daemon-reload
 systemctl start loop-warden
@@ -135,11 +150,31 @@ systemctl stop loop-warden
 systemctl start loop-warden
 [[ $(names) == "1:Garden shop" ]] || fail "a refused change changed the list"
 
+test_ "a login goes out for a Yes that the owner's phone signed, and for nothing else"
+for asked in "b forged" "c said-no" "d signed" "a forged"; do
+  read -r number run <<<"$asked"
+  reply=$(use "$number" "$run" garden.example)
+  [[ $reply == *'"code":"no_yes"'* ]] || fail "use $asked: not refused as it should be"
+done
+[[ $(use a signed other.example) == *'"code":"other_use"'* ]] || fail "it took the Yes for another site"
+[[ ! -e $uses ]] || fail "a refused use left a Yes"
+! use a signed garden.example loop-agent >/dev/null 2>&1 || fail "an agent in a box reaches the store"
+given=$(use a signed garden.example)
+[[ $given == '{"ok":true,"user_name":"sam","password":"'"$password"'","code":"'??????'","until":'* ]] || fail "the use the owner said Yes to"
+[[ $(stat -c '%U %a' "$uses") == "loop-vault 600" ]] || fail "the Yeses' owner or mode"
+for user in studio loop-agent loop-warden nobody; do
+  ! runuser -u "$user" -- head -c 1 "$uses" >/dev/null 2>&1 || fail "$user reads the Yeses"
+done
+
 test_ "a kill loses nothing"
 kill -KILL "$(systemctl show --property MainPID --value loop-vault)"
 sleep 3
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list after a kill"
+again=$(use a signed garden.example)
+[[ ${again##*,} == "${given##*,}" ]] || fail "a kill moved the end of a Yes"
+[[ $(ask studio '{"op":"end"}') == '{"ok":true}' ]] || fail "the end of every Yes"
+[[ $(use a signed garden.example) == *'"code":"ended"'* ]] || fail "an ended Yes gave a login out"
 
 test_ "a downloaded file goes back with the recovery key, and with a wrong one nothing changes"
 ask studio '{"op":"file"}' | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["file"], end="")' >"$work/logins.age"
