@@ -3,7 +3,11 @@ import { readSignedQuestion, type SignedQuestion } from "@t3tools/client-runtime
 import { askedAgo } from "@t3tools/client-runtime/relative-time";
 import { readWorkflowQuestion, workflowAnswerInput } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { UNSIGNED_CHOICE, type WorkflowQuestion } from "@t3tools/contracts/workflow";
+import {
+  signedYesOutOfTime,
+  UNSIGNED_CHOICE,
+  type WorkflowQuestion,
+} from "@t3tools/contracts/workflow";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, Var, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -76,7 +80,7 @@ export function SignedQuestionCard(props: {
   const hasKey = AsyncResult.isSuccess(key) && key.value !== null;
   const reading = AsyncResult.isInitial(key);
   const [busy, setBusy] = useState<string | null>(null);
-  const [unsigned, setUnsigned] = useState<"stopped" | "gone" | null>(null);
+  const [unsigned, setUnsigned] = useState<"stopped" | "gone" | "late" | null>(null);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const answering = useRef(false);
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
@@ -101,8 +105,16 @@ export function SignedQuestionCard(props: {
     }
     const result = await answer({
       environmentId: props.environmentId,
-      input: workflowAnswerInput(question, choice, "", signed.signature),
+      input: workflowAnswerInput(question, choice, "", signed.signed),
     });
+    if (
+      result._tag === "Failure" &&
+      signed.signed !== undefined &&
+      signedYesOutOfTime(signed.signed.signedAt, Date.now()) === "old"
+    ) {
+      setUnsigned("late");
+      return;
+    }
     reportFailure(gt`Could not send the answer`, result);
     if (result._tag === "Success") props.onAnswered?.();
   };
@@ -181,6 +193,11 @@ export function SignedQuestionCard(props: {
       {unsigned !== "stopped" ? null : (
         <Text accessibilityLiveRegion="polite" className="text-xs text-foreground">
           <T>Your phone didn't confirm that it's you, so nothing was sent.</T>
+        </Text>
+      )}
+      {unsigned !== "late" ? null : (
+        <Text accessibilityLiveRegion="polite" className="text-xs text-foreground">
+          <T>Your Yes has run out: it counts for an hour. Answer again.</T>
         </Text>
       )}
       {props.canAnswer ? null : (

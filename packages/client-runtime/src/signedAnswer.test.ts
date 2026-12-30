@@ -10,6 +10,7 @@ import {
   phoneKeyCodeBytes,
   readSignedQuestion,
   signedAnswerBytes,
+  signedAtText,
 } from "./signedAnswer.ts";
 
 interface Example {
@@ -19,6 +20,7 @@ interface Example {
   readonly question: string;
   readonly asking: string;
   readonly choice: string;
+  readonly signedAt: string;
   readonly request: {
     readonly title: string;
     readonly choices: ReadonlyArray<string>;
@@ -68,20 +70,23 @@ describe("a signed answer", () => {
     for (const example of shared.examples) {
       const shown = readSignedQuestion(questionOf(example));
       if (shown === null) throw new Error(`${example.name} can't be signed`);
-      const bytes = signedAnswerBytes(shown, example.choice);
+      const bytes = signedAnswerBytes(shown, example.choice, example.signedAt);
       expect(new TextDecoder().decode(bytes)).toBe(example.bytes.join("\n"));
       const signature = Buffer.from(example.signature, "hex");
       expect(NodeCrypto.verify("sha256", bytes, key, signature)).toBe(true);
-      expect(NodeCrypto.verify("sha256", signedAnswerBytes(shown, "No"), key, signature)).toBe(
-        false,
-      );
+      const other = signedAnswerBytes(shown, "No", example.signedAt);
+      expect(NodeCrypto.verify("sha256", other, key, signature)).toBe(false);
     }
   });
 
   it("counts a text's length in bytes, not in letters", () => {
     const shown = readSignedQuestion({ ...questionOf(root), runId: "é" });
     if (shown === null) throw new Error("it can't be signed");
-    expect(new TextDecoder().decode(signedAnswerBytes(shown, "No"))).toContain("\n2:é\n");
+    expect(new TextDecoder().decode(signedAnswerBytes(shown, "No", ""))).toContain("\n2:é\n");
+  });
+
+  it("holds the time in whole seconds, in UTC", () => {
+    expect(signedAtText(Date.UTC(2026, 11, 29, 9, 5, 7, 999))).toBe("2026-12-29T09:05:07Z");
   });
 
   it("draws all of the body, and nothing beside it", () => {

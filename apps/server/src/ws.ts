@@ -3389,6 +3389,7 @@ export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
                   choice: input.choice,
                   ...(input.reason === undefined ? {} : { reason: input.reason }),
                   ...(input.signature === undefined ? {} : { signature: input.signature }),
+                  ...(input.signedAt === undefined ? {} : { signedAt: input.signedAt }),
                   asking: input.asking,
                 },
                 answeredBy,

@@ -183,12 +183,13 @@ export function workflowPictureMark(
 /**
  * What answers `question` with `choice`, and `reason` unless it is empty. It names the question's
  * asking, so an asking opened since under the same name refuses it. An older server names none.
+ * `signed` is what the phone adds to a signed question's answer.
  */
 export function workflowAnswerInput(
   question: WorkflowQuestion,
   choice: string,
   reason: string,
-  signature?: string,
+  signed?: { readonly signature: string; readonly signedAt: string },
 ) {
   return {
     runId: question.runId,
@@ -196,7 +197,7 @@ export function workflowAnswerInput(
     asking: question.asking ?? "",
     choice,
     ...(reason === "" ? {} : { reason }),
-    ...(signature === undefined ? {} : { signature }),
+    ...signed,
   };
 }
 

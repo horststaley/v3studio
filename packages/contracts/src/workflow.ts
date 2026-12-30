@@ -406,6 +406,22 @@ export const UNSIGNED_CHOICE = "No";
 /** An ECDSA signature by a phone's P-256 key over SHA-256, in DER, as lower-case hex. */
 const PhoneSignature = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){8,72}$/));
 
+/** When a phone signed an answer, by its own clock: whole seconds, in UTC. */
+const PhoneSignedAt = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
+);
+
+/** How long a signed Yes counts, and how far a phone's clock may be ahead: as in the warden. */
+const SIGNED_YES_LASTS_SECONDS = 3600;
+const SIGNED_YES_AHEAD_SECONDS = 300;
+
+/** Why a Yes signed at `signedAt` doesn't count at `now`, in milliseconds since 1970. */
+export const signedYesOutOfTime = (signedAt: string, now: number): "old" | "ahead" | undefined => {
+  const age = Math.floor(now / 1000) - Date.parse(signedAt) / 1000;
+  if (age < -SIGNED_YES_AHEAD_SECONDS) return "ahead";
+  return age <= SIGNED_YES_LASTS_SECONDS ? undefined : "old";
+};
+
 /** A phone's public key: an uncompressed P-256 point, as lower-case hex. */
 export const PhonePublicKey = Schema.String.check(Schema.isPattern(/^04[0-9a-f]{128}$/));
 
@@ -695,6 +711,8 @@ export const WorkflowAnswerInput = Schema.Struct({
   reason: Schema.optional(Schema.String),
   /** The phone's, over what it showed: see `WorkflowQuestion.signed`. */
   signature: Schema.optional(PhoneSignature),
+  /** The time that the phone signed with it. */
+  signedAt: Schema.optional(PhoneSignedAt),
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });

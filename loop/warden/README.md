@@ -721,9 +721,10 @@ from it. A question of another kind is answered as ever, and a signature on it i
 3. the question's name;
 4. the question's asking;
 5. the choice;
-6. the question's title;
-7. its `data.body`, whole;
-8. for each of its choices, in order, the choice and then its description (empty when it has none).
+6. the time by the phone's own clock, in UTC and whole seconds, as `2026-12-29T10:00:00Z`;
+7. the question's title;
+8. its `data.body`, whole;
+9. for each of its choices, in order, the choice and then its description (empty when it has none).
 
 The bytes are the line `v3studio signed yes 1`, then each text as its length in bytes, a colon, the text and a
 line feed:
@@ -740,15 +741,19 @@ or body isn't text, whose choices aren't a list of texts, or whose choices don't
 bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
 a signed Yes must hold that data to the body, to the letter, as `project` does.
 
-The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`. A key is
-its 65-byte uncompressed point, as lower-case hex. `ring` checks the one with the other.
+The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is
+beside it as `signedAt`. A key is its 65-byte uncompressed point, as lower-case hex. `ring` checks the one with
+the other.
 
 **When it is refused.** The signature is one more condition: all of those above still hold, so the answer
 also names this asking and comes from a confirmed session. There is no Yes when
 
 - there is no signature, or it isn't lower-case hex;
 - it was made with a key that isn't one of the owner's phones here, one that was removed among them;
-- the server, the run, the question, the asking, the choice, the title, the body or any choice or its
+- it is too old: at the moment something acts on the Yes, more than one hour has passed since the time
+  signed. It is also refused when that time is more than 5 minutes ahead of the server's clock, missing, or
+  written in any other way. Both limits are constants in `src/signed.rs`;
+- the server, the run, the question, the asking, the choice, the time, the title, the body or any choice or its
   description differs in one byte from what was signed. So a server that shows one text and keeps another
   gets nothing;
 - it was used before: it is good for the one asking of the one run it names. A Yes acts once for a run, which
@@ -781,8 +786,8 @@ sudo loop-warden phone remove CODE
   Remove the old one, and remove a phone that is lost or sold.
 
 **What it rests on:** the phone, its system and our app on it; root on the server. **What it doesn't stop:**
-someone who has the phone and its passcode; a V3 Studio that holds an answer back and lets it through later
-in the same live run, since the time of an answer is V3 Studio's own stamp; and two servers with the same
+someone who has the phone and its passcode; a V3 Studio that holds a Yes back and lets it through within
+the hour, in the same live run, though the owner has taken it for failed; and two servers with the same
 host name, which one phone can't tell apart.
 
 ## The audit log

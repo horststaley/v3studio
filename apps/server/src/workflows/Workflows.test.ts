@@ -4414,7 +4414,7 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a Yes to a kind the owner's phone signs is taken only with a signature", () =>
+it.effect("a Yes to a kind the owner's phone signs needs a signature of this hour", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
     yield* boot(
@@ -4440,18 +4440,25 @@ it.effect("a Yes to a kind the owner's phone signs is taken only with a signatur
         assert.deepStrictEqual(marks.get(login.runId), marks.get(root.runId));
         assert.isUndefined(marks.get(merge.runId));
 
-        const refused = yield* workflows
-          .answer(root.runId, "sort", { choice: "Yes", asking: root.asking })
-          .pipe(Effect.flip);
-        assert.include(refused.message, "Answer this on your phone");
+        const signature = "30".repeat(70);
+        const yes = (signed: object) =>
+          workflows.answer(root.runId, "sort", { choice: "Yes", asking: root.asking, ...signed });
+        const now = yield* DateTime.now;
+        const signedAt = (secondsAgo: number) =>
+          `${DateTime.formatIso(DateTime.subtract(now, { seconds: secondsAgo })).slice(0, 19)}Z`;
+        for (const [signed, words] of [
+          [{}, "Answer this on your phone"],
+          [{ signature }, "Answer this on your phone"],
+          [{ signedAt: signedAt(0) }, "Answer this on your phone"],
+          [{ signature, signedAt: signedAt(3700) }, "This Yes has run out"],
+          [{ signature, signedAt: "2026-13-41T10:00:00Z" }, "This Yes has run out"],
+          [{ signature, signedAt: signedAt(-400) }, "Your phone's clock is more than 5 minutes"],
+        ] as const) {
+          assert.include((yield* Effect.flip(yes(signed))).message, words);
+        }
         assert.equal((yield* workflows.questions).length, 3);
 
-        const signature = "30".repeat(70);
-        yield* workflows.answer(root.runId, "sort", {
-          choice: "Yes",
-          asking: root.asking,
-          signature,
-        });
+        yield* yes({ signature, signedAt: signedAt(3500) });
         yield* workflows.answer(login.runId, "sort", { choice: "No", asking: login.asking });
         yield* workflows.answer(merge.runId, "sort", { choice: "Yes", asking: merge.asking });
         for (const { runId } of [root, login, merge]) {

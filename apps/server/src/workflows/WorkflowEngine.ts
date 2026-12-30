@@ -1497,7 +1497,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         problem: `${wait.name} has been asked again since the asking this answers, so it is not taken. Read the question again.`,
       });
     }
-    const problem = answerProblem(WorkflowStore.jsonValue(wait.request_json), value);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const problem = answerProblem(WorkflowStore.jsonValue(wait.request_json), value, now);
     if (problem !== undefined) return yield* new WorkflowInputError({ problem });
     const answer = answerStamped(
       { request: true, schemaJson: wait.schema_json, asking },

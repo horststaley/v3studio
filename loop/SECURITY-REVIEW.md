@@ -139,4 +139,4 @@ that only the owner's phone can make. The rules are in `loop/warden/README.md`, 
 - **The key** is made in the phone's security chip and signs only after Face ID, a fingerprint or the passcode,
   each time. The simulator's stand-in, an ordinary key and an alert, is compiled for the simulator alone.
 - **Not stopped:** someone with the phone and its passcode; a V3 Studio that holds a signed Yes back and passes
-  it on later in the same live run, as the answer's time is its own stamp; two servers with one host name.
+  it on within the hour, in the same live run (the phone signs its time, and an older Yes is refused); two servers with one host name.

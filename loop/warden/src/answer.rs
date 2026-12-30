@@ -91,7 +91,7 @@ pub fn owner_answer<'a>(
 }
 
 /// As `owner_answer`, for a question of `run` of any kind. If the kind needs it, one of the owner's
-/// phones must also have signed the answer, over all that it was shown.
+/// phones must also have signed the answer within the last hour, over all that it was shown.
 pub fn signed_answer<'a>(
     step: &'a Step,
     run: &str,
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_signed_kind_counts_only_with_the_phone_s_signature_and_a_confirmed_session() {
-        use crate::signed::tests::{answered, phone, shared};
+        use crate::signed::tests::{answered, phone, shared, signed_at};
         let confirmed = BTreeSet::from(["phone".to_owned()]);
         let phones = [phone("phone")];
         for example in shared()["examples"].as_array().unwrap() {
@@ -255,6 +255,7 @@ mod tests {
             let signers = Signers {
                 server: example["server"].as_str().unwrap(),
                 phones: &phones,
+                now: signed_at(example),
             };
             let step = answered(example);
             let answer = signed_answer(&step, run, kind, &confirmed, signers).unwrap();
@@ -269,6 +270,11 @@ mod tests {
             let mut unsigned = step.clone();
             unsigned.result.as_object_mut().unwrap().remove("signature");
             assert!(signed_answer(&unsigned, run, kind, &confirmed, signers).is_err());
+            let late = Signers {
+                now: signers.now + 3601,
+                ..signers
+            };
+            assert!(signed_answer(&step, run, kind, &confirmed, late).is_err());
             // A question can't say of itself that it needs none: its kind must be the one asked for.
             let mut merge = unsigned;
             merge.request["kind"] = json!("merge");
@@ -282,6 +288,7 @@ mod tests {
         let signers = Signers {
             server: "garden-server",
             phones: &[],
+            now: 0,
         };
         for kind in ["merge", "permit", "hold", "release", "project"] {
             for signature in [None, Some(json!("30")), Some(json!(1))] {

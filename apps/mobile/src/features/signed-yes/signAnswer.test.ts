@@ -19,16 +19,18 @@ const shown = readSignedQuestion({
 const refuse = (code: string) => () =>
   Promise.reject(Object.assign(new Error("Nothing was signed."), { code }));
 
-it("sends a Yes with the signature over all that was shown, asked for by its title", async () => {
+it("sends a Yes with the time and the signature over all that was shown, asked for by its title", async () => {
   const asked: Array<readonly [Uint8Array, string]> = [];
-  const answer = await signAnswer(shown, "Run it", async (...call) => {
+  const sign = async (...call: readonly [Uint8Array, string]) => {
     asked.push(call);
     return new Uint8Array([0x30, 0x0a]);
-  });
-  expect(answer).toEqual({ kind: "send", signature: "300a" });
+  };
+  const answer = await signAnswer(shown, "Run it", sign, () => Date.UTC(2026, 11, 29, 10, 0, 1));
+  const signedAt = "2026-12-29T10:00:01Z";
+  expect(answer).toEqual({ kind: "send", signed: { signature: "300a", signedAt } });
   if (shown === null) throw new Error("it can't be signed");
   expect(asked).toEqual([
-    [signedAnswerBytes(shown, "Run it"), "Run this as root on garden-server?"],
+    [signedAnswerBytes(shown, "Run it", signedAt), "Run this as root on garden-server?"],
   ]);
 });
 

@@ -2482,6 +2482,7 @@
   "a2775447ed8cfded": "This phone's key has ended, for example because its passcode was turned off. Turn on signing again and add the phone anew.",
   "c09a1ed57aea8cb5": "Answer this on your phone. To use this one, turn on signing first.",
   "6c777ce8fa208c9f": "Your phone didn't confirm that it's you, so nothing was sent.",
+  "bd7d9ecd95b0d2a5": "Your Yes has run out: it counts for an hour. Answer again.",
   "a39bd5adbd093b60": "Needs you",
   "c1b3a8d67bf48697": "Ask the agent first",
   "c28f63d5f6bd956f": "Could not resume the run",

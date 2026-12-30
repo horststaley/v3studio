@@ -5321,12 +5321,13 @@ it.effect("a phone's key is kept for its session, and its signature goes with th
     yield* phone[WS_METHODS.workflowsRegisterPhoneKey]({ publicKey });
     const answer = { runId: "run-1", name: "root", asking: "asking-1", choice: "Run it" };
     const signature = "30".repeat(70);
-    yield* phone[WS_METHODS.workflowsAnswer]({ ...answer, signature });
+    const signedAt = "2026-12-29T10:00:00Z";
+    yield* phone[WS_METHODS.workflowsAnswer]({ ...answer, signature, signedAt });
     assert.deepEqual(calls, [
       { phoneKey: publicKey, sessionId: "workflow-test" },
       {
         answer: ["run-1", "root"],
-        value: { choice: "Run it", signature, asking: "asking-1" },
+        value: { choice: "Run it", signature, signedAt, asking: "asking-1" },
         answeredBy: { label: "Pixel 9", sessionId: "workflow-test" },
       },
     ]);

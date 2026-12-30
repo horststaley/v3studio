@@ -2,6 +2,7 @@
 // texts shown. The loop's warden builds the same bytes from the question it reads
 // (`loop/warden/src/signed.rs`); `loop/warden/tests/signed-yes.json` holds both to one format.
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
+import * as DateTime from "effect/DateTime";
 
 /** A part of a body as the phone draws it: a line of words, or what a fenced block holds. */
 export interface SignedBlock {
@@ -100,8 +101,19 @@ export function readSignedQuestion(question: WorkflowQuestion): SignedQuestion |
   };
 }
 
-/** The bytes that sign `choice`: the format's name, then each text after its length in bytes. */
-export function signedAnswerBytes(question: SignedQuestion, choice: string): Uint8Array {
+/** The time that an answer signs, from milliseconds since 1970: whole seconds, in UTC. */
+export const signedAtText = (now: number): string =>
+  `${DateTime.formatIso(DateTime.makeUnsafe(now)).slice(0, "2026-12-29T10:00:00".length)}Z`;
+
+/**
+ * The bytes that sign `choice` at `signedAt`: the format's name, then each text after its length in
+ * bytes.
+ */
+export function signedAnswerBytes(
+  question: SignedQuestion,
+  choice: string,
+  signedAt: string,
+): Uint8Array {
   const encoder = new TextEncoder();
   const texts = [
     question.server,
@@ -109,6 +121,7 @@ export function signedAnswerBytes(question: SignedQuestion, choice: string): Uin
     question.question,
     question.asking,
     choice,
+    signedAt,
     question.title,
     question.body,
     ...question.choices.flatMap(({ value, description }) => [value, description]),
