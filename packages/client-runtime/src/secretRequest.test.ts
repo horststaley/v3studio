@@ -13,6 +13,7 @@ import {
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
+  secretRequestInputs,
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
@@ -75,6 +76,44 @@ describe("secretRequestAnswerInput", () => {
     // An unset field named like an Object.prototype member is empty, not that member.
     const named = { ...single, fields: [{ name: "constructor", label: "Key" }] } as const;
     expect(secretRequestAnswerInput(named as never, { type: "save", values: {} })).toBe(null);
+  });
+});
+
+describe("what a password manager may fill in a card", () => {
+  type Field = NonNullable<Parameters<typeof secretRequestInputs>[0]["fields"]>[number];
+  const autofill = (...fields: ReadonlyArray<Partial<Field>>) =>
+    secretRequestInputs({
+      label: "Sign in",
+      fields: fields.map((field, index) => ({ name: `f${index}`, label: "Value", ...field })),
+    }).map((input) => input.autofill);
+  const shown = { secret: false };
+
+  it("goes by the kind the agent gave, and offers nothing for a key or a kind it doesn't know", () => {
+    expect(
+      autofill({ kind: "username" }, { kind: "password" }, { kind: "code" }, { kind: "key" }),
+    ).toEqual(["username", "password", "oneTimeCode", null]);
+    expect(autofill({ kind: "from-a-newer-server" }, shown)).toEqual([null, null]);
+    expect(secretRequestInputs({ label: "Token", kind: "key" })[0]?.autofill).toBeNull();
+    // Shown without `secret: false`, as a user name is.
+    const [username, hidden] = secretRequestInputs({
+      label: "Sign in",
+      fields: [
+        { name: "user", label: "User", kind: "username" },
+        { name: "id", label: "Id", kind: "username", secret: true },
+      ],
+    });
+    expect([username?.secret, hidden?.secret]).toEqual([false, true]);
+  });
+
+  it("takes a hidden value for a password and the shown one beside it for its user name", () => {
+    expect(secretRequestInputs({ label: "Password" })[0]?.autofill).toBe("password");
+    expect(autofill(shown, {})).toEqual(["username", "password"]);
+    expect(autofill({}, shown)).toEqual(["password", "username"]);
+    // Not a host above or below the login, nor a second user name.
+    expect(autofill(shown, shown, {}, shown)).toEqual([null, "username", "password", null]);
+    expect(autofill(shown, {}, { kind: "username" })).toEqual([null, "password", "username"]);
+    // Nor what stands beside a key.
+    expect(autofill(shown, { kind: "key" })).toEqual([null, null]);
   });
 });
 

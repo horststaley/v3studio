@@ -272,6 +272,7 @@ function PendingSecretRequestForm(props: {
               // A single input is labelled by the card title.
               accessibilityLabel={multiple ? input.label : item.label}
               secret={input.secret}
+              autofill={input.autofill}
               onMount={(handle) => {
                 inputRefs.current[index] = handle;
               }}

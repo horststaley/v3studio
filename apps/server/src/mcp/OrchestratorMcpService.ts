@@ -3324,6 +3324,7 @@ const make = Effect.gen(function* () {
             ...(input.url === undefined ? {} : { url: input.url }),
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
+            ...(input.kind === undefined ? {} : { kind: input.kind }),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
             secretStatus,
           })

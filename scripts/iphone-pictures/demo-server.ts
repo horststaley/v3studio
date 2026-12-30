@@ -11,6 +11,7 @@ import { run, ScenarioError } from "../scenarios/shell.ts";
 import { startLinear } from "./demo-linear.ts";
 import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
+import { addSeedOrder, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -103,7 +104,9 @@ export const startDemo = Effect.fn("startDemo")(
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
+    yield* addSeedOrder(dbPath, garden);
     yield* serve;
+    yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
     // First, so they stand below what the other pictures look for.
     for (const kind of ["done", "going", "card"]) {

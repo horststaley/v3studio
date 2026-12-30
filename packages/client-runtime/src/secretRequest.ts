@@ -23,6 +23,8 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { PreviewStreamLoginFieldKind } from "./preview/serverBrowserStream.ts";
+
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "secret_request" }
@@ -63,10 +65,49 @@ export interface SecretRequestInput {
   readonly secret: boolean;
   /** May be left empty. */
   readonly optional: boolean;
+  /** What a password manager may fill in here; null keeps it out. */
+  readonly autofill: PreviewStreamLoginFieldKind | null;
+}
+
+type SecretRequestField = NonNullable<SecretRequestItem["fields"]>[number];
+
+/** A field the agent called a user name is shown unless it says otherwise. */
+const isSecretField = (field: SecretRequestField) => field.secret ?? field.kind !== "username";
+
+/** A kind this build doesn't know is offered nothing, like `key`. */
+function autofillKind(kind: string | undefined, secret: boolean) {
+  switch (kind) {
+    case "username":
+    case "password":
+      return kind;
+    case "code":
+      return "oneTimeCode";
+    case undefined:
+      return secret ? "password" : null;
+    default:
+      return null;
+  }
+}
+
+/** What each field takes. Without a kind, a shown field beside a password is its user name. */
+function autofillKinds(fields: ReadonlyArray<SecretRequestField>) {
+  const kinds: ReadonlyArray<PreviewStreamLoginFieldKind | null> = fields.map((field) =>
+    autofillKind(field.kind, isSecretField(field)),
+  );
+  if (kinds.includes("username")) return kinds;
+  const besidePassword = (offset: 1 | -1) =>
+    kinds.map((kind, index) => {
+      const field = fields[index];
+      const shown = field !== undefined && field.kind === undefined && !isSecretField(field);
+      return shown && kinds[index + offset] === "password" ? "username" : kind;
+    });
+  // Above its password first, so a host asked for below a login is no user name.
+  const above = besidePassword(1);
+  return above.includes("username") ? above : besidePassword(-1);
 }
 
 export function secretRequestInputs(
-  item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
+  item: Pick<SecretRequestItem, "label" | "placeholder" | "kind" | "fields">,
   resolve: M = mSource,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
@@ -78,18 +119,21 @@ export function secretRequestInputs(
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
         secret: true,
         optional: false,
+        autofill: autofillKind(item.kind, true),
       },
     ];
   }
-  return item.fields.map((field) => {
+  const autofill = autofillKinds(item.fields);
+  return item.fields.map((field, index) => {
     const optional = field.optional === true;
     return {
       key: field.name,
       label: optional ? resolve(msg`${{ label: field.label }} (optional)`) : field.label,
       labelDirection: textDirection(field.label),
       placeholder: field.placeholder ?? "",
-      secret: field.secret !== false,
+      secret: isSecretField(field),
       optional,
+      autofill: autofill[index] ?? null,
     };
   });
 }

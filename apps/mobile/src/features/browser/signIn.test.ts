@@ -7,6 +7,7 @@ import {
   keptSignInValues,
   NO_SIGN_IN_VALUES,
   pinnableSignInOrigin,
+  secretFieldProps,
   signInFieldProps,
   signInKinds,
   signInPlaceRequest,
@@ -36,6 +37,34 @@ describe("sign-in sheet", () => {
     });
     expect(signInFieldProps("oneTimeCode", "android").autoComplete).toBe("sms-otp");
   });
+
+  it.each([
+    ["ios", "one-time-code"],
+    ["android", "sms-otp"],
+  ] as const)(
+    "gives a private card's fields the same on %s, and a key or setting none",
+    (os, code) => {
+      expect(secretFieldProps("username", os)).toEqual({
+        autoComplete: "username",
+        textContentType: "username",
+      });
+      expect(secretFieldProps("password", os)).toEqual({
+        autoComplete: "current-password",
+        textContentType: "password",
+      });
+      expect(secretFieldProps("oneTimeCode", os)).toEqual({
+        autoComplete: code,
+        textContentType: "oneTimeCode",
+      });
+      // A card's key has null; a setting names no kind at all.
+      for (const none of [null, undefined]) {
+        expect(secretFieldProps(none, os)).toEqual({
+          autoComplete: "off",
+          textContentType: "none",
+        });
+      }
+    },
+  );
 
   it("sends only the values given", () => {
     expect(

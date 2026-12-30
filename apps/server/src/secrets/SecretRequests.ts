@@ -242,6 +242,7 @@ const make = Effect.gen(function* () {
         ...(item.url === undefined ? {} : { url: item.url }),
         ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
         ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+        ...(item.kind === undefined ? {} : { kind: item.kind }),
         ...(item.fields === undefined ? {} : { fields: item.fields }),
         secretStatus,
       })

@@ -66,6 +66,16 @@ export function signInFieldProps(kind: PreviewStreamLoginFieldKind, os: string) 
   }
 }
 
+/** The same for a field that hides its value by itself; without a kind it is offered nothing. */
+export function secretFieldProps(
+  kind: PreviewStreamLoginFieldKind | null | undefined,
+  os: "ios" | "android",
+) {
+  if (!kind) return { autoComplete: "off", textContentType: "none" } as const;
+  const { autoComplete, textContentType } = signInFieldProps(kind, os);
+  return { autoComplete, textContentType };
+}
+
 let nextRequest = 0;
 export const signInRequestId = () =>
   `${Date.now().toString(36)}-${(nextRequest++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

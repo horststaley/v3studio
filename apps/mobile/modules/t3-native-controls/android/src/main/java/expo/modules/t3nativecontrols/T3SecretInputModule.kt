@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.autofill.AutofillManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -49,12 +50,20 @@ class T3SecretInputModule : Module() {
         view.input.imeOptions =
           if (value == "next") EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
       }
+      Prop("autoComplete") { view: T3SecretInputView, value: String -> view.setAutoComplete(value) }
       Events("onChangeText", "onSubmit")
 
       AsyncFunction("focus") { view: T3SecretInputView -> view.focusInput() }
     }
   }
 }
+
+/** Autofill hints of the `autoComplete` values a field may have; any other opts it out of autofill. */
+private val AUTOFILL_HINTS = mapOf(
+  "username" to "username",
+  "current-password" to "password",
+  "sms-otp" to "smsOTPCode"
+)
 
 /**
  * Masked single-line input for secret requests. React Native's own TextInput cannot opt out of
@@ -65,10 +74,22 @@ class T3SecretInputView(context: Context, appContext: AppContext) : ExpoView(con
   // Yoga sizes this view; the EditText inside is laid out by Android.
   override val shouldUseAndroidLayout = true
 
+  private var autofillHint: String? = null
+
   // Newer Android can request autofill even with importantForAutofill=no.
-  // Reporting no autofill type keeps this input out of credential autofill.
+  // Reporting no autofill type keeps an input without a hint out of credential autofill.
   val input = object : EditText(context) {
-    override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
+    override fun getAutofillType(): Int =
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || autofillHint == null) {
+        View.AUTOFILL_TYPE_NONE
+      } else {
+        super.getAutofillType()
+      }
+
+    override fun onDetachedFromWindow() {
+      cancelAutofill()
+      super.onDetachedFromWindow()
+    }
   }
   private val onChangeText by EventDispatcher()
   private val onSubmit by EventDispatcher()
@@ -147,6 +168,24 @@ class T3SecretInputView(context: Context, appContext: AppContext) : ExpoView(con
     input.setText(value)
     input.setSelection(input.text.length)
     applyingValue = false
+    if (value.isEmpty()) cancelAutofill()
+  }
+
+  fun setAutoComplete(value: String) {
+    autofillHint = AUTOFILL_HINTS[value]
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    input.setAutofillHints(*listOfNotNull(autofillHint).toTypedArray())
+    input.importantForAutofill =
+      if (autofillHint == null) IMPORTANT_FOR_AUTOFILL_NO else IMPORTANT_FOR_AUTOFILL_YES
+  }
+
+  /**
+   * Android offers to save what an autofilled form held when it goes, even once it was emptied. A
+   * card's values are only for the card, so its autofill ends without that offer.
+   */
+  private fun cancelAutofill() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || autofillHint == null) return
+    context.getSystemService(AutofillManager::class.java)?.cancel()
   }
 
   /** Swapping the transformation re-sets the text, so it neither echoes to JS nor moves the caret. */

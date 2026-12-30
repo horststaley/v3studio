@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { View } from "react-native";
 
+import { secretFieldProps } from "../../features/browser/signIn";
 import { cn } from "../../lib/cn";
 import { AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./AppText";
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
 
-/** Masked field for a value that must stay out of password managers and suggestions. */
+/** Masked field for a value that stays out of suggestions, and of password managers without `autofill`. */
 export function SecretTextInput({
   onMount,
   secret = true,
@@ -29,9 +30,7 @@ export function SecretTextInput({
         secureTextEntry={secret && !revealed}
         autoCorrect={false}
         autoCapitalize="none"
-        autoComplete="off"
-        textContentType="none"
-        importantForAutofill="no"
+        {...secretFieldProps(props.autofill, "ios")}
         spellCheck={false}
         returnKeyType={returnKeyType}
         submitBehavior={returnKeyType === "next" ? "submit" : "blurAndSubmit"}

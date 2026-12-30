@@ -1149,6 +1149,8 @@ const PastedSecretValue = Schema.String.check(
   Schema.makeFilter((value: string) => value.length > 0, { expected: "a non-empty string" }),
 );
 
+const RequestSecretKind = Schema.Literals(["username", "password", "code", "key"]);
+
 const RequestSecretFields = Schema.Array(
   Schema.Struct({
     name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,31}$/)),
@@ -1159,6 +1161,9 @@ const RequestSecretFields = Schema.Array(
     }),
     optional: Schema.optional(Schema.Boolean).annotate({
       description: "true: may be left empty, then missing from `files`.",
+    }),
+    kind: Schema.optional(RequestSecretKind).annotate({
+      description: "Like the card's. Put username right before password.",
     }),
   }),
 )
@@ -1190,6 +1195,10 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   placeholder: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
     description: "secretRef (default) for a T3 tool; file for a command.",
+  }),
+  kind: Schema.optional(RequestSecretKind).annotate({
+    description:
+      "What a password manager may fill: username, password (sudo too), code (one-time). key, for an API key, token or other non-login secret: nothing. Default: password.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:
