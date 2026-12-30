@@ -49,6 +49,7 @@ import { projectProposal } from "./lib/projectProposal.ts";
 import { workspaceRebuild } from "./lib/projectRebuild.ts";
 import { projectSetupWorkflow } from "./lib/projectSetup.ts";
 import * as proving from "./lib/proving.ts";
+import { rootCommandWorkflow } from "./lib/rootCommand.ts";
 import {
   LOOP,
   loadMachine,
@@ -1590,3 +1591,6 @@ projectProposal(loop);
 projectSetupWorkflow(loop);
 packageSearch();
 workspaceRebuild();
+
+// One command as root, on one Yes.
+rootCommandWorkflow();

@@ -8,16 +8,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::answer::owner_answer;
 use crate::config::{Config, GATE_CONTEXT};
 use crate::github::{RepoName, setup_permissions};
-use crate::runs::Runs;
+use crate::runs::{Asked, Runs, owner_yes};
+use crate::signed::Signers;
 
 /// The workflow whose runs may set up a project, its one question, and what a Yes is.
 pub const WORKFLOW: &str = "loop-project-setup";
 pub const QUESTION: &str = "setup";
 pub const KIND: &str = "project";
 pub const SET_UP: &str = "Set up";
+const ASKED: Asked = Asked {
+    workflow: WORKFLOW,
+    question: QUESTION,
+    kind: KIND,
+    yes: SET_UP,
+};
 
 const LINE: usize = 100;
 const TITLE: usize = 200;
@@ -109,7 +115,7 @@ where
     Vec::deserialize(d).map(Some)
 }
 
-fn all(text: &str, allowed: fn(u8) -> bool) -> bool {
+pub(crate) fn all(text: &str, allowed: fn(u8) -> bool) -> bool {
     !text.is_empty() && text.bytes().all(allowed)
 }
 
@@ -130,7 +136,7 @@ fn loose(text: &str) -> bool {
 }
 
 /// One line both apps show as written: the signs no Markdown reads, and single spaces.
-fn line(text: &str, most: usize) -> bool {
+pub(crate) fn line(text: &str, most: usize) -> bool {
     text.len() <= most
         && text.split(' ').all(|word| {
             all(word, |b| {
@@ -141,7 +147,7 @@ fn line(text: &str, most: usize) -> bool {
 }
 
 /// Text a fenced block shows as written, as `answer::permit_body` takes a policy.
-fn fenced(text: &str, most: usize) -> bool {
+pub(crate) fn fenced(text: &str, most: usize) -> bool {
     text.len() <= most
         && !text.trim_matches([' ', '\t', '\n']).is_empty()
         && text
@@ -181,7 +187,7 @@ fn folder(text: &str) -> bool {
         })
 }
 
-fn word(text: &str) -> bool {
+pub(crate) fn word(text: &str) -> bool {
     text.len() <= LINE
         && all(text, |b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         && !loose(text)
@@ -451,24 +457,8 @@ pub fn agreed(
     confirmed: &BTreeSet<String>,
     reviewers: usize,
 ) -> Result<Settings, String> {
-    let read = studio
-        .step(run, QUESTION)?
-        .ok_or("V3 Studio has no such run, or it hasn't asked yet")?;
-    if read.step.name != QUESTION {
-        return Err("V3 Studio answered with another step".into());
-    }
-    if read.workflow != WORKFLOW {
-        return Err(format!("the run isn't one of {WORKFLOW}"));
-    }
-    if !matches!(read.status.as_str(), "running" | "waiting") {
-        return Err("the run has ended or is paused, so its Yes no longer counts".into());
-    }
-    let answer = owner_answer(&read.step, KIND, confirmed)?;
-    if answer.choice != SET_UP {
-        return Err("the owner didn't say Yes to it".into());
-    }
-    let data = answer
-        .data
+    let step = owner_yes(studio, run, &ASKED, confirmed, || Signers::NONE)?;
+    let data = step.request["data"]
         .as_object()
         .filter(|data| data.len() == 2)
         .ok_or("the question holds something else than settings and a body")?;

@@ -79,9 +79,10 @@ sudo loop/update/setup.sh          # does the rest
 sudo systemctl restart v3studio    # when no agent is at work
 ```
 
-It sets up `v3studio-project` too (below). It makes the `v3studio-build` account, copies the version that runs now into `/opt/v3studio` (the files git
-tracks and what was built from them, so no config or key in the checkout comes along), points the service
-at `/opt/v3studio/current` with a drop-in, and installs the command and its `sudo` rule.
+It sets up `v3studio-project` and `v3studio-root` too (below). It makes the `v3studio-build` account, copies the
+version that runs now into `/opt/v3studio` (the files git tracks and what was built from them, so no config or
+key in the checkout comes along), points the service at `/opt/v3studio/current` with a drop-in, and installs the
+commands and their `sudo` rules.
 
 **Before the restart, the service must set `LOOP_PROJECTS` to its projects file.** A `projects.json` beside
 `ticket.ts` stays in the old checkout, where the server no longer looks, and without one no ticket starts a
@@ -185,8 +186,51 @@ then make an image for each role from the standard one and these packages, as `B
 `list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
 server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
 
+## v3studio-root
+
+A third command runs one command as root, once you said Yes to exactly it in V3 Studio, so nobody types
+the server's password for it. The workflow `loop-root-command` puts up the card and runs it
+(`loop/workflows/README.md`, "A command as root"):
+
+```sh
+sudo v3studio-root run RUN  # run the command you said Yes to in that run, or say how it went
+```
+
+It takes a run's id and nothing else. The command, its scripts and its time limit come from the run's
+question in V3 Studio, which `loop-warden root` reads by the rules a merge's Yes has
+(`loop/warden/README.md`, "A command as root").
+
+**It runs nothing until you add your phone**, once, with `sudo loop-warden phone add CODE` and the code the app
+shows in Settings, Sharing & access. V3 Studio keeps your answers as the server's own user, and a thread that
+isn't in a box runs as that user too, so it could make up a Yes. It can't make up your phone's signature, and the
+warden takes a Yes to a root command only with one ("Signed answers" there). With no phone added, it takes none.
+
+- **A Yes gives that command all of root's rights.** Nothing checks what it does, and nothing holds it in:
+  your Yes is the decision, and the card says so.
+- **What runs is what the card showed.** The scripts are written new from the card's text into
+  `/var/lib/v3studio-root/runs/RUN/files`, which only root can enter, and compared with the digests on the
+  card. The command starts there, as a list of words that no shell reads.
+- **A Yes counts for 15 minutes and for one start.** V3 Studio says when you gave it. Whatever it says, a Yes
+  that your phone signed more than an hour ago doesn't count. The start is noted on the disk before it
+  happens. Asked again, the command only says how it went, or that it goes on. If the start is noted and no end
+  ever was, as after a power cut, it says `unknown`, names the log, and starts nothing: a second try is a new
+  card.
+- **It runs in a unit of its own**, `v3studio-root-command`, with only `PATH`, `HOME` and `LC_ALL` set and no
+  input. At the end, or at the time limit, systemd ends every process left in the unit, by force after 10
+  seconds.
+- One command runs at a time. It holds up no update and no project's setup, and may start either.
+
+The whole output is in `/var/lib/v3studio-root/runs/RUN/output`, for root alone. The last 4000 bytes go to
+the workflow, and so to the agent that asked, and into `/var/log/v3studio-root`, for the server's user to read.
+In both, each byte that isn't plain ASCII is a `?`.
+
 ## Known limits
 
+- `v3studio-root` ends what is in the command's unit. What a command has another service start, as
+  `systemctl start`, `systemd-run`, `su -` or a container's daemon do, goes on after it.
+- Nothing limits how much a command prints, and the folders in `/var/lib/v3studio-root/runs`, with each whole
+  output, stay until root removes them. A run's folder holds the notes of its command's start and end, so leave
+  it until the run in V3 Studio has ended. In `/var/log/v3studio-root`, only the newest 20 logs stay.
 - A paid experiment can hold an update up for hours, and one that doesn't stop holds it up until it does:
   the owner is told of that.
 - A busy loop may leave no moment without an agent. Then the wait runs out and nothing changes. A thread
@@ -200,7 +244,8 @@ server's user to read; a try that ended with 3 or 4 leaves none. No update can s
 - `v3studio-project` looks for agents just before it restarts a service, and the server goes on meanwhile. An
   agent that starts in that moment may find the warden or the proxy away; its step then fails and says so.
 - The server's own user could answer in the server's place, or change its database, at any time. That can
-  make an update look better or worse than it went. It gives no more than that user has.
+  make an update look better or worse than it went. It gives no more than that user has. For `v3studio-root` it
+  can hold a signed Yes back for up to an hour, or keep it from counting, but not make one or change it.
 
 ## Checks
 
@@ -219,3 +264,12 @@ recovery. For a project's own workspace: a build that fails, one that is killed,
 switch only when no agent works, the way back, a changed standard image, and the images that are left over.
 `home.sh` and `packages.sh` are stand-ins there (`loop/boxes/tests` tries the real ones).
 `loop/workflows/test/projectSettings.test.ts` covers what is added to each file, and each refusal.
+
+`tests/root.sh` runs after it, in the same container, for `v3studio-root`: a caller's odd words, no answer, a
+No, another session's Yes, another asking's, a late one, a changed command, a changed script, another
+server's card, no phone added, a Yes that isn't signed, or was signed by a phone that isn't added, for another
+run, asking, question, answer, server or text, or more than an hour ago, a phone that was removed, words a
+shell would change, the environment, a used Yes, a failed command, a process that ignores the time limit, a
+caller and a watching unit that are killed, a second command meanwhile, and a crash before and after the start
+is noted. `loop/workflows/test/rootProgram.test.ts` tries the crashes and the changed script with stand-ins for
+systemd.

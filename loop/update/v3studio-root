@@ -1,0 +1,113 @@
+#!/bin/bash -p
+# Runs the one command its owner said Yes to in V3 Studio, as root, once. See README.md. Installed as
+# /usr/local/sbin/v3studio-root by setup.sh, beside v3studio-update, whose functions and config it uses.
+set -euo pipefail
+# shellcheck source=v3studio-update source-path=SCRIPTDIR
+. "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/v3studio-update"
+umask 077
+
+NAME=v3studio-root
+SELF=/usr/local/sbin/$NAME
+STATE=/var/lib/$NAME
+# Its own, so that a command may update the server or set a project up.
+LOCK=$STATE/lock
+LOGS=/var/log/$NAME
+# A folder for each run whose command was about to start. It stays, so none starts twice.
+RUNS=$STATE/runs
+COMMAND=$NAME-command.service
+WARDEN=/var/lib/loop-warden/config.json
+run=''
+
+usage() {
+  cat >&2 <<END
+usage: sudo $NAME run RUN  run the command the owner said Yes to in RUN, or say how it went
+END
+  exit 2
+}
+# Says that nothing ran only where that is sure: the workflow asks again otherwise.
+die() {
+  [[ -z $run || -e $RUNS/$run/started ]] || set -- "$*; nothing ran"
+  say "$NAME: $*" >&2
+  exit 1
+}
+# For the workflow, while some command is at work: how its own ended, or whether it may be that one.
+busy() {
+  if [[ -n $run && -s $RUNS/$run/ended ]]; then
+    result
+    exit
+  fi
+  if [[ -n $run && -e $RUNS/$run/started ]]; then say "RESULT going"; else say "RESULT busy"; fi
+  exit 4
+}
+
+# How the command of `run` ended, and the last it printed, for the workflow.
+result() {
+  local ended=''
+  [[ ! -e $RUNS/$run/ended ]] || ended=$(<"$RUNS/$run/ended")
+  if [[ -z $ended ]] && ! idle; then busy; fi
+  say "RESULT ${ended:-unknown}"
+  say "LOG $RUNS/$run/output"
+  say OUTPUT
+  tail -c 4000 -- "$RUNS/$run/output" | LC_ALL=C tr -c '\t\n -~' '?'
+}
+# Until systemd has let go of an ended unit too, none can start under its name.
+idle() { [[ $(systemctl show --property LoadState --value "$COMMAND") == not-found ]]; }
+
+# The work itself, in the unit `in_unit` starts.
+inside() {
+  run=$1
+  local at=$RUNS/$1 agreed=$STATE/agreed minutes words
+  if [[ -e $at/started ]]; then
+    result
+    return
+  fi
+  idle || busy
+  # The warden says why not, on the line before.
+  runuser -u loop-warden -- env -i PATH="$PATH" LC_ALL=C \
+    /usr/local/bin/loop-warden root "$run" --config "$WARDEN" </dev/null >"$agreed" 9>&- || die "the warden didn't find a Yes to run"
+  [[ $(json d.machine <"$agreed") == "$(</proc/sys/kernel/hostname)" ]] || die "the card names another server"
+  minutes=$(json d.minutes <"$agreed")
+  [[ $minutes =~ ^[0-9]{1,3}$ ]] || die "the warden's answer isn't a command's"
+
+  rm -rf "${at:?}"
+  install -d -m 0700 "$at" "$at/files"
+  : >"$at/output"
+  # A word a line: the warden lets none hold a line's end.
+  json d.words <"$agreed" >"$at/words"
+  mapfile -t words <"$at/words"
+  cd "$at/files"
+  "$NODE" -e 'const fs = require("node:fs");
+    for (const { name, text } of JSON.parse(fs.readFileSync(0, "utf8")).scripts)
+      fs.writeFileSync(name, text, { flag: "wx", mode: 0o700 });' <"$agreed"
+  json 'd.scripts.map((one) => one.sha256 + "  " + one.name)' <"$agreed" >"$at/digests"
+  [[ ! -s $at/digests ]] || sha256sum --check --strict --quiet "$at/digests" || die "a script isn't the card's"
+
+  # On the disk before the start: whatever happens from here on, it never starts again.
+  : >"$at/started"
+  if ! { find "$at" -exec sync {} + && sync "$RUNS"; }; then
+    rm -f "$at/started"
+    die "couldn't note the start"
+  fi
+  # systemd ends all of the unit's processes with it, by force after 10 seconds.
+  # shellcheck disable=SC2016 # The unit's shell expands these, not this one.
+  systemd-run --quiet --wait --collect --expand-environment=no --unit="$COMMAND" \
+    --description="The command of $run" --working-directory="$at/files" \
+    -p StandardInput=null -p StandardOutput="append:$at/output" -p StandardError="append:$at/output" \
+    -p RuntimeMaxSec="${minutes}min" -p TimeoutStopSec=10s -p KillMode=control-group \
+    -p ExecStopPost="/bin/bash -c 'echo \$SERVICE_RESULT \$EXIT_STATUS >\$0' $at/ended" \
+    /usr/bin/env -i PATH="$PATH" HOME=/root LC_ALL=C.UTF-8 "${words[@]}" </dev/null || true
+  result
+}
+
+# After the work ended in any way: the unit's ExecStopPost.
+after() { prune_logs; }
+
+front() {
+  [[ $# == 2 && $1 == run && $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$ ]] || usage
+  [[ $EUID == 0 ]] || die "run it with sudo"
+  run=$2
+  read_config
+  in_unit "Run a command its owner said Yes to" now "$run"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

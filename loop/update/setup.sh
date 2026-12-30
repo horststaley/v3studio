@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up v3studio-update and v3studio-project, run by the owner as root. See README.md.
+# Sets up v3studio-update, v3studio-project and v3studio-root, run by the owner as root. See README.md.
 #
 #   sudo ./setup.sh
 #
@@ -89,7 +89,9 @@ install -m 0644 "$here/../boxes/image/browser/pins" "$lib/image/browser/"
 # What each project's own workspace is made of, which v3studio-project keeps.
 [[ -e /var/lib/v3studio-project/workspaces.json ]] ||
   install -m 0644 /dev/stdin /var/lib/v3studio-project/workspaces.json <<<'{}'
-for name in v3studio-update v3studio-project; do
+install -d -m 0750 -g "$(id -g "$server_user")" /var/log/v3studio-root
+install -d -m 0700 /var/lib/v3studio-root /var/lib/v3studio-root/runs
+for name in v3studio-update v3studio-project v3studio-root; do
   install -m 0755 "$here/$name" "/usr/local/sbin/$name"
   sudoers=$(mktemp)
   sed "s/^OWNER /$server_user /" "$here/$name.sudoers" >"$sudoers"
@@ -98,4 +100,5 @@ for name in v3studio-update v3studio-project; do
   rm -f "${sudoers:?}"
 done
 visudo --check --quiet
-say "Done. $server_user can now run: sudo v3studio-update COMMIT, and sudo v3studio-project add RUN"
+say "Done. $server_user can now run: sudo v3studio-update COMMIT, sudo v3studio-project add RUN, and" \
+  "sudo v3studio-root run RUN, which runs nothing until you add your phone: loop/update/README.md"

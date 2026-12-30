@@ -1,7 +1,7 @@
 #!/bin/bash -p
 # Puts a commit of main on this machine's V3 Studio server, or goes back to a copy. See README.md.
 # Installed as /usr/local/sbin/v3studio-update by setup.sh, which also sources it for its functions, as
-# v3studio-project does.
+# v3studio-project and v3studio-root do.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 022
@@ -231,7 +231,7 @@ check_units() {
     awk '{ sub(/^\.\//, "loop/", $2); print $2 }' | sort -u)
   [[ -z $changed ]] || die "nothing changed: $commit has other unit or sudo files than those set up here, and" \
     "they need the owner's password (README.md, \"When it stops for a unit or sudo file\"):"$'\n'"$changed"
-  for changed in v3studio-update v3studio-project; do
+  for changed in v3studio-update v3studio-project v3studio-root; do
     cmp -s "$ROOT/versions/$commit/loop/update/$changed" "/usr/local/sbin/$changed" ||
       say "Note: $commit has another $changed than the one installed. loop/update/setup.sh installs it."
   done

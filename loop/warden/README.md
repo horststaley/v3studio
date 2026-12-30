@@ -364,6 +364,28 @@ It prints one line of JSON: the `settings`, and the `app` as GitHub has it: its 
 `installation` on the repo (null when it has none, or a suspended one), and the permissions it `lacks`
 there. On a No, or anything it can't read, it prints nothing, says why on stderr and exits 1.
 
+## A command as root
+
+```sh
+loop-warden root RUN --config FILE
+```
+
+reads whether the owner said Yes to one command as root in a run of `loop-root-command`, and prints that
+command. `v3studio-root run RUN` (`loop/update/README.md`) runs it as `loop-warden`. It is a reader like
+`loop-warden project`, and both take a Yes by one function, `runs::owner_yes`: what a Yes needs to count is
+changed there. Besides, all of these must hold:
+
+- one of the owner's phones signed the Yes (see "Signed answers"), so with no phone added there is none;
+- the answer's time, as V3 Studio stamped it, is at most 15 minutes ago and not to come;
+- the question's `data` is `command` and `body` and nothing else, and the command has every field and no
+  other, each of a form a card shows as written and within its limit;
+- `body` is, to the letter, the text the warden writes for that command, with each script whole and its
+  SHA-256.
+
+The text and the limits are the workflow's too, in `loop/workflows/lib/rootCard.ts`, and both sides' tests
+read `tests/root-cards.json`. It prints one line of JSON: the `machine`, the `words`, the `scripts` with their
+digests, and the `minutes`. On anything else it prints nothing, says why on stderr and exits 1.
+
 ## The config
 
 Credentials, spending and the gate need `--config FILE`, a JSON file only the warden's user can
@@ -772,7 +794,7 @@ v3studio signed yes 1
 and so on. The length comes first, so no text can pass for two, or for the next one. A question whose title
 or body isn't text, whose choices aren't a list of texts, or whose choices don't hold the answer has no such
 bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
-a signed Yes must hold that data to the body, to the letter, as `project` does.
+a signed Yes must hold that data to the body, to the letter, as `root` does.
 
 The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is
 beside it as `signedAt`. A key is its 65-byte uncompressed point, as lower-case hex. `ring` checks the one with

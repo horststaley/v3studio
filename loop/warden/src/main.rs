@@ -35,6 +35,11 @@ const USAGE: &str =
   As the warden's own user: print the settings of the project the owner said Yes to in RUN, and
   what the App may do in its repo, or say why there are none. Changes nothing.
 
+       loop-warden root RUN --config FILE
+
+  As the warden's own user: print the command the owner said Yes to as root in RUN, or say why
+  there is none. Changes nothing.
+
        loop-warden phone add CODE [--config FILE]
        loop-warden phone list [--config FILE]
        loop-warden phone remove CODE [--config FILE]
@@ -82,18 +87,24 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args.first().is_some_and(|word| word == "project") {
+    if let Some(what @ ("project" | "root")) = args.first().map(String::as_str) {
         let [_, run, option, config] = args.as_slice() else {
-            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            eprintln!("loop-warden: expected {what} RUN --config FILE\n{USAGE}");
             return ExitCode::from(2);
         };
         if option != "--config" {
-            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            eprintln!("loop-warden: expected {what} RUN --config FILE\n{USAGE}");
             return ExitCode::from(2);
         }
-        return match Config::load(Path::new(config))
-            .and_then(|config| loop_warden::project::report(&config, run))
-        {
+        let path = Path::new(config);
+        let report = Config::load(path).and_then(|config| {
+            if what == "root" {
+                loop_warden::root::report(&config, &Phones::load(path)?, run)
+            } else {
+                loop_warden::project::report(&config, run)
+            }
+        });
+        return match report {
             Ok(said) => {
                 println!("{said}");
                 ExitCode::SUCCESS

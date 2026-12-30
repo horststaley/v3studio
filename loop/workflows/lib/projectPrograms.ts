@@ -120,19 +120,20 @@ export const fetchAll = async (folder: string) => {
 };
 
 const PROGRAM = "/usr/local/sbin/v3studio-project";
-const root = (args: ReadonlyArray<string>, ms?: number) =>
-  run("sudo", ["-n", PROGRAM, ...args], ms === undefined ? {} : { ms });
+/** Runs one of root's own commands, which sudo lets this user run with no password. */
+export const root = (program: string, args: ReadonlyArray<string>, ms = CALL_MS) =>
+  run("sudo", ["-n", program, ...args], { ms });
 
 const decodeServer = Schema.decodeUnknownOption(Server);
 /** What the server has for projects to pick from; undefined when it can't say. */
 export const list = async () => {
-  const { code, stdout } = await root(["list"]);
+  const { code, stdout } = await root(PROGRAM, ["list"]);
   return code === 0 ? Option.getOrUndefined(decodeServer(jsonOf(stdout))) : undefined;
 };
 
 /** The Ubuntu packages a named workspace has in every image. */
 export const packagesOf = async (workspace: string): Promise<ReadonlyArray<string>> => {
-  const { code, stdout } = await root(["packages", workspace], 5 * CALL_MS);
+  const { code, stdout } = await root(PROGRAM, ["packages", workspace], 5 * CALL_MS);
   if (code !== 0) throw new Error(`The server can't say what the workspace ${workspace} has`);
   return stdout.split("\n").filter((line) => line !== "");
 };
@@ -177,7 +178,11 @@ const NO_YES = /confirmed sessions|outside the owner's apps/;
  * if nothing is. Run again, it goes on.
  */
 export const add = async (runId: string, now = false): Promise<Added> => {
-  const { code, stdout, stderr } = await root(["add", runId, ...(now ? ["--now"] : [])], ADD_MS);
+  const { code, stdout, stderr } = await root(
+    PROGRAM,
+    ["add", runId, ...(now ? ["--now"] : [])],
+    ADD_MS,
+  );
   const all = `${stdout}\n${stderr}`;
   const said = Option.getOrUndefined(decodeSaid(jsonOf(/^RESULT (.+)$/m.exec(stdout)?.[1] ?? "")));
   if (code === 0 && said !== undefined) return { end: "done", ...said };
@@ -204,7 +209,7 @@ export const Built = Schema.Union([
 export type Built = typeof Built.Type;
 /** Has root build and try the workspace the owner said Yes to in `runId`, and change nothing else. */
 export const build = async (runId: string): Promise<Built> => {
-  const { code, stdout, stderr } = await root(["build", runId], BUILD_MS);
+  const { code, stdout, stderr } = await root(PROGRAM, ["build", runId], BUILD_MS);
   const all = `${stdout}\n${stderr}`;
   if (code === 0) return { end: "done" };
   if (code === 4) return { end: "busy" };
@@ -220,7 +225,7 @@ export const Rebuilt = Schema.Union([
 export type Rebuilt = typeof Rebuilt.Type;
 /** Has root build each project's own workspace again whose standard one changed. */
 export const rebuild = async (): Promise<Rebuilt> => {
-  const { code, stdout, stderr } = await root(["rebuild"], BUILD_MS);
+  const { code, stdout, stderr } = await root(PROGRAM, ["rebuild"], BUILD_MS);
   const all = `${stdout}\n${stderr}`;
   if (code === 4) return { end: "busy" };
   // A server without the command, or with an older one, has no such workspace.

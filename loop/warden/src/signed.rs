@@ -34,6 +34,15 @@ pub struct Signers<'a> {
     pub now: u64,
 }
 
+impl Signers<'_> {
+    /// For a question whose kind needs no signature. With these, none counts.
+    pub const NONE: Signers<'static> = Signers {
+        server: "",
+        phones: &[],
+        now: 0,
+    };
+}
+
 /// The bytes that sign `choice` at `signed_at` as the answer to `step`, a question of `run`: the
 /// format's name, then each text after its length in bytes. None when the question isn't all text, or
 /// has no such choice.
