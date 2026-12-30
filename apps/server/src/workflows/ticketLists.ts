@@ -193,7 +193,7 @@ export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
   const sql = yield* SqlClient.SqlClient;
   const own = tickets.tracker === OWN;
   let moved: TicketsMoved = { state: "done" };
-  const may = Effect.fnUntraced(function* (binding: IssueTrackerProjectBinding | undefined) {
+  const look = Effect.fnUntraced(function* (binding: IssueTrackerProjectBinding | undefined) {
     const now = placeOf(binding);
     const isThere = tickets.tracker === GITHUB ? now === undefined : samePlace(now, tickets);
     if (!isThere) {
@@ -217,6 +217,8 @@ export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
     return !isThere;
   });
   const binding = own ? { tracker: OWN, scope: tickets.scope } : null;
-  yield* connections.bindProject({ projectId: project, binding }, may);
+  yield* connections.bindProject({ projectId: project, binding }, (current) =>
+    look(current).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+  );
   return moved;
 });

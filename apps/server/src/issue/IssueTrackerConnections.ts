@@ -12,6 +12,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as SqlError from "effect/sql/SqlError";
 import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
@@ -57,10 +58,12 @@ export class IssueTrackerConnections extends Context.Service<
      * Binds a project to one of an account's scopes, or unbinds it with a null binding. `may` is
      * asked first with the binding it has, and no other call changes that until this one is over.
      */
-    readonly bindProject: <E = never, R = never>(
+    readonly bindProject: (
       input: IssueTrackerBindProjectInput,
-      may?: (current: IssueTrackerProjectBinding | undefined) => Effect.Effect<boolean, E, R>,
-    ) => Effect.Effect<void, IssueTrackerConnectionError | E, R>;
+      may?: (
+        current: IssueTrackerProjectBinding | undefined,
+      ) => Effect.Effect<boolean, SqlError.SqlError>,
+    ) => Effect.Effect<void, IssueTrackerConnectionError>;
   }
 >()("t3/issue/IssueTrackerConnections") {}
 
@@ -463,18 +466,20 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const bind = Effect.fn("IssueTrackerConnections.bindProject")(function* <E, R>(
-    input: IssueTrackerBindProjectInput,
-    may: ((current: IssueTrackerProjectBinding | undefined) => Effect.Effect<boolean, E, R>) | null,
-  ) {
-    if (may !== null || input.binding === null) {
+  const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
+    "IssueTrackerConnections.bindProject",
+  )(function* (input, may) {
+    if (may !== undefined || input.binding === null) {
       const current = (yield* bindings
         .list(input.projectId)
         .pipe(
           Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
         )).get(input.projectId);
-      if (may !== null) {
-        if (!(yield* may(current))) return;
+      if (may !== undefined) {
+        const allowed = yield* may(current).pipe(
+          Effect.mapError(secretFailure(anyTracker, "The project could not be moved.")),
+        );
+        if (!allowed) return;
         // Older clients cannot see a project bound with an added account and offer it as unbound;
         // an unbind that does not name the binding's account leaves it alone.
       } else if (current !== undefined && current.accountId !== input.accountId) return;
@@ -491,9 +496,7 @@ const make = Effect.gen(function* () {
     yield* bindings
       .set({ projectId: input.projectId, binding: input.binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
-  });
-  const bindProject: IssueTrackerConnections["Service"]["bindProject"] = (input, may) =>
-    accountLock.withPermits(1)(bind(input, may ?? null));
+  }, accountLock.withPermits(1));
 
   return IssueTrackerConnections.of({ list, connect, bindProject });
 });

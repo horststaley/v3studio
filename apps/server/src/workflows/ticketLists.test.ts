@@ -331,15 +331,15 @@ describe("a project's tickets", () => {
     Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       const [looked, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-      const slow = {
+      const slow: typeof connections = {
         ...connections,
-        bindProject: ((input, may) =>
+        bindProject: (input, may) =>
           connections.bindProject(input, (current) =>
             Deferred.succeed(looked, undefined).pipe(
               Effect.andThen(Deferred.await(go)),
               Effect.andThen(may!(current)),
             ),
-          )) as typeof connections.bindProject,
+          ),
       };
       const input = { project: NEW, tickets: TAIL, from: undefined, labels: [] };
       const moving = yield* Effect.forkChild(moveTickets(slow, input));
