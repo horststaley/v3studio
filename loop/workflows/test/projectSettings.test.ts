@@ -193,6 +193,11 @@ describe("the server's settings with a project added", () => {
       (on) => (on.box.projects[0].checkout = NodePath.dirname(worktrees)),
     ],
     [
+      "its worktrees in another project's folder, written with two slashes",
+      "folder of example/other",
+      (on) => (on.box.projects[0].checkout = NodePath.dirname(worktrees).replace("/", "//")),
+    ],
+    [
       "its folder in that of its worktrees",
       "folder of its own worktrees",
       () => {},
@@ -214,6 +219,18 @@ describe("the server's settings with a project added", () => {
     expect(status).toBe(1);
     expect(stderr).toContain(why);
     expect(files).toEqual({});
+  });
+
+  it("refuses a folder that a link leads into another project's", () => {
+    const on = server();
+    const folder = NodeFS.realpathSync(folderOf(on, agreed()));
+    NodeFS.mkdirSync(NodePath.join(folder, "theirs"));
+    NodeFS.symlinkSync(NodePath.join(folder, "theirs"), NodePath.join(folder, "link"));
+    on.box.projects[0].checkout = NodePath.join(folder, "theirs");
+    // The last folder isn't there yet.
+    const { status, stderr } = plan(on, agreed({ worktrees: NodePath.join(folder, "link/w/new") }));
+    expect(status).toBe(1);
+    expect(stderr).toContain("folder of example/other");
   });
 
   it("names the home as the box's settings write the repository", () => {

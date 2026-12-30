@@ -403,10 +403,13 @@ const onServer = Effect.fn("onServer")(function* (
   }
 });
 
-/** Whether the loop's App reaches the repository now. */
-const reaches = async (repo: string) => {
+/** The loop's App as it is now. The rules name the App that was checked, so another one won't do. */
+const appNow = async ({ settings, app }: Ready) => {
   const machine = loadMachine();
-  return machine !== undefined && (await appOn(machine.github, repo)).reaches ? true : undefined;
+  if (machine === undefined) throw new Error("The workflows' settings on the server are gone");
+  const now = await appOn(machine.github, settings.repo);
+  if (now.id !== app.id) throw new Error("The workflows have another GitHub App by now");
+  return now;
 };
 
 const firstTicketOf = (project: string) =>
@@ -452,7 +455,8 @@ const readBack = Effect.fn("readBack")(function* (
   ) {
     wrong.push("server");
   }
-  if (!("found" in facts.app) || !facts.app.found.reaches) wrong.push("app");
+  const app = "found" in facts.app ? facts.app.found : undefined;
+  if (app?.reaches !== true || app.id !== ready.app.id) wrong.push("app");
   if (!files.filesThere(settings)) wrong.push("files");
   if (
     !files.inList(settings.name) ||
@@ -504,9 +508,10 @@ const fileTicket = Effect.fn("fileTicket")(function* (settings: ProjectSettings)
 /** Has the loop's App let into the repository; whether it is in, and what that came to. */
 const loopsApp = Effect.fn("loopsApp")(function* (
   run: { readonly id: string },
-  { settings: { repo }, repository, installations }: Ready,
+  ready: Ready,
   times: Times,
 ) {
+  const { repo } = ready.settings;
   const app = yield* step.try(
     "app",
     {
@@ -525,16 +530,15 @@ const loopsApp = Effect.fn("loopsApp")(function* (
       },
     },
     asked(async () => {
-      const machine = loadMachine();
-      if (machine === undefined) throw new Error("The workflows' settings on the server are gone");
-      const now = await appOn(machine.github, repo);
-      if (now.reaches || !(await github.letIn(installations.loop, repository.id))) return now;
-      return appOn(machine.github, repo);
+      const now = await appNow(ready);
+      if (now.reaches || !(await github.letIn(ready.installations.loop, ready.repository.id)))
+        return now;
+      return appNow(ready);
     }),
   );
   let isIn = app.outcome === "done" && app.value.reaches;
   if (app.outcome === "done" && !isIn) {
-    const look = () => reaches(repo);
+    const look = async () => (await appNow(ready)).reaches || undefined;
     isIn = (yield* letIn(run, "loop", repo, app.value.slug, times, Schema.Boolean, look)) === true;
   }
   return {

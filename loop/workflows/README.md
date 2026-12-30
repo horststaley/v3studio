@@ -49,8 +49,11 @@ head the warden gated.
    what it held that the new start lacks stays on `<branch>-kept`.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
    each failed job's log ("What a failed job printed", below), and so does a
-   conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
-   head, each in its own agent step `review/<round>/reviewer-<n>` on a different model. A verdict on any
+   conflict with the base, which GitHub runs no CI for. Then the reviewers review that exact
+   head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
+   model: the first one alone, and the next only once the one before found nothing, so a finding
+   ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
+   every run from before there was a choice does. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
    finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
    later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
@@ -503,10 +506,16 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 
 - proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
   run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
-  changes it, with the project's labels; a change is made only if the ticket is still the
+  changes it; a change is made only if the ticket is still the
   project's and open when the owner answers, and still reads as it did when the card asked, so
   an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
-  filed, and a change's title says in a few of the dispatcher's words what changes. The Yes is
+  filed, and a change's title says in a few of the dispatcher's words what changes. A new ticket
+  is filed with the project's labels, as the settings name them then. A changed one gets those it
+  lacks, in a step after the change (`labels`), and keeps every label it has; the card of a ticket
+  that lacks one says so: "Yes also marks it for the workflows, so it can be started." (without
+  the last half for one whose run merged, which starts no more). If the tracker can't set them,
+  the change and the Yes stand, and the run's outcome says that the ticket can't be started until
+  it has them, and why. The Yes is
   kept under `loop/dispatcher/<project>/approved/` with the ticket's address
   and its title and body, and only if the tracker keeps the text the owner saw. A body that
   differs only in list marks (`-`, `*` or `+`), blank lines or spaces at a line's end counts as
@@ -660,10 +669,11 @@ acts for no one.
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
-review doesn't settle (`unsettled/<round>`), what a look of a run's own queues (its ticket edited
-without the owner's Yes, or changed before a merge they said yes to), when all reviews of a round
-are in, with what each reviewer found, and once each time fewer runs than "Tickets at a time"
-are going and no open ticket of the project's labels is left without a run (or with an ended one
+review doesn't settle (`unsettled/<round>`; neither question is told once the dispatcher has put its
+advice under it, as below), what a look of a run's own queues (its ticket edited
+without the owner's Yes, or changed before a merge they said yes to), when the reviews of a round
+are in, with what each reviewer found and who wasn't asked, since a finding ended the round first,
+and once each time fewer runs than "Tickets at a time" are going and no open ticket of the project's labels is left without a run (or with an ended one
 and a Yes given since to the ticket as it reads, which waits for its next run). While fewer are
 going and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
@@ -673,11 +683,17 @@ neither. Its first look at a project only notes the runs as they are, telling no
 but messages left with one, though it tells whether ready tickets wait or none is left.
 
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
-`lib/tellDispatcher.ts`) once every reviewer is done and the PR is read again: a round whose head was
+`lib/tellDispatcher.ts`) once the round's reviews are done and the PR is read again: a round whose head was
 pushed over meanwhile is reviewed again and never told. The run doesn't signal the dispatcher; the
 watcher's next look does, within a minute, so a question the run asks before that look comes in the
 same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
 of its own to look.
+
+That a question is open is no news to a dispatcher that has already put its advice under it. Just
+before each try to send a message (`wake/<n>/<k>/news`) the run leaves out the questions advised on
+since, also in the turn the message waited for, and sends nothing when none of its news is left.
+Advice counts for one asking of a question: the next one, or the same asked again, is told, and so
+is how the run ends once you answered.
 
 It writes to you only when something changed for you: a card that just went up, a merge, a failure
 you should know of, or an answer to what you wrote. Its first sentence says what you have to do, or
@@ -792,8 +808,9 @@ file loads with nothing saved, the server imports the per-project fields from it
 brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
 
 A project's reviewers are the app's too. There they are Reviewer 1, Reviewer 2 and so on, in
-order, each with a model of its own, its reasoning, and whether it looks at pictures. Adding,
-removing and changing one is in the history and can be undone, and at least two stay. A run keeps
+order, each with a model of its own, its reasoning, and whether it looks at pictures. The arrows
+beside one move it up or down; when they take turns, the first one reviews first. Adding,
+removing, moving and changing one is in the history and can be undone, and at least two stay. A run keeps
 the reviewers it started with. Every one of them must approve, and the warden refuses a merge from a
 run with fewer than its `gate.reviewers` (`loop/warden/README.md`), a number only the owner changes,
 on the server.
@@ -831,7 +848,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
-  only when the project comes into the app), `rounds`, `merge_method`, `timeouts` and CI polling.
+  only when the project comes into the app), an optional `review_order` (`turns`, the default, or
+  `together`), `rounds`, `merge_method`, `timeouts` and CI polling.
 - `on: false` has a project come into the app turned off, as the setup's own entries do. It is read only
   then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
@@ -988,7 +1006,9 @@ After a change to the warden's config or policies, `sudo systemctl restart loop-
 `vp run test` from this folder runs the unit tests (briefs, decisions, a fix step's outcome, question bodies, the
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
-the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
+the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
+all at once (over a restart between two, with one that fails, and in a run from before there was a
+choice), the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,

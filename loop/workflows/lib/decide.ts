@@ -143,6 +143,10 @@ export type AfterReviews =
   | { readonly kind: "closed" }
   | { readonly kind: "changes"; readonly findings: ReadonlyArray<Finding & { reviewer: string }> };
 
+/** Whether a reviewer found nothing that holds the merge, on `head` itself. */
+export const approves = (head: string, verdict: Verdict) =>
+  verdict.verdict === "approve" && verdict.head === head;
+
 /**
  * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
  * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
@@ -155,7 +159,7 @@ export const afterReviews = (
 ): AfterReviews => {
   if (now.state !== "open") return { kind: "closed" };
   if (now.head !== head) return { kind: "moved" };
-  if (verdicts.every(({ verdict }) => verdict.verdict === "approve" && verdict.head === head)) {
+  if (verdicts.every(({ verdict }) => approves(head, verdict))) {
     return { kind: "approved" };
   }
   const findings = verdicts.flatMap(({ reviewer, verdict }) => {

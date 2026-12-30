@@ -117,6 +117,19 @@ export const buildTask = (ticket: Ticket) => `Build ${ticket.displayKey}: ${tick
 export const reviewTask = (pr: number, head: string, round: number) =>
   `Review commit ${head.slice(0, 7)} of pull request #${pr}, round ${round}`;
 
+/**
+ * What a reviewer's step says while the others take their turn after it: which of `reviewers`,
+ * from the one at `at`, still wait for it.
+ */
+export const reviewsWaiting = (
+  reviewers: ReadonlyArray<{ readonly name: string }>,
+  at: number,
+  who: (reviewer: string) => string,
+) =>
+  reviewers
+    .slice(at + 1)
+    .map(({ name }) => ({ title: who(name), note: `Waits for reviewer ${at + 1}` }));
+
 /** What a round's reviews, which run at once, are called together. */
 export const reviewsTogether = (reviews: number) => count(reviews, "review", "reviews");
 

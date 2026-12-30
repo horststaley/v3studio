@@ -26,8 +26,19 @@ const checksOf = (warden, repo) => {
   return checks.length === 0 ? null : checks;
 };
 
-/** Whether one of two folders is the other, or lies in it. */
-const overlap = (a, b) => `${a}/`.startsWith(`${b}/`) || `${b}/`.startsWith(`${a}/`);
+/** A folder's own path, however it was written; of one that isn't there yet, by the ones above it. */
+const realPath = (path) => {
+  try {
+    return NodeFS.realpathSync(path);
+  } catch {
+    const up = NodePath.dirname(path);
+    return up === path ? path : NodePath.join(realPath(up), NodePath.basename(path));
+  }
+};
+/** Whether a folder is the other, or lies in it. */
+const within = (folder, other) =>
+  NodePath.join(realPath(folder), "/").startsWith(NodePath.join(realPath(other), "/"));
+const overlap = (a, b) => within(a, b) || within(b, a);
 
 /** What was saved of a project's own workspace, while its images are still that one's. */
 const madeOf = (saved, { repo, images }) => {
@@ -236,7 +247,7 @@ const plan = ({
   let changes = false;
   if (known === undefined) {
     // The launcher finds a project by its worktrees' folder, so none may reach into another's.
-    if (`${entry.checkout}/`.startsWith(`${entry.worktrees}/`))
+    if (within(entry.checkout, entry.worktrees))
       throw new Refusal("The project's folder lies in the folder of its own worktrees.");
     const taken = box.projects.find((one) =>
       [one.worktrees, one.checkout].some((theirs) =>

@@ -7628,6 +7628,8 @@
   "f11cf2d377a54037": [["where"], ["who"], ": sieht sich jetzt Bilder an"],
   "79b3b15f498ece17": [["where"], ["who"], ": sieht sich keine Bilder mehr an"],
   "7678f474636793e8": ["Reviewer ", ["number"], " sieht sich Bilder an"],
+  "e44ced980f101b79": ["Reviewer ", ["number"], " nach oben"],
+  "0b95ffd7915a3ab4": ["Reviewer ", ["number"], " nach unten"],
   "b969e9f2ce8b9130": ["Reviewer ", ["number"], " entfernen"],
   "fe59e0fba1264a7b": "Reasoning",
   "5ab1051442b7314d": "Wähle zuerst ein Modell",

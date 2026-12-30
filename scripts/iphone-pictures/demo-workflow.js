@@ -116,7 +116,11 @@ export const demo = workflow(
         group: "Round 1",
         outcome: () => "Reviewer 1 asked for 2 changes",
       });
-      yield* forever("review/2", { title: "Reviewer 1 is reviewing", group: "Round 2" });
+      yield* forever("review/2", {
+        title: "Reviewer 1 is reviewing",
+        group: "Round 2",
+        waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
+      });
     } else if (kind === "build") {
       yield* ticket(project, "DEMO-22", "Print the bed labels");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });

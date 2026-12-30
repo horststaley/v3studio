@@ -701,6 +701,23 @@ export function WorkflowTimeline(props: {
         </>
       ),
     });
+    for (const one of row.waiting) {
+      items.push({
+        key: `waiting:${one.title}`,
+        startMs: row.startMs,
+        body: (
+          <TimelineRow
+            tone="quiet"
+            palette={palette}
+            name={one.title}
+            aside={null}
+            verb={one.note}
+            verbTone="quiet"
+            time={null}
+          />
+        ),
+      });
+    }
   };
   for (const row of props.rows) addRow(items, row);
   for (const asked of props.loose) {

@@ -7219,6 +7219,8 @@
   "f11cf2d377a54037": [["where"], ["who"], ": tittar nu på bilder"],
   "79b3b15f498ece17": [["where"], ["who"], ": tittar inte längre på bilder"],
   "7678f474636793e8": ["Granskare ", ["number"], " tittar på bilder"],
+  "e44ced980f101b79": ["Flytta granskare ", ["number"], " upp"],
+  "0b95ffd7915a3ab4": ["Flytta granskare ", ["number"], " ned"],
   "b969e9f2ce8b9130": ["Ta bort granskare ", ["number"]],
   "fe59e0fba1264a7b": "Resonemang",
   "5ab1051442b7314d": "Välj en modell först",

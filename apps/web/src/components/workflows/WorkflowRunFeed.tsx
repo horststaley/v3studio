@@ -1055,6 +1055,22 @@ function TimelineRow({
   );
 }
 
+/** Something that waits for the step above it. It has no step of its own yet, so nothing opens. */
+function WaitingRow({ title, note }: WorkflowBeat["waiting"][number]) {
+  return (
+    <div className="flex items-center gap-2.5 py-1.5 pe-2">
+      <StepMark tone="quiet" pulse={false} draw={false} />
+      <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-foreground/75">
+        {title}
+      </span>
+      <span dir="auto" className="max-w-[60%] shrink-0 truncate text-xs text-muted-foreground">
+        {note}
+      </span>
+      <span aria-hidden className="hidden w-3 shrink-0 @2xl/feed:block" />
+    </div>
+  );
+}
+
 /** A part of the run as one line, with what it is doing under its name. A click opens its steps. */
 function SectionRow({
   environmentId,
@@ -1210,7 +1226,8 @@ function BranchBack() {
 
 /**
  * The run as it went, one line per step that took time or involved someone. Steps that ran at once
- * hang off a branch. It never draws what comes next: a run can branch, so the rail just goes on.
+ * hang off a branch. What comes next it draws only where the step under way names what waits for
+ * it: a run can branch, so the rail just goes on.
  */
 function WorkflowTimeline({
   environmentId,
@@ -1435,6 +1452,9 @@ function WorkflowTimeline({
       return;
     }
     items.push({ key: row.name, body: beatRow(row) });
+    for (const one of row.waiting) {
+      items.push({ key: `waiting:${one.title}`, body: <WaitingRow {...one} /> });
+    }
   };
   for (const row of rows) addRow(items, row);
   for (const asked of loose) {

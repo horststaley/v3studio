@@ -9,6 +9,12 @@ export type StepOutcome =
   | { readonly text: string; readonly points?: ReadonlyArray<string> }
   | undefined;
 
+/** Something that waits for a step, as a row under it: "Reviewer 2", "Waits for reviewer 1". */
+export interface StepWaiting {
+  readonly title: string;
+  readonly note: string;
+}
+
 type Bookkeeping<A> = boolean | ((value: A) => boolean);
 
 /**
@@ -27,6 +33,8 @@ export interface StepLabel<A = unknown> {
   readonly task?: string | { readonly text: string; readonly points?: ReadonlyArray<string> };
   /** What steps under the same words that run at once are called together: "2 reviews". */
   readonly together?: string;
+  /** What waits for it to complete, each a row under it until then: "Waits for reviewer 1". */
+  readonly waiting?: ReadonlyArray<StepWaiting>;
   /**
    * The part of the run it belongs to, in words: "Checking the release". Steps in a row under the
    * same section are one row, folded until someone opens it. `stopped` is what that row says once
@@ -49,6 +57,7 @@ export interface LabelStart {
   readonly task: string | null;
   readonly taskPoints: ReadonlyArray<string>;
   readonly together: string | null;
+  readonly waiting: ReadonlyArray<StepWaiting>;
   readonly section: string | null;
   readonly sectionStopped: string | null;
   readonly bookkeeping: boolean;
@@ -61,7 +70,16 @@ export interface LabelEnd {
   readonly bookkeeping: boolean;
 }
 
-const LABEL_OPTIONS = ["title", "group", "task", "together", "section", "bookkeeping", "outcome"];
+const LABEL_OPTIONS = [
+  "title",
+  "group",
+  "task",
+  "together",
+  "waiting",
+  "section",
+  "bookkeeping",
+  "outcome",
+];
 
 /** Refuses a label a workflow file got wrong, as `checkOptions` does: the file is not type-checked. */
 export const checkLabel = (what: string, label: unknown) => {
@@ -70,7 +88,7 @@ export const checkLabel = (what: string, label: unknown) => {
     throw new Error(`${what}'s \`label\` must be an object such as { title: "Reads the ticket" }.`);
   }
   checkOptions(`${what}'s label`, label, LABEL_OPTIONS);
-  const { title, group, task, together, section, bookkeeping, outcome } = label as Record<
+  const { title, group, task, together, waiting, section, bookkeeping, outcome } = label as Record<
     string,
     unknown
   >;
@@ -82,6 +100,11 @@ export const checkLabel = (what: string, label: unknown) => {
     if (value !== undefined && typeof value !== "string") {
       throw new Error(`${what}'s label \`${key}\` must be a string.`);
     }
+  }
+  if (waiting !== undefined && !(Array.isArray(waiting) && waiting.every(isWaiting))) {
+    throw new Error(
+      `${what}'s label \`waiting\` must be a list of { title, note } with both strings.`,
+    );
   }
   if (section !== undefined && typeof section !== "string") {
     if (typeof section === "object" && section !== null) {
@@ -129,6 +152,14 @@ export const checkLabel = (what: string, label: unknown) => {
   }
 };
 
+const isWaiting = (value: unknown): value is StepWaiting =>
+  typeof value === "object" &&
+  value !== null &&
+  "title" in value &&
+  typeof value.title === "string" &&
+  "note" in value &&
+  typeof value.note === "string";
+
 const words = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
 
@@ -157,6 +188,7 @@ export const labelStart = (label: StepLabel<never> | undefined): LabelStart | un
     task: task.text,
     taskPoints: task.points,
     together: label.together ?? null,
+    waiting: label.waiting ?? [],
     section: section?.text ?? null,
     sectionStopped: section?.stopped ?? null,
     bookkeeping: label.bookkeeping === true || typeof label.bookkeeping === "function",
@@ -193,20 +225,22 @@ function attempt<A>(run: () => A): A | undefined {
 /** The cleanup a run's end runs: bookkeeping, unless it fails. */
 export const END_LABEL: StepLabel = { title: "Cleaning up", bookkeeping: true };
 
-const readPoints = (json: string | null): ReadonlyArray<string> => {
+const readList = <A>(json: string | null, is: (value: unknown) => value is A): ReadonlyArray<A> => {
   if (json === null) return [];
   try {
-    const points: unknown = JSON.parse(json);
-    return Array.isArray(points) ? points.filter((point) => typeof point === "string") : [];
+    const list: unknown = JSON.parse(json);
+    return Array.isArray(list) ? list.filter(is) : [];
   } catch {
     return [];
   }
 };
+const isText = (value: unknown): value is string => typeof value === "string";
 
 /** A step row's label, as a run's detail lists it: only the parts it has. */
 export const stepLabelFields = (row: StepRow) => {
-  const points = readPoints(row.points_json);
-  const taskPoints = readPoints(row.task_points_json);
+  const points = readList(row.points_json, isText);
+  const taskPoints = readList(row.task_points_json, isText);
+  const waiting = readList(row.waiting_json, isWaiting);
   return {
     ...(row.title === null ? {} : { title: row.title }),
     ...(row.task === null ? {} : { task: row.task }),
@@ -215,6 +249,7 @@ export const stepLabelFields = (row: StepRow) => {
     ...(points.length === 0 ? {} : { points }),
     ...(row.group_name === null ? {} : { group: row.group_name }),
     ...(row.together === null ? {} : { together: row.together }),
+    ...(waiting.length === 0 ? {} : { waiting }),
     ...(row.section === null ? {} : { section: row.section }),
     ...(row.section_stopped === null ? {} : { sectionStopped: row.section_stopped }),
     ...(row.bookkeeping === null || Number(row.bookkeeping) === 0 ? {} : { bookkeeping: true }),

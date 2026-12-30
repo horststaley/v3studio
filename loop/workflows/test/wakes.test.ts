@@ -10,6 +10,7 @@ import {
   quote,
   sentAt,
   take,
+  takenBy,
   wakeText,
   type WakeEvent,
   watch,
@@ -80,7 +81,11 @@ describe("waking a project's dispatcher", () => {
   it("tells a question by its asking, and one that doesn't settle as such", () => {
     const asks = (name: string, asking: string) =>
       eventOf(run("1", "waiting", { question: { name, title: "Merge?", asking } }));
-    expect(asks("merge/abc", "a1")).toMatchObject({ id: "1/asks/merge/abc/a1", kind: "asks" });
+    expect(asks("merge/abc", "a1")).toMatchObject({
+      id: "1/asks/merge/abc/a1",
+      kind: "asks",
+      question: { name: "merge/abc", asking: "a1" },
+    });
     expect(asks("unsettled/5", "a2")?.kind).toBe("unsettled");
     // Waiting on CI or a sleep wakes nobody.
     expect(eventOf(run("1", "waiting"))).toBeUndefined();
@@ -97,6 +102,10 @@ describe("waking a project's dispatcher", () => {
     expect(first.events.map((event) => event.id)).toEqual(["1/ended", "2/ended"]);
     // A restart between the store's write and the journal's runs the batch again.
     expect(take(first.state, "run-1", 1).events).toEqual(first.events);
+    // Read again as it goes, and no other batch's.
+    expect(takenBy(first.state, "run-1", 1)).toEqual(first.events);
+    expect(takenBy(first.state, "run-1", 2)).toEqual([]);
+    expect(takenBy(first.state, "run-2", 1)).toEqual([]);
     // Taken but never sent, as when its run is cancelled first: the next run takes them.
     expect(take(first.state, "run-2", 1).events).toEqual(first.events);
     const sent = sentAt(first.state, 100, { run: "run-1", n: 1 });
@@ -299,6 +308,33 @@ describe("waking a project's dispatcher", () => {
       kind: "ready",
       detail: "0 of 2 going, 1 waiting",
     });
+  });
+
+  it("says whose turn didn't come in a round that a finding ended", () => {
+    const text = (unasked?: ReadonlyArray<string>) => {
+      const reviews = {
+        round: 2,
+        found: [{ said: "Reviewer 1 (GLM) asked for 1 change", points: ["Rounds twice"] }],
+        ...(unasked === undefined ? {} : { unasked }),
+      };
+      const reviewed: WakeEvent = {
+        id: "r1/reviewed/2",
+        kind: "reviewed",
+        runId: "r1",
+        title: "GEN-1 A made-up ticket",
+        detail: null,
+        status: null,
+        pauses: 0,
+        reviews,
+      };
+      return wakeText("example", [reviewed], { going: 1, number: 2 });
+    };
+    expect(text(["Reviewer 2 (Kimi)", "Reviewer 3 (GPT)"])).toContain(
+      ' has the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". That ended the round before the turn of Reviewer 2 (Kimi), Reviewer 3 (GPT). The run takes it from here.',
+    );
+    expect(text()).toContain(
+      ' has all the reviews of round 2. Reviewer 1 (GLM) asked for 1 change: "Rounds twice". The run takes it from here.',
+    );
   });
 
   it("keeps a round's reviews within a message, however many points its reviewers found", () => {
