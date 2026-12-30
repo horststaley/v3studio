@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::http::{self, Base, encode_segment};
+use crate::phones::OfferedKey;
 use crate::secret::{Matcher, Secret};
 
 /// One step of one run, as V3 Studio has it now.
@@ -293,6 +294,26 @@ impl HttpStudio {
             ));
         }
         Ok(list.steps)
+    }
+
+    /// The keys that apps gave V3 Studio for its owner to add, as it answers them: `phones` holds each
+    /// against the code the owner typed.
+    pub fn phone_keys(&self) -> Result<Vec<OfferedKey>, String> {
+        #[derive(Deserialize)]
+        struct Offered {
+            keys: Vec<OfferedKey>,
+        }
+        let parsed = self
+            .get("/api/workflows/phone-keys", http::MAX_BODY)
+            .map_err(|why| match why {
+                LookupError::NotFound => {
+                    "this V3 Studio passes no phones' keys on; update it first".to_owned()
+                }
+                why => why.to_string(),
+            })?;
+        serde_json::from_value(parsed)
+            .map(|Offered { keys }| keys)
+            .map_err(|_| "V3 Studio's list of phones' keys didn't parse".to_owned())
     }
 
     /// GETs `path`, read up to `limit`, as JSON, refused if any of it quotes the warden's token.

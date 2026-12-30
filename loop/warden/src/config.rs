@@ -16,6 +16,7 @@ use serde::Deserialize;
 use crate::credentials::Credentials;
 use crate::github::{HttpGitHub, RepoName};
 use crate::http::Base;
+use crate::phones::OfferedKey;
 use crate::secret::Secret;
 use crate::studio::HttpStudio;
 use crate::warden::Outside;
@@ -213,6 +214,11 @@ impl Config {
             &key,
         )
         .map_err(|why| format!("{}: {why}", self.github.private_key.display()))
+    }
+
+    /// The phones' keys V3 Studio was given.
+    pub fn phone_keys(&self) -> Result<Vec<OfferedKey>, String> {
+        self.studio()?.phone_keys()
     }
 
     pub(crate) fn studio(&self) -> Result<HttpStudio, String> {
