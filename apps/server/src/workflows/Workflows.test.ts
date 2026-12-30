@@ -4414,6 +4414,54 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a Yes to a kind the owner's phone signs is taken only with a signature", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const open = Effect.fn(function* (kind: string) {
+          const { runId } = yield* workflows.start(
+            "sorter",
+            { tags: [], kind },
+            {
+              idempotencyKey: `${kind}-${yield* workflows.questions.pipe(Effect.map((q) => q.length))}`,
+            },
+          );
+          yield* workflows.waitFor(runId, status("waiting"));
+          return { runId, asking: yield* askingOf(runId, "sort") };
+        });
+        const root = yield* open("root");
+        const login = yield* open("login");
+        const merge = yield* open("merge");
+        const questions = yield* workflows.questions;
+        const marks = new Map(questions.map((question) => [question.runId, question.signed]));
+        assert.isAbove(marks.get(root.runId)?.server.length ?? 0, 0);
+        assert.deepStrictEqual(marks.get(login.runId), marks.get(root.runId));
+        assert.isUndefined(marks.get(merge.runId));
+
+        const refused = yield* workflows
+          .answer(root.runId, "sort", { choice: "Yes", asking: root.asking })
+          .pipe(Effect.flip);
+        assert.include(refused.message, "Answer this on your phone");
+        assert.equal((yield* workflows.questions).length, 3);
+
+        const signature = "30".repeat(70);
+        yield* workflows.answer(root.runId, "sort", {
+          choice: "Yes",
+          asking: root.asking,
+          signature,
+        });
+        yield* workflows.answer(login.runId, "sort", { choice: "No", asking: login.asking });
+        yield* workflows.answer(merge.runId, "sort", { choice: "Yes", asking: merge.asking });
+        for (const { runId } of [root, login, merge]) {
+          yield* workflows.waitFor(runId, status("completed"));
+        }
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a question shows what its choices do and its links, wants a reason where asked, and keeps who answered",
   () =>

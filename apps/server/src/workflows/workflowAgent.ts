@@ -33,6 +33,7 @@ import {
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { UNSIGNED_CHOICE, workflowKindSigned } from "@t3tools/contracts/workflow";
 import { WorkflowAgentRole } from "@t3tools/contracts/orchestrationV2";
 import { checkLabel, labelStart, type StepLabel } from "./stepLabel.ts";
 
@@ -681,6 +682,8 @@ export type AskAnswer<Choice extends string> = {
   readonly answeredAt?: string;
   /** The asking of the question it answers: a question asked again is a new asking. */
   readonly asking?: string;
+  /** The owner's phone's, for a kind of question that needs one. Only the loop's warden checks it. */
+  readonly signature?: string;
 };
 
 const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout", "label"];
@@ -692,6 +695,7 @@ const answeredFields = {
   answeredBySession: Schema.optional(Schema.String),
   answeredAt: Schema.optional(Schema.String),
   asking: Schema.optional(Schema.String),
+  signature: Schema.optional(Schema.String),
 };
 const givenReason = Schema.String.check(Schema.isPattern(/\S/));
 
@@ -811,6 +815,13 @@ export const answerProblem = (request: unknown, value: unknown): string | undefi
   const choice = field(value, "choice");
   const reason = field(value, "reason");
   const details = field(request, "choiceDetails");
+  if (
+    workflowKindSigned(field(request, "kind")) &&
+    choice !== UNSIGNED_CHOICE &&
+    typeof field(value, "signature") !== "string"
+  ) {
+    return "Answer this on your phone, in its newest app: it signs the answer. Only No needs no signature.";
+  }
   if (typeof choice !== "string" || !Array.isArray(details)) return undefined;
   const needed = details.some(
     (detail) => field(detail, "value") === choice && field(detail, "requireReason") === true,

@@ -178,13 +178,19 @@ export function workflowPictureMark(
  * What answers `question` with `choice`, and `reason` unless it is empty. It names the question's
  * asking, so an asking opened since under the same name refuses it. An older server names none.
  */
-export function workflowAnswerInput(question: WorkflowQuestion, choice: string, reason: string) {
+export function workflowAnswerInput(
+  question: WorkflowQuestion,
+  choice: string,
+  reason: string,
+  signature?: string,
+) {
   return {
     runId: question.runId,
     name: question.name,
     asking: question.asking ?? "",
     choice,
     ...(reason === "" ? {} : { reason }),
+    ...(signature === undefined ? {} : { signature }),
   };
 }
 

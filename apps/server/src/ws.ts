@@ -372,6 +372,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 import { PreviewInstallBrowserError } from "@t3tools/contracts/preview";
+import { PhoneKeys } from "./workflows/phoneKeys.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as PushNotifier from "./push/PushNotifier.ts";
 import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
@@ -1341,6 +1342,7 @@ const WORKFLOW_RUNS_WS_RPC_TAGS = [
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAbout,
   WS_METHODS.workflowsAnswer,
+  WS_METHODS.workflowsRegisterPhoneKey,
   WS_METHODS.workflowsStart,
   WS_METHODS.workflowsResume,
   WS_METHODS.workflowsCancel,
@@ -3346,6 +3348,7 @@ export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const workflows = yield* Workflows.Workflows;
       const workflowPictures = yield* WorkflowPictures.WorkflowPictures;
+      const phoneKeys = yield* PhoneKeys;
       const signedInAs = sessionSignedInAs(serverAuth, currentSessionId);
       return WorkflowRunsWsRpcGroup.of({
         [WS_METHODS.workflowsSubscribe]: (input) =>
@@ -3385,6 +3388,7 @@ export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
                 {
                   choice: input.choice,
                   ...(input.reason === undefined ? {} : { reason: input.reason }),
+                  ...(input.signature === undefined ? {} : { signature: input.signature }),
                   asking: input.asking,
                 },
                 answeredBy,
@@ -3392,6 +3396,8 @@ export const layerWorkflowRunsWsRpc = (currentSessionId: AuthSessionId) =>
             ),
             Effect.mapError(toWorkflowRequestError),
           ),
+        [WS_METHODS.workflowsRegisterPhoneKey]: (input) =>
+          phoneKeys.register(currentSessionId, input.publicKey),
         [WS_METHODS.workflowsStart]: (input) =>
           Workflows.startByHand(workflows, input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsResume]: (input) =>

@@ -65,6 +65,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as PushNotifier from "../push/PushNotifier.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as PhoneKeys from "../workflows/phoneKeys.ts";
 import * as WorkflowPictures from "../workflows/WorkflowPictures.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
@@ -462,6 +463,7 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerPushNotifierProvided,
+  PhoneKeys.layer,
   // Pictures from loop boxes: the upload route, the role tools and run reads share it.
   WorkflowPictures.layer,
   layerThreadWorkspaceServiceProvided,

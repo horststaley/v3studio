@@ -1,0 +1,154 @@
+{
+  "phone": {
+    "key": "04037e36c5d3e421d1fd42d1ed5b7babf2860bc92cf9abb430d1a8c946f76e499fe0127cf9982c18da08b877c6f8a3b0550e9b0ed4b53d8bffd6eb5e4b2f84a602",
+    "code": "2HQ0-1T5K-P15J-RTY5-77C1"
+  },
+  "other_phone": {
+    "key": "04e5cc7227ea9ddd246ef9e63dc4c679bf1ab1104a156e323b219226e8374705a4bcc89bd04bc73ea1f211781226c1a320bdb36c014b2445cfa6617508bb214423",
+    "code": "S228-VHN3-KM6P-BT5P-HGMJ"
+  },
+  "examples": [
+    {
+      "name": "a command as root",
+      "server": "garden-server",
+      "run": "run-1",
+      "question": "root",
+      "asking": "0f1e2d3c",
+      "choice": "Run it",
+      "request": {
+        "title": "Run a command as root on garden-server?",
+        "choices": [
+          "Run it",
+          "No"
+        ],
+        "choiceDetails": [
+          {
+            "value": "Run it",
+            "description": "Run it once, exactly as written, with all rights."
+          },
+          {
+            "value": "No",
+            "description": "Nothing runs."
+          }
+        ],
+        "kind": "root",
+        "data": {
+          "command": {
+            "words": [
+              "./restart.sh"
+            ]
+          },
+          "body": "What it does, in the agent's words: Restarts the example service.\n\nOn garden-server, once, exactly this:\n\n```text\n./restart.sh 'a b' --at=7:30\n```\n\nThe script restart.sh, whole:\n\n```text\n#!/bin/bash\n\nsystemctl restart \"$1\"  # 2:lines\n\techo *done*\n```\n\nThis has all of the server's rights."
+        }
+      },
+      "bytes": [
+        "v3studio signed yes 1",
+        "13:garden-server",
+        "5:run-1",
+        "4:root",
+        "8:0f1e2d3c",
+        "6:Run it",
+        "39:Run a command as root on garden-server?",
+        "288:What it does, in the agent's words: Restarts the example service.",
+        "",
+        "On garden-server, once, exactly this:",
+        "",
+        "```text",
+        "./restart.sh 'a b' --at=7:30",
+        "```",
+        "",
+        "The script restart.sh, whole:",
+        "",
+        "```text",
+        "#!/bin/bash",
+        "",
+        "systemctl restart \"$1\"  # 2:lines",
+        "\techo *done*",
+        "```",
+        "",
+        "This has all of the server's rights.",
+        "6:Run it",
+        "49:Run it once, exactly as written, with all rights.",
+        "2:No",
+        "13:Nothing runs.",
+        ""
+      ],
+      "signature": "304402203a4c2aefbe87bdf1a6bac731c6058c53eacf614ed234b7c5aba7b27dd4281cc0022017c10198de89e2c1c5c57ac16a9c48bfd5553643aff7818810ff04f49742b1b8"
+    },
+    {
+      "name": "a login, with a choice that has no description",
+      "server": "garden-server",
+      "run": "run-2",
+      "question": "login",
+      "asking": "77",
+      "choice": "Use it",
+      "request": {
+        "title": "Use a stored login?",
+        "choices": [
+          "Use it",
+          "Use it once",
+          "No"
+        ],
+        "choiceDetails": [
+          {
+            "value": "Use it once",
+            "description": "Then ask again."
+          }
+        ],
+        "kind": "login",
+        "data": {
+          "body": "The login is example.com, for the garden project."
+        }
+      },
+      "bytes": [
+        "v3studio signed yes 1",
+        "13:garden-server",
+        "5:run-2",
+        "5:login",
+        "2:77",
+        "6:Use it",
+        "19:Use a stored login?",
+        "49:The login is example.com, for the garden project.",
+        "6:Use it",
+        "0:",
+        "11:Use it once",
+        "15:Then ask again.",
+        "2:No",
+        "0:",
+        ""
+      ],
+      "signature": "3046022100b0220a963be0df181b98c4282ea6d2872286028686e6e5fa7ab896c145c14c06022100b357f66740dbf6e5602bb52b8d3088e037b3b5f8c4e6e557e880ac831870e33e"
+    }
+  ],
+  "by_the_other_phone": "3044022063782af418ebab0a868b007562a3132538573822be80c10b9fc2dd4a921f0922022046aca88f53da2a0e6482fd5d83b57d61942b30a4254d988f24af6d5a32ceafed",
+  "bodies the phone won't sign": [
+    "",
+    " ",
+    "Two  spaces",
+    "**Bold**",
+    "A `word`",
+    "[a](https://example.com)",
+    "_a_",
+    "# *a*",
+    "<b>a</b>",
+    "a\\b",
+    "One line\nand the next",
+    "Ends with a line\n",
+    "\n\nStarts with one",
+    "One\n\n\n\nTwo",
+    "A caf\u00e9",
+    "Right\u202eleft",
+    "Zero\u200bwidth",
+    "a\rb",
+    "```text\nnever closed",
+    "```text\n\n```",
+    "```sh\nls\n```",
+    "```text\na`b\n```",
+    "```text\na**b\n```",
+    "```text\na__b\n```",
+    "```text\nls\n``` more",
+    "```text\nls\n```\nmore",
+    "````text\nls\n````",
+    "```text\ncaf\u00e9\n```"
+  ]
+}

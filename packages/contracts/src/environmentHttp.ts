@@ -112,7 +112,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { WorkflowRunStepNames, WorkflowRunStepRead } from "./workflow.ts";
+import { PhoneKeyList, WorkflowRunStepNames, WorkflowRunStepRead } from "./workflow.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -823,6 +823,13 @@ class EnvironmentWorkflowsHttpApi extends HttpApiGroup.make("workflows")
       headers: OptionalBearerHeaders,
       params: EnvironmentWorkflowRunParams,
       success: WorkflowRunStepNames,
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("phoneKeys", "/api/workflows/phone-keys", {
+      headers: OptionalBearerHeaders,
+      success: PhoneKeyList,
       error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}

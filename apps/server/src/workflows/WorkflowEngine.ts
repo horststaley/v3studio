@@ -35,6 +35,7 @@ import {
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   type WorkflowStep,
+  workflowKindSigned,
   workflowQuestionKey,
   type WorkflowQuestion,
 } from "@t3tools/contracts/workflow";
@@ -102,6 +103,7 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { END_LABEL, labelStart, stepLabelFields } from "./stepLabel.ts";
 import { WorkflowPictures } from "./WorkflowPictures.ts";
@@ -225,6 +227,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
+  const server = yield* HostProcess.Hostname;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const forge = plainForge(
@@ -1214,6 +1217,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ...(wait.asking === null ? {} : { asking: wait.asking }),
         thread: threads.get(wait.run_id) ?? null,
         ...(isAdvice(given) ? { advice: given } : {}),
+        ...(workflowKindSigned(kind) ? { signed: { server } } : {}),
       };
     });
   });
