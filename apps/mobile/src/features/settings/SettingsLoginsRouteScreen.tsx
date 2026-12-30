@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatRelativeTimeSentence, loginUsedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   LOGIN_FILE_NAME,
   LOGIN_STORE_INSTALL_COMMAND,
   loginFailureText,
   loginLine,
+  loginYesRow,
 } from "@t3tools/client-runtime/state/logins";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { LoginSummary } from "@t3tools/contracts/login";
@@ -19,6 +21,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { loginEnvironment } from "../../state/logins";
 import { useEnvironmentQuery } from "../../state/query";
@@ -92,6 +95,9 @@ function EnvironmentLogins({
   const query = useEnvironmentQuery(loginEnvironment.list({ environmentId, input: {} }));
   const canChange = useAtomValue(loginEnvironment.save.permissionAtom(environmentId));
   const readFile = useAtomCommand(loginEnvironment.file, { reportFailure: false });
+  const endYeses = useAtomCommand(loginEnvironment.endYeses, { reportFailure: false });
+  const now = useNowMinuteMs();
+  const [ending, setEnding] = useState(false);
   const [sharing, setSharing] = useState(false);
   // `null` is the form for a new login.
   const [editing, setEditing] = useState<LoginSummary | null | undefined>(undefined);
@@ -109,6 +115,18 @@ function EnvironmentLogins({
           );
     setSharing(false);
     if (failure !== null) Dialog.alert(gt`Could not save the logins`, failure);
+  };
+
+  const endAll = async () => {
+    setEnding(true);
+    const result = await endYeses({ environmentId, input: {} });
+    setEnding(false);
+    if (result._tag === "Failure") {
+      Dialog.alert(
+        gt`Could not end your Yeses`,
+        loginFailureText(squashAtomCommandFailure(result), m) ?? undefined,
+      );
+    }
   };
 
   const list = query.data;
@@ -156,6 +174,16 @@ function EnvironmentLogins({
       </SettingsSection>
     );
   }
+  const yeses = (list.yeses ?? []).filter(({ until }) => Date.parse(until) > now);
+  const describe = (login: LoginSummary) =>
+    login.lastUse === undefined
+      ? loginLine(login)
+      : `${loginLine(login)}\n${formatRelativeTimeSentence(
+          login.lastUse.at,
+          loginUsedAgo(login.lastUse.thread, login.lastUse.project),
+          m,
+          now,
+        )}`;
   return (
     <>
       <SettingsSection
@@ -169,7 +197,7 @@ function EnvironmentLogins({
               key={login.id}
               icon="key"
               label={login.name}
-              description={loginLine(login)}
+              description={describe(login)}
               {...(login.hasCode ? { detail: gt`2-factor` } : {})}
               onPress={() => setEditing(login)}
             />
@@ -178,7 +206,7 @@ function EnvironmentLogins({
               key={login.id}
               icon="key"
               label={login.name}
-              description={loginLine(login)}
+              description={describe(login)}
               {...(login.hasCode ? { detail: gt`2-factor` } : {})}
             />
           ),
@@ -187,6 +215,25 @@ function EnvironmentLogins({
           <ListActionRow icon="plus" label={gt`Add login`} onPress={() => setEditing(null)} />
         ) : null}
       </SettingsSection>
+      {yeses.length === 0 ? null : (
+        <SettingsSection title={gt`Your Yeses that still hold`}>
+          {yeses.map((yes) => (
+            <ListRowLayout
+              key={[yes.loginId, yes.site, yes.thread, yes.until].join(" ")}
+              {...loginYesRow(yes, list.logins, m, now)}
+            />
+          ))}
+          {canChange ? (
+            <ListActionRow
+              icon="xmark"
+              tone="danger"
+              label={gt`End them all`}
+              loading={ending}
+              onPress={() => void endAll()}
+            />
+          ) : null}
+        </SettingsSection>
+      )}
       <SettingsSection
         footer={gt`Keep a copy elsewhere. Only the recovery key shown when the store was made can open it.`}
       >

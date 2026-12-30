@@ -3,8 +3,10 @@ import {
   type LoginSaveInput,
   LoginStoreError,
   type LoginSummary,
+  type LoginYes,
 } from "@t3tools/contracts/login";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -14,6 +16,7 @@ import { mSource, msg, type M, type Msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { formatExpiresInLabel } from "../relativeTime.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -47,6 +50,15 @@ export function createLoginEnvironmentAtoms<R, E>(
     remove: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:logins:delete",
       tag: WS_METHODS.loginsDelete,
+      scheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(list({ environmentId, input: {} }))),
+    }),
+    /** Ends every Yes that still lets an agent use a login. */
+    endYeses: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:logins:end-yeses",
+      tag: WS_METHODS.loginsEndYeses,
       scheduler,
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) =>
@@ -190,3 +202,25 @@ export function loginProblem(failure: unknown, resolve: M = mSource): LoginProbl
 /** The line under a login's name: "ana@example.com · shop.example, pay.example". */
 export const loginLine = (login: LoginSummary): string =>
   [login.userName, login.sites.join(", ")].filter((part) => part !== "").join(" · ");
+
+/** A Yes that still holds, for a row: which login where, then for whom and how long yet. */
+export const loginYesRow = (
+  { loginId, site, thread, project, until }: LoginYes,
+  logins: ReadonlyArray<LoginSummary>,
+  resolve: M,
+  /** The start of a minute, so the row counts in whole ones. */
+  nowMs: number,
+) => ({
+  label: [logins.find(({ id }) => id === loginId)?.name ?? "", site]
+    .filter((part) => part !== "")
+    .join(" · "),
+  description: [
+    thread,
+    project,
+    formatExpiresInLabel(
+      DateTime.formatIso(DateTime.makeUnsafe(Math.ceil(Date.parse(until) / 60_000) * 60_000)),
+      nowMs,
+      resolve,
+    ),
+  ].join(" · "),
+});

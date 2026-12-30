@@ -1,5 +1,6 @@
 import { LoginFailureReason, LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
 import * as Redacted from "effect/Redacted";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,7 +10,9 @@ import {
   loginLine,
   loginProblem,
   loginSaveInput,
+  loginYesRow,
 } from "./logins.ts";
+import { formatRelativeTimeSentence, loginUsedAgo } from "../relativeTime.ts";
 
 const saved: LoginSummary = {
   id: 7,
@@ -104,4 +107,33 @@ describe("what the pages say", () => {
     expect(loginLine(saved)).toBe("ana@example.com · shop.example.com, pay.example.com:8443");
     expect(loginLine({ ...saved, userName: "" })).toBe("shop.example.com, pay.example.com:8443");
   });
+});
+
+it("tells which Yes still holds, for whom, and how long yet in whole minutes", () => {
+  const yes = {
+    loginId: 7,
+    site: "shop.example.com",
+    thread: "Sort the open orders",
+    project: "Garden tools",
+    until: "2026-12-30T10:04:01.000Z",
+  };
+  const now = Date.parse("2026-12-30T10:00:00.000Z");
+  expect(loginYesRow(yes, [saved], mSource, now)).toEqual({
+    label: "Shop · shop.example.com",
+    description: "Sort the open orders · Garden tools · Expires in 5m",
+  });
+  // Deleted meanwhile: its Yes gives nothing out, but it is still there to end.
+  expect(loginYesRow(yes, [], mSource, now).label).toBe("shop.example.com");
+});
+
+it("tells a login's last use", () => {
+  const now = Date.parse("2026-12-30T10:00:00.000Z");
+  const used = loginUsedAgo("Sort the open orders", "Garden tools");
+  const said = (at: string) => formatRelativeTimeSentence(at, used, mSource, now);
+  expect(said("2026-12-30T09:55:00.000Z")).toBe(
+    "Last used 5m ago by Sort the open orders in Garden tools",
+  );
+  expect(said("2026-12-30T10:00:30.000Z")).toBe(
+    "Last used just now by Sort the open orders in Garden tools",
+  );
 });

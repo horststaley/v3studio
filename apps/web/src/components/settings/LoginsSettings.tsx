@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatRelativeTimeSentence, loginUsedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   LOGIN_FILE_NAME,
   LOGIN_STORE_INSTALL_COMMAND,
@@ -9,6 +10,7 @@ import {
   type LoginProblem,
   loginProblem,
   loginSaveInput,
+  loginYesRow,
 } from "@t3tools/client-runtime/state/logins";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,6 +20,7 @@ import { KeyRoundIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { ensureLocalApi } from "../../localApi";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { loginEnvironment } from "../../state/logins";
@@ -78,6 +81,8 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
   const canChange = useAtomValue(loginEnvironment.save.permissionAtom(environmentId));
   const remove = useAtomCommand(loginEnvironment.remove, { reportFailure: false });
   const readFile = useAtomCommand(loginEnvironment.file, { reportFailure: false });
+  const endYeses = useAtomCommand(loginEnvironment.endYeses, { reportFailure: false });
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   // `null` is the form for a new login.
   const [editing, setEditing] = useState<LoginSummary | null | undefined>(undefined);
 
@@ -92,6 +97,11 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
     const result = await remove({ environmentId, input: { id: login.id } });
     if (result._tag === "Failure")
       failed(gt`Could not delete ${{ login: login.name }}`, squashAtomCommandFailure(result));
+  };
+  const endAll = async () => {
+    const result = await endYeses({ environmentId, input: {} });
+    if (result._tag === "Failure")
+      failed(gt`Could not end your Yeses`, squashAtomCommandFailure(result));
   };
   const downloadFile = async () => {
     const result = await readFile({ environmentId, input: {} });
@@ -145,6 +155,7 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
       </SettingsSection>
     );
   }
+  const yeses = (list.yeses ?? []).filter(({ until }) => Date.parse(until) > now);
   return (
     <>
       <SettingsSection
@@ -180,7 +191,21 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
                   ) : null}
                 </span>
               }
-              description={<span className="wrap-anywhere">{loginLine(login)}</span>}
+              description={
+                <span className="wrap-anywhere">
+                  {loginLine(login)}
+                  {login.lastUse === undefined ? null : (
+                    <span className="block">
+                      {formatRelativeTimeSentence(
+                        login.lastUse.at,
+                        loginUsedAgo(login.lastUse.thread, login.lastUse.project),
+                        m,
+                        now,
+                      )}
+                    </span>
+                  )}
+                </span>
+              }
               control={
                 canChange ? (
                   <div className="flex items-center gap-1">
@@ -207,6 +232,29 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
           ))
         )}
       </SettingsSection>
+      {yeses.length === 0 ? null : (
+        <SettingsSection
+          title={gt`Your Yeses that still hold`}
+          headerAction={
+            canChange ? (
+              <Button size="xs" variant="outline" onClick={() => void endAll()}>
+                <T>End them all</T>
+              </Button>
+            ) : null
+          }
+        >
+          {yeses.map((yes) => {
+            const { label, description } = loginYesRow(yes, list.logins, m, now);
+            return (
+              <SettingsRow
+                key={[yes.loginId, yes.site, yes.thread, yes.until].join(" ")}
+                title={<span className="wrap-anywhere">{label}</span>}
+                description={<span className="wrap-anywhere">{description}</span>}
+              />
+            );
+          })}
+        </SettingsSection>
+      )}
       <SettingsSection {...setting("logins-copy")}>
         <SettingsRow
           title={gt`Download the encrypted file`}

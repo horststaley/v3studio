@@ -233,6 +233,19 @@ export const workflowStartedAgo =
       },
     )}`;
 
+export const loginUsedAgo =
+  (thread: string, project: string): RelativeTimeSentence =>
+  ({ unit, count }) =>
+    msg`Last used ${select(
+      { unit },
+      {
+        now: "just now",
+        minutes: part`${{ count }}m ago`,
+        hours: part`${{ count }}h ago`,
+        other: part`${{ count }}d ago`,
+      },
+    )} by ${{ thread }} in ${{ project }}`;
+
 const secondsLabel = (count: number, resolve: M) =>
   resolve(msg({ context: "seconds, abbreviated" })`${{ count }}s`);
 const minutesLabel = (count: number, resolve: M) =>
