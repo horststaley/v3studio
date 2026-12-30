@@ -14,6 +14,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -36,6 +37,7 @@ const makeHarness = Effect.fnUntraced(function* (
   const runs: string[] = [];
   const asked: string[] = [];
   let looks = 0;
+  let drops = false;
   const session = {
     client: {
       [WS_METHODS.workflowsStart]: (input: WorkflowRunStartInput) =>
@@ -45,12 +47,23 @@ const makeHarness = Effect.fnUntraced(function* (
           return { runId: input.idempotencyKey };
         }),
       [WS_METHODS.workflowsGet]: ({ runId }: { readonly runId: string }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          if (drops) {
+            drops = false;
+            return Effect.fail(
+              new RpcClientError.RpcClientError({
+                reason: new RpcClientError.RpcClientDefect({
+                  message: "socket closed",
+                  cause: new Error("socket closed"),
+                }),
+              }),
+            );
+          }
           const ended = ++looks % 3 === 0;
-          return {
+          return Effect.succeed({
             run: { status: ended ? "skipped" : "running", endedAt: ended ? "now" : null },
             steps: ended ? [{ name: "search", result: answers[runs.indexOf(runId)] }] : [],
-          };
+          });
         }),
     },
   } as unknown as RpcSession;
@@ -97,7 +110,10 @@ const makeHarness = Effect.fnUntraced(function* (
     return yield* Fiber.join(reading);
   });
   const reconnect = SubscriptionRef.set(sessions, Option.some({ ...session }));
-  return { started, runs, asked, registry, atom, read, reconnect, looks: () => looks };
+  const drop = () => {
+    drops = true;
+  };
+  return { started, runs, asked, registry, atom, read, reconnect, drop, looks: () => looks };
 });
 
 describe("a search for tools", () => {
@@ -139,6 +155,18 @@ describe("a search for tools", () => {
       expect(h.looks()).toBe(2);
       yield* h.reconnect;
       expect(yield* Fiber.join(reading)).toEqual(FOUND);
+      expect(h.started).toHaveLength(2);
+      expect(h.runs).toHaveLength(1);
+    }),
+  );
+
+  it.effect("goes on with its run after the socket closed under it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness([FOUND]);
+      h.drop();
+      yield* Effect.flip(h.read);
+      h.registry.refresh(h.atom);
+      expect(yield* h.read).toEqual(FOUND);
       expect(h.started).toHaveLength(2);
       expect(h.runs).toHaveLength(1);
     }),

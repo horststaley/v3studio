@@ -16,7 +16,7 @@ import { msg } from "gt-i18n";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
-import { request } from "../rpc/client.ts";
+import { isRpcClientError, request } from "../rpc/client.ts";
 import type * as EnvironmentSessions from "./environmentSessions.ts";
 import {
   createEnvironmentQueryAtomFamily,
@@ -79,7 +79,9 @@ export const createToolSearchAtoms = <R, E>(
     const answered = Effect.sync(() => keys.delete(name));
     return yield* searchTools(target.environmentId, query, key).pipe(
       Effect.tap(() => answered),
-      Effect.tapError((error) => (isEnvironmentRpcUnavailable(error) ? Effect.void : answered)),
+      Effect.tapError((error) =>
+        isEnvironmentRpcUnavailable(error) || isRpcClientError(error) ? Effect.void : answered,
+      ),
     );
   });
   return createEnvironmentQueryAtomFamily(runtime, {
