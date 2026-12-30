@@ -849,7 +849,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
-  LoginYeses.layer,
+  LoginYeses.layer.pipe(Layer.provide(LoginStore.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -1133,7 +1133,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
-  // One instance, so the route the warden reads knows the changes the WebSocket passes on.
+  // One instance, so the route the warden reads knows the changes and uses the others pass on.
   Layer.provide(Layer.merge(layerIssueService, LoginStore.layer)),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(

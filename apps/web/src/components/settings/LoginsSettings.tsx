@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatRelativeTimeSentence, loginUsedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   LOGIN_FILE_NAME,
   LOGIN_STORE_INSTALL_COMMAND,
@@ -10,6 +9,7 @@ import {
   type LoginProblem,
   loginProblem,
   loginSaveInput,
+  loginUseLine,
   loginYesRow,
 } from "@t3tools/client-runtime/state/logins";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -195,14 +195,7 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
                 <span className="wrap-anywhere">
                   {loginLine(login)}
                   {login.lastUse === undefined ? null : (
-                    <span className="block">
-                      {formatRelativeTimeSentence(
-                        login.lastUse.at,
-                        loginUsedAgo(login.lastUse.thread, login.lastUse.project),
-                        m,
-                        now,
-                      )}
-                    </span>
+                    <span className="block">{loginUseLine(login.lastUse, m, now)}</span>
                   )}
                 </span>
               }

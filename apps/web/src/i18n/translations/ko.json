@@ -12646,7 +12646,7 @@
   "87b26e723e2264c4": ["나, ", ["unit", "select", { "hours": [["count"], "시간 전"], "minutes": [["count"], "분 전"], "now": "방금", "other": [["count"], "일 전"] }]],
   "f1acf6250b2122a1": [["who"], ", ", ["unit", "select", { "hours": [["count"], "시간 전"], "minutes": [["count"], "분 전"], "now": "방금", "other": [["count"], "일 전"] }]],
   "0423fedc1a75d222": [["workflow"], " · ", ["unit", "select", { "hours": [["count"], "시간 전에 시작됨"], "minutes": [["count"], "분 전에 시작됨"], "now": "방금 시작됨", "other": [["count"], "일 전에 시작됨"] }]],
-  "e257ff4a826c0034": ["마지막 사용 ", ["unit", "select", { "hours": [["count"], "시간 전"], "minutes": [["count"], "분 전"], "now": "방금", "other": [["count"], "일 전"] }], ", ", ["project"], "의 ", ["thread"]],
+  "839c3a8a61a11de7": ["마지막 사용 ", ["unit", "select", { "hours": [["count"], "시간 전"], "minutes": [["count"], "분 전"], "now": "방금", "other": [["count"], "일 전"] }]],
   "945d51eefb352167": "게스트가 이 스레드에 메시지를 보냈습니다. 스레드를 미루기 전에 확인하세요.",
   "1e7db752035af50b": "이 스레드는 아직 턴을 시작하는 중입니다. 실행되면 다시 시도하세요.",
   "0a3aced20df43c2c": "T3 Connect에 머신을 추가할까요?",

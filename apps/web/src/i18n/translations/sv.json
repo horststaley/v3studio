@@ -13145,7 +13145,7 @@
   "87b26e723e2264c4": ["av dig, ", ["unit", "select", { "hours": ["för ", ["count"], " h sedan"], "minutes": ["för ", ["count"], " min sedan"], "now": "nyss", "other": ["för ", ["count"], " d sedan"] }]],
   "f1acf6250b2122a1": ["av ", ["who"], ", ", ["unit", "select", { "hours": ["för ", ["count"], " h sedan"], "minutes": ["för ", ["count"], " min sedan"], "now": "nyss", "other": ["för ", ["count"], " d sedan"] }]],
   "0423fedc1a75d222": [["workflow"], " · startade ", ["unit", "select", { "hours": ["för ", ["count"], " h sedan"], "minutes": ["för ", ["count"], " min sedan"], "now": "nyss", "other": ["för ", ["count"], " d sedan"] }]],
-  "e257ff4a826c0034": ["Användes senast ", ["unit", "select", { "hours": ["för ", ["count"], " h sedan"], "minutes": ["för ", ["count"], " min sedan"], "now": "nyss", "other": ["för ", ["count"], " d sedan"] }], " av ", ["thread"], " i ", ["project"]],
+  "839c3a8a61a11de7": ["Användes senast ", ["unit", "select", { "hours": ["för ", ["count"], " h sedan"], "minutes": ["för ", ["count"], " min sedan"], "now": "nyss", "other": ["för ", ["count"], " d sedan"] }]],
   "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
   "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs.",
   "0a3aced20df43c2c": "Lägg till maskin i T3 Connect?",

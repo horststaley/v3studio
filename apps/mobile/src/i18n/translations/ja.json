@@ -7246,7 +7246,7 @@
   "87b26e723e2264c4": ["自分、", ["unit", "select", { "hours": [["count"], "時間前"], "minutes": [["count"], "分前"], "now": "たった今", "other": [["count"], "日前"] }]],
   "f1acf6250b2122a1": [["who"], "、", ["unit", "select", { "hours": [["count"], "時間前"], "minutes": [["count"], "分前"], "now": "たった今", "other": [["count"], "日前"] }]],
   "0423fedc1a75d222": [["workflow"], " · ", ["unit", "select", { "hours": [["count"], "時間前に開始"], "minutes": [["count"], "分前に開始"], "now": "たった今開始", "other": [["count"], "日前に開始"] }]],
-  "e257ff4a826c0034": ["最終使用 ", ["unit", "select", { "hours": [["count"], "時間前"], "minutes": [["count"], "分前"], "now": "たった今", "other": [["count"], "日前"] }], "、", ["project"], " の ", ["thread"]],
+  "839c3a8a61a11de7": ["最終使用 ", ["unit", "select", { "hours": [["count"], "時間前"], "minutes": [["count"], "分前"], "now": "たった今", "other": [["count"], "日前"] }]],
   "a64fc1719e73c34e": "ここから読み上げ",
   "96596a9c1cf43dcc": "読み上げできませんでした",
   "728880184d08afe6": [["speed"], "×"],

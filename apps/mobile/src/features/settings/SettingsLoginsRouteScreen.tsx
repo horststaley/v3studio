@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatRelativeTimeSentence, loginUsedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   LOGIN_FILE_NAME,
   LOGIN_STORE_INSTALL_COMMAND,
   loginFailureText,
   loginLine,
+  loginUseLine,
   loginYesRow,
 } from "@t3tools/client-runtime/state/logins";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -178,12 +178,7 @@ function EnvironmentLogins({
   const describe = (login: LoginSummary) =>
     login.lastUse === undefined
       ? loginLine(login)
-      : `${loginLine(login)}\n${formatRelativeTimeSentence(
-          login.lastUse.at,
-          loginUsedAgo(login.lastUse.thread, login.lastUse.project),
-          m,
-          now,
-        )}`;
+      : `${loginLine(login)}\n${loginUseLine(login.lastUse, m, now)}`;
   return (
     <>
       <SettingsSection

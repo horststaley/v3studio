@@ -7781,7 +7781,7 @@
   "87b26e723e2264c4": ["przez ciebie, ", ["unit", "select", { "hours": [["count"], "h temu"], "minutes": [["count"], "m temu"], "now": "właśnie teraz", "other": [["count"], "d temu"] }]],
   "f1acf6250b2122a1": ["przez ", ["who"], ", ", ["unit", "select", { "hours": [["count"], "h temu"], "minutes": [["count"], "m temu"], "now": "właśnie teraz", "other": [["count"], "d temu"] }]],
   "0423fedc1a75d222": [["workflow"], " · uruchomiono ", ["unit", "select", { "hours": [["count"], "h temu"], "minutes": [["count"], "m temu"], "now": "właśnie teraz", "other": [["count"], "d temu"] }]],
-  "e257ff4a826c0034": ["Ostatnio użyto ", ["unit", "select", { "hours": [["count"], "h temu"], "minutes": [["count"], "m temu"], "now": "właśnie teraz", "other": [["count"], "d temu"] }], " przez ", ["thread"], " w ", ["project"]],
+  "839c3a8a61a11de7": ["Ostatnio użyto ", ["unit", "select", { "hours": [["count"], "h temu"], "minutes": [["count"], "m temu"], "now": "właśnie teraz", "other": [["count"], "d temu"] }]],
   "a64fc1719e73c34e": "Czytaj od tego miejsca",
   "96596a9c1cf43dcc": "Nie udało się przeczytać na głos",
   "728880184d08afe6": [["speed"], "×"],

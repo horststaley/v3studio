@@ -16,7 +16,7 @@ import { mSource, msg, type M, type Msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { formatExpiresInLabel } from "../relativeTime.ts";
+import { formatExpiresInLabel, formatRelativeTimeSentence, lastUsedAgo } from "../relativeTime.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -202,6 +202,14 @@ export function loginProblem(failure: unknown, resolve: M = mSource): LoginProbl
 /** The line under a login's name: "ana@example.com · shop.example, pay.example". */
 export const loginLine = (login: LoginSummary): string =>
   [login.userName, login.sites.join(", ")].filter((part) => part !== "").join(" · ");
+
+/** When a login was last used and for whom: "Last used 5m ago · Sort the orders · Garden". */
+export const loginUseLine = (
+  { at, thread, project }: NonNullable<LoginSummary["lastUse"]>,
+  resolve: M,
+  nowMs: number,
+): string =>
+  [formatRelativeTimeSentence(at, lastUsedAgo, resolve, nowMs), thread, project].join(" · ");
 
 /** A Yes that still holds, for a row: which login where, then for whom and how long yet. */
 export const loginYesRow = (

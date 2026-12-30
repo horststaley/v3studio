@@ -10,9 +10,9 @@ import {
   loginLine,
   loginProblem,
   loginSaveInput,
+  loginUseLine,
   loginYesRow,
 } from "./logins.ts";
-import { formatRelativeTimeSentence, loginUsedAgo } from "../relativeTime.ts";
 
 const saved: LoginSummary = {
   id: 7,
@@ -128,12 +128,12 @@ it("tells which Yes still holds, for whom, and how long yet in whole minutes", (
 
 it("tells a login's last use", () => {
   const now = Date.parse("2026-12-30T10:00:00.000Z");
-  const used = loginUsedAgo("Sort the open orders", "Garden tools");
-  const said = (at: string) => formatRelativeTimeSentence(at, used, mSource, now);
+  const said = (at: string) =>
+    loginUseLine({ at, thread: "Sort the open orders", project: "Garden tools" }, mSource, now);
   expect(said("2026-12-30T09:55:00.000Z")).toBe(
-    "Last used 5m ago by Sort the open orders in Garden tools",
+    "Last used 5m ago · Sort the open orders · Garden tools",
   );
   expect(said("2026-12-30T10:00:30.000Z")).toBe(
-    "Last used just now by Sort the open orders in Garden tools",
+    "Last used just now · Sort the open orders · Garden tools",
   );
 });
