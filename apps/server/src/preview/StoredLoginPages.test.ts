@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { StoredLoginPages } from "./StoredLoginPages.ts";
+
+const opener = {};
+const popup = {};
+const ran = async () => undefined;
+const never = () => false;
+
+const signedIn = () => {
+  const pages = new StoredLoginPages();
+  pages.loaded(opener, "sign-in");
+  pages.close(opener);
+  return pages;
+};
+
+describe("pages a stored login may go into", () => {
+  it("are those no script ran in, until another document loads", async () => {
+    const pages = new StoredLoginPages();
+    expect(pages.isScripted(opener), "a page it hasn't heard of").toBe(true);
+    pages.loaded(opener, "one");
+    expect(pages.isScripted(opener)).toBe(false);
+    await pages.script(ran, never);
+    expect(pages.isScripted(opener)).toBe(true);
+    pages.loaded(opener, "two");
+    expect(pages.isScripted(opener)).toBe(false);
+    // Back to the first one, as a page kept by the browser.
+    pages.loaded(opener, "one");
+    expect(pages.isScripted(opener)).toBe(true);
+  });
+
+  it("are none a script in another tab of the same page can reach", async () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "one");
+    pages.loaded(popup, "popup");
+    await pages.script(ran, never);
+    expect(pages.isScripted(popup)).toBe(true);
+    // The opener's script is still there and could reach the popup's next page.
+    pages.loaded(popup, "popup-2");
+    expect(pages.isScripted(popup)).toBe(true);
+    pages.closed(opener);
+    pages.loaded(popup, "popup-3");
+    expect(pages.isScripted(popup)).toBe(false);
+  });
+
+  it("are no first page of a popup that a script may have opened and changed", async () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "one");
+    await pages.script(ran, never);
+    pages.loaded(opener, "two");
+    pages.loaded(popup, "popup");
+    expect(pages.isScripted(popup)).toBe(true);
+    expect(pages.isScripted(opener)).toBe(false);
+  });
+
+  it("are not the page a script ran in before the browser told of it, nor any once one ran out of time", async () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "one");
+    await pages.script(async () => pages.loaded(opener, "two"), never);
+    expect(pages.isScripted(opener)).toBe(true);
+    await expect(
+      pages.script(
+        () => Promise.reject(new Error("late")),
+        () => true,
+      ),
+    ).rejects.toThrow("late");
+    pages.loaded(opener, "three");
+    expect(pages.isScripted(opener)).toBe(true);
+  });
+});
+
+describe("a page with a stored login", () => {
+  it("refuses scripts, there and from a tab that can reach it, and says when they work again", () => {
+    const pages = signedIn();
+    pages.loaded(popup, "popup");
+    for (const tab of [opener, popup])
+      expect(pages.refusal(tab, "evaluate", { expression: "1" })).toMatch(
+        /typed a stored login.*preview_navigate/,
+      );
+    pages.loaded(opener, "next");
+    for (const tab of [opener, popup])
+      expect(pages.refusal(tab, "evaluate", { expression: "1" })).toBeNull();
+  });
+
+  it.each([
+    ["drag", { source: "aria-ref=a", target: "aria-ref=b" }],
+    ["press", { key: "c", modifiers: ["Control"] }],
+    ["press", { key: "Control+C" }],
+    ["press", { key: "ControlOrMeta+a" }],
+    ["press", { key: "Insert", modifiers: ["Meta"] }],
+    ["click", { locator: "aria-ref=t3-1-e2", button: "middle" }],
+    ["click", { locator: "input[value^=a]" }],
+    ["type", { selector: "input[value^=a]", text: "x" }],
+    ["waitFor", { locator: "input[value^=a]" }],
+    ["scroll", { locator: "aria-ref=e1 >> css=input[value^=a]", deltaY: 1 }],
+  ] as const)("refuses %s with %j", (operation, input) => {
+    const pages = signedIn();
+    expect(pages.refusal(opener, operation, input)).toContain("Everything works again");
+    // A tab beside it has no login in it.
+    pages.loaded(popup, "popup");
+    expect(pages.refusal(popup, operation, input)).toBeNull();
+    pages.loaded(opener, "next");
+    expect(pages.refusal(opener, operation, input)).toBeNull();
+  });
+
+  it.each([
+    ["press", { key: "Enter" }],
+    ["press", { key: "Tab", modifiers: ["Shift"] }],
+    ["click", { locator: "aria-ref=t3-1-e2" }],
+    ["click", { x: 1, y: 2 }],
+    ["type", { locator: "aria-ref=t3-1-e2", text: "x" }],
+    ["waitFor", { text: "Welcome" }],
+    ["navigate", { url: "https://shop.example" }],
+    ["snapshot", {}],
+    ["snapshot", undefined],
+  ] as const)("still takes %s with %j", (operation, input) => {
+    expect(signedIn().refusal(opener, operation, input)).toBeNull();
+  });
+
+  it("is an ordinary one again when nothing was typed", () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "one");
+    pages.close(opener).undo();
+    expect(pages.holdsLogin(opener)).toBe(false);
+    pages.close(opener);
+    // An earlier login is still there.
+    pages.close(opener).undo();
+    expect(pages.holdsLogin(opener)).toBe(true);
+  });
+});

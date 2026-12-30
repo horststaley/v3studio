@@ -31,5 +31,25 @@
       if (field && typeof field.value === "string") push(field.value);
     }
   }
+  // `STORED_LOGIN_VALUES` in ServerBrowserPage.ts: what a stored login typed, wherever the page puts it.
+  const stored = globalThis["__t3PreviewStoredLogin"];
+  if (stored instanceof Set) {
+    for (const value of stored) push(value);
+    const cover = (root) => {
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) cover(element.shadowRoot);
+        const field = element.localName === "input" || element.localName === "textarea";
+        const shown = field
+          ? element.value
+          : [...element.childNodes]
+              .filter((node) => node.nodeType === Node.TEXT_NODE)
+              .map((node) => node.data)
+              .join("");
+        if ([...stored].some((value) => shown.includes(value)))
+          element.style?.setProperty("-webkit-text-security", "disc", "important");
+      }
+    };
+    cover(document);
+  }
   return [...new Set(values.filter((value) => value.trim()))];
 })();

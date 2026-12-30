@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- CDP calls run outside the Effect runtime.
 import type { CDPSession } from "playwright-core";
 
-import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
+import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD, STORED_LOGIN_VALUES } from "./ServerBrowserPage.ts";
 
 // Field rule, the owner's choice: Fill types a value only into a field the page clearly marks
 // for it (autocomplete, or a lone email field in the password's form, or the one password
@@ -146,7 +146,8 @@ const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCo
 /**
  * What both scripts share, run first in the snapshot's isolated world of the main frame in one
  * synchronous turn: the origin it checks is the document's it types into, since a navigation a
- * handler starts can't land before the turn ends. Once one starts, nothing more is typed.
+ * handler starts can't land before the turn ends. Once one starts, nothing more is typed. A script
+ * that sets `covers` has what it types drawn as dots, whatever the page makes of the field.
  */
 const LOGIN_PRELUDE = `
   const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
@@ -311,6 +312,7 @@ const LOGIN_PRELUDE = `
   const sameRun = (a, b) => a.length === b.length && a.every((box, index) => box === b[index]);
   // Weakly held, so a field the page drops takes its value with it.
   const marks = (globalThis[MARKS] ??= new Set());
+  let covers = false;
   const setterOf = (input) =>
     Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView.HTMLInputElement.prototype, "value")
       .set;
@@ -329,6 +331,7 @@ const LOGIN_PRELUDE = `
     typedAny = true;
     // The agent's snapshot reads this world's marks and hides what was filled.
     marks.add(new WeakRef(input));
+    if (covers) input.style.setProperty("-webkit-text-security", "disc", "important");
     input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new view.Event("change", { bubbles: true }));
     return true;
@@ -343,7 +346,7 @@ const LOGIN_PRELUDE = `
 `;
 
 /** Types the values the page clearly marks a field for, and leaves the rest untyped. */
-const FILL_LOGIN_SCRIPT = `function (expected, values) {
+const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
   ${LOGIN_PRELUDE}
   let candidates = recollect();
   // The marked fields: one each, or none. Two marked for one value leave it to a tap.
@@ -433,6 +436,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const field = fields[kind];
     if (typeof value !== "string" || value === "" || !field) continue;
     refusedNow = false;
+    covers = stored === true && kind !== "username";
+    if (covers) (globalThis[${JSON.stringify(STORED_LOGIN_VALUES)}] ??= new Set()).add(value);
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (refusedNow) refused.push(kind);
@@ -805,6 +810,17 @@ const runLoginScript = async (
   }
 };
 
+/**
+ * `fillLogin` for a login the agent asked for, into `document` alone, the main document by loader id.
+ * What it types is drawn as dots and hidden in every snapshot of that document.
+ */
+export const fillStoredLogin = async (
+  cdp: CDPSession,
+  document: string,
+  origin: string,
+  values: LoginValues,
+): Promise<LoginFillResult> => fill(cdp, [origin, values, true], origin, document);
+
 /** After a call that failed: whether the page has since left `origin`, which says why. */
 const leftSite = async (cdp: CDPSession, origin: string) => {
   const now = await siteOf(cdp);
@@ -822,11 +838,18 @@ export const fillLogin = async (
   cdp: CDPSession,
   origin: string,
   values: LoginValues,
+): Promise<LoginFillResult> => fill(cdp, [origin, values], origin);
+
+const fill = async (
+  cdp: CDPSession,
+  args: ReadonlyArray<unknown>,
+  origin: string,
+  document?: string,
 ): Promise<LoginFillResult> => {
-  const answer = await runLoginScript(cdp, FILL_LOGIN_SCRIPT, [origin, values]);
+  const answer = await runLoginScript(cdp, FILL_LOGIN_SCRIPT, args, document);
   if (typeof answer === "object") return asResult(answer.value);
   // A navigation destroys the world mid-call; the page's site now tells whether it left.
-  return (answer === "failed" && (await leftSite(cdp, origin))) || { outcome: "failed" };
+  return (answer !== "silent" && (await leftSite(cdp, origin))) || { outcome: "failed" };
 };
 
 /**

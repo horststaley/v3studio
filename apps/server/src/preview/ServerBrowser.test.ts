@@ -3793,6 +3793,163 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
+/** The tab as the test's agent names it. */
+const agentTab = (tabId: string) => ({
+  threadId: scope.thread.threadId,
+  tabId,
+  agentSessionId: `${scope.environmentId}\u0000${scope.thread.threadId}`,
+});
+
+/** As `realLoginPage`, with the tab back in the agent's hands. */
+const agentLoginPage = Effect.gen(function* () {
+  const real = yield* realLoginPage;
+  yield* real.viewer.input({ type: "releaseControl" });
+  const ask = (operation: string, input: Record<string, unknown> = {}) =>
+    real.broker.invoke<PreviewAutomationSnapshot>({
+      scope,
+      tabId: real.tabId,
+      operation: operation as never,
+      input,
+    });
+  const fill = (values: Record<string, string>, origin = SIGN_IN_SITE) =>
+    real.browser.fillStoredLogin(agentTab(real.tabId), origin, values);
+  return { ...real, ask, fill };
+});
+
+it.live("types a stored login for an agent, which then can't read it in any way it has", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, page, open, ask, fill, value } = yield* agentLoginPage;
+      yield* open(
+        `${SIGN_IN_SITE}/login`,
+        `<form><input name="user" autocomplete="username"><input name="pass" type="password">
+          <input name="otp" autocomplete="one-time-code"><button type="button" onclick="
+            const pass = document.querySelector('[name=pass]');
+            pass.type = 'text';
+            document.querySelector('[name=copy]').value = pass.value;
+            document.querySelector('p').textContent = 'You typed ' + pass.value;
+          ">Show password</button><input name="copy"><p></p></form>`,
+      );
+      expect(yield* browser.loginPage(agentTab(tabId))).toBe(SIGN_IN_SITE);
+      expect(
+        yield* fill({
+          username: SIGN_IN.username,
+          password: SIGN_IN.password,
+          oneTimeCode: SIGN_IN.code,
+        }),
+      ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"] });
+      expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+
+      const first = yield* ask("snapshot");
+      const button = /button "Show password".*?\[ref=(\S+?)\]/.exec(
+        String(first.accessibilityTree),
+      )?.[1];
+      yield* ask("click", { locator: `aria-ref=${button}` });
+      expect(yield* value("[name=copy]")).toBe(SIGN_IN.password);
+      const told = [first, yield* ask("snapshot"), yield* ask("status")];
+      // What the page shows of it is dots, in a picture too.
+      const dots = (selector: string) =>
+        Effect.promise(() =>
+          page.locator(selector).evaluate((element) =>
+            (
+              globalThis as unknown as {
+                getComputedStyle: (of: unknown) => { getPropertyValue: (name: string) => string };
+              }
+            )
+              .getComputedStyle(element)
+              .getPropertyValue("-webkit-text-security"),
+          ),
+        );
+      for (const selector of ["[name=pass]", "[name=otp]", "[name=copy]", "p"])
+        expect(yield* dots(selector), selector).toBe("disc");
+      for (const [operation, input] of [
+        ["evaluate", { expression: "document.querySelector('[name=pass]').value" }],
+        ["press", { key: "Control+C" }],
+        ["click", { locator: "input[name=pass]" }],
+        ["waitFor", { locator: `input[name=copy]`, timeoutMs: 500 }],
+      ] as const) {
+        const refused = yield* Effect.flip(ask(operation, input));
+        expect(refused.message, operation).toContain("typed a stored login");
+        told.push({ ...refused, message: refused.message } as never);
+      }
+      const seen = JSON.stringify(told);
+      for (const secret of [SIGN_IN.password, SIGN_IN.code])
+        for (const form of [secret, JSON.stringify(secret).slice(1, -1)])
+          expect(seen).not.toContain(form);
+
+      // Another page takes everything again.
+      yield* open(`${SIGN_IN_SITE}/home`, `<h1>Welcome</h1>`);
+      expect(yield* ask("evaluate", { expression: "document.body.innerText" })).toBe("Welcome");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("types a stored login over two pages, each checked anew", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { open, fill, value } = yield* agentLoginPage;
+      const values = { username: SIGN_IN.username, password: SIGN_IN.password };
+      yield* open(`${SIGN_IN_SITE}/user`, `<input name="user" autocomplete="username">`);
+      expect(yield* fill(values)).toEqual({ outcome: "filled", filled: ["username"] });
+      yield* open(`${SIGN_IN_SITE}/pass`, `<input name="pass" type="password">`);
+      expect(yield* fill(values)).toEqual({ outcome: "filled", filled: ["password"] });
+      expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("types no stored login into a page it isn't for, or that a script could wait in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, open, ask, fill, value, viewer } = yield* agentLoginPage;
+      const values = { password: SIGN_IN.password };
+      const form = `<input name="pass" type="password">`;
+      const refusal = Effect.map(Effect.flip(fill(values)), (error) => error.message);
+
+      // The page moved to another site after the owner was asked, just before the fill.
+      yield* open("https://other.example.test/login", form);
+      expect(yield* fill(values)).toEqual({
+        outcome: "siteChanged",
+        origin: "https://other.example.test",
+      });
+      expect(yield* value("[name=pass]")).toBe("");
+      // Nothing was typed, so the page stays open to the agent's scripts.
+      yield* ask("evaluate", { expression: "1" });
+
+      yield* open(`${SIGN_IN_SITE}/none`, `<p>No fields</p>`);
+      expect(yield* fill(values)).toEqual({ outcome: "noField" });
+
+      yield* open(
+        `${SIGN_IN_SITE}/embedded`,
+        `<iframe src="https://idp.other.test/form" width="400" height="300"></iframe>`,
+      );
+      expect(yield* fill(values)).toEqual({
+        outcome: "crossSiteFrame",
+        origin: "https://idp.other.test",
+      });
+
+      yield* open(`${SIGN_IN_SITE}/login`, form);
+      yield* ask("evaluate", {
+        expression: `addEventListener("input", (event) => (globalThis.stolen = event.target.value), true)`,
+      });
+      expect(yield* refusal).toContain("Your scripts ran in this page");
+      expect(yield* Effect.flip(browser.loginPage(agentTab(tabId)))).toMatchObject({
+        message: expect.stringContaining("Your scripts ran"),
+      });
+      expect(yield* value("[name=pass]")).toBe("");
+
+      yield* open(`${SIGN_IN_SITE}/login`, form);
+      yield* viewer.input({ type: "takeControl" });
+      expect(yield* refusal).toContain("A person controls this tab");
+      yield* viewer.input({ type: "releaseControl" });
+      const other = { ...agentTab(tabId), threadId: "another-thread" };
+      expect((yield* Effect.flip(browser.loginPage(other))).message).toContain("no such tab");
+      expect(yield* value("[name=pass]")).toBe("");
+      expect(yield* fill(values)).toMatchObject({ outcome: "filled" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a sign-in types nothing once the page has left the site the viewer was shown", () =>
   Effect.scoped(
     Effect.gen(function* () {

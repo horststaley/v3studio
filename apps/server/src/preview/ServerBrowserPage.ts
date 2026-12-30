@@ -270,6 +270,8 @@ const CATCH_UP_LIMIT_MS = 2_000;
 export const SNAPSHOT_WORLD = "t3-preview";
 /** That world's global holding the fields a sign-in filled, wherever their frame is. */
 export const SIGNED_IN_FIELDS = "__t3PreviewSignedIn";
+/** Its global holding the passwords and codes of stored logins typed into this document. */
+export const STORED_LOGIN_VALUES = "__t3PreviewStoredLogin";
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text,
 // and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
