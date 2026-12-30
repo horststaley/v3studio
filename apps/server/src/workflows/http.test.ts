@@ -19,6 +19,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as WorkflowHttp from "./http.ts";
+import { PhoneKeys } from "./phoneKeys.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import * as Workflows from "./Workflows.ts";
 
@@ -518,6 +519,8 @@ describe("makeStepLister", () => {
   );
 });
 
+const phoneKeys = { keys: [{ publicKey: `04${"ab".repeat(64)}`, name: "A phone" }] };
+
 it.effect("serves the read over HTTP to orchestration:read alone", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -525,6 +528,12 @@ it.effect("serves the read over HTTP to orchestration:read alone", () =>
       const routes = HttpApiBuilder.layer(WorkflowTestApi).pipe(
         Layer.provide(WorkflowHttp.layer),
         Layer.provide(Layer.succeed(WorkflowHttp.WorkflowStepReader, { read, list })),
+        Layer.provide(
+          Layer.succeed(PhoneKeys, {
+            register: () => Effect.void,
+            list: Effect.succeed(phoneKeys),
+          }),
+        ),
         Layer.provide(
           Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
             Effect.suspend(() =>
@@ -579,8 +588,13 @@ it.effect("serves the read over HTTP to orchestration:read alone", () =>
       expect((yield* get("/api/workflows/runs/run-2/steps")).status).toBe(404);
       expect((yield* get("/api/workflows/runs/run-1/steps", "POST")).status).toBe(404);
 
+      const keys = yield* get("/api/workflows/phone-keys");
+      expect(yield* Effect.promise(() => keys.json())).toEqual(phoneKeys);
+      expect((yield* get("/api/workflows/phone-keys", "POST")).status).toBe(404);
+
       for (const without of [[], ["orchestration:operate", "settings:write"]] as const) {
         scopes = without;
+        expect((yield* get("/api/workflows/phone-keys")).status).toBe(403);
         expect((yield* get("/api/workflows/runs/run-1/steps/build")).status).toBe(403);
         expect((yield* get("/api/workflows/runs/run-1/steps")).status).toBe(403);
       }

@@ -538,3 +538,71 @@ fn hands_out_credentials_and_logs_no_secret() {
     assert_eq!(asked[0].0, "/api/workflows/runs/run-1/steps/build");
     assert_eq!(asked[0].1, format!("Bearer {studio_token}"));
 }
+
+#[test]
+fn adds_a_phone_by_the_code_it_shows_and_removes_it() {
+    let dir = setup("phones", false).unwrap();
+    let shared: Value = serde_json::from_str(include_str!("signed-yes.json")).unwrap();
+    let (key, code) = (&shared["phone"]["key"], &shared["phone"]["code"]);
+    let code = code.as_str().unwrap();
+    let keys = json!({"keys": [
+        {"publicKey": shared["other_phone"]["key"], "name": "Another phone"},
+        {"publicKey": key, "name": "Pixel 9"},
+    ]});
+    let token = "studio-read-token-0123456789";
+    let studio = fakes::serve_http(move |asked| {
+        let mine = asked.authorization == format!("Bearer {token}")
+            && (asked.method.as_str(), asked.path.as_str()) == ("GET", "/api/workflows/phone-keys");
+        if mine {
+            (200, keys.clone())
+        } else {
+            (404, json!({}))
+        }
+    });
+    let private = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    };
+    let config = json!({
+        "callers": [1],
+        "github": {"client_id": "Iv1.bin", "installations": {"o": 7}, "private_key": "/k.pem"},
+        "studio": {"url": studio, "token": private("studio-token", token)},
+    });
+    private("config.json", &config.to_string());
+    let phone = |words: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+            .arg("phone")
+            .args(words)
+            // A path without a folder, as typed in the config's own.
+            .args(["--config", "config.json"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (
+            done.status.code().unwrap(),
+            String::from_utf8(done.stdout).unwrap(),
+            String::from_utf8(done.stderr).unwrap(),
+        )
+    };
+    assert_eq!(phone(&["list"]).1, "No phone is added.\n");
+    let (status, said, why) = phone(&["add", "0000-0000-0000-0000-0000"]);
+    assert_eq!((status, said.as_str()), (1, ""));
+    assert!(why.contains("nothing was added"), "{why}");
+    let line = format!("{code}  Pixel 9\n");
+    let typed: Vec<String> = code.to_lowercase().split('-').map(str::to_owned).collect();
+    let mut words = vec!["add"];
+    words.extend(typed.iter().map(String::as_str));
+    assert_eq!(phone(&words).1, format!("Added: {line}"));
+    assert_eq!(phone(&["list"]).1, line);
+    let kept = fs::metadata(dir.join("phones.json")).unwrap();
+    assert_eq!(kept.permissions().mode() & 0o777, 0o600);
+    assert_eq!(phone(&["remove", code]).1, format!("Removed: {line}"));
+    assert_eq!(phone(&["remove", code]).0, 1);
+    assert_eq!(phone(&["list"]).1, "No phone is added.\n");
+    for wrong in [&["add"][..], &["list", "all"], &[], &["forget", code]] {
+        assert_eq!(phone(wrong).0, 2, "{wrong:?}");
+    }
+    let _ = fs::remove_dir_all(dir);
+}

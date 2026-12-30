@@ -371,6 +371,14 @@ describe("workflowRunChildren", () => {
 });
 
 describe("readWorkflowQuestion", () => {
+  it("offers only No of a question that the owner's phone signs", () => {
+    const asked = question("r", { title: "Run it?", choices: ["Run it", "no", "No"] });
+    const values = (from: typeof asked) =>
+      readWorkflowQuestion(from).choices.map(({ value }) => value);
+    expect(values(asked)).toEqual(["Run it", "no", "No"]);
+    expect(values({ ...asked, signed: { server: "garden-server" } })).toEqual(["No"]);
+  });
+
   it("reads the title, the choices and the body, and drops parts of another shape", () => {
     expect(
       readWorkflowQuestion(

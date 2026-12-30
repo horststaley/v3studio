@@ -12959,6 +12959,7 @@
   "2d5d62ad8e224d1b": "Questions this project's runs ask you",
   "bc7fe2453e1828ba": "The project's dispatcher advises:",
   "ae7bbff1702ad419": "Show its newer advice",
+  "60c9e070a8061ca9": "Answer this on your phone",
   "bf50224c387c97bf": ["The server says ", { "i": 1, "v": "v" }, " isn't signed in. The workflow's agents may sign in another way."],
   "bb5ccefddbd77421": ["This server has no model that can run in this role (", { "i": 1, "v": "v" }, ")."],
   "d7cd3c0218d1de20": [{ "i": 1, "v": "v" }, " ", "can't run in this role on this server. Pick another model."],

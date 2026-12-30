@@ -179,6 +179,7 @@ import {
 import { WebSocket } from "@effect/platform-node/NodeWS";
 import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts/workflow";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { PhoneKeys } from "./workflows/phoneKeys.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 
@@ -5192,6 +5193,11 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         ]),
     }),
     WorkflowPictures.layer,
+    Layer.succeed(PhoneKeys, {
+      register: (sessionId, publicKey) =>
+        Effect.sync(() => calls.push({ phoneKey: publicKey, sessionId })),
+      list: Effect.succeed({ keys: [] }),
+    }),
     Layer.succeed(
       Workflows.Workflows,
       Workflows.Workflows.of({
@@ -5310,6 +5316,27 @@ it.effect("a session that steers runs starts one under a key of its own", () =>
           idempotencyKey: "client:tap-3",
           title: "nullable, started by hand at 1970-01-01 00:00 UTC",
         },
+      },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("a phone's key is kept for its session, and its signature goes with the answer", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const phone = yield* makeWorkflowClient([AuthOrchestrationOperateScope], calls);
+    const publicKey = `04${"ab".repeat(64)}`;
+    yield* phone[WS_METHODS.workflowsRegisterPhoneKey]({ publicKey });
+    const answer = { runId: "run-1", name: "root", asking: "asking-1", choice: "Run it" };
+    const signature = "30".repeat(70);
+    const signedAt = "2026-12-29T10:00:00Z";
+    yield* phone[WS_METHODS.workflowsAnswer]({ ...answer, signature, signedAt });
+    assert.deepEqual(calls, [
+      { phoneKey: publicKey, sessionId: "workflow-test" },
+      {
+        answer: ["run-1", "root"],
+        value: { choice: "Run it", signature, signedAt, asking: "asking-1" },
+        answeredBy: { label: "Pixel 9", sessionId: "workflow-test" },
       },
     ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),

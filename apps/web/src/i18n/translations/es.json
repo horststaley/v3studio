@@ -13491,6 +13491,7 @@
   "2d5d62ad8e224d1b": "Preguntas que te hacen las ejecuciones de este proyecto",
   "bc7fe2453e1828ba": "El despachador del proyecto aconseja:",
   "ae7bbff1702ad419": "Mostrar su consejo más reciente",
+  "60c9e070a8061ca9": "Responde en tu teléfono",
   "bf50224c387c97bf": ["Según el servidor, ", { "i": 1, "v": "v" }, " no tiene la sesión iniciada. Los agentes del flujo de trabajo pueden iniciar sesión de otra forma."],
   "bb5ccefddbd77421": ["Este servidor no tiene ningún modelo que pueda ejecutarse en este rol (", { "i": 1, "v": "v" }, ")."],
   "d7cd3c0218d1de20": [{ "i": 1, "v": "v" }, " no puede ejecutarse en este rol en este servidor. Elige otro modelo."],

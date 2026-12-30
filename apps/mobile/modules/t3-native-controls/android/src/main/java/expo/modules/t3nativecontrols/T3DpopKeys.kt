@@ -31,12 +31,12 @@ internal object T3DpopKeys {
   /** The private scalar followed by the public point. */
   fun generate(): ByteArray {
     val pair = newKeyPair()
-    val point = (pair.public as ECPublicKey).w
-    return scalar((pair.private as ECPrivateKey).s) +
-      byteArrayOf(UNCOMPRESSED) +
-      scalar(point.affineX) +
-      scalar(point.affineY)
+    return scalar((pair.private as ECPrivateKey).s) + point(pair.public as ECPublicKey)
   }
+
+  /** The 65-byte uncompressed point. */
+  internal fun point(key: ECPublicKey): ByteArray =
+    byteArrayOf(UNCOMPRESSED) + scalar(key.w.affineX) + scalar(key.w.affineY)
 
   // JCA cannot derive a public point, so prove the pair by signing and verifying.
   fun matches(privateKey: ByteArray, publicKey: ByteArray): Boolean {

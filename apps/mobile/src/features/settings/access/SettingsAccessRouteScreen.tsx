@@ -37,6 +37,7 @@ import {
   ENVIRONMENT_MACHINE_SYMBOLS,
   EnvironmentMachineSymbol,
 } from "../../../components/EnvironmentMachineSymbol";
+import { PhoneKeySettings } from "../../signed-yes/PhoneKeySettings";
 import { PermissionTable } from "./PermissionTable";
 import { AccessSettingsSection } from "./AccessSettings";
 import {
@@ -86,6 +87,7 @@ export function SettingsAccessRouteScreen({
       }
       menus={[menu]}
     >
+      <PhoneKeySettings />
       {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
           {environments.length === 1 && offline !== null
