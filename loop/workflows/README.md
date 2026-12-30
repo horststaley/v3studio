@@ -23,7 +23,9 @@ head the warden gated.
   `loop-project-setup` (see "Setting up a project"). `projectFacts.ts` reads what is so,
   `projectRules.ts` decides from it with no call to the world, `projectCard.ts` has the card's one text,
   `projectPrograms.ts` runs `gh`, `git` and root's command, and `projectGitHub.ts` and
-  `projectFiles.ts` make the changes.
+  `projectFiles.ts` make the changes. `projectPackages.ts` reads Ubuntu's list of packages, searches it
+  and suggests some for a project's workspace, and `projectRebuild.ts` holds `loop-workspace-rebuild`,
+  which builds those workspaces again when their standard one changed.
 
 ## A ticket's run
 

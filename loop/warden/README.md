@@ -310,11 +310,11 @@ last five hours, so a report after a restart still settles.
 loop-warden project RUN --config FILE
 ```
 
-reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints
-the settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as
-`loop-warden`, before it changes a file. The command is a reader: it changes nothing, writes no
-record, and doesn't talk to the running warden. The Yes counts by the rules a merge's does (see "The
-owner's answers"), and only when all of these hold:
+reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints the
+settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as `loop-warden`,
+before it changes a file, and so does `build RUN`, before it builds. The command is a reader: it changes
+nothing, writes no record, and doesn't talk to the running warden. The Yes counts by the rules a merge's
+does (see "The owner's answers"), and only when all of these hold:
 
 - the run is one of `loop-project-setup`, and is `running` or `waiting`;
 - its step `setup` is a question of kind `project`, answered `Set up`, from a confirmed session, to

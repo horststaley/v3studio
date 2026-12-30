@@ -266,7 +266,7 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
           outcome: (end) =>
             end.outcome === "done" && end.value.end === "done"
               ? "It is built, and it starts"
-              : "It isn't built",
+              : missed("workspace"),
         },
       },
       asked(() => programs.build(run.id)),

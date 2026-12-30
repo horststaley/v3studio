@@ -166,7 +166,7 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
   need(
     (choices.packages ?? []).length === 0 || server === undefined || server.packages !== undefined,
     "packages",
-    "This server can't add tools to a workspace yet. Run sudo loop/update/setup.sh once in its checkout.",
+    "This server can't add tools to a workspace yet. Set BOX_USER in /etc/v3studio-update.conf, and run sudo loop/update/setup.sh once in its checkout.",
   );
   need(
     server === undefined || lists.sites.some(({ name }) => name === choices.sites),

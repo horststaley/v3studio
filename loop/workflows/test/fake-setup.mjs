@@ -59,7 +59,7 @@ if (program === "sudo") {
     if (says !== "done") {
       end(
         1,
-        `  | packages.sh: Ubuntu has no package called fake\npackages.sh: ${says}\nv3studio-project: the workspace of ${asked.repo} couldn't be built; nothing changed`,
+        `  | packages.sh: Ubuntu has no package called fake\npackages.sh: ${says}\nIt is built already\nv3studio-project: the workspace of ${asked.repo} couldn't be built; nothing changed`,
       );
     }
     change((now) => void now.server.built.push(asked.packages));
