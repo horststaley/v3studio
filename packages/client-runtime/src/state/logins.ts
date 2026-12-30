@@ -137,7 +137,9 @@ function loginSite(text: string): string | null {
     .toLowerCase()
     .replace(/\.(?=:|$)/, "");
   const match = HOST.exec(host);
-  return match === null || Number(match[1] ?? 1) > 65_535 ? null : host;
+  if (match === null || Number(match[1] ?? 1) > 65_535) return null;
+  // A page's address never has its scheme's usual port.
+  return host.replace(/^http:/i.test(text) ? /:80$/ : /:443$/, "");
 }
 
 const MAX_SITES = 10;

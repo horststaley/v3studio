@@ -41,6 +41,16 @@ describe("loginSaveInput", () => {
       "c.example",
     ]);
     expect(sitesOf("router")).toEqual(["router"]);
+    // As a page's address has it: without its scheme's usual port.
+    expect(sitesOf("https://a.example:443/x a.example:443 http://b.example:80")).toEqual([
+      "a.example",
+      "b.example",
+    ]);
+    expect(sitesOf("http://a.example:443 https://b.example:80 c.example:4430")).toEqual([
+      "a.example:443",
+      "b.example:80",
+      "c.example:4430",
+    ]);
   });
 
   it("refuses what no site is", () => {
