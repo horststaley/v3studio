@@ -103,6 +103,7 @@ describe("what a password manager may fill in a card", () => {
       ],
     });
     expect([username?.secret, hidden?.secret]).toEqual([false, true]);
+    expect(secretRequestInputs({ label: "User", kind: "username" })[0]?.secret).toBe(false);
   });
 
   it("takes a hidden value for a password and the shown one beside it for its user name", () => {

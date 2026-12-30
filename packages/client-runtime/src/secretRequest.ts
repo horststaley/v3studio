@@ -71,8 +71,9 @@ export interface SecretRequestInput {
 
 type SecretRequestField = NonNullable<SecretRequestItem["fields"]>[number];
 
-/** A field the agent called a user name is shown unless it says otherwise. */
-const isSecretField = (field: SecretRequestField) => field.secret ?? field.kind !== "username";
+/** A value the agent called a user name is shown unless it says otherwise. */
+const isSecretField = (field: Pick<SecretRequestField, "secret" | "kind">) =>
+  field.secret ?? field.kind !== "username";
 
 /** A kind this build doesn't know is offered nothing, like `key`. */
 function autofillKind(kind: string | undefined, secret: boolean) {
@@ -117,7 +118,7 @@ export function secretRequestInputs(
         label: item.label,
         labelDirection: textDirection(item.label),
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
-        secret: true,
+        secret: isSecretField({ kind: item.kind }),
         optional: false,
         autofill: autofillKind(item.kind, true),
       },

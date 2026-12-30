@@ -1163,7 +1163,7 @@ const RequestSecretFields = Schema.Array(
       description: "true: may be left empty, then missing from `files`.",
     }),
     kind: Schema.optional(RequestSecretKind).annotate({
-      description: "Like the card's. Put username right before password.",
+      description: "As for a card. Put username right before password.",
     }),
   }),
 )
@@ -1198,7 +1198,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   kind: Schema.optional(RequestSecretKind).annotate({
     description:
-      "What a password manager may fill: username, password (sudo too), code (one-time). key, for an API key, token or other non-login secret: nothing. Default: password.",
+      "What a password manager may fill: username, password (sudo too), code (one-time). key, for an API key, token or other non-login secret: nothing. Default: password. With `fields`, set it on each instead.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:

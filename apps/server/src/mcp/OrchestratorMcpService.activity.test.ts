@@ -1380,7 +1380,11 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(asRef.code).toBe("invalid_request");
           expect(asRef.message).not.toContain("482916");
 
-          for (const conflicting of [{ delivery: "secretRef" as const }, { value: "pw" }]) {
+          for (const conflicting of [
+            { delivery: "secretRef" as const },
+            { value: "pw" },
+            { kind: "key" as const },
+          ]) {
             const refused = yield* service
               .requestSecret(makeScope(), {
                 label: "Staging login",

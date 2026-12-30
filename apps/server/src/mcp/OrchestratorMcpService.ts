@@ -3279,6 +3279,13 @@ const make = Effect.gen(function* () {
           '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
         );
       }
+      // Dropping the card's kind here could offer a key to a password manager.
+      if (input.fields !== undefined && input.kind !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          "With `fields`, leave out the card's `kind` and give each field its own.",
+        );
+      }
       const delivery = input.fields === undefined ? input.delivery : "file";
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
