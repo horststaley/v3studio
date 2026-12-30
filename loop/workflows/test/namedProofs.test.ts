@@ -672,6 +672,26 @@ describe("a proof the ticket asks for", () => {
     expect(prompt(ended, "build")).toContain("the run asks the owner whether Aristotle proves");
   });
 
+  it("tells the builder of its files without what a name gives away", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const ended = await runTicket(
+      scenario({
+        agent: (turn) =>
+          turn.step === "dispatch"
+            ? {
+                ...dispatches(),
+                proof: { files: [`src/${secret}.c`], context: [], properties: ["It is right."] },
+              }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toEqual([]);
+    expect(prompt(ended, "build")).toMatch(/whether Aristotle proves ` ?src\/\[removed\]\.c ?`/);
+    expect(ended.world.turns.map((turn) => turn.prompt).join("\n")).not.toContain(secret);
+    expect(comments(ended.world).join("\n")).not.toContain(secret);
+  });
+
   it("leaves out one that names no files, and offers a proof as for any ticket", async () => {
     const ended = await runTicket(
       scenario({

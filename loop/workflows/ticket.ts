@@ -48,6 +48,7 @@ import { packageSearch } from "./lib/projectPackages.ts";
 import { projectProposal } from "./lib/projectProposal.ts";
 import { workspaceRebuild } from "./lib/projectRebuild.ts";
 import { projectSetupWorkflow } from "./lib/projectSetup.ts";
+import * as proof from "./lib/proof.ts";
 import * as proving from "./lib/proving.ts";
 import { rootCommandWorkflow } from "./lib/rootCommand.ts";
 import {
@@ -629,7 +630,7 @@ export const ticket = workflow(
       plan: dispatch.value.plan,
       screens: p.pictures?.paths,
       spec,
-      proves: proofs === undefined ? undefined : asksProof?.files,
+      proves: proofs === undefined ? undefined : asksProof?.files.map(proof.scrub),
     };
     const built = yield* agent("build", {
       ...builderOf(p),
