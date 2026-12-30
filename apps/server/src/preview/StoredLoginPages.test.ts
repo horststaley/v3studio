@@ -196,11 +196,22 @@ describe("what a page says", () => {
     expect(pages.hide(`x${encodeURI(long)}x ${long}`)).toBe("x••••••••x ••••••••");
   });
 
-  it("is as it was when nothing was typed", () => {
+  it("stays hidden for a tab that gets the login while another one's page takes none", () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "no-field");
+    pages.loaded(popup, "sign-in");
+    const none = pages.close(opener, ["secret"]);
+    pages.close(popup, ["secret"]);
+    none.undo();
+    expect([pages.holdsLogin(opener), pages.holdsLogin(popup)]).toEqual([false, true]);
+    expect(pages.hideLine("sent secret")).toBe("sent ••••••••");
+  });
+
+  it("is hidden at the very start, also one that looks like a dot", () => {
     const pages = new StoredLoginPages();
     pages.loaded(opener, "sign-in");
-    pages.close(opener, ["first"]);
-    pages.close(opener, ["first", "second"]).undo();
-    expect(pages.hide("first second")).toBe("•••••••• second");
+    pages.close(opener, ["•"]);
+    for (let time = 0; time < 2; time++)
+      expect(pages.hide("• and •")).toBe("•••••••• and ••••••••");
   });
 });

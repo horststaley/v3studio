@@ -18,7 +18,7 @@ export class StoredLoginPages {
   private readonly scripted = new Set<string>();
   private readonly typed = new Set<string>();
   /**
-   * What was typed, each with its pattern in a text, in memory alone: a page's console lines and
+   * What was typed or was about to be, each with its pattern in a text, in memory alone: a page's console lines and
    * requests are heard of after it is gone.
    */
   private readonly secrets = new Map<string, RegExp>();
@@ -65,20 +65,16 @@ export class StoredLoginPages {
     return document !== undefined && this.typed.has(document);
   }
 
-  /** Closes the tab's document to scripts, before `secrets` go into it; `undo` when none did. */
+  /**
+   * Closes the tab's document to scripts, before `secrets` go into it; `undo` when none did. They stay
+   * hidden all the same, since another of the tabs may be getting them just then.
+   */
   close(tab: object, secrets: ReadonlyArray<string>) {
     const document = this.current.get(tab)!;
     const before = this.typed.has(document);
-    const fresh = secrets.filter((secret) => !this.secrets.has(secret));
-    for (const secret of fresh) this.secrets.set(secret, dottedPattern([secret])!);
+    for (const secret of secrets) this.secrets.set(secret, dottedPattern([secret])!);
     this.typed.add(document);
-    return {
-      document,
-      undo: () => {
-        for (const secret of fresh) this.secrets.delete(secret);
-        if (!before) this.typed.delete(document);
-      },
-    };
+    return { document, undo: () => void (before || this.typed.delete(document)) };
   }
 
   /** What a page of the tabs said, with every password and code typed into one of them as dots. */

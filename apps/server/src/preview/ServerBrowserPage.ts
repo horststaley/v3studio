@@ -454,6 +454,8 @@ export const dottedPattern = (values: ReadonlyArray<string>) => {
     // Force regex compilation for one-byte and two-byte strings now; size errors name every value.
     pattern.test("");
     pattern.test("\u2022");
+    // A match would have the next search start after it.
+    pattern.lastIndex = 0;
   } catch {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
