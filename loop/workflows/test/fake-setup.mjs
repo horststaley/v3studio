@@ -17,16 +17,25 @@ const change = (next) => {
 const input = program === "gh" && args.includes("--input=-") ? NodeFS.readFileSync(0, "utf8") : "";
 const writes = program === "gh" ? !args.includes("--method=GET") : args.includes("add");
 NodeFS.appendFileSync(at("calls.jsonl"), `${JSON.stringify({ program, args, input, writes })}\n`);
+/** The number of the call to hold. The test takes the file away at any time, so it's read in one step. */
+const hold = () => {
+  try {
+    return NodeFS.readFileSync(at("hold"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  }
+};
 if (writes) {
   const nth = NodeFS.readFileSync(at("calls.jsonl"), "utf8")
     .split("\n")
     .filter((line) => line !== "" && JSON.parse(line).writes).length;
   // Its own mark, so a test can tell when a call nobody hears of any more has ended.
-  if (NodeFS.existsSync(at("hold")) && NodeFS.readFileSync(at("hold"), "utf8") === String(nth)) {
+  if (hold() === String(nth)) {
     NodeFS.writeFileSync(at("held"), "");
     process.on("exit", () => NodeFS.rmSync(at("held")));
   }
-  while (NodeFS.existsSync(at("hold")) && NodeFS.readFileSync(at("hold"), "utf8") === String(nth)) {
+  while (hold() === String(nth)) {
     await NodeTimersPromises.setTimeout(10);
   }
 }

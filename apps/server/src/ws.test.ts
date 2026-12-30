@@ -1768,13 +1768,21 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ws-wedge-"));
           const fifos = Array.from({ length: 4 }, (_, index) => NodePath.join(dir, `${index}`));
           NodeChildProcess.execFileSync("mkfifo", fifos);
-          for (const fifo of fifos) NodeFS.open(fifo, "r", () => {});
-          return { dir, fifos };
+          const reads = fifos.map(
+            (fifo) =>
+              new Promise<number>((resolve, reject) => {
+                NodeFS.open(fifo, "r", (error, fd) => (error ? reject(error) : resolve(fd)));
+              }),
+          );
+          return { dir, fifos, reads };
         }),
-        ({ dir, fifos }) =>
-          Effect.sync(() => {
-            // Opening read-write never blocks on Linux and releases the parked reader.
-            for (const fifo of fifos) NodeFS.closeSync(NodeFS.openSync(fifo, "r+"));
+        ({ dir, fifos, reads }) =>
+          Effect.gen(function* () {
+            // Opening read-write never blocks on Linux and releases the parked reader. A worker that
+            // is late still needs it open, or it parks for good and nothing reads a file again.
+            const writers = fifos.map((fifo) => NodeFS.openSync(fifo, "r+"));
+            const readers = yield* Effect.forEach(reads, (read) => Effect.promise(() => read));
+            for (const fd of [...writers, ...readers]) NodeFS.closeSync(fd);
             NodeFS.rmSync(dir, { recursive: true, force: true });
           }),
       );
