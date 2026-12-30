@@ -29,6 +29,8 @@ const draft = {
     { name: "-y", why: "It is an option." },
   ],
 };
+/** The words of `loop/boxes/packages.sh`. */
+const NO_ARCHIVE = "Ubuntu's archive couldn't be read";
 const PICKED = ["g++", "libgtk-4-dev", "xvfb"];
 
 const start = Effect.fn("test.start")(function* (
@@ -304,6 +306,60 @@ describe("setting up a project with a workspace of its own", () => {
           }),
         ),
       );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "builds it again by itself while Ubuntu's archive doesn't answer, on the same Yes",
+    async () => {
+      const s = await setup(
+        (world) => {
+          inC(world);
+          world.server.build = [NO_ARCHIVE, "busy"];
+        },
+        { draft },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const { result, steps } = yield* start(s, workflows);
+            expect(result.state).toBe("ready");
+            expect(steps.filter(({ kind }) => kind === "ask")).toHaveLength(1);
+            expect(commands(s)).toEqual(["build", "build", "build", "add"]);
+            expect(steps.map(({ title }) => title)).toContain(
+              "Ubuntu's archive doesn't answer: waiting a little, then trying again",
+            );
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["the archive stays out", [NO_ARCHIVE, NO_ARCHIVE, NO_ARCHIVE]],
+    ["a build is cut off by it", [`it took longer than 60 minutes: ${NO_ARCHIVE}`]],
+  ])(
+    "says that Ubuntu's archive was out of reach when %s",
+    async (_, build) => {
+      const s = await setup(
+        (world) => {
+          inC(world);
+          world.server.build = [...build];
+        },
+        { draft },
+      );
+      const { result } = await s.run(s.serve((workflows) => start(s, workflows)));
+      expect(partsOf(result)[0]).toMatchObject({
+        title: "Its workspace",
+        state: "missing",
+        text: "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
+        todo: "Start the setup again later with the same choices.",
+      });
+      expect(partsOf(result)[0]?.choice).toBeUndefined();
+      expect(commands(s)).toEqual(build.map(() => "build"));
+      expect(s.writes()).toHaveLength(build.length);
     },
     TIMEOUT,
   );

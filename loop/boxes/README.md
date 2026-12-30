@@ -582,6 +582,10 @@ boxes, never as root, once for each image the project's roles have:
 - **Where they come from:** `main` and `universe` of Ubuntu 24.04, as the archive was at
   `UBUNTU_SNAPSHOT` in `image/browser/pins`. apt checks each package against Ubuntu's signed index. Other
   archives, npm, pip, downloads and services that run as root are not for this.
+- **A short outage of the archive** is waited out: apt tries each failed download again for about five minutes,
+  here and in the browser's and the dispatcher's images. After that the build ends and says that the
+  archive couldn't be read, and the setup in V3 Studio tries again by itself. A name Ubuntu doesn't have
+  fails at once.
 - **Two stages.** The first has a network, which isn't limited to Ubuntu's archive, and only downloads. The
   second installs, which runs the packages' own scripts as root of the build's container, and has no
   network.
@@ -912,6 +916,10 @@ config in a test folder:
   `df`), a build killed midway, the same list again, and removal. Then the workspace of `tests/gtk-app`, a
   small app in C with GTK, whose tests run in it as in a box: no network, an X server and a session bus of
   its own, and the address and leak sanitizers. With an image named by its digest it does so on that one.
+- `tests/archive.sh`, by itself: the dispatcher's image and a workspace, built with rootless podman while a
+  stand-in for Ubuntu's archive (`tests/archive.py`) answers 503 or drops each connection for a minute, once
+  for the index and once for the packages, and then passes on what the real one says. With one that never
+  answers, both end after about five minutes and say why, as does a workspace that is cut off meanwhile.
 - `relay`: the image's entrypoint makes the box's checkout (the branch or a detached HEAD at the
   commit, `origin` the project's repo on GitHub), where the box commits while the project's
   `.git` stays as it was, and runs no program when the folder isn't empty or a name is wrong;
@@ -931,8 +939,8 @@ config in a test folder:
   browser image on it and checks its pinned versions and files, that the plain image has no
   browser, and, in a box with the launcher's own options, that `box-browser selftest` passes,
   the box's shell reaches nothing outside, and nothing reaches the proxy's socket. Without
-  podman, it checks that each of the browser image's downloads is pinned and checked and that
-  apt reads the snapshot alone.
+  podman, it checks that each of the browser image's downloads is pinned and checked, that
+  apt reads the snapshot alone, and that every image waits out a short outage of it.
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 
