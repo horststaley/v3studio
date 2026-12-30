@@ -44,7 +44,6 @@ const { step, agent, sleep, store, within } = T3;
 
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
-/** A watch lasts this long unless the project says otherwise: how often the tab's numbers move. */
 /** What it lasted before watches kept how long they might, for replaying those. */
 const WATCH_BEFORE = "20 minutes";
 /**

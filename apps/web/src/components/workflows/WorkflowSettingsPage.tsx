@@ -146,6 +146,7 @@ import {
   zoneText,
 } from "@t3tools/client-runtime/workflow-settings";
 import { type BriefEdit, WorkflowSettingsBriefPage } from "./WorkflowSettingsBriefPage";
+import { type FolderAsks, FoldersControl } from "./WorkflowSettingsFolders";
 import { WorkflowSettingsMore } from "./WorkflowSettingsMore";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
@@ -621,6 +622,7 @@ function GroupEditor({
                 value={value}
                 project={projectOf(one)}
                 found={foundFor(group, at, field, draft)}
+                asks={at === null ? undefined : { settings: declaration.name, entry: at }}
                 disabled={!canSave || busy || field.confirm}
                 onChange={(next) => {
                   keepMore();
@@ -1220,6 +1222,7 @@ export function FieldControl({
   value,
   project,
   found,
+  asks,
   asksPictures = true,
   disabled,
   onChange,
@@ -1230,6 +1233,8 @@ export function FieldControl({
   readonly project: ProjectId | null;
   /** What the server found it can be, for a field that says it does. */
   readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
+  /** For a field of folders: whose they are. */
+  readonly asks?: FolderAsks | undefined;
   /** Whether a reviewer's switch for pictures shows. */
   readonly asksPictures?: boolean;
   readonly disabled: boolean;
@@ -1326,6 +1331,21 @@ export function FieldControl({
         />
       );
     case "choices":
+      if (field.folders !== undefined) {
+        return asks === undefined ? null : (
+          <FoldersControl
+            // Another entry's folder half added isn't this one's.
+            key={asks.entry}
+            environmentId={environmentId}
+            list={serverEnvironment.workflowSettingsChoices}
+            field={field}
+            asks={asks}
+            value={value}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
       if (field.from !== "tracker-labels") {
         return (
           <MultiChoice

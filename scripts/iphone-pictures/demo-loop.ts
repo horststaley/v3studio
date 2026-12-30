@@ -6,6 +6,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeSqlite from "node:sqlite";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { PROVED, startProofs } from "./demo-proofs.ts";
 import { addChat, clock } from "./demo-dispatcher.ts";
 import { demoTickets } from "./demo-tickets.ts";
 
@@ -123,6 +124,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* fs.makeDirectory(placed);
   yield* fs.copy(path.join(loop, "lib"), path.join(placed, "lib"));
   yield* fs.copy(path.join(loop, "briefs.example"), path.join(placed, "briefs"));
+  const proofs = yield* startProofs(placed);
   const shared = {
     base: "main",
     labels: ["loop"],
@@ -146,19 +148,20 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       // Nothing listens there, so the page says that the spending limit couldn't be read.
       warden: { path: path.join(placed, "no-warden.sock") },
       github: {
-        api: "https://api.github.com",
-        app: { client_id: "made-up", private_key: path.join(placed, "none.pem"), installation: 1 },
+        api: proofs.api,
+        app: { client_id: "made-up", private_key: proofs.key, installation: 1 },
         gate_app: "loop-gate[bot]",
       },
-      aristotle: { cli: path.join(placed, "aristotle"), config: path.join(placed, "aristotle.d") },
+      aristotle: proofs.aristotle,
       projects: {
-        // Two values other than the defaults, which "More" names while it is folded.
+        // A few values other than the defaults, which "More" names while it is folded.
         garden: {
           ...shared,
           project,
           repo: "demo/garden",
           rounds: 5,
           merge_method: "rebase",
+          prove: PROVED,
           checkout,
           worktrees: path.join(baseDir, "worktrees"),
         },
@@ -173,6 +176,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* fs.writeFileString(
     path.join(baseDir, "workflows", "demo.ts"),
     [
+      `import * as loopCards from "./loop/lib/cards.ts";`,
       `import { experimentBody } from "./loop/lib/dispatcherExperiments.ts";`,
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,

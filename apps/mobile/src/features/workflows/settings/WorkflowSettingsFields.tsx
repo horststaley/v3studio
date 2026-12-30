@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   branchNames,
+  folderName,
   modelSlots,
+  savedFolders,
   SPAN_UNITS,
   type SpanUnit,
   spanParts,
@@ -61,6 +63,8 @@ export type FieldTarget = {
   readonly field: string;
   /** For a reviewer: its slot's name, which stays its own as others are added and removed. */
   readonly slot?: string;
+  /** For a field of folders: the one whose choice is changed; none to add another. */
+  readonly folder?: string;
 };
 
 // The native menus pass ids back as text: a value's id is VALUE plus the value, which the
@@ -128,6 +132,7 @@ export function FieldControl(props: ControlProps) {
       if (field.from === "tracker-states") return <TrackerChoice {...props} />;
       return <OptionRow {...props} options={field.options ?? []} problem={null} />;
     case "choices":
+      if (field.folders !== undefined) return <FolderRows {...props} />;
       return <ChoicesRow {...props} />;
     case "model":
       return <ModelRow {...props} label={field.title} />;
@@ -445,6 +450,36 @@ function ChoicesRow({ target, field, value, project, disabled }: ControlProps) {
           <ChoicesGone fromTracker={field.from === "tracker-labels"} />
         </Note>
       ) : null}
+    </>
+  );
+}
+
+/** Folders of the entry's repository, each with what is picked for it on a screen of its own. */
+function FolderRows({ target, field, value, disabled }: ControlProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const saved = savedFolders(value);
+  return (
+    <>
+      <Text textRole="body" className="px-4 pt-3 pb-1 text-foreground">
+        {field.title}
+      </Text>
+      {saved.map(({ folder, name }) => (
+        <PickerRow
+          key={folder}
+          label={folderName(folder, m)}
+          value={name}
+          disabled={disabled}
+          onPress={() => navigation.navigate("WorkflowSettingsFolder", { ...target, folder })}
+        />
+      ))}
+      <PickerRow
+        label={gt`Add a folder`}
+        value={saved.length === 0 ? gt`None` : ""}
+        disabled={disabled}
+        onPress={() => navigation.navigate("WorkflowSettingsFolder", target)}
+      />
     </>
   );
 }
