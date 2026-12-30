@@ -302,6 +302,10 @@ impl HttpStudio {
             &format!("/api/logins/changes/{}", encode_segment(change)),
             http::MAX_BODY,
         )?;
+        // serde takes a struct from an array of its fields too.
+        if !parsed.is_object() {
+            return Err(LookupError::Failed("its answer isn't an object".into()));
+        }
         serde_json::from_value(parsed)
             .map_err(|_| LookupError::Failed("its answer didn't parse".into()))
     }

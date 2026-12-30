@@ -132,6 +132,7 @@ fn everything_else_is_denied_without_the_session() {
             200,
             json!({"change": other, "session": PHONE}),
         ),
+        ("a-list", &[PHONE], 200, json!([CHANGE, PHONE])),
         ("no-change", &[PHONE], 200, json!({"session": PHONE})),
         ("no-session", &[PHONE], 200, json!({"change": CHANGE})),
         (

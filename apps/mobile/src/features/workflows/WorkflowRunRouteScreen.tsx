@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { setupProjectOf, setupRunResult } from "@t3tools/client-runtime/project-setup";
 import { workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   workflowChatOf,
@@ -31,7 +32,8 @@ import {
   workflowStepTitle,
   workflowSubjectOpens,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_PROPOSAL_WORKFLOW, PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -52,6 +54,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Card, reportFailure, workflowRunFeedOf, Details } from "./WorkflowStepCard";
+import { ProjectSetupOutcome } from "./setup/ProjectSetupOutcome";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS } from "./WorkflowsScreen";
 import { WorkflowWakeLog } from "./WorkflowWakeLog";
@@ -230,10 +233,23 @@ function RunBody(props: {
     </Card>
   );
   const ended = run.endedAt !== null;
+  const setupProject = run.workflow === PROJECT_SETUP_WORKFLOW ? setupProjectOf(run) : null;
+  // The setup's page shows what a proposal holds, in words of its own.
+  const showsFields = run.workflow !== PROJECT_PROPOSAL_WORKFLOW;
   // A list sends a large result cut short; the run itself has all of it.
   const result = detail.data?.run.result ?? run.result;
   // What a completed run came to, in its workflow's words, as the web's end card says it.
   const outcome = workflowRunOutcome(run);
+  const cameTo =
+    ended && outcome !== null ? <Text className="text-sm text-foreground">{outcome}</Text> : null;
+  const setupOutcome =
+    ended && setupProject !== null ? (
+      <ProjectSetupOutcome
+        environmentId={environmentId}
+        projectId={ProjectId.make(setupProject)}
+        result={setupRunResult(run, { data: detail.data, problem: detail.error })}
+      />
+    ) : null;
   // A result that is words shows as one plain line when the run gave no outcome, as on the web;
   // its fields only behind "Show details".
   const resultLines = workflowShownResult((run.detail?.trim() ?? "") === "" ? result : null);
@@ -292,6 +308,13 @@ function RunBody(props: {
           <Text className="px-1 text-sm text-foreground-muted">
             {detail.error ?? gt`Loading the run's steps…`}
           </Text>
+          {/* What a setup came to can be gone on from without its steps. */}
+          {detail.error !== null && setupOutcome !== null ? (
+            <View className="gap-4">
+              {cameTo}
+              {setupOutcome}
+            </View>
+          ) : null}
           {/* What waits on a person comes with the run, not its steps, so it stays answerable. */}
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
@@ -344,12 +367,10 @@ function RunBody(props: {
               onPress={() => setAll((shown) => !shown)}
             />
           ) : null}
-          {/* What a completed run came to, in its workflow's words. */}
-          {ended && outcome !== null ? (
-            <Text className="text-sm text-foreground">{outcome}</Text>
-          ) : null}
+          {cameTo}
+          {setupOutcome}
           {/* A result's fields are the workflow's code: they show only behind "Show details". */}
-          {ended && run.status === "completed" && resultSaysMore ? (
+          {ended && setupProject === null && run.status === "completed" && resultSaysMore ? (
             <View className="gap-2 border-t border-border pt-3">
               {resultLines.map((line) => (
                 <Text key={line.value} className="text-sm text-foreground">
@@ -358,7 +379,7 @@ function RunBody(props: {
               ))}
             </View>
           ) : null}
-          {ended && workflowResultBeyondWords(result) ? (
+          {ended && setupProject === null && showsFields && workflowResultBeyondWords(result) ? (
             <Details lines={workflowResultLines(result, m)} />
           ) : null}
         </View>

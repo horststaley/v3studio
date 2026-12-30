@@ -326,6 +326,9 @@ function openIntentView(
 ): CommandPaletteView | null {
   switch (intent?.kind) {
     case "add-project":
+      if (intent.setup?.create) {
+        return { addonIcon: <FolderGit2Icon className={ADDON_ICON_CLASS} />, groups: [] };
+      }
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: ADD_PROJECT_ENTRY_GROUP, label: "", items: [] }],
@@ -631,16 +634,24 @@ function OpenCommandPaletteDialog(props: {
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
   const [pendingBrowseItemValue, setPendingBrowseItemValue] = useState<string | null>(null);
+  // A project added from "Set up a project" opens on that page.
+  const [addProjectSetup] = useState(() =>
+    props.openIntent?.kind === "add-project" ? (props.openIntent.setup ?? null) : null,
+  );
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
+    addProjectSetup?.environmentId ?? null,
   );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
-  } | null>(null);
-  const [newProjectPublishes, setNewProjectPublishes] = useState(false);
+  } | null>(
+    addProjectSetup?.create
+      ? { environmentId: addProjectSetup.environmentId, sourcesEnvironmentId: null }
+      : null,
+  );
+  const [newProjectPublishes, setNewProjectPublishes] = useState(addProjectSetup !== null);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
   const [isCreatingNewProject, setIsCreatingNewProject] = useState(false);
@@ -700,12 +711,23 @@ function OpenCommandPaletteDialog(props: {
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
     return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
   };
+  const openProjectSetup = ({ environmentId, projectId }: ScopedProjectRef) =>
+    navigate({
+      to: "/workflows",
+      search: { env: environmentId, setup: true, project: projectId },
+    });
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
+    if (addProjectSetup !== null) {
+      if (router.latestLocation.pathname === projectOpen.pathname) {
+        await openProjectSetup(projectRef);
+      }
+      return;
+    }
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
       await openProjectNewThread(projectRef);
@@ -1268,7 +1290,7 @@ function OpenCommandPaletteDialog(props: {
     setAddProjectEnvironmentId(environmentId);
     setAddProjectCloneFlow(null);
     setNewProjectFlow({ environmentId, sourcesEnvironmentId });
-    setNewProjectPublishes(false);
+    setNewProjectPublishes(addProjectSetup !== null);
     setNewProjectPublishKind(null);
     pushPaletteView({
       addonIcon: <FolderGit2Icon className={ADDON_ICON_CLASS} />,
@@ -1471,8 +1493,12 @@ function OpenCommandPaletteDialog(props: {
     void navigate({ to: "/settings/connections" });
   };
   const addProjectEntry = resolveAddProjectEntry(
-    addProjectEnvironmentOptions,
-    defaultAddProjectEnvironmentId,
+    addProjectSetup === null
+      ? addProjectEnvironmentOptions
+      : addProjectEnvironmentOptions.filter(
+          (option) => option.environmentId === addProjectSetup.environmentId,
+        ),
+    addProjectSetup?.environmentId ?? defaultAddProjectEnvironmentId,
   );
 
   const openAddProjectFlow = () => {
@@ -2438,6 +2464,11 @@ function OpenCommandPaletteDialog(props: {
           reportProjectFailure(gt`Failed to unarchive project`, result, messages),
         );
       }
+      if (addProjectSetup !== null) {
+        await openProjectSetup(scopeProjectRef(existing.environmentId, existing.id));
+        closeProjectView();
+        return;
+      }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
         closeProjectView();
         return;
@@ -2633,6 +2664,7 @@ function OpenCommandPaletteDialog(props: {
           environmentId: newProjectFlow.environmentId,
           name: newProjectName,
           publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+          openPublished: addProjectSetup !== null,
         },
         (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
       ),

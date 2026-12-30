@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { PROJECT_SETTINGS } from "@t3tools/client-runtime/project-setup";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -84,7 +85,11 @@ import {
 } from "./settingsDraft";
 import { workflowSettingsServers } from "./workflowSettingsServer.logic";
 
-export type WorkflowSettingsParams = { readonly environmentId: string };
+export type WorkflowSettingsParams = {
+  readonly environmentId: string;
+  /** The entry the settings open on; the first when none is named. */
+  readonly entry?: string;
+};
 
 const isSettingsError = Schema.is(WorkflowSettingsError);
 
@@ -131,7 +136,7 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
   const servers = workflowSettingsServers(environments);
   const server = environments.find((entry) => entry.environmentId === environmentId);
   const switchTo = (next: EnvironmentId) =>
-    confirmLeaving(() => navigation.setParams({ environmentId: next }));
+    confirmLeaving(() => navigation.setParams({ environmentId: next, entry: undefined }));
   const canSwitch = servers.some((entry) => entry.environmentId !== environmentId);
   const machineKind = resolveEnvironmentMachineKind(server?.serverConfig ?? null);
   const serverMenu: AppBarMenu = {
@@ -216,6 +221,7 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
               key={`${environmentId}/${group.declaration.name}@${basisOf(group)}`}
               environmentId={environmentId}
               group={group}
+              asked={route.params.entry ?? null}
             />
           ))}
         </ScreenScrollView>
@@ -227,9 +233,12 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
 function GroupForm({
   environmentId,
   group,
+  asked,
 }: {
   readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
+  /** The entry shown until another is picked. */
+  readonly asked: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -259,7 +268,7 @@ function GroupForm({
   const names = Object.keys(draft.values.entries).sort((a, b) =>
     called.entry(a).localeCompare(called.entry(b)),
   );
-  const picked = pickedEntry(names, draft.entry);
+  const picked = pickedEntry(names, draft.entry ?? asked);
   const placed = shownFields(
     placedFields(declaration, picked),
     group.values,
@@ -503,9 +512,15 @@ function GroupForm({
           {noun === undefined ? null : (
             <Button
               tone="secondary"
-              disabled={!canSave || busy}
-              label={gt`Add ${{ noun }}`}
-              onPress={() => askName("")}
+              disabled={declaration.name !== PROJECT_SETTINGS && (!canSave || busy)}
+              label={
+                declaration.name === PROJECT_SETTINGS ? gt`Set up a project` : gt`Add ${{ noun }}`
+              }
+              onPress={() =>
+                declaration.name === PROJECT_SETTINGS
+                  ? navigation.navigate("WorkflowSettingsSetup", { environmentId })
+                  : askName("")
+              }
             />
           )}
           {removable && picked !== null ? (
@@ -798,7 +813,7 @@ function BriefRow({
   );
 }
 
-function FieldBlock({
+export function FieldBlock({
   field,
   value,
   saved,

@@ -35,6 +35,9 @@ export const Route = createFileRoute("/_chat/workflows")({
         ? { definitions: true }
         : {}),
     ...(raw.settings === true || raw.settings === "true" ? { settings: true } : {}),
+    ...(raw.setup === true || raw.setup === "true" ? { setup: true } : {}),
+    // Blank is none, which a project's id can't be made of.
+    project: sliceParam(raw.project)?.trim(),
     ...(typeof raw.entry === "string" ? { entry: raw.entry.slice(0, PARAM_MAX) } : {}),
     ...(typeof raw.brief === "string" ? { brief: raw.brief.slice(0, PARAM_MAX) } : {}),
     // Kept whole: a cut name would open, and save over, a different file.
