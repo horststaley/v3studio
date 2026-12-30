@@ -2,7 +2,13 @@
   {
     "name": "yes-login",
     "press": ["control:Needs you", "Let an agent sign in"],
-    "shows": "control:Yes, for this thread"
+    "shows": "Site: shop.example.com"
+  },
+  {
+    "name": "yes-login-choices",
+    "press": ["control:Needs you", "Let an agent sign in"],
+    "shows": "control:Yes, for this thread",
+    "on": ["duo-open-turned"]
   },
   {
     "name": "yes-login-thread",
@@ -13,18 +19,18 @@
   {
     "name": "yes-key",
     "press": ["control:Needs you", "Give an MCP server"],
-    "shows": "control:Yes, once"
+    "shows": "Site: api.weather.example"
   },
   {
     "name": "yeses-hold",
     "press": ["control:Settings", "control:Logins"],
-    "shows": "control:End them all"
+    "shows": "Your Yeses that still hold"
   },
   {
     "name": "yeses-ended",
     "press": ["control:Settings", "control:Logins", "control:End them all"],
-    "shows": "control:Save the encrypted file",
-    "gone": "End them all",
+    "shows": "Garden shop",
+    "gone": "Your Yeses that still hold",
     "on": ["duo-open", "pro-upright"]
   }
 ]
