@@ -603,6 +603,30 @@ const line = (event: WakeEvent) => {
   }
 };
 
+const COUNTED: Record<WakeEvent["kind"], (count: number) => string> = {
+  ended: (count) => `${count} ${count === 1 ? "run" : "runs"} ended`,
+  failed: (count) => `${count} ${count === 1 ? "run" : "runs"} paused`,
+  asks: (count) => (count === 1 ? "1 run asks you a question" : `${count} runs ask you a question`),
+  unsettled: (count) =>
+    `${count} ${count === 1 ? "review isn't settling" : "reviews aren't settling"}`,
+  reviewed: (count) => `${count} ${count === 1 ? "review" : "reviews"} came in`,
+  answered: (count) => `you answered ${count} ${count === 1 ? "question" : "questions"}`,
+  edited: (count) =>
+    `${count} ${count === 1 ? "ticket was" : "tickets were"} edited without your Yes`,
+  again: (count) => `${count} ${count === 1 ? "change is" : "changes are"} reviewed once more`,
+  ready: () => "tickets wait to be started",
+  idle: () => "no ticket is left to start",
+  report: () => "a report is due",
+};
+
+/** What a wake tells, as its thread shows it to the owner until they open the message. */
+export const wakeHeadline = (events: ReadonlyArray<WakeEvent>) => {
+  const counts = new Map<WakeEvent["kind"], number>();
+  for (const { kind } of events) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  const line = [...counts].map(([kind, count]) => COUNTED[kind](count)).join(", ");
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+};
+
 /**
  * What a dispatcher's message begins with when the owner has nothing to do; alone, it is the whole
  * reply of a turn with no news. The server holds back the notification of one that begins so, by

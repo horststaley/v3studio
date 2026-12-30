@@ -10,6 +10,7 @@ import {
   type LinkedThreadFailure,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   toolCallLines,
   turnItemDetailRevision,
@@ -49,6 +50,7 @@ import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { WorkflowMessageBubble } from "./WorkflowMessageBubble";
 
 function ActivityRow(props: {
   readonly activity: ThreadFeedActivity;
@@ -164,6 +166,7 @@ function LinkedThreadEntry(props: {
 }) {
   const { entry } = props;
   const styles = useMarkdownPreviewStyles();
+  const [open, setOpen] = useState(false);
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">
@@ -178,6 +181,23 @@ function LinkedThreadEntry(props: {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  const presentation = resolveUserMessagePresentation(entry.message);
+  if (presentation.attribution === "workflow") {
+    return (
+      <View className="items-end">
+        <WorkflowMessageBubble
+          headline={presentation.headline}
+          expanded={open}
+          onToggle={() => setOpen((value) => !value)}
+          maxWidth="88%"
+        >
+          <Text selectable className="text-sm text-foreground">
+            {entry.message.text}
+          </Text>
+        </WorkflowMessageBubble>
+      </View>
+    );
+  }
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
       <Text selectable className="text-sm text-user-bubble-foreground">

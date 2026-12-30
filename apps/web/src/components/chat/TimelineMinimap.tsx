@@ -9,7 +9,8 @@ import {
   type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { T, useGT } from "gt-react";
+import { WORKFLOW_MESSAGE_SUMMARY } from "@t3tools/client-runtime/user-message";
+import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
@@ -67,6 +68,7 @@ export function TimelineMinimap({
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
@@ -107,6 +109,9 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
+  const activeLabel =
+    activeItem?.userText ??
+    (activeItem?.fromWorkflow ? m(WORKFLOW_MESSAGE_SUMMARY) : gt`User message`);
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
   const activeTopPercent =
@@ -221,7 +226,7 @@ export function TimelineMinimap({
             }}
           />
           <button
-            aria-label={gt`Jump to message: ${{ text: activeItem?.userText ?? gt`User message` }}`}
+            aria-label={gt`Jump to message: ${{ text: activeLabel }}`}
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none"
             onBlur={() => {
               railControl.onBlur();
@@ -382,7 +387,7 @@ export function TimelineMinimap({
                   dir="auto"
                   className="block max-w-full truncate text-sm font-medium leading-5"
                 >
-                  {activeItem.userText ?? <T>User message</T>}
+                  {activeLabel}
                 </span>
                 {activeItem.assistantText ? (
                   <span

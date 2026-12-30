@@ -1845,6 +1845,28 @@ describe("MessagesTimeline automation prompts", () => {
   });
 });
 
+describe("MessagesTimeline workflow messages", () => {
+  it("shows one line of a workflow's message until it is opened", async () => {
+    setup();
+    const workflow = { createdBy: "system", creationSource: "server" } as const;
+    const text = "This message comes from example's workflows.\n\n1. The run ended.";
+    await using screen = await renderTimeline([
+      message(text, { ...workflow, headline: "2 runs ended" }, `workflow:${"1".repeat(64)}`),
+      // Stored before a workflow's message had a line of its own.
+      message(text, workflow, `workflow:${"2".repeat(64)}`),
+      message("Start the next ticket", {}, "message-owner"),
+    ]);
+    const row = screen.button(/2 runs ended$/);
+    expect(row.textContent).toBe("Workflows2 runs ended");
+    expect(screen.button(/A message from the workflows$/).textContent).toMatch(/^Workflows/);
+    expect(screen.text()).not.toContain("This message comes from");
+    expect(screen.text()).toContain("Start the next ticket");
+
+    await click(row);
+    expect(screen.text()).toContain("The run ended.");
+  });
+});
+
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 

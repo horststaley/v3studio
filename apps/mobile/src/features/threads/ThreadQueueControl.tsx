@@ -15,6 +15,8 @@ import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
+  WORKFLOW_MESSAGE_LABEL,
+  WORKFLOW_MESSAGE_SUMMARY,
 } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -94,6 +96,7 @@ function QueuedRunSender(props: {
   readonly message: QueuedRunMessage;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
   const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
@@ -120,7 +123,9 @@ function QueuedRunSender(props: {
           }
         : attribution === "t3code"
           ? { icon: null, label: gt`Sent by T3 Code` }
-          : null;
+          : attribution === "workflow"
+            ? { icon: "flowchart" as const, label: m(WORKFLOW_MESSAGE_LABEL) }
+            : null;
   if (sender === null) return null;
   return (
     <View className="flex-row items-center gap-1">
@@ -338,11 +343,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        const presentation = message ? resolveUserMessagePresentation(message) : null;
         const title =
-          composerModelMentionsToPlainText(
-            controls.displayText,
-            (source) => mentionedModels.find((model) => model.source === source)?.label,
-          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+          presentation?.attribution === "workflow"
+            ? (presentation.headline ?? m(WORKFLOW_MESSAGE_SUMMARY))
+            : composerModelMentionsToPlainText(
+                controls.displayText,
+                (source) => mentionedModels.find((model) => model.source === source)?.label,
+              ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable

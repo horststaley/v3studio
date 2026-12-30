@@ -1799,6 +1799,7 @@ it.effect(
           // version can't take a step.
           assert.equal(correction.correction, true);
           assert.include(correction.prompt, "without an accepted result");
+          assert.equal(correction.headline, "Asked again for its result");
           // What it then submitted does not fit, and it is told so, not that nothing came.
           yield* agents.end(runId, "write/0/correct/0", { output: { branch: 1 } });
           const misfit = yield* agents.started(runId, "write/0/correct/1");

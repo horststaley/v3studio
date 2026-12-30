@@ -37,6 +37,13 @@ export const IDLE_COMPACTION_TITLES = {
   onReturn: msg("Context compacted before sending"),
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
 
+/** Who a workflow's message is from. */
+export const WORKFLOW_MESSAGE_LABEL = msg("Workflows");
+/** What a workflow's message shows folded when it has no `headline`, as those stored before it. */
+export const WORKFLOW_MESSAGE_SUMMARY = msg("A message from the workflows");
+
+/** The ids `agentMessageId` in the server's `WorkflowAgents.ts` gives a workflow's messages. */
+const WORKFLOW_MESSAGE_ID = /^workflow:[0-9a-f]{64}$/;
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
 
@@ -144,13 +151,16 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly headline?: string | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "t3code" | "guest" | "workflow" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** With "workflow": the workflow's own line on what the message tells, when it gave one. */
+  readonly headline?: string;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -181,6 +191,20 @@ export function resolveUserMessagePresentation(message: {
       text: message.text.slice(legacyPrefix[0].length),
       attribution: "automation",
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
+    };
+  }
+  // "system" alone doesn't say so: messages imported from other apps, a person's among them, and
+  // the server's first message have it too. Only a workflow's messages have this id.
+  if (
+    message.createdBy === "system" &&
+    message.creationSource === "server" &&
+    WORKFLOW_MESSAGE_ID.test(message.id ?? "")
+  ) {
+    return {
+      text: message.text,
+      attribution: "workflow",
+      scheduledTaskId: undefined,
+      ...(message.headline === undefined ? {} : { headline: message.headline }),
     };
   }
   return {

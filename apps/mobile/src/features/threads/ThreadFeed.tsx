@@ -273,6 +273,7 @@ import {
   type ReviewCommentColors,
 } from "../review/ReviewCommentCard";
 import { cn } from "../../lib/cn";
+import { WorkflowMessageBubble } from "./WorkflowMessageBubble";
 import {
   deriveCenteredContentHorizontalPadding,
   deriveThreadWorkLogSizing,
@@ -1903,6 +1904,9 @@ function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
+  /** Sent by a workflow, not a schedule. */
+  readonly workflow: boolean;
+  readonly headline: string | undefined;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   readonly timestampLabel: string;
   readonly expanded: boolean;
@@ -1929,68 +1933,81 @@ function ThreadAutomationMessageRow(props: {
   const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
   const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
 
+  const body = (
+    <MarkdownImageAvailableWidthContext value={props.contentMaxWidth}>
+      <UserMessageContent
+        text={props.text}
+        environmentId={props.environmentId}
+        context={props.context}
+        markdownStyles={props.markdownStyles}
+        reviewCommentColors={props.reviewCommentColors}
+        skills={props.skills}
+        linkHandlers={props.linkHandlers}
+        renderImage={props.renderImage}
+        onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+      />
+    </MarkdownImageAvailableWidthContext>
+  );
+
   return (
     <View className="mb-2 items-end">
-      <View
-        className="min-w-0 rounded-[20px]"
-        style={{
-          backgroundColor: props.bubbleColor,
-          maxWidth: props.bubbleMaxWidth,
-          ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Automation: ${{ summary }}`}
-          accessibilityHint={
-            props.expanded ? gt`Double tap to hide the prompt.` : gt`Double tap to show the prompt.`
-          }
-          accessibilityState={{ expanded: props.expanded }}
-          hitSlop={4}
-          className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
-          onPress={() => {
-            void Haptics.selectionAsync();
-            props.onToggle();
+      {props.workflow ? (
+        <WorkflowMessageBubble
+          headline={props.headline}
+          expanded={props.expanded}
+          onToggle={props.onToggle}
+          maxWidth={props.bubbleMaxWidth}
+        >
+          {body}
+        </WorkflowMessageBubble>
+      ) : (
+        <View
+          className="min-w-0 rounded-[20px]"
+          style={{
+            backgroundColor: props.bubbleColor,
+            maxWidth: props.bubbleMaxWidth,
+            ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
           }}
         >
-          <SymbolView
-            name="calendar.badge.clock"
-            size={14}
-            weight="medium"
-            tintColorClassName="accent-user-bubble-foreground-muted"
-            type="monochrome"
-          />
-          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
-            <T>Automation</T>
-          </Text>
-          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-            {summary}
-          </Text>
-          <ThreadDisclosureChevron
-            expanded={props.expanded}
-            collapsedDirection="down"
-            size={11}
-            tintColor={props.iconSubtleColor}
-          />
-        </Pressable>
-        {props.expanded ? (
-          <View className="px-3.5 pb-2.5">
-            <MarkdownImageAvailableWidthContext value={props.contentMaxWidth}>
-              <UserMessageContent
-                text={props.text}
-                environmentId={props.environmentId}
-                context={props.context}
-                markdownStyles={props.markdownStyles}
-                reviewCommentColors={props.reviewCommentColors}
-                skills={props.skills}
-                linkHandlers={props.linkHandlers}
-                renderImage={props.renderImage}
-                onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-              />
-            </MarkdownImageAvailableWidthContext>
-          </View>
-        ) : null}
-      </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Automation: ${{ summary }}`}
+            accessibilityHint={
+              props.expanded
+                ? gt`Double tap to hide the prompt.`
+                : gt`Double tap to show the prompt.`
+            }
+            accessibilityState={{ expanded: props.expanded }}
+            hitSlop={4}
+            className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              props.onToggle();
+            }}
+          >
+            <SymbolView
+              name="calendar.badge.clock"
+              size={14}
+              weight="medium"
+              tintColorClassName="accent-user-bubble-foreground-muted"
+              type="monochrome"
+            />
+            <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
+              <T>Automation</T>
+            </Text>
+            <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+              {summary}
+            </Text>
+            <ThreadDisclosureChevron
+              expanded={props.expanded}
+              collapsedDirection="down"
+              size={11}
+              tintColor={props.iconSubtleColor}
+            />
+          </Pressable>
+          {props.expanded ? <View className="px-3.5 pb-2.5">{body}</View> : null}
+        </View>
+      )}
       {props.note}
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
@@ -2785,13 +2802,19 @@ function renderFeedEntry(
     const collapsedProblem = intentBadge?.problemLabel ? (
       <View className="mt-1 flex-row justify-end pr-0.5">{deliveryBadge}</View>
     ) : null;
-    if (isUser && presentation.attribution === "automation") {
-      const rowId = `automation:${message.id}`;
+    if (
+      isUser &&
+      (presentation.attribution === "automation" || presentation.attribution === "workflow")
+    ) {
+      const workflow = presentation.attribution === "workflow";
+      const rowId = `${presentation.attribution}:${message.id}`;
       return (
         <ThreadAutomationMessageRow
           environmentId={props.environmentId}
           text={presentation.text}
           context={message.context}
+          workflow={workflow}
+          headline={presentation.headline}
           scheduledTaskId={presentation.scheduledTaskId}
           timestampLabel={props.formatMessageTime(message.createdAt)}
           expanded={props.expandedWorkRows[rowId] ?? false}
@@ -2800,7 +2823,7 @@ function renderFeedEntry(
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
           contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
           iconSubtleColor={iconSubtleColor}
-          markdownStyles={markdownStyles.user}
+          markdownStyles={workflow ? markdownStyles.assistant : markdownStyles.user}
           reviewCommentColors={props.reviewCommentColors}
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
@@ -5564,7 +5587,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
+              return attribution === "automation" ||
+                attribution === "agent" ||
+                attribution === "workflow"
                 ? `message:${attribution}`
                 : `message:${entry.message.role}`;
             }}
