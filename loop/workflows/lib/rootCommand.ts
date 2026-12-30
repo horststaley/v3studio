@@ -17,9 +17,10 @@ const WAITS = "1 day";
 
 /**
  * How long it waits before it asks root again, how often it asks while another command is at work, and
- * how often when root can't tell, as when two start at one moment or root's command is killed.
+ * how often when root can't tell, as when two start at one moment or root's command is killed. The 91st
+ * time is 15 minutes after the first, when the Yes no longer counts.
  */
-export const TIMES = { look: 10_000, looks: 90, untold: 3 };
+export const TIMES = { look: 10_000, looks: 91, untold: 3 };
 
 const Input = Schema.Struct({
   /** What it does and why, a sentence or two each, for the owner to read. */
@@ -108,9 +109,9 @@ export const rootCommandWorkflow = (times = TIMES) =>
         Effect.sync(() => NodeOS.hostname()),
       );
       const command: RootCommand = { does, reason, machine, words, scripts, minutes };
-      yield* T3.title(`As root: ${does}`);
       const problem = rootProblem(command);
       if (problem !== undefined) return yield* stop(`No card was put up. ${problem.text}`);
+      yield* T3.title(`As root: ${does}`);
 
       const answer = yield* ask(QUESTION, {
         kind: KIND,

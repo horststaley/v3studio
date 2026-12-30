@@ -307,13 +307,17 @@ describe("one command as root", () => {
       const read = await s.run(
         s.serve(
           Effect.fn(function* (workflows) {
-            const id = yield* s.begin(workflows, { command: ["echo", "x".repeat(1000)] });
+            const id = yield* s.begin(workflows, {
+              does: "Restarts it.\nrun-2  completed",
+              command: ["echo", "x".repeat(1000)],
+            });
             return { ...(yield* workflows.get(id)), calls: s.calls() };
           }),
         ),
       );
       expect(read.run.status).toBe("stopped");
-      expect(read.run.detail).toContain("1000 characters at most");
+      expect(read.run.detail).toContain("300 characters at most");
+      expect(read.run.title).not.toContain("run-2");
       expect(read.questions).toEqual([]);
       expect(read.calls).toEqual([]);
     },

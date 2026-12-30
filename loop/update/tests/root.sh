@@ -141,9 +141,12 @@ rm "$ran"
 slow='{"words":["bash","-c","echo x >>/srv/ran; until [ -e /srv/go ]; do sleep 0.1; done; echo went"]}'
 test_ "it goes on without its caller and without the unit that watches it, and is never started again"
 ask root-5 "$slow"
-as_studio sudo -n v3studio-root run root-5 >"$out" 2>&1 &
-caller=$!
+# Killed with all it started, as V3 Studio's server is.
+systemd-run --quiet --collect --unit=caller --uid=studio sudo -n v3studio-root run root-5
 until_ "[[ -e $ran ]]"
+systemctl kill --signal=KILL caller
+until_ "[[ \$(systemctl show --property LoadState --value caller) == not-found ]]"
+systemctl is-active --quiet v3studio-root || fail "it ended with its caller"
 ask root-6 "$once"
 status=0
 root run root-6 || status=$?
@@ -157,7 +160,6 @@ root run root-1 || fail "it forgot one that ended before"
 says "^RESULT success 0$"
 says "<a b>"
 systemctl kill --signal=KILL v3studio-root
-wait "$caller" || true
 until_ "[[ \$(systemctl show --property LoadState --value v3studio-root) == not-found ]]"
 status=0
 root run root-5 || status=$?
