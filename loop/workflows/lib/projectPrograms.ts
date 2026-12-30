@@ -16,7 +16,7 @@ interface Ran {
 const CALL_MS = 60_000;
 /** It waits 15 minutes for its moment, services restart in it, and it may make a disk of 20 GiB. */
 const ADD_MS = 40 * 60_000;
-/** An hour at most for each role's image. */
+/** Four images, for each of which `packages.sh` takes an hour at most. */
 const BUILD_MS = 4 * 60 * 60_000;
 
 const run = (
@@ -130,10 +130,11 @@ export const list = async () => {
   return code === 0 ? Option.getOrUndefined(decodeServer(jsonOf(stdout))) : undefined;
 };
 
-/** The Ubuntu packages a named workspace has in every image; none when the command can't say. */
+/** The Ubuntu packages a named workspace has in every image. */
 export const packagesOf = async (workspace: string): Promise<ReadonlyArray<string>> => {
   const { code, stdout } = await root(["packages", workspace], 5 * CALL_MS);
-  return code === 0 ? stdout.split("\n").filter((line) => line !== "") : [];
+  if (code !== 0) throw new Error(`The server can't say what the workspace ${workspace} has`);
+  return stdout.split("\n").filter((line) => line !== "");
 };
 
 /** What the command says of the warden's App, on its line `RESULT`. */

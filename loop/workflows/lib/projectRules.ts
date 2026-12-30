@@ -639,7 +639,7 @@ export const choicesFor = (
         return [name, byRules(last, LAST_TIME)];
       }
       if (held !== undefined) {
-        const again = kept !== undefined && same(plain(choice, held), plain(choice, last));
+        const again = last !== undefined && same(plain(choice, held), plain(choice, last));
         return [name, byRules(held, again ? LAST_TIME : HAS_ALREADY)];
       }
       if (kept === undefined || (choice === "packages" && last === undefined)) return [name, own];

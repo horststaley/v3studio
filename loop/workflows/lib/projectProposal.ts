@@ -337,7 +337,7 @@ export const projectProposal = (loop: Loop, archive: string = ARCHIVE) =>
             title: "Looking what its workspace lacks",
             outcome: (end) =>
               end.outcome === "failed"
-                ? "Ubuntu's list couldn't be compared"
+                ? "It couldn't be compared with Ubuntu's list"
                 : end.value.tools.length === 0
                   ? "Nothing that Ubuntu has"
                   : `Found ${end.value.tools.length}`,

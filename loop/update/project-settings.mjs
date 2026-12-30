@@ -394,7 +394,8 @@ const list = ({ warden, box, proxy, saved, snapshot }) => {
           ? { workspace: null }
           : {
               workspace: nameNow(box, saved, project),
-              packages: madeOf(saved, project)?.packages ?? [],
+              // Also when its images were put in by hand since: the next rebuild adds these to them.
+              packages: own(saved, repo)?.packages ?? [],
             }),
         sites: own(proxy.projects, keyOf(proxy.projects, repo)) ?? null,
         checks: checksOf(warden, repo),

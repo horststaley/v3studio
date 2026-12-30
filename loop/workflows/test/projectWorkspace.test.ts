@@ -225,6 +225,32 @@ describe("setting up a project with a workspace of its own", () => {
   );
 
   it(
+    "proposes them after an unfinished setup that said nothing of them, as older apps don't",
+    async () => {
+      const s = await setup(
+        (world) => {
+          inC(world);
+          world.server.lacks = ["checks: read"];
+        },
+        { draft },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const { result } = yield* start(s, workflows, { packages: undefined });
+            expect(result.state).toBe("incomplete");
+            const { already, choices, lists } = yield* s.propose(workflows);
+            expect(already).toBe(true);
+            expect(choices.packages).toMatchObject({ value: [] });
+            expect(lists.packages?.map(({ name }) => name).toSorted()).toEqual(PICKED);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "builds it before the server's GitHub App is in, and then asks for that",
     async () => {
       const s = await setup(

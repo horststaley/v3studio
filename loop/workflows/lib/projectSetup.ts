@@ -284,7 +284,7 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
           ? {
               ...missing(
                 sentence(line(said.why)),
-                "Take it off the project's tools or pick another. Then start the setup again.",
+                "Take it, or the tool that needs it, off the project's tools. Then start the setup again.",
               ),
               choice: "packages",
             }

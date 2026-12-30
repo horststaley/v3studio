@@ -501,10 +501,17 @@ describe("a project's own workspace", () => {
     now.box.projects.find((one: { repo: string }) => one.repo === repo).images = byHand;
     const outdated = (on: Server) => change(on, ["wanted", "all"]).stdout;
     expect(outdated(now)).not.toBe("");
+    // Until then it keeps the list, and the same choices again build it on those images.
+    expect(listed(now).projects.at(-1)).toMatchObject({ workspace: repo, packages: ["xvfb"] });
+    const kept = agreed({ workspace: repo, packages: ["xvfb"] });
+    const again = change(build(now, "8", undefined, kept), ["plan"], kept).now;
+    expect(digits(again)).toEqual(["8", "8"]);
+    expect(listed(again).projects.at(-1)).toMatchObject({ workspace: repo, packages: ["xvfb"] });
     const none = agreed({ workspace: repo, packages: [] });
     const off = change(now, ["plan"], none);
     expect(off.status).toBe(0);
     expect(imagesOf(off.now)).toEqual(byHand);
+    expect(listed(off.now).projects.at(-1)).toMatchObject({ workspace: repo, packages: [] });
     expect(outdated(off.now)).toBe("");
 
     // So is one left from when the project was on the server before, with another standard workspace.

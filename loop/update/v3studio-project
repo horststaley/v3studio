@@ -39,7 +39,7 @@ usage: sudo $NAME add RUN [--now]          set up the project the owner said Yes
        sudo $NAME list                     name the workspaces and site lists a project can pick
        sudo $NAME packages NAME            list the Ubuntu packages a standard workspace has
        sudo $NAME --recover                put back what a power cut interrupted
-It ends with 3 when the warden's GitHub App has no access to the repository, and with 4 when something is
+\`add\` ends with 3 when the warden's GitHub App has no access to the repository. All end with 4 when something is
 at work, so nothing could be changed: run it again later. \`add\`, \`rebuild\` and \`back\` wait $WAIT minutes
 for a moment without, and with --now not at all.
 END
