@@ -90,7 +90,7 @@ export const folderOf = (named: ReadonlyArray<FolderProject>, files: ReadonlyArr
 export interface Differs {
   /** Its code and build files that read otherwise at the head: they are sent again. */
   readonly older: ReadonlyArray<string>;
-  /** Code it holds that the head doesn't have: Aristotle's own, or deleted since. */
+  /** Its code and build files that the head doesn't have: Aristotle's own, or deleted since. */
   readonly absent: ReadonlyArray<string>;
   /** Files of the repository that aren't code, and read otherwise at the head. */
   readonly stale: ReadonlyArray<string>;
@@ -105,11 +105,12 @@ export const differing = (
   const paths = Object.keys(held)
     .filter((path) => !sent.includes(path))
     .toSorted();
-  const goes = (path: string) => (isCode(path) || BUILD.test(path)) && !CREDENTIAL_NAMES.test(path);
+  const builds = (path: string) => isCode(path) || BUILD.test(path);
+  const goes = (path: string) => builds(path) && !CREDENTIAL_NAMES.test(path);
   const changed = paths.filter((path) => Object.hasOwn(head, path) && head[path] !== held[path]);
   return {
     older: changed.filter(goes),
-    absent: paths.filter((path) => isCode(path) && !Object.hasOwn(head, path)),
+    absent: paths.filter((path) => builds(path) && !Object.hasOwn(head, path)),
     stale: changed.filter((path) => !goes(path)),
   };
 };

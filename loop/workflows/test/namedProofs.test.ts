@@ -7,6 +7,7 @@ import {
   BASE,
   builds,
   dispatches,
+  type FakeAristotle,
   type FakeProject,
   type FakeTask,
   issue,
@@ -30,6 +31,7 @@ const PARSE = "int parse(const char *s) { return s[0]; }\n";
 const PARSE_BEFORE = "int parse(const char *s) { return 0; }\n";
 
 const RING_PROJECT = "aaaaaaaa-0000-4000-8000-000000000001";
+const OTHER_PROJECT = "bbbbbbbb-0000-4000-8000-000000000002";
 const FOLDERS = [{ folder: "src", id: RING_PROJECT, name: "Ring proofs" }];
 
 /** The project the settings name, as an earlier ticket left it. */
@@ -238,9 +240,24 @@ describe("a proof of files in a folder whose Aristotle project the settings name
     expect(card(ended.world, `merge/${H1}`).title).toContain("No proof of this version");
   });
 
-  it("goes as before for files outside every named folder, and for files in two projects", async () => {
+  it.each([
+    ["outside every named folder", [{ ...FOLDERS[0]!, folder: "docs" }]],
+    [
+      "in the folders of two projects",
+      [...FOLDERS, { folder: "lib", id: OTHER_PROJECT, name: "Other proofs" }],
+    ],
+  ])("goes as before for files %s", async (_, folders) => {
     const ended = await runTicket(
-      scenario({ prove: { folders: [{ ...FOLDERS[0]!, folder: "lib" }] } }),
+      scenario({
+        prove: { folders },
+        agent: (turn) =>
+          turn.step === "proof/1/offer"
+            ? { ...OFFER, files: ["src/ring.c", "lib/parse.c"] }
+            : undefined,
+        github: (state) => {
+          state.files.set("lib/parse.c", PARSE);
+        },
+      }),
     );
     expect(ended.run.status).toBe("completed");
     expect(sends(ended.world).map(([command]) => command)).toEqual(["submit"]);
@@ -266,59 +283,71 @@ describe("taking turns in one Aristotle project", () => {
     url: "https://linear.app/team/issue/GEN-90",
   } as typeof issue;
 
-  it("runs two tickets' proofs one after the other, the second saying what it waits for", async () => {
-    const ended = await runTicket(
-      scenario({
-        beside: second,
-        script: [
-          { ...proved("first_in_bounds"), hold: true, endOnWatch: 2 },
-          { ...proved("second_in_bounds"), hold: true, endOnWatch: 2 },
-        ],
-        agent: (turn, world) => {
-          if (turn.ticket !== "GEN-90") return undefined;
-          if (turn.step === "build") {
-            world.github.pulls.set(8, {
-              number: 8,
-              state: "open",
-              merged: false,
-              head: OTHER,
-              headRef: branchOf(second),
-              headRepo: REPO,
-              base: "main",
-            });
-            return { pr: 8, head: OTHER };
-          }
-          return turn.step.startsWith("review/")
-            ? { verdict: "approve", head: OTHER, findings: [] }
-            : undefined;
-        },
-      }),
-    );
-    expect(ended.run.status).toBe("completed");
-    expect(ended.world.second?.run.status).toBe("completed");
-    const { tasks } = project(ended.world);
-    expect(tasks).toHaveLength(2);
-    // No send came before the run before it had ended.
-    const calls = ended.world.aristotle()!.calls;
-    const [one, two] = calls.flatMap(([command], at) =>
-      command === "continue" && !calls[at]!.includes("--dry-run") ? [at] : [],
-    );
-    const watches = calls.flatMap((call, at) => (call.includes("--non-interactive") ? [at] : []));
-    expect(watches.filter((at) => at > one! && at < two!)).toHaveLength(2);
-    expect(watches.filter((at) => at > two!)).toHaveLength(2);
-    expect(watches.filter((at) => at < one!)).toEqual([]);
-    // Whichever came second said whose run it waits for.
-    const waits = [ended, ended.world.second!].flatMap(({ steps: all }, at) =>
-      all.flatMap((step) =>
-        step.name === "proof/1/turn" && step.result !== null ? [[at, step.result]] : [],
-      ),
-    );
-    expect(waits.length).toBeLessThanOrEqual(1);
-    for (const [at, ticket] of waits) expect(ticket).toBe(at === 0 ? "GEN-90" : "GEN-89");
-    // Each result counts only its own.
-    expect(comments(ended.world, 7)).toHaveLength(1);
-    expect(comments(ended.world, 8)).toHaveLength(1);
-  });
+  it.each([
+    ["", 2, undefined],
+    [
+      ", also over a restart during the first",
+      // The second starts only after the restart, and has to come while the first still runs.
+      8,
+      { when: (fake: FakeAristotle) => (fake.projects[0]?.tasks[0]?.watches ?? 0) >= 1 },
+    ],
+  ])(
+    "runs two tickets' proofs in turn, the second saying whom it waits for%s",
+    async (_, watched, restart) => {
+      const ended = await runTicket(
+        scenario({
+          beside: second,
+          ...(restart === undefined ? {} : { restart }),
+          script: [
+            { ...proved("first_in_bounds"), hold: true, endOnWatch: watched },
+            { ...proved("second_in_bounds"), hold: true, endOnWatch: 2 },
+          ],
+          agent: (turn, world) => {
+            if (turn.ticket !== "GEN-90") return undefined;
+            if (turn.step === "build") {
+              world.github.pulls.set(8, {
+                number: 8,
+                state: "open",
+                merged: false,
+                head: OTHER,
+                headRef: branchOf(second),
+                headRepo: REPO,
+                base: "main",
+              });
+              return { pr: 8, head: OTHER };
+            }
+            return turn.step.startsWith("review/")
+              ? { verdict: "approve", head: OTHER, findings: [] }
+              : undefined;
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.second?.run.status).toBe("completed");
+      const { tasks } = project(ended.world);
+      expect(tasks).toHaveLength(2);
+      // No send came before the run before it had ended.
+      const calls = ended.world.aristotle()!.calls;
+      const [one, two] = calls.flatMap(([command], at) =>
+        command === "continue" && !calls[at]!.includes("--dry-run") ? [at] : [],
+      );
+      const watches = calls.flatMap((call, at) => (call.includes("--non-interactive") ? [at] : []));
+      expect(watches.filter((at) => at > one! && at < two!).length).toBeGreaterThanOrEqual(watched);
+      expect(watches.filter((at) => at > two!)).toHaveLength(2);
+      expect(watches.filter((at) => at < one!)).toEqual([]);
+      // Whichever came second said whose run it waits for.
+      const waits = [ended, ended.world.second!].flatMap(({ steps: all }, at) =>
+        all.flatMap((step) =>
+          step.name === "proof/1/turn" && step.result !== null ? [[at, step.result]] : [],
+        ),
+      );
+      expect(waits).toHaveLength(1);
+      for (const [at, ticket] of waits) expect(ticket).toBe(at === 0 ? "GEN-90" : "GEN-89");
+      // Each result counts only its own.
+      expect(comments(ended.world, 7)).toHaveLength(1);
+      expect(comments(ended.world, 8)).toHaveLength(1);
+    },
+  );
 
   it("waits for a run someone else has going there, then looks at the files as that left them", async () => {
     const ended = await runTicket(
@@ -368,7 +397,7 @@ describe("taking turns in one Aristotle project", () => {
     expect(sends(ended.world)).toHaveLength(1);
   });
 
-  it("a restart while the proof runs sends nothing twice, and keeps its turn", async () => {
+  it("a restart while the proof runs sends nothing twice", async () => {
     const ended = await runTicket(
       scenario({
         script: [{ ...proved(), hold: true, endOnWatch: 3 }],

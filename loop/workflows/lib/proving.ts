@@ -436,11 +436,15 @@ const planFor = Effect.fn("planFor")(function* (
   unsent: ReadonlySet<string>,
   paths: ReadonlyArray<string>,
   rows: Rows,
+  purpose: proof.Purpose,
 ) {
   if (last === undefined) {
     return {
       kind: "fresh",
-      why: "It starts a new Aristotle project: it's the run's first proof.",
+      why:
+        purpose === "spec"
+          ? "It starts a new Aristotle project of its own."
+          : "It starts a new Aristotle project: it's the run's first proof.",
     } satisfies Plan;
   }
   if (typeof last === "string") {
@@ -485,25 +489,46 @@ const planFor = Effect.fn("planFor")(function* (
   } satisfies Plan;
 });
 
-/** The turn in an Aristotle project the settings name, as its holder notes it. */
+/** The runs that came for a turn in an Aristotle project the settings name, whoever has it first. */
 const turnIn = (project: string) =>
   store.entry(
     keys.proofTurn(project),
-    Schema.Struct({ run: Schema.String, ticket: Schema.String }),
+    Schema.Array(Schema.Struct({ run: Schema.String, ticket: Schema.String })),
   );
 const turnsOf = (runId: string) =>
   store.entry(keys.proofTurnsOf(runId), Schema.Array(Schema.String));
 
-const takeTurn = (ctx: Proving, project: string) =>
-  Effect.andThen(
-    turnsOf(ctx.runId).update((all) => [...new Set([...Option.getOrElse(all, () => []), project])]),
-    turnIn(project).set({ run: ctx.runId, ticket: ctx.ticket().displayKey }),
-  );
-
-const leaveTurn = Effect.fn("leaveTurn")(function* (runId: string, project: string) {
-  const turn = turnIn(project);
-  if (Option.exists(yield* turn.get, ({ run }) => run === runId)) yield* turn.delete;
+/**
+ * Comes for a turn, and gives the ticket whose run was there first, or null. Coming and looking are
+ * one, so of two runs that come at once, one sees the other.
+ */
+const comeForTurn = Effect.fn("comeForTurn")(function* (ctx: Proving, project: string) {
+  yield* turnsOf(ctx.runId).update((all) => [
+    ...new Set([...Option.getOrElse(all, () => []), project]),
+  ]);
+  const came = yield* turnIn(project).update((all) => {
+    const there = Option.getOrElse(all, () => []);
+    return there.some(({ run }) => run === ctx.runId)
+      ? there
+      : [...there, { run: ctx.runId, ticket: ctx.ticket().displayKey }];
+  });
+  const first = Option.getOrUndefined(came)?.[0];
+  return first === undefined || first.run === ctx.runId ? null : first.ticket;
 });
+
+/** Notes that the run has the turn, so whoever is noted before it is gone. */
+const takeTurn = (ctx: Proving, project: string) =>
+  turnIn(project).update((all) => {
+    const there = Option.getOrElse(all, () => []);
+    const at = there.findIndex(({ run }) => run === ctx.runId);
+    return [{ run: ctx.runId, ticket: ctx.ticket().displayKey }, ...there.slice(at + 1)];
+  });
+
+const leaveTurn = (runId: string, project: string) =>
+  turnIn(project).update((all) => {
+    const others = Option.getOrElse(all, () => []).filter(({ run }) => run !== runId);
+    return others.length === 0 ? undefined : others;
+  });
 
 /** Forgets the turns a run took, once it ended. */
 export const leaveTurns = Effect.fn("leaveTurns")(function* (runId: string) {
@@ -953,14 +978,7 @@ const through = Effect.fn("through")(function* (
         bookkeeping: (ticket) => ticket === null,
       },
     },
-    Effect.map(turnIn(own.id).get, (turn) =>
-      Option.getOrNull(
-        Option.map(
-          Option.filter(turn, ({ run }) => run !== ctx.runId),
-          ({ ticket }) => ticket,
-        ),
-      ),
-    ),
+    comeForTurn(ctx, own.id),
   );
   const came = yield* within(
     keys.proofTurns(own.id),
@@ -1062,7 +1080,7 @@ const runs = Effect.fn("runs")(function* (
     const nth = (rest: string) => name(attempt === 1 ? rest : `${rest}/${attempt}`);
     const found =
       own === undefined
-        ? yield* planFor(ctx, name("project"), last, unsent, paths, rows)
+        ? yield* planFor(ctx, name("project"), last, unsent, paths, rows, purpose)
         : yield* continueNamed(ctx, job, own, offer, changed, unsent, nth("look"), rows);
     if (found.kind === "refused" || found.kind === "failed") return found;
     plan = found;
@@ -1510,7 +1528,7 @@ const resultsOf = Effect.fn("resultsOf")(function* (ctx: Proving, sent: Sent, vi
         outcome: property.outcome,
         states: proof.nameless(said?.states ?? ""),
         why: proof.nameless(said === undefined || said.why === "" ? property.why : said.why),
-        at: said?.at ?? null,
+        at: said === undefined || said.at === null ? null : proof.nameless(said.at),
       };
     }),
   } satisfies SpecResults;

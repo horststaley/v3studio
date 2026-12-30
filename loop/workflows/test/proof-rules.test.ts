@@ -652,6 +652,7 @@ describe("the Aristotle project of a code folder", () => {
       "src/old.c": "1",
       "src/sent.c": "1",
       Makefile: "1",
+      "CMakeLists.txt": "1",
       "src/gone.c": "1",
       "src/Proof.lean": "1",
       "docs/a.md": "1",
@@ -668,7 +669,7 @@ describe("the Aristotle project of a code folder", () => {
     };
     expect(differing(held, head, ["src/sent.c"])).toEqual({
       older: ["Makefile", "src/old.c"],
-      absent: ["src/gone.c"],
+      absent: ["CMakeLists.txt", "src/gone.c"],
       // One named like a credential never goes, whatever it is.
       stale: [".env", "docs/a.md"],
     });

@@ -188,7 +188,7 @@ export const demo = workflow(
         context: [],
         properties: ["Every season ends before the next one starts."],
         why: "",
-        project: "It starts a new Aristotle project: it's the run's first proof.",
+        project: "It starts a new Aristotle project of its own.",
         timeout: "7 days",
       });
     } else if (kind === "advised") {

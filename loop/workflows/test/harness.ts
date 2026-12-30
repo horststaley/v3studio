@@ -309,6 +309,8 @@ export interface Scenario {
     readonly propertiesLimitedFrom?: number;
     /** The projects its login has before the run, as other tickets and the owner left them. */
     readonly projects?: ReadonlyArray<FakeProject>;
+    /** All of it happened months before the run, not just now. */
+    readonly longAgo?: boolean;
     /** How many projects `list` gives a page; as many as it is asked for by default. */
     readonly pageSize?: number;
     /** The archive of a whole project isn't given (exit 1). */

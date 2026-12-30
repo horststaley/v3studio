@@ -728,11 +728,12 @@ export const projectNow = (config: AristotleConfig, project: string) =>
         why: "Aristotle didn't say whether something runs in that project",
       };
     }
+    const latest = text(field(task, "agent_task_id")) || null;
     const updated = text(field(task, "last_updated_at")) || null;
     // A conversation project's run that stopped for an answer reads COMPLETE, and goes on by itself
     // without one: until then, a question still open says it may.
     if (updated !== null && Date.now() - Date.parse(updated) < GOES_ON_MS) {
-      const open = await openQuestions(config, project, null, signal);
+      const open = await openQuestions(config, project, latest, signal);
       if (open === null) {
         return { state: "unread", why: "Aristotle didn't list the questions open in that project" };
       }
@@ -741,7 +742,7 @@ export const projectNow = (config: AristotleConfig, project: string) =>
     return {
       state: "idle",
       seen: `${text(field(about, "last_updated"))} ${updated ?? ""}`,
-      task: text(field(task, "agent_task_id")) || null,
+      task: latest,
       updated,
       url,
       hasFiles: field(about, "has_files") !== false,

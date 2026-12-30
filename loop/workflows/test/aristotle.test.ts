@@ -488,6 +488,25 @@ describe("the projects a login has", () => {
     }),
   );
 
+  it.live("takes one that just stopped for an answer as going, as it goes on by itself", () =>
+    Effect.gen(function* () {
+      const result = { status: "COMPLETE", summary: "Done.", properties: [] };
+      const asks = { questions: [{ id: "q", content: "Which?" }], stopsToWait: true, result };
+      const now = ({ config, project }: { config: aristotle.AristotleConfig; project: string }) =>
+        Effect.map(aristotle.projectNow(config, project), ({ state }) => state);
+      expect(yield* now(yield* started([asks], { conversation: "new" }))).toBe("busy");
+      // Aristotle no longer waits for an answer to one left open months ago.
+      const old = yield* started([asks], { conversation: "new", longAgo: true });
+      expect(yield* now(old)).toBe("idle");
+      // One that just ended with nothing open is free at once, in a project of either kind.
+      for (const options of [{}, { conversation: "new" }] as const) {
+        const ended = yield* started([{ result }], options);
+        yield* aristotle.watch(ended.config, ended.project, ended.task, 5000);
+        expect(yield* now(ended)).toBe("idle");
+      }
+    }),
+  );
+
   it.live("reads every file one holds as git names it, or says why it can't", () =>
     Effect.gen(function* () {
       const { config } = yield* started([], { projects: [made("a")] });

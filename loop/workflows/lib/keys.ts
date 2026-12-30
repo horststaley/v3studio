@@ -65,7 +65,7 @@ export const proofLooks = (runId: string) => `loop/proof-looks/${runId}/`;
 const PROOF_TURNS: typeof ProofTurns = "aristotle-project/";
 export const proofTurns = (aristotleProject: string) => `${PROOF_TURNS}${aristotleProject}`;
 
-/** Whose proof has the turn in an Aristotle project: a run waiting for it says which ticket's. */
+/** Who has the turn in an Aristotle project, then who waits for it: a waiting run says for whom. */
 export const proofTurn = (aristotleProject: string) => `loop/proof-turn/${aristotleProject}/`;
 
 /** The Aristotle projects whose turn a run took, for its cleanup. */

@@ -65,10 +65,12 @@ state.envs.push(Object.keys(process.env).toSorted());
 state.authed.push(key === state.key);
 write(state);
 
-// Each change to the fake's state is one second later, so `last_updated_at` orders them.
+// Each change to the fake's state is one second later, so `last_updated_at` orders them. They are
+// just now, as a real run's are, unless a test has them `longAgo`.
 const now = () => {
   state.clock = (state.clock ?? 0) + 1;
-  return new Date(Date.UTC(2026, 11, 24, 0, 0, state.clock)).toISOString().replace("Z", "+00:00");
+  state.began ??= state.longAgo === true ? Date.UTC(2026, 0, 1) : Date.now();
+  return new Date(state.began + state.clock * 1000).toISOString().replace("Z", "+00:00");
 };
 const underWay = (task) => task.script.underWay ?? "IN_PROGRESS";
 const taskJson = (task, status) => ({
@@ -489,7 +491,8 @@ if (command === "show") {
 if (command === "questions" && !args.includes("--answer")) {
   if (state.looks === "limited") process.exit(6);
   const project = state.projects.find((each) => each.id === args[1]);
-  const task = taskById(state, option("--task"));
+  const task =
+    option("--task") === undefined ? project.tasks.at(-1) : taskById(state, option("--task"));
   // A conversation project lists every prompt's, and says PENDING of each without an answer.
   const asking = project.conversation ? project.tasks : [task];
   print({

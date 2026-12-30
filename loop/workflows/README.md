@@ -269,7 +269,7 @@ The planner passes on what the ticket itself asks for, never more. The ticket na
 to check, and the owner's card shows both. Each still takes the owner's yes.
 
 - **A check before the build** (`spec/…`). Aristotle states and checks properties of the files as they
-  are on the base branch. The builder gets the whole result, records it where the ticket says, and fixes
+  are on the base branch. The builder gets the result in full, records it where the ticket says, and fixes
   what was refuted; the reviewers get what was refuted too. A no, a refused file or a run that is still
   going lets the build begin without it, and the builder is told why.
 - **A proof of the finished pull request**, in place of the builder's offer, also when the pull request
@@ -284,7 +284,8 @@ Known limits:
   the run says so: prove it by hand on Aristotle, or pick a new project.
 - The setting's lists are kept for a minute. They show 50 at a time, and a search finds the rest.
 - A check before the build and a proof are two runs, each with its own yes.
-- The loop makes, renames and deletes no Aristotle project, except the new ones a proof starts.
+- The builder gets the first 50,000 characters of what a check found, what it refuted first.
+- The loop renames and deletes no Aristotle project, and makes one only where a run starts a new one.
 
 To set it up for a project:
 
