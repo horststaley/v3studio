@@ -13,9 +13,11 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import { signYes } from "../../native/yesKey";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { openSettings } from "../settings/settings-navigation";
 import { Card, reportFailure } from "../workflows/WorkflowStepCard";
 import { phoneKeyAtom, readPhoneKeyAgain } from "./phoneKey";
 import { signAnswer } from "./signAnswer";
@@ -146,19 +148,24 @@ export function SignedQuestionCard(props: {
               <T>Your phone signs all of the text in this box, and nothing else.</T>
             ) : unsigned === "gone" ? (
               <T>
-                This phone's key has ended, for example because its passcode was turned off. Add the
-                phone again in Settings, under Sharing & access.
+                This phone's key has ended, for example because its passcode was turned off. Turn on
+                signing again and add the phone anew.
               </T>
             ) : (
-              <T>
-                Answer this on your phone. To sign with this one, add it in Settings, under Sharing
-                & access.
-              </T>
+              <T>Answer this on your phone. To use this one, turn on signing first.</T>
             )}
           </Text>
         </>
       )}
       <View className="gap-2 pt-1">
+        {shown === null || reading || hasKey ? null : (
+          <Button
+            label={gt`Turn on signing in Settings`}
+            tone="primary"
+            fullWidth
+            onPress={() => openSettings(rootNavigationRef, "SettingsAccess", { scope: "all" })}
+          />
+        )}
         {choices.map(({ value: choice }, index) => (
           <Button
             key={choice}

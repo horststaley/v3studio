@@ -87,6 +87,7 @@ export function SettingsAccessRouteScreen({
       }
       menus={[menu]}
     >
+      <PhoneKeySettings />
       {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
           {environments.length === 1 && offline !== null
@@ -110,7 +111,6 @@ export function SettingsAccessRouteScreen({
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
-      <PhoneKeySettings />
     </AccessPage>
   );
 }

@@ -2,12 +2,12 @@
   {
     "name": "sign-no-key",
     "press": ["control:Needs you", "Run this as root"],
-    "shows": "Answer this on your phone",
+    "shows": "control:Turn on signing in Settings",
     "on": ["duo-open", "pro-upright"]
   },
   {
     "name": "sign-settings",
-    "press": ["control:Settings", "control:Sharing & access"],
+    "press": ["control:Needs you", "Run this as root", "control:Turn on signing in Settings"],
     "shows": "control:Sign with this phone",
     "on": ["duo-open", "pro-upright"]
   },

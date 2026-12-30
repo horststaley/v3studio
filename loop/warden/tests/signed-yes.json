@@ -17,10 +17,7 @@
       "choice": "Run it",
       "request": {
         "title": "Run a command as root on garden-server?",
-        "choices": [
-          "Run it",
-          "No"
-        ],
+        "choices": ["Run it", "No"],
         "choiceDetails": [
           {
             "value": "Run it",
@@ -34,9 +31,7 @@
         "kind": "root",
         "data": {
           "command": {
-            "words": [
-              "./restart.sh"
-            ]
+            "words": ["./restart.sh"]
           },
           "body": "What it does, in the agent's words: Restarts the example service.\n\nOn garden-server, once, exactly this:\n\n```text\n./restart.sh 'a b' --at=7:30\n```\n\nThe script restart.sh, whole:\n\n```text\n#!/bin/bash\n\nsystemctl restart \"$1\"  # 2:lines\n\techo *done*\n```\n\nThis has all of the server's rights."
         }
@@ -84,11 +79,7 @@
       "choice": "Use it",
       "request": {
         "title": "Use a stored login?",
-        "choices": [
-          "Use it",
-          "Use it once",
-          "No"
-        ],
+        "choices": ["Use it", "Use it once", "No"],
         "choiceDetails": [
           {
             "value": "Use it once",
