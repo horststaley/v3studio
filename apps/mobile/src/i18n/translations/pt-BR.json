@@ -7693,6 +7693,7 @@
   "cc0a023cc43ba340": "Ative-os em Configurações → Labs do servidor, no app desktop ou web.",
   "a0e48041016cb06a": ["Os workflows estão desativados em ", ["name"], ". Ative-os nas Configurações → Labs dele, no app desktop ou web."],
   "959cc60e5e07e367": "Isto não é um JSON válido.",
+  "23f888e5cc89a83e": "Aguarda a configuração deste projeto que já está em andamento",
   "86425552e2cde1bd": "Iniciar uma execução",
   "b78f3a8693ba6fa5": "Iniciar",
   "26fa6c6946916a05": "Não foi possível iniciar a execução",

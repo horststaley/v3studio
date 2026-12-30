@@ -7727,6 +7727,7 @@
   "cc0a023cc43ba340": "Actívalos en Ajustes → Experimentos del servidor, desde la app de escritorio o web.",
   "a0e48041016cb06a": ["Los flujos de trabajo están desactivados en ", ["name"], ". Actívalos en sus Ajustes → Experimentos, desde la app de escritorio o web."],
   "959cc60e5e07e367": "Esto no es JSON válido.",
+  "23f888e5cc89a83e": "Espera a la configuración de este proyecto que ya está en marcha",
   "86425552e2cde1bd": "Iniciar una ejecución",
   "b78f3a8693ba6fa5": "Iniciar",
   "26fa6c6946916a05": "No se pudo iniciar la ejecución",

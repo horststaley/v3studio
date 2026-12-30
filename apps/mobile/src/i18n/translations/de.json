@@ -7898,6 +7898,7 @@
   "cc0a023cc43ba340": "Schalte sie in der Desktop- oder Web-App unter Einstellungen → Labs des Servers ein.",
   "a0e48041016cb06a": ["Workflows sind auf ", ["name"], " aus. Schalte sie in der Desktop- oder Web-App unter seinen Einstellungen → Labs ein."],
   "959cc60e5e07e367": "Das ist kein gültiges JSON.",
+  "23f888e5cc89a83e": "Wartet auf die Einrichtung dieses Projekts, die schon läuft",
   "86425552e2cde1bd": "Ausführung starten",
   "b78f3a8693ba6fa5": "Starten",
   "26fa6c6946916a05": "Die Ausführung konnte nicht gestartet werden",

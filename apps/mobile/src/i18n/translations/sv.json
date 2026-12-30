@@ -7489,6 +7489,7 @@
   "cc0a023cc43ba340": "Slå på dem under serverns Inställningar → Labs, i skrivbords- eller webbappen.",
   "a0e48041016cb06a": ["Arbetsflöden är avstängda på ", ["name"], ". Slå på dem under dess Inställningar → Labs, i skrivbords- eller webbappen."],
   "959cc60e5e07e367": "Det här är inte giltig JSON.",
+  "23f888e5cc89a83e": "Väntar på konfigureringen av det här projektet som redan pågår",
   "86425552e2cde1bd": "Starta en körning",
   "b78f3a8693ba6fa5": "Starta",
   "26fa6c6946916a05": "Kunde inte starta körningen",

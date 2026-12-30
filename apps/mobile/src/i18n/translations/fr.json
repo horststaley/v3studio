@@ -7749,6 +7749,7 @@
   "cc0a023cc43ba340": "Activez-les dans Paramètres → Labs du serveur, depuis l’application de bureau ou web.",
   "a0e48041016cb06a": ["Les workflows sont désactivés sur ", ["name"], ". Activez-les dans ses Paramètres → Labs, depuis l’application de bureau ou web."],
   "959cc60e5e07e367": "Ce n’est pas du JSON valide.",
+  "23f888e5cc89a83e": "Attend la configuration de ce projet déjà en cours",
   "86425552e2cde1bd": "Démarrer une exécution",
   "b78f3a8693ba6fa5": "Démarrer",
   "26fa6c6946916a05": "Impossible de démarrer l’exécution",

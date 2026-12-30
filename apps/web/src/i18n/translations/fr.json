@@ -13172,6 +13172,7 @@
   "13aa942f138b3f01": "Modifier",
   "27c7a50648c9beda": [{ "i": 1, "v": "v" }, " n'est pas encore enregistré. Ce texte est gardé dans le formulaire et enregistré avec lui."],
   "959cc60e5e07e367": "Ce n’est pas du JSON valide.",
+  "23f888e5cc89a83e": "Attend la configuration de ce projet déjà en cours",
   "b78f3a8693ba6fa5": "Démarrer",
   "e23ed4273edc44c1": ["Démarrer ", ["name"], " ?"],
   "0fc0b4fbacc16f67": "Donne à l’exécution son payload, en JSON. Le workflow le vérifie avant que l’exécution démarre.",

@@ -13111,6 +13111,7 @@
   "13aa942f138b3f01": "Editar",
   "27c7a50648c9beda": [{ "i": 1, "v": "v" }, " aún no se ha guardado. Este texto se conserva en el formulario y se guarda con él."],
   "959cc60e5e07e367": "Esto no es JSON válido.",
+  "23f888e5cc89a83e": "Espera a la configuración de este proyecto que ya está en marcha",
   "b78f3a8693ba6fa5": "Iniciar",
   "e23ed4273edc44c1": ["¿Iniciar ", ["name"], "?"],
   "0fc0b4fbacc16f67": "Dale a la ejecución su payload, en JSON. El flujo de trabajo lo comprueba antes de que empiece la ejecución.",

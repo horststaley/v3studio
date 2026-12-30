@@ -404,6 +404,7 @@ describe("the list of work", () => {
       }),
       run("news", { status: "waiting", detail: "events 9" }),
       run("queued", { status: "waiting", detail: "queue builders" }),
+      run("second", { status: "waiting", detail: "queue loop-project-setup/p1" }),
     ]);
     const words = list.projects[0]!.rows.map((row) =>
       workflowListWords(row, workflows, mSource, clock),
@@ -420,6 +421,7 @@ describe("the list of work", () => {
       expect.stringMatching(/^Wakes on Nov \d, 2027 at \d+:50\s[AP]M$/),
       "Waiting for news",
       "Waiting for its turn",
+      "Waits for the setup of this project that is already going",
     ]);
   });
 });

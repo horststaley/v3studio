@@ -13376,6 +13376,7 @@
   "13aa942f138b3f01": "Bearbeiten",
   "27c7a50648c9beda": [{ "i": 1, "v": "v" }, " ist noch nicht gespeichert. Dieser Text bleibt im Formular und wird damit gespeichert."],
   "959cc60e5e07e367": "Das ist kein gültiges JSON.",
+  "23f888e5cc89a83e": "Wartet auf die Einrichtung dieses Projekts, die schon läuft",
   "b78f3a8693ba6fa5": "Starten",
   "e23ed4273edc44c1": [["name"], " starten?"],
   "0fc0b4fbacc16f67": "Gib der Ausführung ihren Payload als JSON. Der Workflow prüft ihn, bevor die Ausführung startet.",

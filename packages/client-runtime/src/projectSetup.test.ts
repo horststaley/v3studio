@@ -37,7 +37,7 @@ import {
   unfinishedSetupOf,
   withSetupEdit,
 } from "./projectSetup.ts";
-import { modelSlots, withNewSlot, withSlot } from "./workflowSettings.ts";
+import { modelSlots, withMovedSlot, withNewSlot, withSlot } from "./workflowSettings.ts";
 
 const model = (name: string) => ({ instanceId: "claude", model: name });
 const picked = <A>(value: A) => ({ value, why: "Because.", by: "rules" as const });
@@ -224,6 +224,12 @@ describe("a row's control", () => {
     expect(completeSetupChoices(setupValues(proposal, { edits: picked }))?.reviewers).toEqual(
       ["a", "b", "c"].map(model),
     );
+  });
+
+  it("sends the reviewers in the order they were moved to", () => {
+    const reviewers = form().find((row) => row.choice === "reviewers")!.value;
+    const moved = withMovedSlot(modelSlots(reviewers), "2", "up");
+    expect(setupEdit(proposal, "reviewers", moved)).toEqual({ reviewers: ["b", "a"].map(model) });
   });
 });
 
