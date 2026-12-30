@@ -166,7 +166,9 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
     }),
   );
-  const runs = yield* fs.readFileString(path.join(import.meta.dirname, "demo-workflow.js"));
+  const runs = yield* Effect.forEach(["demo-workflow.js", "demo-setup.js"], (file) =>
+    fs.readFileString(path.join(import.meta.dirname, file)),
+  );
   yield* fs.writeFileString(
     path.join(baseDir, "workflows", "demo.ts"),
     [
@@ -174,7 +176,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
       `T3.settings("loop", LOOP);`,
-      runs,
+      ...runs,
     ].join("\n"),
   );
 
@@ -216,7 +218,32 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   // One with no tracker and no dispatcher.
   const glass = path.join(baseDir, "workspace", "greenhouse");
   yield* fs.makeDirectory(glass);
-  return { garden: project, greenhouse: yield* addProject("Greenhouse", glass) };
+  return {
+    garden: project,
+    workshop,
+    attic,
+    greenhouse: yield* addProject("Greenhouse", glass),
+  };
+});
+
+/** Keeps a question last in "Needs you", below those asked after it, which the standard walk looks for. */
+export const askedLast = Effect.fn("askedLast")(function* (dbPath: string, name: string) {
+  const { changes } = yield* Effect.acquireUseRelease(
+    Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 })),
+    (db) =>
+      Effect.sync(() =>
+        db
+          .prepare(
+            `UPDATE workflow_waits SET opened_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')
+             WHERE name = ? AND request_json IS NOT NULL AND signalled_at IS NULL`,
+          )
+          .run(name),
+      ),
+    (db) => Effect.sync(() => db.close()),
+  );
+  if (changes === 0) {
+    return yield* new ScenarioError({ message: `The demo asked no question ${name}.` });
+  }
 });
 
 /** Puts a dispatcher's advice under the demo's question `name`, as the engine keeps it. */

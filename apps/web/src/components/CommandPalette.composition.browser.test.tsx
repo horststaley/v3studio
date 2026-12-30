@@ -306,6 +306,26 @@ it.each([
   );
 });
 
+it("offers the sources of the server a project is set up on", async () => {
+  setup(undefined, {
+    sourceControlProviders: [
+      { kind: "github", status: "available", auth: { status: "authenticated" } },
+    ],
+  });
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() =>
+    openCommandPalette({
+      open: "add-project",
+      setup: { environmentId: EnvironmentId.make("remote"), create: false },
+    }),
+  );
+  await expect.element(page.getByRole("option", { name: /GitHub/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: /GitHub/ }))
+    .not.toHaveTextContent("Setup Required");
+});
+
 it("starts a grouped project's thread on the checkout whose machine has a usable provider", async () => {
   setup();
   scopes.hasRemote = true;

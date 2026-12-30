@@ -220,6 +220,7 @@ describe("WorkflowInbox", () => {
       onCloseLinked={vi.fn()}
       onOpenThread={vi.fn()}
       onOpenDefinitions={vi.fn()}
+      onSetUpProject={vi.fn()}
       {...props}
     />
   );

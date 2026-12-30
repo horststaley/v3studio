@@ -282,6 +282,33 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("opens the workflow settings from the bar's menu, only where the bar has one", () =>
+    Effect.gen(function* () {
+      const steps = ["duo-open workflow-settings"];
+      const menu = "tap control:More actions";
+      const settings = "ax-action activate control:Workflow settings";
+      let open = false;
+      const folded = yield* walk(
+        (call) => {
+          if (call.includes("tap control:More actions")) open = true;
+          return !open && call.includes("expect control:Workflow settings");
+        },
+        { steps },
+      );
+      assert.deepEqual(folded.missed, []);
+      assert.isAbove(folded.calls.indexOf(settings), folded.calls.indexOf(menu));
+      assert.include(folded.calls, menu);
+      const wide = yield* walk(() => false, { steps });
+      assert.include(wide.calls, settings);
+      assert.notInclude(wide.calls, menu);
+      // Settings that are in neither are missed.
+      const never = yield* walk((call) => call.includes("expect control:Workflow settings"), {
+        steps,
+      });
+      assert.lengthOf(never.missed, 1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("opens a sidebar that is gone while its button says it is open, and counts that", () =>
     Effect.gen(function* () {
       const pages = [{ name: "list", press: ["control:PRs"] as const, shows: "a row" }];

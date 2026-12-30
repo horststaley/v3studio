@@ -62,6 +62,7 @@
     "./workflows": "./src/workflows.ts",
     "./workflow-list": "./src/workflowList.ts",
     "./workflow-settings": "./src/workflowSettings.ts",
+    "./project-setup": "./src/projectSetup.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",

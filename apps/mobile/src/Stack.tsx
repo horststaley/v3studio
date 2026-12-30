@@ -192,6 +192,7 @@ import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
+import { ProjectSetupRouteScreen } from "./features/workflows/setup/ProjectSetupRouteScreen";
 import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
 import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
 import {
@@ -272,6 +273,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ProjectTickets: msg("Tickets"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   WorkflowSettings: msg("Workflow settings"),
+  WorkflowSettingsSetup: msg("Set up a project"),
   WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
   WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
   WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
@@ -944,6 +946,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     WorkflowSettings: createNativeStackScreen({
       screen: WorkflowSettingsRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsSetup: createNativeStackScreen({
+      screen: ProjectSetupRouteScreen,
       options: settingsPage(),
     }),
     WorkflowSettingsBrief: createNativeStackScreen({

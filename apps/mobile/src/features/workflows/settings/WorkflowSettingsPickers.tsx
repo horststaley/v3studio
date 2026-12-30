@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectSetupForm, setupEdit } from "@t3tools/client-runtime/project-setup";
 import {
   branchNames,
   modelSlots,
@@ -14,7 +15,7 @@ import { refSearchMatches } from "@t3tools/shared/git";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -34,10 +35,12 @@ import { ThreadSettingsPickerScreen } from "../../threads/ThreadSettingsSheet";
 import {
   ChoicesGone,
   missingChoices,
+  PROJECT_SETUP_FORM,
   selectionOf,
   useChoiceList,
   type FieldTarget,
 } from "./WorkflowSettingsFields";
+import { useSetupChoices } from "../setup/useProjectSetup";
 import { busyOf, useSettingsDraft } from "./settingsDraft";
 
 /** The field a picker screen changes, read from the form's draft and written back to it. */
@@ -98,6 +101,45 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
       };
 }
 
+/** A choice of a project's setup, read from and written to what its page shows. */
+function useSetupHandle(target: FieldTarget): FieldHandle | null {
+  const m = useMessages();
+  const project = (target.entry ?? "") as ProjectId;
+  const setup = useSetupChoices(target.environmentId, project);
+  if (setup === null) return null;
+  const { proposal, values, locked, edit } = setup;
+  const form = projectSetupForm(proposal, values, m);
+  const row = [...form.first, ...form.models, ...form.more].find(
+    ({ choice }) => choice === target.field,
+  );
+  if (row === undefined) return null;
+  const slots = modelSlots(row.value);
+  const slot = slots.find(({ name }) => name === target.slot);
+  if (target.slot !== undefined && slot === undefined) return null;
+  const write = (next: Json | undefined) => {
+    if (target.slot === undefined) return next;
+    return next === undefined ? row.value : withSlot(slots, target.slot, { model: next });
+  };
+  return {
+    target,
+    field: row.field,
+    value: target.slot === undefined ? row.value : slot?.model,
+    project,
+    locked,
+    set: (next) => {
+      if (!locked) edit(setupEdit(proposal, row.choice, write(next)));
+    },
+  };
+}
+
+function SetupField(props: {
+  readonly target: FieldTarget;
+  readonly children: (handle: FieldHandle) => ReactNode;
+}) {
+  const handle = useSetupHandle(props.target);
+  return handle === null ? <Gone /> : props.children(handle);
+}
+
 /** The field the route names, or a line saying it's gone (the form closed, or the file changed). */
 function WithField(props: {
   readonly params: FieldTarget;
@@ -110,6 +152,9 @@ function WithField(props: {
   const group = query.data?.groups.find(
     (candidate) => candidate.declaration.name === props.params.name,
   );
+  if (props.params.name === PROJECT_SETUP_FORM) {
+    return <SetupField target={{ ...props.params, environmentId }}>{props.children}</SetupField>;
+  }
   return group === undefined ? (
     <Gone />
   ) : (

@@ -36,15 +36,23 @@ import {
 /** Brings a Linear project's tickets over to V3 Studio's tracker: look, bring, then move. */
 export function SettingsTicketImportRouteScreen({
   route,
-}: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
+}: StaticScreenProps<{
+  readonly environmentId: EnvironmentId;
+  /** The project it opens on; without one, that looked at last. */
+  readonly projectId?: ProjectId;
+}>) {
   const gt = useGT();
-  const { environmentId } = route.params;
+  const { environmentId, projectId } = route.params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const canAct = useAtomValue(issueTrackerEnvironment.importAct.permissionAtom(environmentId));
   return (
     <DetailPage title={gt`Bring tickets over`}>
       {environment ? (
-        <TicketImportPageContent environmentId={environmentId} disabled={!canWrite || !canAct} />
+        <TicketImportPageContent
+          environmentId={environmentId}
+          into={projectId ?? null}
+          disabled={!canWrite || !canAct}
+        />
       ) : (
         <Unavailable />
       )}
@@ -54,16 +62,18 @@ export function SettingsTicketImportRouteScreen({
 
 function TicketImportPageContent({
   environmentId,
+  into,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly into: ProjectId | null;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [pickedProject, setPickedProject] = useState<ProjectId | null>(null);
+  const [pickedProject, setPickedProject] = useState(into);
   const [pickedSource, setPickedSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
