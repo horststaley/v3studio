@@ -1,3 +1,5 @@
+import type { PreviewStreamLoginFieldKind } from "@t3tools/client-runtime/preview/server-browser-stream";
+
 export interface SecretTextInputHandle {
   readonly focus: () => void;
 }
@@ -16,7 +18,10 @@ export interface SecretTextInputProps {
   readonly secret?: boolean;
   /** Drops the box, for a field inside a list row. */
   readonly plain?: boolean;
+  /** What a password manager may fill in. Without it, as in Settings, it is offered nothing. */
+  readonly autofill?: PreviewStreamLoginFieldKind | null;
   /** "next" keeps the keyboard open for the following field. */
   readonly returnKeyType?: "next" | "done";
+  readonly onFocusChange?: (focused: boolean) => void;
   readonly onMount?: (handle: SecretTextInputHandle | null) => void;
 }

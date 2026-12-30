@@ -2,6 +2,7 @@ import { requireNativeView } from "expo";
 import { useState, type Ref } from "react";
 import { processColor, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 
+import { secretFieldProps } from "../../features/browser/signIn";
 import { cn } from "../../lib/cn";
 import { flattenThemeColor } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -24,7 +25,9 @@ interface NativeSecretInputProps extends ViewProps {
   readonly editable: boolean;
   readonly revealed: boolean;
   readonly returnKey: "next" | "done";
+  readonly autoComplete: string;
   readonly onChangeText: (event: NativeSyntheticEvent<{ readonly value: string }>) => void;
+  readonly onFocusChange: (event: NativeSyntheticEvent<{ readonly focused: boolean }>) => void;
   readonly onSubmit: (event: NativeSyntheticEvent<{ readonly value: string }>) => void;
 }
 
@@ -40,7 +43,8 @@ function nativeColor(value: string) {
 
 /**
  * Android's React Native TextInput cannot opt out of credential autofill, so password managers
- * offer logins above the keyboard. This field is a native EditText that reports no autofill type.
+ * offer logins above the keyboard. This field is a native EditText that reports no autofill type
+ * without `autofill`.
  * The frame matches AppTextInput's.
  */
 export function SecretTextInput({
@@ -81,7 +85,9 @@ export function SecretTextInput({
         editable={props.editable}
         revealed={!secret || revealed}
         returnKey={props.returnKeyType ?? "done"}
+        autoComplete={secretFieldProps(props.autofill, "android").autoComplete}
         onChangeText={(event) => props.onChangeText(event.nativeEvent.value)}
+        onFocusChange={(event) => props.onFocusChange?.(event.nativeEvent.focused)}
         onSubmit={(event) => props.onSubmitEditing(event.nativeEvent.value)}
         style={{ flex: 1, height: LINE_HEIGHT }}
       />

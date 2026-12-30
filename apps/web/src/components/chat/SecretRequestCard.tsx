@@ -97,6 +97,20 @@ export function fillPendingSecretRequest(
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
+/** What the browser's password manager is told a field is. */
+const FIELD_AUTO_COMPLETE = {
+  username: "username",
+  password: "current-password",
+  oneTimeCode: "one-time-code",
+} as const;
+/** Keeps the password managers that don't go by `autocomplete="off"` out of a field. */
+const NO_PASSWORD_MANAGER = {
+  autoComplete: "off",
+  "data-1p-ignore": true,
+  "data-lpignore": "true",
+  "data-bwignore": true,
+} as const;
+
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
 const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
 
@@ -170,6 +184,8 @@ function PendingSecretRequestForm(props: {
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
+  // A password manager's extension can submit the form it filled; only the user's own press sends.
+  const pressed = useRef(false);
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
@@ -235,6 +251,9 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const byUser = pressed.current;
+    pressed.current = false;
+    if (!byUser) return;
     if (source === null) {
       void send({ type: "save", values });
     } else if (secretRequestReference(source, reference) === undefined) {
@@ -270,6 +289,15 @@ function PendingSecretRequestForm(props: {
       data-v2-item-type={item.type}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
+      onKeyDown={(event) => {
+        // Enter submits from a field, and only while the card can be saved.
+        pressed.current =
+          event.key === "Enter" &&
+          event.isTrusted &&
+          !event.nativeEvent.isComposing &&
+          (event.target as Element).matches("input") &&
+          canSave;
+      }}
       autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown
       // moves focus back off the input. A click that ends a text selection
@@ -386,7 +414,13 @@ function PendingSecretRequestForm(props: {
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
+            <Button
+              type="submit"
+              disabled={submitting || !canSave}
+              onClick={(event) => {
+                pressed.current ||= event.isTrusted;
+              }}
+            >
               <T>Save securely</T>
             </Button>
             <Button
@@ -454,13 +488,12 @@ function SecretRequestField(props: {
         id={props.id}
         // A CSS-masked text field still exposes its value to screen readers.
         type={masked ? "password" : "text"}
-        autoComplete="off"
+        {...(input.autofill === null
+          ? NO_PASSWORD_MANAGER
+          : { autoComplete: FIELD_AUTO_COMPLETE[input.autofill] })}
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        data-1p-ignore
-        data-lpignore="true"
-        data-bwignore
         // Edge adds its own reveal button to password inputs; this field has its own toggle.
         className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}

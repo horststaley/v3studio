@@ -1,0 +1,28 @@
+[
+  {
+    "name": "login-card",
+    "press": ["control:Chats", "Order the spring seeds"],
+    "shows": "control:Save securely"
+  },
+  {
+    "name": "login-card-name",
+    "press": ["control:Chats", "Order the spring seeds", "control:User name"],
+    "shows": "key:space"
+  },
+  {
+    "name": "login-card-password",
+    "press": ["control:Chats", "Order the spring seeds", "control:Password"],
+    "shows": "key:space",
+    "gone": "••••"
+  },
+  {
+    "name": "login-card-code",
+    "press": ["control:Chats", "Order the spring seeds", "control:One-time code"],
+    "shows": "key:space"
+  },
+  {
+    "name": "login-card-key",
+    "press": ["control:Chats", "Order the spring seeds", "control:API key"],
+    "shows": "key:space"
+  }
+]

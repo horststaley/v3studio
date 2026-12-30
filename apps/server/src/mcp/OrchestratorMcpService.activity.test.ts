@@ -1348,7 +1348,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             }),
         });
         const fields = [
-          { name: "email", label: "Email", secret: false },
+          { name: "email", label: "Email", secret: false, kind: "username" as const },
           { name: "password", label: "Password" },
         ];
 
@@ -1380,7 +1380,11 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(asRef.code).toBe("invalid_request");
           expect(asRef.message).not.toContain("482916");
 
-          for (const conflicting of [{ delivery: "secretRef" as const }, { value: "pw" }]) {
+          for (const conflicting of [
+            { delivery: "secretRef" as const },
+            { value: "pw" },
+            { kind: "key" as const },
+          ]) {
             const refused = yield* service
               .requestSecret(makeScope(), {
                 label: "Staging login",
@@ -1404,6 +1408,14 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             delivery: "file",
             fields,
           });
+
+          dispatched.length = 0;
+          yield* service.requestSecret(makeScope(), {
+            label: "Deploy token",
+            reason: "Deploys the site.",
+            kind: "key",
+          });
+          expect(dispatched[0]).toMatchObject({ type: "secret_request.record", kind: "key" });
         }).pipe(Effect.provide(layer));
       }),
   );
