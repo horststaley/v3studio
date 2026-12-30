@@ -414,11 +414,29 @@ impl Settings {
     }
 }
 
+/// Whether the settings and each model, option and ticket in them is an object: serde would also take a
+/// list of its fields in their order.
+fn names_its_fields(settings: &Value) -> bool {
+    fn each(list: &Value) -> impl Iterator<Item = &Value> {
+        list.as_array().into_iter().flatten()
+    }
+    let ticket = &settings["firstTicket"];
+    settings.is_object()
+        && [&settings["planner"], &settings["builder"]]
+            .into_iter()
+            .chain(each(&settings["reviewers"]))
+            .all(|model| model.is_object() && each(&model["options"]).all(Value::is_object))
+        && (ticket.is_null() || ticket.is_object())
+}
+
 /// The settings `value` holds, if it is a project's and a card can show each as written.
 pub fn parse(value: &Value) -> Result<Settings, String> {
     // Never serde's words: they quote what the question holds.
-    let settings = Settings::deserialize(value)
-        .map_err(|_| "the question's settings aren't a project's".to_owned())?;
+    let none = || "the question's settings aren't a project's".to_owned();
+    if !names_its_fields(value) {
+        return Err(none());
+    }
+    let settings = Settings::deserialize(value).map_err(|_| none())?;
     match settings.problem() {
         Some(name) => Err(format!("the question's {name} isn't one a card can show")),
         None => Ok(settings),
@@ -577,8 +595,10 @@ mod tests {
     #[test]
     fn settings_of_another_shape_are_none() {
         let cards = cards();
-        let take = |value: Value| serde_json::from_value::<Settings>(value).is_ok();
-        assert!(take(cards["settings"].clone()));
+        let none = |value: &Value| {
+            parse(value) == Err("the question's settings aren't a project's".to_owned())
+        };
+        assert!(parse(&cards["settings"]).is_ok());
         let builder = |options| {
             let model = json!({"instanceId": "a", "model": "b", "options": options});
             parse(&changed(&cards, &json!({"builder": model}))).unwrap()
@@ -601,14 +621,46 @@ mod tests {
             json!({"buildersChangeChecks": "false"}),
             json!({"planner": {"instanceId": "a", "model": "b", "image": "c"}}),
             json!({"builder": {"instanceId": "a", "model": "b", "options": [{"id": "x", "value": 1}]}}),
+            json!({"planner": ["a", "b"]}),
+            json!({"builder": ["a", "b", []]}),
+            json!({"reviewers": [{"instanceId": "a", "model": "b"}, ["a", "c"]]}),
+            json!({"builder": {"instanceId": "a", "model": "b", "options": [["x", true]]}}),
+            json!({"reviewers": [{"instanceId": "a", "model": "b", "options": [["x", "y"]]}]}),
+            json!({"firstTicket": ["t", "b"]}),
         ] {
-            assert!(!take(changed(&cards, &change)), "{change}");
+            assert!(none(&changed(&cards, &change)), "{change}");
         }
         for field in cards["settings"].as_object().unwrap().keys() {
             let mut settings = cards["settings"].clone();
             settings.as_object_mut().unwrap().remove(field);
-            assert!(!take(settings), "{field} left out");
+            assert!(none(&settings), "{field} left out");
         }
+        // All of them as a list, in the order of the fields.
+        let named = parse(&changed(&cards, &json!({"packages": ["g++"]}))).unwrap();
+        let listed = json!([
+            named.project,
+            named.name,
+            named.repo,
+            named.checkout,
+            named.worktrees,
+            named.base,
+            named.daily_usd_micros,
+            named.checks,
+            named.builders_change_checks,
+            named.planner,
+            named.builder,
+            named.reviewers,
+            named.workspace,
+            named.packages,
+            named.sites,
+            named.labels,
+            named.started,
+            named.done,
+            named.instructions,
+            named.first_ticket
+        ]);
+        assert_eq!(Settings::deserialize(&listed).unwrap(), named);
+        assert!(none(&listed));
     }
 
     struct One(StepRead);
