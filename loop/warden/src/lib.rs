@@ -11,6 +11,7 @@ pub mod gate;
 pub mod github;
 pub mod holds;
 pub mod http;
+pub mod object;
 pub mod phones;
 pub mod policy;
 pub mod project;

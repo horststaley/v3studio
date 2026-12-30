@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::http::{self, Base, encode_segment};
+use crate::object::{Object, object, objects};
 use crate::phones::OfferedKey;
 use crate::secret::{Matcher, Secret};
 
@@ -113,7 +114,9 @@ pub trait Studio: Send + Sync {
 /// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StepRead {
+    #[serde(deserialize_with = "object")]
     pub run: RunRead,
+    #[serde(deserialize_with = "object")]
     pub step: StepState,
     /// The role of the step's own thread, which only V3 Studio's server writes. An answer
     /// without it names none.
@@ -269,7 +272,7 @@ impl HttpStudio {
             ),
             http::MAX_BODY,
         )?;
-        let read: StepRead = serde_json::from_value(parsed)
+        let Object(read): Object<StepRead> = serde_json::from_value(parsed)
             .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
         if read.run.run_id != run || read.step.name != step {
             return Err(LookupError::Failed(
@@ -301,6 +304,7 @@ impl HttpStudio {
     pub fn phone_keys(&self) -> Result<Vec<OfferedKey>, String> {
         #[derive(Deserialize)]
         struct Offered {
+            #[serde(deserialize_with = "objects")]
             keys: Vec<OfferedKey>,
         }
         let parsed = self
@@ -312,7 +316,7 @@ impl HttpStudio {
                 why => why.to_string(),
             })?;
         serde_json::from_value(parsed)
-            .map(|Offered { keys }| keys)
+            .map(|Object(Offered { keys })| keys)
             .map_err(|_| "V3 Studio's list of phones' keys didn't parse".to_owned())
     }
 

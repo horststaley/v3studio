@@ -88,6 +88,8 @@ enum T3YesKey {
     guard status == errSecSuccess, let item, CFGetTypeID(item) == SecKeyGetTypeID() else {
       throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
+    // Its type is checked above; Swift has no `as?` for a Core Foundation type.
+    // swiftlint:disable:next force_cast
     return (item as! SecKey)
   }
 

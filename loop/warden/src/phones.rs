@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::read_private;
+use crate::object::{Object, objects};
 
 const FILE: &str = "phones.json";
 /// Far more than an owner has, and few enough that the file stays within what `read_private` reads.
@@ -102,6 +103,7 @@ struct Phone {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Kept {
+    #[serde(deserialize_with = "objects")]
     phones: Vec<Phone>,
 }
 
@@ -118,8 +120,11 @@ impl Phones {
         let path = config.with_file_name(FILE);
         let kept = match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Kept::default(),
-            _ => serde_json::from_slice(read_private(&path)?.expose())
-                .map_err(|_| format!("{}: not a list of phones", path.display()))?,
+            _ => {
+                let Object(kept) = serde_json::from_slice(read_private(&path)?.expose())
+                    .map_err(|_| format!("{}: not a list of phones", path.display()))?;
+                kept
+            }
         };
         let phones = kept
             .phones
@@ -203,7 +208,11 @@ impl Phones {
             file.write_all(format!("{text}\n").as_bytes())?;
             file.sync_all()?;
             fs::rename(&new, &self.path)?;
-            fs::File::open(self.path.parent().unwrap_or(Path::new("/")))?.sync_all()
+            let dir = match self.path.parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => dir,
+                _ => Path::new("."),
+            };
+            fs::File::open(dir)?.sync_all()
         };
         write().map_err(|e| format!("{}: {e}", self.path.display()))
     }
@@ -353,12 +362,21 @@ mod tests {
         };
         write(r#"{"phones":[]}"#, 0o600);
         assert!(Phones::load(&config).is_ok());
+        let key = offered("phone", "").public_key;
+        write(
+            &format!(r#"{{"phones":[{{"key":"{key}","name":"x"}}]}}"#),
+            0o600,
+        );
+        assert_eq!(Phones::load(&config).unwrap().keys(), [phone("phone")]);
         write(r#"{"phones":[]}"#, 0o640);
         assert!(Phones::load(&config).is_err());
         for text in [
             "",
             "{}",
             r#"{"phones":[],"more":1}"#,
+            r#"{"phones":[],"phones":[]}"#,
+            "[[]]",
+            &format!(r#"{{"phones":[["{key}","x"]]}}"#),
             r#"{"phones":[{"key":"04","name":"x"}]}"#,
         ] {
             write(text, 0o600);

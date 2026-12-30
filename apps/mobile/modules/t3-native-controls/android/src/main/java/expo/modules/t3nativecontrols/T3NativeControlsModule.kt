@@ -17,6 +17,7 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
@@ -49,20 +50,7 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
-    AsyncFunction("yesKey") {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) T3YesKey.publicKey() else null
-    }
-
-    AsyncFunction("createYesKey") {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
-      T3YesKey.create(appContext.reactContext ?: error("The app is not active."))
-    }
-
-    AsyncFunction("signYes") { message: ByteArray, reason: String, promise: Promise ->
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
-      val activity = appContext.currentActivity ?: error("The app is not active.")
-      T3YesKey.sign(activity, message, reason, promise)
-    }.runOnQueue(Queues.MAIN)
+    yesKeyFunctions()
 
     AsyncFunction("compressText", ::compressText)
 
@@ -139,6 +127,23 @@ class T3NativeControlsModule : Module() {
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
     }
+  }
+
+  private fun ModuleDefinitionBuilder.yesKeyFunctions() {
+    AsyncFunction("yesKey") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) T3YesKey.publicKey() else null
+    }
+
+    AsyncFunction("createYesKey") {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
+      T3YesKey.create(appContext.reactContext ?: error("The app is not active."))
+    }
+
+    AsyncFunction("signYes") { message: ByteArray, reason: String, promise: Promise ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw YesKeyUnsupportedException()
+      val activity = appContext.currentActivity ?: error("The app is not active.")
+      T3YesKey.sign(activity, message, reason, promise)
+    }.runOnQueue(Queues.MAIN)
   }
 
   private fun setApplicationNightMode(mode: String) {

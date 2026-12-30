@@ -570,13 +570,14 @@ fn adds_a_phone_by_the_code_it_shows_and_removes_it() {
         "github": {"client_id": "Iv1.bin", "installations": {"o": 7}, "private_key": "/k.pem"},
         "studio": {"url": studio, "token": private("studio-token", token)},
     });
-    let config = private("config.json", &config.to_string());
+    private("config.json", &config.to_string());
     let phone = |words: &[&str]| {
         let done = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
             .arg("phone")
             .args(words)
-            .arg("--config")
-            .arg(&config)
+            // A path without a folder, as typed in the config's own.
+            .args(["--config", "config.json"])
+            .current_dir(&dir)
             .output()
             .unwrap();
         (
