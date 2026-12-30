@@ -33,7 +33,8 @@ An Aristotle run checked `root.rs` as it is at `dd8a61bda1`. A change to it, or 
 - **Assumed:** Rust's standard library, `serde`, `serde_json` and `sha2` do what their documentation says, `format!`
   among it, and the same without the `miri` flag that the checked build set. `serde_json` 1.0.157 compares two values
   as its code does. `parse_utc` takes only a real UTC time from 1970 on, in the form `YYYY-MM-DDTHH:MM:SSZ`, and gives
-  its Unix seconds: the run didn't read it. The check of a phone's signature is right.
+  its Unix seconds: the run didn't read it. `sha256_hex` gives a text for any bytes. The check of a phone's signature
+  is right.
 
 ## What 4 doesn't say
 
