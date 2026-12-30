@@ -1,6 +1,6 @@
 // Stand-ins on one port for GitHub's API as the loop's App sees it, and for V3 Studio: its database,
-// its address and one run's question. `/srv/loop/` holds what they answer: `step.json`, and
-// `installation.json` where the App has access.
+// its address and its runs' questions. `/srv/loop/` holds what they answer: `step.json`,
+// `root-<n>.json` for a root command's run, and `installation.json` where the App has access.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -22,10 +22,11 @@ const read = (name) => {
 const routes = [
   [/^\/\.well-known\/t3\/environment$/, () => "{}"],
   [/^\/api\/workflows\/runs\/run-1\/steps\/setup$/, () => read("step.json")],
+  [/^\/api\/workflows\/runs\/root-\d+\/steps\/root$/, (path) => read(`${path.split("/")[5]}.json`)],
   [/^\/api\/v3\/app$/, () => '{"id":1234,"slug":"loop-app"}'],
   [/^\/api\/v3\/repos\/example\/[^/]+\/installation$/, () => read("installation.json")],
 ];
 NodeHttp.createServer((request, response) => {
-  const text = routes.find(([path]) => path.test(request.url))?.[1]();
+  const text = routes.find(([path]) => path.test(request.url))?.[1](request.url);
   response.writeHead(text === undefined ? 404 : 200).end(text ?? "{}");
 }).listen(Number(port), "127.0.0.1");

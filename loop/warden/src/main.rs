@@ -32,7 +32,12 @@ const USAGE: &str =
        loop-warden project RUN --config FILE
 
   As the warden's own user: print the settings of the project the owner said Yes to in RUN, and
-  what the App may do in its repo, or say why there are none. Changes nothing.";
+  what the App may do in its repo, or say why there are none. Changes nothing.
+
+       loop-warden root RUN --config FILE
+
+  As the warden's own user: print the command the owner said Yes to as root in RUN, or say why
+  there is none. Changes nothing.";
 
 /// Where the warden listens, and the command line sends, unless `--socket` says otherwise.
 const DEFAULT_SOCKET: &str = "/run/loop-warden/sock";
@@ -70,18 +75,21 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args.first().is_some_and(|word| word == "project") {
+    if let Some(what @ ("project" | "root")) = args.first().map(String::as_str) {
         let [_, run, option, config] = args.as_slice() else {
-            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            eprintln!("loop-warden: expected {what} RUN --config FILE\n{USAGE}");
             return ExitCode::from(2);
         };
         if option != "--config" {
-            eprintln!("loop-warden: expected project RUN --config FILE\n{USAGE}");
+            eprintln!("loop-warden: expected {what} RUN --config FILE\n{USAGE}");
             return ExitCode::from(2);
         }
-        return match Config::load(Path::new(config))
-            .and_then(|config| loop_warden::project::report(&config, run))
-        {
+        let report = if what == "root" {
+            loop_warden::root::report
+        } else {
+            loop_warden::project::report
+        };
+        return match Config::load(Path::new(config)).and_then(|config| report(&config, run)) {
             Ok(said) => {
                 println!("{said}");
                 ExitCode::SUCCESS

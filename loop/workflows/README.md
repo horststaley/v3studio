@@ -24,6 +24,8 @@ head the warden gated.
   `projectRules.ts` decides from it with no call to the world, `projectCard.ts` has the card's one text,
   `projectPrograms.ts` runs `gh`, `git` and root's command, and `projectGitHub.ts` and
   `projectFiles.ts` make the changes.
+- `lib/rootCommand.ts` holds `loop-root-command` (see "A command as root"). `rootCard.ts` has its card's one
+  text and limits, and `rootProgram.ts` runs root's command.
 
 ## A ticket's run
 
@@ -775,6 +777,37 @@ Before a project turns it on, the server's machine needs:
    one named, it is Opus 5.6 on the builder's instance.
 
 A project whose agents run in a linked `environment` can't turn it on.
+
+## A command as root
+
+`loop-root-command` runs one command as root on this server, on your Yes, with no password typed. A thread
+of yours on the server, or one that reaches the server over ssh, starts it. It needs `v3studio-root`, which
+isn't to be installed before a Yes is signed on your phone (`loop/update/README.md`); without it, nothing
+runs and the run says so:
+
+```sh
+v3studio workflow start loop-root-command --key restart-example-1 --input '{
+  "does": "Restarts the example service with its new settings.",
+  "reason": "They changed today, and it reads them only as it starts.",
+  "command": ["./restart.sh", "example"],
+  "scripts": [{ "name": "restart.sh", "text": "#!/bin/bash\nsystemctl restart \"$1\"" }],
+  "minutes": 5
+}'
+v3studio workflow show RUN  # how it ended, and the last it printed
+```
+
+- `command` is a list, a program and its arguments, and no shell reads it. For a pipe or a variable, send a
+  script. The scripts are in the folder the command starts in: `["./restart.sh"]` or `["bash", "restart.sh"]`.
+- The card shows the agent's words, marked as its own, then the server's name, the exact command and each
+  script whole. A command over 1,000 characters as shown, more than 5 scripts, scripts over 8,000 characters
+  together, or more than 240 minutes get no card, and neither does text a card can't show as it is: a sign
+  that isn't plain ASCII, a backtick, `**` or `__`. The run stops and says which. Nothing is cut.
+- The card waits a day. Your Yes counts for 15 minutes, for one start, and only from a device the server's
+  owner has confirmed. `v3studio-root` (`loop/update/README.md`) has the warden read it from the question, so
+  nothing this workflow, its input or the agent says later changes what runs.
+- The run says how it ended and shows the last it printed, which the agent reads too. All of it is in the log
+  the run names, for root alone.
+- An agent in a box can't start it: no role has a tool that starts a workflow by its name.
 
 ## What the cards show
 

@@ -123,3 +123,17 @@ the server and on GitHub.
   user could do the same without a card, as before.
 - A project's agents could change a branch other than its base, such as the default one, until you add a
   rule for it. The proposal says so when the base isn't the default branch.
+
+## One command as root (GEN-278)
+
+Written with the change; no pass above covers it. `loop-root-command` and `v3studio-root`
+(`loop/update/README.md`, "v3studio-root") let an agent's command run as root on your Yes.
+
+- **Trusted:** your Yes on a card that shows the command and its scripts whole, from a session the warden's
+  config lists, and you as its reader. Someone with your unlocked phone could say it too, as with a merge.
+- **Not to be installed before a Yes is signed:** V3 Studio keeps your answers as the server's own user, and a
+  thread outside a box runs as it, so it could make up a Yes. A Yes to a root command will need your phone's
+  signature, checked by the warden. Until then the setup leaves `v3studio-root` out unless told otherwise.
+- **Not trusted:** the agent that asks, the run's input, and the caller of the command, which gives a run's id
+  alone. The agent's words on the card are marked as its own.
+- **On purpose:** no list of allowed commands and no sandbox round one. The Yes is the decision.

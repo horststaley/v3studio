@@ -74,7 +74,7 @@ export const isEntryName = (text: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(te
 
 export const isModelName = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9][A-Za-z0-9._/:@[\]-]*$/.test(text) && !loose.test(text);
-const isWord = (text: string) =>
+export const isWord = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !loose.test(text);
 
 const modelProblem = (model: ProjectSetupModel) =>
@@ -90,7 +90,7 @@ const modelProblem = (model: ProjectSetupModel) =>
       ? "One of its options can't be shown on a card."
       : undefined;
 
-const unlike = (texts: ReadonlyArray<string>) => new Set(texts).size === texts.length;
+export const unlike = (texts: ReadonlyArray<string>) => new Set(texts).size === texts.length;
 
 /** Why settings can't be shown on a card, each with the choice it is about. */
 export const cardProblems = (
@@ -201,7 +201,7 @@ const modelExactly = ({ instanceId, model, options }: ProjectSetupModel) =>
     ),
   ].join(", ");
 
-const block = (text: string) => ["```text", text, "```"];
+export const block = (text: string) => ["```text", text, "```"];
 
 /**
  * The card's text for settings `cardProblems` finds nothing in: what the owner decides on in short

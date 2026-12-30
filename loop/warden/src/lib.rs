@@ -16,6 +16,7 @@ pub mod project;
 pub mod pulls;
 pub mod rate;
 pub mod request;
+pub mod root;
 pub mod runs;
 pub mod secret;
 pub mod server;

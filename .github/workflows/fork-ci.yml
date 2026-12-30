@@ -780,10 +780,11 @@ jobs:
 
       - name: Check the server's update command, in a container with systemd
         run: |
-          shellcheck -x loop/update/setup.sh loop/update/v3studio-{update,project} \
-            loop/update/tests/{update.sh,project.sh,container.sh,npx,cargo}
+          shellcheck -x loop/update/setup.sh loop/update/v3studio-{update,project,root} \
+            loop/update/tests/{update.sh,project.sh,root.sh,container.sh,npx,cargo}
           visudo --check --file loop/update/v3studio-update.sudoers
           visudo --check --file loop/update/v3studio-project.sudoers
+          visudo --check --file loop/update/v3studio-root.sudoers
           sudo loop/update/tests/container.sh "$(command -v node)"
 
       # The image tests build the agent image for each role, downloading its pinned tools.
@@ -800,7 +801,7 @@ jobs:
           shellcheck -x setup.sh home.sh proxy/log-room.sh image/git-credential-loop tests/browser-vm.sh tests/log-room.sh tests/home.sh
           bash setup.sh --dry-run "$USER" > /dev/null
 
-      - name: Check the command that adds a project, in a container with systemd
+      - name: Check the commands that add a project and run one command as root, in a container with systemd
         run: |
           programs="$RUNNER_TEMP/programs"
           mkdir "$programs"

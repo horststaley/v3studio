@@ -2,10 +2,12 @@
 //! route for it, `GET /api/workflows/runs/:runId/steps/:step`, with a token that holds only
 //! `orchestration:read`.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::answer::owner_answer;
 use crate::studio::{self, HttpStudio, LookupError};
 
 /// A workflow run as the gate sees it: the steps it read, by name.
@@ -42,6 +44,40 @@ pub trait Runs: Send + Sync {
     fn step(&self, run_id: &str, name: &str) -> Result<Option<StepRead>, String>;
     /// The name of every step of run `run_id`, whole; none when the run doesn't exist.
     fn step_names(&self, run_id: &str) -> Result<Option<Vec<String>>, String>;
+}
+
+/// The one question of a workflow whose Yes lets root do something, and what a Yes to it is.
+pub struct Asked {
+    pub workflow: &'static str,
+    pub question: &'static str,
+    pub kind: &'static str,
+    pub yes: &'static str,
+}
+
+/// The question `asked` of `run`, a live run of its workflow, once the owner said Yes to it from a
+/// confirmed session, or why that doesn't count. All that root does on a Yes rests on this check.
+pub fn owner_yes(
+    studio: &dyn Runs,
+    run: &str,
+    asked: &Asked,
+    confirmed: &BTreeSet<String>,
+) -> Result<Step, String> {
+    let read = studio
+        .step(run, asked.question)?
+        .ok_or("V3 Studio has no such run, or it hasn't asked yet")?;
+    if read.step.name != asked.question {
+        return Err("V3 Studio answered with another step".into());
+    }
+    if read.workflow != asked.workflow {
+        return Err(format!("the run isn't one of {}", asked.workflow));
+    }
+    if !matches!(read.status.as_str(), "running" | "waiting") {
+        return Err("the run has ended or is paused, so its Yes no longer counts".into());
+    }
+    if owner_answer(&read.step, asked.kind, confirmed)?.choice != asked.yes {
+        return Err("the owner didn't say Yes to it".into());
+    }
+    Ok(read.step)
 }
 
 /// Longest the gate spends reading one run, however many steps that takes, checked before and

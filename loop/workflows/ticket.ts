@@ -47,6 +47,7 @@ import { paidExperiments } from "./lib/paidExperiment.ts";
 import { projectProposal } from "./lib/projectProposal.ts";
 import { projectSetupWorkflow } from "./lib/projectSetup.ts";
 import * as proving from "./lib/proving.ts";
+import { rootCommandWorkflow } from "./lib/rootCommand.ts";
 import {
   LOOP,
   loadMachine,
@@ -1586,3 +1587,6 @@ dispatcherActions(loop, ticket);
 // Sets a project up for all of the above, on one Yes.
 projectProposal(loop);
 projectSetupWorkflow(loop);
+
+// One command as root, on one Yes.
+rootCommandWorkflow();

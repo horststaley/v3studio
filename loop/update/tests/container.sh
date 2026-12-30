@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs update.sh in a container with systemd of its own, by rootful podman: sudo ./container.sh NODE
 # NODE is a Linux node to put in it. With PROGRAMS, a folder of the loop's three programs, it runs
-# project.sh instead: sudo ./container.sh NODE PROGRAMS
+# project.sh and then root.sh instead: sudo ./container.sh NODE PROGRAMS
 set -euo pipefail
 node=$(realpath -e "${1:?usage: sudo $0 NODE [PROGRAMS]}")
-test=update.sh
+tests=(update.sh)
 loop=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 base=$(sed -n 's/^ARG BASE=//p' "$loop/boxes/image/Containerfile")
 name=v3studio-update-test
@@ -19,7 +19,9 @@ trap cleanup EXIT
 mkdir -p "$context/loop/boxes" "$context/loop/warden/tests"
 cp "$loop/boxes/home.sh" "$context/loop/boxes/"
 if [[ -n ${2:-} ]]; then
-  test=project.sh
+  tests=(project.sh root.sh)
+  mkdir -p "$context/loop/workflows/lib"
+  cp "$loop"/workflows/lib/{root,project}Card.ts "$context/loop/workflows/lib/"
   cp "$loop/warden/tests/project-cards.json" "$context/loop/warden/tests/"
   cp -R "$2" "$context/loop/bin"
 fi
@@ -29,4 +31,6 @@ podman build --quiet --build-arg BASE="$base" --tag "$name" --file "$loop/update
 podman run --detach --name "$name" --privileged --systemd=always "$name" >/dev/null
 podman exec "$name" timeout 60 bash -c \
   'until systemctl is-system-running 2>/dev/null | grep -qE "running|degraded"; do sleep 0.5; done'
-podman exec --env UPDATE_TEST=1 "$name" "/src/loop/update/tests/$test"
+for test in "${tests[@]}"; do
+  podman exec --env UPDATE_TEST=1 "$name" "/src/loop/update/tests/$test"
+done

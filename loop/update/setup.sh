@@ -2,6 +2,7 @@
 # Sets up v3studio-update and v3studio-project, run by the owner as root. See README.md.
 #
 #   sudo ./setup.sh
+#   sudo ./setup.sh --root-commands  # v3studio-root too, which isn't to be installed yet
 #
 # The first run writes /etc/v3studio-update.conf and stops, for the owner to read it. The next one
 # does the rest. Safe to run again, and to be run again from a checkout whose unit or sudo files
@@ -14,7 +15,13 @@ cd /
 # shellcheck source=v3studio-update source-path=SCRIPTDIR
 . "$here/v3studio-update"
 
-[[ $# == 0 ]] || die "usage: sudo $0"
+names=(v3studio-update v3studio-project)
+# Once it is there, every setup brings its new version.
+if [[ $* == --root-commands || $# == 0 && -e /usr/local/sbin/v3studio-root ]]; then
+  names+=(v3studio-root)
+else
+  [[ $# == 0 ]] || die "usage: sudo $0 [--root-commands]"
+fi
 [[ $EUID == 0 ]] || die "run it with sudo"
 for tool in curl git flock systemd-run runuser visudo; do
   command -v "$tool" >/dev/null || die "install $tool first"
@@ -83,7 +90,11 @@ fi
 mv -f "$STATE/units.new" "$STATE/units"
 install -d -m 0755 /usr/local/libexec/v3studio-project
 install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" /usr/local/libexec/v3studio-project/
-for name in v3studio-update v3studio-project; do
+if [[ " ${names[*]} " == *" v3studio-root "* ]]; then
+  install -d -m 0750 -g "$(id -g "$server_user")" /var/log/v3studio-root
+  install -d -m 0700 /var/lib/v3studio-root /var/lib/v3studio-root/runs
+fi
+for name in "${names[@]}"; do
   install -m 0755 "$here/$name" "/usr/local/sbin/$name"
   sudoers=$(mktemp)
   sed "s/^OWNER /$server_user /" "$here/$name.sudoers" >"$sudoers"

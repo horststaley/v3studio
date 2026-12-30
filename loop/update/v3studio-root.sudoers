@@ -1,0 +1,8 @@
+# v3studio-root: the user V3 Studio runs as may have root run a command, with no password. Installed as
+# /etc/sudoers.d/v3studio-root, mode 0440, by setup.sh, with OWNER replaced by that user. See README.md.
+#
+# The script takes only the id of a workflow run, and runs the command the owner said Yes to in it, once,
+# from a confirmed device, as the warden reads it. It does its work in units of systemd's, so nothing
+# else of the caller's reaches it.
+Defaults!/usr/local/sbin/v3studio-root env_reset, !setenv
+OWNER ALL = (root) NOPASSWD: NOSETENV: /usr/local/sbin/v3studio-root
