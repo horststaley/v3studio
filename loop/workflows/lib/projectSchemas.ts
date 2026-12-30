@@ -32,7 +32,10 @@ const fields = {
   instructions: Text,
   firstTicket: Schema.NullOr(Schema.Struct({ title: Text, body: Text })),
 };
-export const Choices = Schema.Struct(fields) satisfies Codec<contract.ProjectSetupChoices>;
+export const Choices = Schema.Struct({
+  ...fields,
+  packages: Schema.optional(Texts),
+}) satisfies Codec<contract.ProjectSetupChoices>;
 export type Choices = typeof Choices.Type;
 export type Choice = keyof Choices;
 
@@ -52,11 +55,13 @@ export const Held = Schema.Struct({
   started: Schema.optional(fields.started),
   done: Schema.optional(fields.done),
   instructions: Schema.optional(fields.instructions),
+  packages: Schema.optional(Texts),
 });
 export type Held = typeof Held.Type;
 
 export const Settings = Schema.Struct({
   ...fields,
+  packages: Schema.optional(Texts),
   project: Text,
   name: Text,
   checkout: Text,
@@ -67,6 +72,7 @@ export const Note = Schema.Struct({
   text: Text,
   todo: Schema.optional(Text),
   url: Schema.optional(Text),
+  choice: Schema.optional(Text),
 });
 export type Note = typeof Note.Type;
 
@@ -76,6 +82,13 @@ const proposed = <A, I>(value: Codec<A, I>) =>
     why: Text,
     by: Schema.Literals(["rules", "model"]),
   });
+/** A package of Ubuntu's, and why the project gets it. */
+export const Tool = Schema.Struct({
+  name: Text,
+  why: Text,
+  by: Schema.Literals(["rules", "model"]),
+});
+export type Tool = typeof Tool.Type;
 const ModelList = Schema.Struct({
   known: Schema.Array(Model),
   allowed: Schema.NullOr(Texts),
@@ -94,6 +107,7 @@ export const Lists = Schema.Struct({
   sites: Sites,
   labels: Texts,
   states: Texts,
+  packages: Schema.optional(Schema.Array(Tool)),
 });
 export type Lists = typeof Lists.Type;
 
@@ -117,6 +131,7 @@ export const Proposal = Schema.Struct({
     done: proposed(fields.done),
     instructions: proposed(fields.instructions),
     firstTicket: proposed(fields.firstTicket),
+    packages: Schema.optionalKey(proposed(Texts)),
   }),
   lists: Lists,
   blocked: Schema.Array(Note),
@@ -151,12 +166,18 @@ export const Server = Schema.Struct({
   confirmed: Schema.Boolean,
   dailyUsdMicros: Schema.Record(Text, Schema.Number),
   buildersChangeChecks: Texts,
+  /** The state of Ubuntu's archive that workspaces are built from; without it none can be. */
+  packages: Schema.optional(
+    Schema.Struct({ snapshot: Schema.String.check(Schema.isPattern(/^\d{8}T\d{6}Z$/)) }),
+  ),
   projects: Schema.Array(
     Schema.Struct({
       repo: Text,
       workspace: Schema.NullOr(Text),
       sites: Schema.NullOr(Text),
       checks: Schema.NullOr(Texts),
+      /** What was added to its workspace; an older command doesn't say. */
+      packages: Schema.optional(Texts),
     }),
   ),
 });

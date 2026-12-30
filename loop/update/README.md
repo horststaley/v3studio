@@ -113,13 +113,19 @@ A second command adds a project to this machine's settings, once you said Yes to
 The workflow `loop-project-setup` runs it (`loop/workflows/README.md`, "Setting up a project"):
 
 ```sh
-sudo v3studio-project add RUN        # set up the project you said Yes to in that run
-sudo v3studio-project add RUN --now  # the same, without waiting for a quiet moment
-sudo v3studio-project list           # name the workspaces and site lists a project can pick
-sudo v3studio-project --recover      # put back what a power cut interrupted
+sudo v3studio-project add RUN            # set up the project you said Yes to in that run
+sudo v3studio-project build RUN          # only build the workspace it needs, and try it
+sudo v3studio-project rebuild            # build each project's own workspace again whose standard one changed
+sudo v3studio-project back OWNER/NAME    # give a project the workspace it had before
+sudo v3studio-project images [--remove]  # list the images built here that no project uses, or remove them
+sudo v3studio-project list               # name the workspaces and site lists a project can pick
+sudo v3studio-project packages NAME      # list the Ubuntu packages a standard workspace has
+sudo v3studio-project --recover          # put back what a power cut interrupted
 ```
 
-It takes a run's id, and whether to wait. Everything it adds comes from the run's question in V3 Studio, which
+With `--now` at the end, `add`, `rebuild` and `back` don't wait for a quiet moment.
+
+`add` and `build` take a run's id. Everything `add` adds comes from the run's question in V3 Studio, which
 `loop-warden project` reads by the rules a merge's Yes has: from one of your confirmed sessions, to this
 asking, on a card that showed exactly these settings (`loop/warden/README.md`, "A project's setup"). The
 caller, the workflow and the repository can't add a word. As with an update, the work runs in a unit of
@@ -133,11 +139,13 @@ What it adds, all or nothing:
 | `/var/lib/loop-warden/policies/project-*.cedar` | Tokens, branches and PRs for its agents, and no push to its base                                                                    |
 | `/var/lib/loop-proxy/config.json`               | The repository in `projects`, with a site list that is there already                                                                |
 | `/usr/local/libexec/loop-box/config.json`       | The project's folders in `projects`, with the images of a workspace that is there already                                           |
+| `/var/lib/v3studio-project/workspaces.json`     | What the project's own workspace is made of, if it has one (below)                                                                  |
 | `/var/lib/loop-homes`                           | A home of 20 GiB for its dispatcher, when the workspace has an image for one and `homes` is set (`loop/boxes/README.md`)            |
 
 - **It only adds.** Another project's values and the shared ones stay as they are. A value of this project
-  that is there and differs is a refusal: change it by hand. A repository in `gate.repos` without checks
-  counts as having none yet. The files come out with their JSON laid out afresh.
+  that is there and differs is a refusal: change it by hand. Only the packages added to its workspace may
+  be others. A repository in `gate.repos` without checks counts as having none yet. The files come out with
+  their JSON laid out afresh.
 - **It restarts nothing while an agent works.** `add` looks every 5 seconds for a moment without one, for
   15 minutes, and reads the Yes and the files again after it. Then it ends with 4, and the workflow tries
   again later. Only the services whose files changed restart: the warden, the proxy or both.
@@ -146,7 +154,33 @@ What it adds, all or nothing:
   file that someone else changed meanwhile stays as they left it.
 - Run again, it adds what is missing, and does nothing when all is there. A dispatcher's home that is there
   but isn't mounted gets mounted.
-- It ends with 3 when the warden's GitHub App has no access to the repository.
+- `add` ends with 3 when the warden's GitHub App has no access to the repository. `build` needs none.
+
+### A project's own workspace
+
+The setup's card can name Ubuntu packages to add to a workspace for that project alone. `build` and `add`
+then make an image for each role from the standard one and these packages, as `BOX_USER` of
+`/etc/v3studio-update.conf`, never as root (`loop/boxes/README.md`, "A project's own packages"). Without a
+`BOX_USER` the setup offers none.
+
+- `workspaces.json` keeps, for each project, the standard workspace, the packages, the standard images it was
+  made from, its own images, and the same of the one it had before, if there was one. The launcher reads only
+  its own config, which names the images by their digests.
+- **Building disturbs nobody.** It needs no idle moment and changes no setting. If one image can't be built,
+  none is put in. One build or update runs at a time: a second one ends with 4.
+- **Switching waits.** A project that is set up gets its new images once no agent is at work anywhere on the
+  server, for which `add`, `rebuild` and `back` wait alike. Its boxes start from them from then on.
+- **Going back:** `back` swaps the project's images with those it had before, once they start and no agent is at
+  work. Run again, it swaps them back. No Yes is read for it, so it is the one thing here that asks for your
+  password.
+- **A new standard image** goes in the launcher's config by hand, as before. The workflow
+  `loop-workspace-rebuild` runs `rebuild` each day at 04:30, which builds each project's own workspace on
+  it from the saved list. A project whose build fails keeps what it has, and the run says why. One you took
+  back to an older workspace stays there until there is a newer standard one. A project without packages of
+  its own isn't touched.
+- Images you put in a project's settings by hand count as its new standard ones: `rebuild` adds its packages
+  to them.
+- `images` names those no project uses now or can go back to, with their sizes. `--remove` removes them.
 
 `list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
 server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
@@ -181,5 +215,7 @@ list, a changed unit file, and a recovery from what a power cut leaves.
 warden, proxy and launcher: a caller's odd words, a No, another session's answer, another asking, a changed
 body, an App without access, an agent and an update at work, a service that doesn't start, a kill midway, a
 file a program refuses, the project added and nothing else, the same again, other settings for it, and a
-recovery. `home.sh` is a stand-in there (`loop/boxes/tests/home.sh` tries the real one).
+recovery. For a project's own workspace: a build that fails, one that is killed, a second one while it runs, the
+switch only when no agent works, the way back, a changed standard image, and the images that are left over.
+`home.sh` and `packages.sh` are stand-ins there (`loop/boxes/tests` tries the real ones).
 `loop/workflows/test/projectSettings.test.ts` covers what is added to each file, and each refusal.

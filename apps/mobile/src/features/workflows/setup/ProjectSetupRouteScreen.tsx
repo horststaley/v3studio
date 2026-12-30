@@ -13,6 +13,7 @@ import {
   setupEdit,
   setupLeftText,
   setupModelsText,
+  setupNotesAt,
   setupProblemsAt,
   typedUsdMicros,
   usdText,
@@ -23,11 +24,11 @@ import type { ProjectSetupChoices } from "@t3tools/contracts/projectSetup";
 import { type WorkflowStep, workflowStepShown } from "@t3tools/contracts/workflow";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
-import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol";
+import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
@@ -43,7 +44,9 @@ import { FieldControl, PROJECT_SETUP_FORM } from "../settings/WorkflowSettingsFi
 import { MoreSettings } from "../settings/WorkflowSettingsMore";
 import { FieldBlock } from "../settings/WorkflowSettingsRouteScreen";
 import { workflowSettingsServers } from "../settings/workflowSettingsServer.logic";
+import { AddRow } from "./AddRow";
 import { ProjectSetupNext, ProjectSetupNotes, ProjectSetupParts } from "./ProjectSetupOutcome";
+import { ProjectSetupTools } from "./ProjectSetupTools";
 import { useIsTooOldToSetUp, useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
 
 export type ProjectSetupParams = {
@@ -165,30 +168,6 @@ function ProjectSection({
         />
       ) : null}
     </SettingsSection>
-  );
-}
-
-function AddRow(props: {
-  readonly icon: AppSymbolName;
-  readonly label: string;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={props.onPress}
-      className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-    >
-      <SymbolView
-        name={props.icon}
-        size={18}
-        tintColorClassName="accent-primary-text"
-        type="monochrome"
-      />
-      <Text textRole="body" className="min-w-0 flex-1 text-primary-text">
-        {props.label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -422,6 +401,7 @@ function Choices({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const locale = useLocale();
   const { proposal, values, before, stopped, locked } = view;
   const [more, setMore] = useState(false);
@@ -441,15 +421,32 @@ function Choices({
     left.includes(choice) || problemsOf(choice).length > 0;
   const moreOpen = more || [...form.models, ...form.more].some(asksOwner);
   const models = gt({ context: "heading: the AI models a project's agents use" })`Models`;
-  // How to add a workspace belongs beside that choice, which is empty for want of one.
-  const noWorkspace = proposal.choices.workspace.value === null;
-  const aboutWorkspace = noWorkspace
-    ? proposal.notYet.filter((note) => note.todo !== undefined)
-    : [];
-  const notYet = proposal.notYet.filter((note) => !aboutWorkspace.includes(note));
+  const notYet = setupNotesAt(proposal, null);
   const row = ({ choice, field, value }: ProjectSetupRow, first: boolean) => {
     const change = (next: Parameters<typeof setupEdit>[2]) =>
       onEdit(setupEdit(proposal, choice, next));
+    const notes = setupNotesAt(proposal, choice);
+    if (choice === "packages") {
+      const problems = problemsOf(choice);
+      return (
+        <ProjectSetupTools
+          key={choice}
+          field={field}
+          proposal={proposal}
+          values={values}
+          disabled={locked}
+          onEdit={onEdit}
+          notes={notes}
+          onAdd={() => navigation.navigate("WorkflowSettingsTools", { environmentId, projectId })}
+        >
+          {problems.length === 0 ? null : (
+            <View className="gap-1 px-4 py-1">
+              <Problems problems={problems} />
+            </View>
+          )}
+        </ProjectSetupTools>
+      );
+    }
     return (
       <View key={choice}>
         <FieldBlock
@@ -485,7 +482,7 @@ function Choices({
             />
           )}
         </FieldBlock>
-        {choice === "workspace" ? <ProjectSetupNotes notes={aboutWorkspace} /> : null}
+        <ProjectSetupNotes notes={notes} />
       </View>
     );
   };

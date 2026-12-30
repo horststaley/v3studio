@@ -1,3 +1,4 @@
+import { setupNeedsChange } from "@t3tools/client-runtime/project-setup";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectSetupNote, ProjectSetupResult } from "@t3tools/contracts/projectSetup";
 import { isWebUrl } from "@t3tools/shared/url";
@@ -21,7 +22,11 @@ import { Spinner } from "../ui/spinner";
 import { useProjectsSetUp, useTurnOnProject } from "./useProjectSetup";
 
 /** What is missing, what to do about it, and where. */
-export function ProjectSetupNotes({ notes }: { readonly notes: ReadonlyArray<ProjectSetupNote> }) {
+export function ProjectSetupNotes({
+  notes,
+}: {
+  readonly notes: ReadonlyArray<Omit<ProjectSetupNote, "choice">>;
+}) {
   return (
     <ul className="space-y-3 text-sm">
       {notes.map((note) => (
@@ -218,7 +223,7 @@ export function ProjectSetupOutcome({
           })
         }
       >
-        {result?.state === "refused" ? (
+        {setupNeedsChange(result) ? (
           <T>Change the choices</T>
         ) : result?.state === "declined" ? (
           <T>Look at the choices again</T>

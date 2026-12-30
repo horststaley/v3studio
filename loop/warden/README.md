@@ -310,11 +310,11 @@ last five hours, so a report after a restart still settles.
 loop-warden project RUN --config FILE
 ```
 
-reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints
-the settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as
-`loop-warden`, before it changes a file. The command is a reader: it changes nothing, writes no
-record, and doesn't talk to the running warden. The Yes counts by the rules a merge's does (see "The
-owner's answers"), and only when all of these hold:
+reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints the
+settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as `loop-warden`,
+before it changes a file, and so does `build RUN`, before it builds. The command is a reader: it changes
+nothing, writes no record, and doesn't talk to the running warden. The Yes counts by the rules a merge's
+does (see "The owner's answers"), and only when all of these hold:
 
 - the run is one of `loop-project-setup`, and is `running` or `waiting`;
 - its step `setup` is a question of kind `project`, answered `Set up`, from a confirmed session, to
@@ -324,6 +324,10 @@ owner's answers"), and only when all of these hold:
 - `body` is, to the letter, the text the warden writes for those settings: what you decide on in short
   words, then every exact name;
 - they name at least `gate.reviewers` reviewers.
+
+One field may be left out, as apps from before it do: `packages`, the Ubuntu packages added to the project's
+workspace. Each is a package's name of 2 to 100 small letters, digits, `+`, `.` and `-`, the first a letter or
+digit, so none is an option. There are at most 100, no two the same, and the text names every one.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.

@@ -13,6 +13,7 @@ import { asked, readFacts } from "./projectFacts.ts";
 import * as files from "./projectFiles.ts";
 import * as github from "./projectGitHub.ts";
 import { appOn } from "./github.ts";
+import { ARCHIVE, readIndex } from "./projectPackages.ts";
 import * as programs from "./projectPrograms.ts";
 import { LastSetup, lastSetup } from "./projectProposal.ts";
 import {
@@ -61,6 +62,7 @@ type Times = typeof TIMES;
 
 const GROUP = { group: "Setting up" };
 const PARTS = {
+  workspace: "Its workspace",
   server: "The server's settings",
   app: "GitHub access for the workflows",
   commit: "The repository's first commit",
@@ -116,7 +118,12 @@ export const setupLine = (result: Result) => {
 };
 
 /** What a part came to: a note alone says what is missing. */
-const Came = Schema.Struct({ done: Schema.Boolean, note: Note });
+const Came = Schema.Struct({
+  done: Schema.Boolean,
+  note: Note,
+  /** The choice to change for it. */
+  choice: Schema.optional(Schema.String),
+});
 type Came = typeof Came.Type;
 const done = (text: string, url?: string): Came => ({
   done: true,
@@ -241,6 +248,60 @@ const lacks = (slug: string, permissions: ReadonlyArray<string>) =>
     "Give the App these permissions on GitHub, accept them for your account, and start the setup again.",
     `https://github.com/settings/apps/${slug}/permissions`,
   );
+
+/**
+ * Has root build and try the project's own workspace, before anything on the server changes. One that
+ * can't be built leaves all as it is. Undefined when no Yes counted.
+ */
+const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, times: Times) {
+  for (let nth = 1; ; nth++) {
+    const tried = yield* step.try(
+      `workspace/${nth}`,
+      {
+        returns: programs.Built,
+        label: {
+          title: "Building its workspace",
+          ...GROUP,
+          bookkeeping: { onceDone: (end) => end.outcome === "done" && end.value.end === "busy" },
+          outcome: (end) =>
+            end.outcome === "done" && end.value.end === "done"
+              ? "It is built, and it starts"
+              : missed("workspace"),
+        },
+      },
+      asked(() => programs.build(run.id)),
+    );
+    const said: programs.Built =
+      tried.outcome === "done" ? tried.value : { end: "failed", why: tried.reason };
+    switch (said.end) {
+      case "done":
+        return done("It is built, and it has all that you picked.");
+      case "no yes":
+        return undefined;
+      case "failed":
+        // Which package it was is for the owner to change. The rest is for the server.
+        return /^(?:Ubuntu has no package called |the list: |[a-z0-9][a-z0-9+.-]+: )/.test(said.why)
+          ? {
+              ...missing(
+                sentence(line(said.why)),
+                "Take it, or the tool that needs it, off the project's tools. Then start the setup again.",
+              ),
+              choice: "packages",
+            }
+          : missing(
+              `It couldn't be built.${said.why === "" ? "" : ` The server says: ${sentence(line(said.why))}`}`,
+              AGAIN,
+            );
+      case "busy":
+        if (nth >= times.tries) {
+          return missing("The server was at work all the time.", `${AGAIN} It waits again.`);
+        }
+        yield* sleep(`workspace/${nth}/wait`, times.busy, {
+          label: { title: "Waiting until the server is done with another change", ...GROUP },
+        });
+    }
+  }
+});
 
 /** Has root put the project in the server's settings, however long that has to wait. */
 const onServer = Effect.fn("onServer")(function* (
@@ -386,8 +447,10 @@ const readBack = Effect.fn("readBack")(function* (
   const right = (names: ReadonlyArray<keyof typeof held>) =>
     names.every((name) => isHeld(facts, choices, name));
   const wrong: Array<(typeof READ_BACK)[number]> = [];
+  const tools = (names: ReadonlyArray<string> | undefined) => [...(names ?? [])].toSorted().join();
   if (
     !right(["dailyUsdMicros", "checks", "workspace", "sites"]) ||
+    (choices.packages !== undefined && tools(choices.packages) !== tools(held.packages)) ||
     choices.buildersChangeChecks !== (held.buildersChangeChecks === true)
   ) {
     wrong.push("server");
@@ -416,7 +479,7 @@ const readBack = Effect.fn("readBack")(function* (
   return wrong;
 });
 
-const notStarted = (first: "server" | "app" | "commit" | "files" | "settings") =>
+const notStarted = (first: "workspace" | "server" | "app" | "commit" | "files" | "settings") =>
   missing(
     `Not started, as this comes first: ${PARTS[first].replace(/^(?!GitHub)./, (letter) => letter.toLowerCase())}.`,
     AGAIN,
@@ -670,7 +733,31 @@ const decidedOn = (facts: Facts, choices: Choices): Ready | undefined => {
   };
 };
 
-export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
+/** What of the packages Ubuntu doesn't have. Those the project has already were in its list. */
+const notUbuntus = async (facts: Facts, choices: Choices, archive: string) => {
+  const has = new Set(facts.held.packages);
+  const fresh = (choices.packages ?? []).filter((name) => !has.has(name));
+  const snapshot = serverOf(facts)?.packages?.snapshot;
+  if (fresh.length === 0 || snapshot === undefined) return [];
+  const problem = (text: string) => ({ choice: "packages", text });
+  try {
+    const index = await readIndex(archive, snapshot);
+    const gone = fresh.filter((name) => !index.has(name));
+    return gone.length === 0
+      ? []
+      : [
+          problem(
+            `${gone.map((name) => `Ubuntu has no package called ${name}.`).join(" ")} Take ${gone.length === 1 ? "it" : "them"} off the project's tools, or pick others from the search.`,
+          ),
+        ];
+  } catch (error) {
+    return [
+      problem(`${error instanceof Error ? error.message : String(error)}. Try again in a moment.`),
+    ];
+  }
+};
+
+export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: string = ARCHIVE) =>
   T3.workflow(
     SETUP,
     {
@@ -713,7 +800,11 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
             })),
             ...problemsOf(facts, choices),
           ];
-          return problems.length > 0 ? { problems } : (decidedOn(facts, choices) ?? null);
+          const all =
+            problems.length > 0
+              ? problems
+              : yield* asked(() => notUbuntus(facts, choices, archive));
+          return all.length > 0 ? { problems: all } : (decidedOn(facts, choices) ?? null);
         }),
       );
       if (checked === null) return yield* stop("V3 Studio has no such project any more");
@@ -769,21 +860,31 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
           ),
         );
 
-      const server = yield* onServer(run, checked, times);
-      if (server === undefined) {
+      const builds = (settings.packages ?? []).length > 0;
+      const built = builds ? yield* buildIt(run, times) : done("");
+      const server =
+        built === undefined
+          ? undefined
+          : built.done
+            ? yield* onServer(run, checked, times)
+            : { came: notStarted("workspace") };
+      if (built === undefined || server === undefined) {
         // A Yes that doesn't count leaves what the last one that did was for.
         yield* forget("forget", before ?? undefined);
         return declined(
           "your Yes has to come from a device that the server's owner has confirmed.",
         );
       }
-      const came = new Map<PartName, Came>([["server", server.came]]);
-      if (server.gateApp === undefined) {
+      const came = new Map<PartName, Came>([
+        ...(builds ? [["workspace", built] as const] : []),
+        ["server", server.came],
+      ]);
+      if (!("gateApp" in server) || server.gateApp === undefined) {
         // Without root's part nobody has read the Yes, so nothing else may change.
         for (const name of ["app", "commit", "files", "settings", "rules", "ticket"] as const) {
           if (name === "commit" && !checked.bare) continue;
           if (name === "ticket" && settings.firstTicket === null) continue;
-          came.set(name, notStarted("server"));
+          came.set(name, notStarted(built.done ? "server" : "workspace"));
         }
       } else {
         const app = yield* loopsApp(run, checked, times);
@@ -798,7 +899,14 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES) =>
         const one = came.get(name as PartName);
         return one === undefined
           ? []
-          : [{ title, state: one.done ? "done" : "missing", ...one.note }];
+          : [
+              {
+                title,
+                state: one.done ? "done" : "missing",
+                ...one.note,
+                ...(one.choice === undefined ? {} : { choice: one.choice }),
+              },
+            ];
       });
       const ready = parts.every(({ state }) => state === "done");
       if (ready) yield* forget("finish");

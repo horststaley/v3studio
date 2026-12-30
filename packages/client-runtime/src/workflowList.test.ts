@@ -345,7 +345,7 @@ describe("the list of work", () => {
     ]);
   });
 
-  it("keeps a project's unfinished setup in both lists, and leaves out what proposed it", () => {
+  it("keeps a project's unfinished setup in both lists, and leaves out what its page asked", () => {
     const setup = (runId: string, minute: number, state: string) =>
       run(runId, {
         workflow: "loop-project-setup",
@@ -357,9 +357,10 @@ describe("the list of work", () => {
         result: { state, parts: [] },
       });
     const proposal = run("proposal", { workflow: "loop-project-proposal", byHand: true });
+    const search = run("search", { workflow: "loop-package-search", byHand: true });
     const half = setup("half", 1, "incomplete");
     for (const tab of ["running", "all"] as const) {
-      const list = listOf([proposal, half], { tab });
+      const list = listOf([proposal, search, half], { tab });
       expect(list.projects).toEqual([["Garden", ["half | Not finished | Set up in part."]]]);
       expect(list.background).toEqual([]);
     }

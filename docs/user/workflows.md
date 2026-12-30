@@ -16,9 +16,12 @@ Turn on **Settings → Labs → Workflows** on the server that will run them (or
 
 1. Pick the project. **Another repository** and **New repository** add one first and bring you back.
 2. V3 Studio looks at the project, which can take a few minutes, and fills in every choice with a short reason: the repository and its branch, the most it may spend a day, the checks a change must pass, and where its agents work. The models and the rest are under **More**. Change only what you want to.
-3. Press **Set it up**. The run opens and shows all it will do; nothing is set up before your Yes. You can leave: the run goes on, and the same page finds it again.
+3. Look over **Tools**: programs from Ubuntu's list that the project's own files say it needs and its workspace lacks, each with its reason. Switch off what you don't want. **Add a tool** finds others by name or by what they do. The server builds a workspace with them for this project alone; other projects keep theirs. An older server doesn't show this row.
+4. Press **Set it up**. The run opens and shows all it will do; nothing is set up before your Yes. You can leave: the run goes on, and the same page finds it again.
 
 Once it is ready, **Turn it on** starts work on the project's tickets and keeps a dispatcher going. From there you can also bring its tickets over from Linear, or write a first one. If something is missing, the run says what to do about it, and **Go on** in the list takes you back to finish it. What is done stays.
+
+A tool that can't be added stops the setup before the project's workspace changes. The run says which one and why, and **Change the choices** takes you back to switch it off or pick another. To change the tools of a project that is set up, open its page again, press **Check its setup again**, change them and set it up again: agents get the new workspace once none is at work.
 
 Your connection needs full access to the server, and a server that is too old says that it has to be updated.
 

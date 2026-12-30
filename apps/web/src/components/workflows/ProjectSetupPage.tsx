@@ -13,6 +13,7 @@ import {
   setupLeftText,
   setupEdit,
   setupModelsText,
+  setupNotesAt,
   setupProblemsAt,
   typedUsdMicros,
   usdText,
@@ -30,6 +31,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { toolSearch } from "../../state/toolSearch";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
@@ -40,6 +42,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { ProjectSetupNext, ProjectSetupNotes, ProjectSetupParts } from "./ProjectSetupOutcome";
+import { ProjectSetupTools } from "./ProjectSetupTools";
 import { useIsTooOldToSetUp, useProjectSetup, useProjectsSetUp } from "./useProjectSetup";
 import { WorkflowSettingsMore } from "./WorkflowSettingsMore";
 import { FieldControl, FieldRow } from "./WorkflowSettingsPage";
@@ -405,16 +408,29 @@ function Choices({
   const asksOwner = ({ choice }: ProjectSetupRow) =>
     left.includes(choice) || problemsOf(choice).length > 0;
   const moreOpen = more || [...form.models, ...form.more].some(asksOwner);
-  // How to add a workspace belongs beside that choice, which is empty for want of one.
-  const noWorkspace = proposal.choices.workspace.value === null;
-  const [aboutWorkspace, notYet] = [
-    noWorkspace ? proposal.notYet.filter((note) => note.todo !== undefined) : [],
-    noWorkspace ? proposal.notYet.filter((note) => note.todo === undefined) : proposal.notYet,
-  ];
+  const notYet = setupNotesAt(proposal, null);
   const row = (one: ProjectSetupRow) => {
     const { choice, field, value } = one;
+    const notes = setupNotesAt(proposal, choice);
     const change = (next: Parameters<typeof setupEdit>[2]) =>
       onEdit(setupEdit(proposal, choice, next));
+    if (choice === "packages") {
+      return (
+        <ProjectSetupTools
+          key={choice}
+          environmentId={environmentId}
+          search={toolSearch}
+          field={field}
+          proposal={proposal}
+          values={values}
+          disabled={locked}
+          onEdit={onEdit}
+          notes={notes}
+        >
+          <Problems problems={problemsOf(choice)} />
+        </ProjectSetupTools>
+      );
+    }
     if (field.kind === "long-text") {
       return (
         <div key={choice} className="space-y-2 px-3 py-3 sm:px-4">
@@ -451,11 +467,11 @@ function Choices({
             onChange={change}
           />
         </FieldRow>
-        {choice === "workspace" && aboutWorkspace.length > 0 ? (
+        {notes.length === 0 ? null : (
           <div className="px-3 pb-3 sm:px-4">
-            <ProjectSetupNotes notes={aboutWorkspace} />
+            <ProjectSetupNotes notes={notes} />
           </div>
-        ) : null}
+        )}
       </div>
     );
   };

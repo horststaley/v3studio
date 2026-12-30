@@ -121,5 +121,10 @@ the server and on GitHub.
 - **As the server's user:** the loop's own list of projects, its briefs, the branch rules and the first
   ticket are written with V3 Studio's own sign-ins, after the warden read the Yes. Anything that runs as that
   user could do the same without a card, as before.
+- **Packages for a project's workspace (GEN-271):** trusted are Ubuntu's signed archive and your Yes, on a
+  card that names each package. The build runs as the boxes' user in a container, and takes only names, each
+  checked again before it is a word of apt's. Its first stage has a network that isn't limited to Ubuntu's
+  archive, and runs apt alone. The packages' scripts run in the second, without one. The proposal's reasons
+  and names come from a repository's text and a model, and only suggest.
 - A project's agents could change a branch other than its base, such as the default one, until you add a
   rule for it. The proposal says so when the base isn't the default branch.
