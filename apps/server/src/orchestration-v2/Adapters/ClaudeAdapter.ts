@@ -124,7 +124,6 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-  COMPACTION_SUGGESTION_MIN_TOKENS,
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
@@ -517,9 +516,12 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 // The program a boxed instance runs Claude Code through (loop/boxes). Claude's home is in the box,
 // where the server cannot read it.
 const BOXED_CLAUDE = "loop-box-claude";
-// A boxed dispatcher's session lasts for months, and most of its turns start with a cold prompt
-// cache, so unless the owner chose a window its context stays near this size on any model.
-const BOXED_DISPATCHER_COMPACT_WINDOW = String(COMPACTION_SUGGESTION_MIN_TOKENS);
+// A boxed dispatcher's session lasts for months, and every request of every wake reads all of it.
+// Unless the owner chose a window, this keeps that at about the cost of a recap at each wake.
+const BOXED_DISPATCHER_COMPACT_WINDOW = "125000";
+// Most wakes come five minutes to an hour after the last one. The box signs in with an API key, on
+// which Claude Code keeps the prompt cache for five minutes unless told otherwise.
+const BOXED_DISPATCHER_SETTINGS: ClaudeSdkSettings = { promptCacheTtl: "1h" };
 // Startup failures Claude Code always reports as a result, so they keep being handled as one. It
 // reports the others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
 const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
@@ -17322,10 +17324,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const sdkSettings = withThreadSkillSettings(
+          const ownSettings =
             launchArgSettings === undefined
               ? undefined
-              : claudeSdkLaunchArgSettings(launchArgSettings),
+              : claudeSdkLaunchArgSettings(launchArgSettings);
+          const sdkSettings = withThreadSkillSettings(
+            isBoxedDispatcher(turnInput.appThread)
+              ? { ...BOXED_DISPATCHER_SETTINGS, ...ownSettings }
+              : ownSettings,
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({

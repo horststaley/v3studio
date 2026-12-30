@@ -1770,28 +1770,29 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       });
       const opened = h.claude.latestOptions();
       assert.equal(opened?.resume, NATIVE_SESSION);
-      // Only a session that lasts is kept from growing to the model's whole window.
-      assert.equal(
-        typeof opened?.settings === "object" ? opened.settings.autoCompactWindow : undefined,
-        binaryPath === undefined && role === undefined ? 200_000 : undefined,
-      );
+      // Only a session that lasts is kept small, and its cache for an hour.
+      const settings = typeof opened?.settings === "object" ? opened.settings : undefined;
+      const lasts = binaryPath === undefined && role === undefined;
+      assert.equal(settings?.autoCompactWindow, lasts ? 125_000 : undefined);
+      assert.equal(settings?.promptCacheTtl, lasts ? "1h" : undefined);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps the owner's own compaction window for a boxed dispatcher", () =>
+  it.effect("keeps the owner's own compaction window and cache time for a boxed dispatcher", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
           binaryPath: "/usr/local/bin/loop-box-claude",
           autoCompactWindow: "500000",
+          launchArgs: `--settings '{"promptCacheTtl":"5m"}'`,
         },
       });
       yield* h.startTurn("2 runs ended.", {
         appThread: { workflowRun: { ...DISPATCHER_RUN, role: "dispatcher" } },
       });
       const settings = h.claude.latestOptions()?.settings;
-      assert.equal(typeof settings === "object" ? settings.autoCompactWindow : undefined, 500_000);
+      assert.deepInclude(settings, { autoCompactWindow: 500_000, promptCacheTtl: "5m" });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

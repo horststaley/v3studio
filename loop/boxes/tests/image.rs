@@ -681,7 +681,7 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
 
 /// The dispatcher image, built on the project's builder image: the dispatcher's own rules in the
 /// builder's place, and ordinary tools. With the launcher's own options and a lasting home, what
-/// one box installs with npm, pip and venv runs in the next.
+/// one box installs with npm, pip and venv runs in the next, and Claude Code goes on in its session.
 fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
     let tag = format!("localhost/loop-box-test:dispatcher-{}", std::process::id());
     let built = run_within(
@@ -732,10 +732,10 @@ fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let objects = repo.join(".git/objects");
     let limits = loop_box::config::Limits::default();
-    let in_a_box = |n: u32, script: &str| {
+    let in_a_box = |n: u32, program: &str, program_args: &[&str]| {
         let socket = root.join(format!("proxy-{n}.sock"));
-        let _heads = stand_in_proxy(&socket);
-        let program_args: Vec<std::ffi::OsString> = vec!["-c".into(), script.into()];
+        let asked = stand_in_model(&socket);
+        let program_args: Vec<std::ffi::OsString> = program_args.iter().map(Into::into).collect();
         let args = loop_box::podman::run_args(&loop_box::podman::Box {
             name: &format!("loop-box-image-dispatcher-{n}-{}", std::process::id()),
             run: "image-test",
@@ -746,7 +746,7 @@ fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
             limits: &limits,
             image: &tag,
             proxy_socket: &socket,
-            program: "sh",
+            program,
             caller: 0,
             // SAFETY: getuid and getgid can't fail.
             user: unsafe { (libc::getuid(), libc::getgid()) },
@@ -764,11 +764,16 @@ fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
             b"",
             RUN_LIMIT,
         );
+        let asked = asked.lock().unwrap().clone();
+        (out, asked)
+    };
+    let in_a_shell = |n: u32, script: &str| {
+        let (out, _) = in_a_box(n, "sh", &["-c", script]);
         assert!(out.status.success(), "box {n}: {}", text(&out));
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     // Packages made on the spot, as this test has no registry to ask.
-    in_a_box(
+    in_a_shell(
         1,
         "set -e
          mkdir /tmp/n && cd /tmp/n
@@ -788,11 +793,75 @@ PY
          python3 -m venv \"$HOME/venv\"",
     );
     assert_eq!(
-        in_a_box(
+        in_a_shell(
             2,
             "n-tool; python3 -m p_tool; \"$HOME/venv/bin/python\" -c 'print(\"from venv\")'"
         ),
         "from npm\nfrom pip\nfrom venv\n"
+    );
+
+    // Two wakes, as V3 Studio starts them: the second goes on in the first one's session, and what
+    // it sends begins as the first's did, so the model's cache of it, kept for an hour, is read.
+    let wake = |n: u32, session: [&str; 2], brief: &str| {
+        let args = [
+            &session[..],
+            &["-p", brief, "--model", "claude-sonnet-5-6"],
+            &["--settings", r#"{"promptCacheTtl":"1h"}"#],
+        ]
+        .concat();
+        in_a_box(n, "claude", &args)
+    };
+    let sent = |(out, asked): (Output, Vec<Request>), brief: &str| {
+        assert!(out.status.success(), "{}\nasked: {asked:#?}", text(&out));
+        assert!(text(&out).contains(ANSWER), "{}", text(&out));
+        // The conversation's own request: helpers, such as one for a title, have no tools.
+        asked
+            .into_iter()
+            .map(|request| request.body)
+            .find(|body| {
+                body["messages"].to_string().contains(brief)
+                    && body["tools"].as_array().is_some_and(|t| !t.is_empty())
+            })
+            .expect("no request with the wake's brief")
+    };
+    let session = "5f0c7e0a-2f0b-4c52-9d0e-6d1f5a3b7c11";
+    let first = sent(
+        wake(3, ["--session-id", session], "2 runs ended."),
+        "2 runs ended.",
+    );
+    let next = sent(
+        wake(4, ["--resume", session], "1 run paused."),
+        "1 run paused.",
+    );
+    assert!(next.to_string().contains(r#""ttl":"1h""#), "{next:#}");
+    for part in ["tools", "system"] {
+        assert_eq!(uncached(&next[part]), uncached(&first[part]), "{part}");
+    }
+    let (first, next) = (uncached(&first["messages"]), uncached(&next["messages"]));
+    let (first, next) = (first.as_array().unwrap(), next.as_array().unwrap());
+    assert!(next.starts_with(first), "{first:#?}\n{next:#?}");
+    assert!(
+        next[first.len()..]
+            .iter()
+            .any(|m| m["role"] == "assistant" && m.to_string().contains(ANSWER)),
+        "{next:#?}"
+    );
+
+    // A session that isn't there is said so, in the words V3 Studio looks for, and nothing is asked.
+    let (out, asked) = wake(
+        5,
+        ["--resume", "00000000-0000-4000-8000-000000000000"],
+        "1 run paused.",
+    );
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("No conversation found with session ID:"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        asked.iter().all(|r| r.body["tools"].is_null()),
+        "{asked:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
     run_within(
@@ -950,7 +1019,8 @@ fn the_browser_image_pictures_a_local_page_in_a_box(podman: &Path, box_image: &s
 }
 
 const FIREWORKS_MODEL: &str = "accounts/fireworks/models/kimi-k3p1-pro";
-const REVIEW: &str = "Reviewed in the box: No findings.";
+/// What the stand-in for a model answers.
+const ANSWER: &str = "Reviewed in the box: No findings.";
 
 /// A reviewer image built with Fireworks' route as its model's base URL, from the reviewer
 /// image's cached layers: Claude Code in it reviews through that route alone, answered as
@@ -1009,7 +1079,7 @@ fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str)
     git(&repo, &["commit", "--quiet", "-m", "start"]);
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let socket = root.join("proxy.sock");
-    let asked = stand_in_fireworks(&socket);
+    let asked = stand_in_model(&socket);
     let limits = loop_box::config::Limits::default();
     let program_args: Vec<std::ffi::OsString> = [
         "-p",
@@ -1055,22 +1125,23 @@ fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str)
         common::show(&out)
     );
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains(REVIEW),
+        String::from_utf8_lossy(&out.stdout).contains(ANSWER),
         "{}\nasked: {asked:#?}",
         common::show(&out)
     );
     // Claude Code asked Fireworks' route for the review, by Fireworks' name for the model, and
     // never Anthropic's route.
     assert!(
-        asked.iter().any(|(first, model)| first
+        asked.iter().any(|request| request
+            .first
             .starts_with("POST http://fireworks.loop.internal/v1/messages")
-            && model.as_deref() == Some(FIREWORKS_MODEL)),
+            && request.body["model"] == FIREWORKS_MODEL),
         "{asked:#?}"
     );
     assert!(
         asked
             .iter()
-            .all(|(first, _)| !first.contains("anthropic.loop.internal")),
+            .all(|request| !request.first.contains("anthropic.loop.internal")),
         "{asked:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
@@ -1081,14 +1152,39 @@ fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str)
     );
 }
 
-/// Each request a stand-in was asked: its first line, and the model its body names.
-type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+/// A request a stand-in was asked: its first line, and its body, null if it isn't JSON.
+#[derive(Debug, Clone)]
+struct Request {
+    first: String,
+    body: serde_json::Value,
+}
 
-/// Serves the box's proxy socket at `path` as the proxy would with a stand-in for Fireworks
-/// behind its route: Fireworks' route answers each model request as Fireworks' Anthropic API
-/// does, streamed or whole, with `REVIEW`, and every other request is refused. Each request's
-/// first line and the model its body names are recorded.
-fn stand_in_fireworks(path: &Path) -> Asked {
+/// A part of a model request without its cache marks, which move on with each request, and with
+/// each message's text in blocks, as a marked one's is.
+fn uncached(part: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match part {
+        Value::Array(items) => items.iter().map(uncached).collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(name, _)| *name != "cache_control")
+            .map(|(name, value)| match value {
+                Value::String(text) if name == "content" => (
+                    name.clone(),
+                    serde_json::json!([{"type": "text", "text": text}]),
+                ),
+                _ => (name.clone(), uncached(value)),
+            })
+            .collect(),
+        _ => part.clone(),
+    }
+}
+
+/// Serves the box's proxy socket at `path` as the proxy would with a stand-in for the model
+/// behind Anthropic's and Fireworks' routes: they answer each model request as Anthropic's API
+/// does, streamed or whole, with `ANSWER`, and every other request is refused. Each request is
+/// recorded.
+fn stand_in_model(path: &Path) -> Arc<Mutex<Vec<Request>>> {
     let listener = UnixListener::bind(path).unwrap();
     let asked = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&asked);
@@ -1103,19 +1199,25 @@ fn stand_in_fireworks(path: &Path) -> Asked {
                 };
                 let first = head.lines().next().unwrap_or("").to_owned();
                 let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-                let model = request["model"].as_str().map(str::to_owned);
-                record.lock().unwrap().push((first.clone(), model.clone()));
+                record.lock().unwrap().push(Request {
+                    first: first.clone(),
+                    body: request.clone(),
+                });
                 let target = first.split(' ').nth(1).unwrap_or("");
-                let path = target
-                    .strip_prefix("http://fireworks.loop.internal")
-                    .map(|p| p.split('?').next().unwrap_or(""));
+                let path = [
+                    "http://fireworks.loop.internal",
+                    "http://anthropic.loop.internal",
+                ]
+                .iter()
+                .find_map(|route| target.strip_prefix(route))
+                .map(|p| p.split('?').next().unwrap_or(""));
                 let (kind, body) = match (first.split(' ').next(), path) {
                     (Some("POST"), Some("/v1/messages")) => {
-                        let model = model.unwrap_or_default();
+                        let model = request["model"].as_str().unwrap_or("");
                         if request["stream"] == serde_json::Value::Bool(true) {
-                            ("text/event-stream", fireworks_stream(&model))
+                            ("text/event-stream", model_stream(model))
                         } else {
-                            ("application/json", fireworks_message(&model).to_string())
+                            ("application/json", model_message(model).to_string())
                         }
                     }
                     (Some("POST"), Some("/v1/messages/count_tokens")) => {
@@ -1194,22 +1296,22 @@ fn read_request(conn: &mut impl Read) -> Option<(String, Vec<u8>)> {
     Some((head, rest))
 }
 
-/// A whole message as Fireworks' Anthropic API answers one.
-fn fireworks_message(model: &str) -> serde_json::Value {
+/// A whole message as Anthropic's API, and Fireworks' of its kind, answer one.
+fn model_message(model: &str) -> serde_json::Value {
     serde_json::json!({
         "id": "msg_image_test",
         "type": "message",
         "role": "assistant",
         "model": model,
-        "content": [{"type": "text", "text": REVIEW}],
+        "content": [{"type": "text", "text": ANSWER}],
         "stop_reason": "end_turn",
         "stop_sequence": null,
         "usage": {"input_tokens": 10, "output_tokens": 8}
     })
 }
 
-/// The same message as Fireworks streams it.
-fn fireworks_stream(model: &str) -> String {
+/// The same message streamed.
+fn model_stream(model: &str) -> String {
     let events = [
         (
             "message_start",
@@ -1227,7 +1329,7 @@ fn fireworks_stream(model: &str) -> String {
         (
             "content_block_delta",
             serde_json::json!({"type": "content_block_delta", "index": 0,
-                "delta": {"type": "text_delta", "text": REVIEW}}),
+                "delta": {"type": "text_delta", "text": ANSWER}}),
         ),
         (
             "content_block_stop",
