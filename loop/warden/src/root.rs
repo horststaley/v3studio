@@ -150,18 +150,19 @@ impl Command {
 }
 
 /// The command the owner said Yes to in `run`, at most 15 minutes before `now`, or why there is none.
+/// The clock is read once V3 Studio has answered, so the time that takes counts too.
 pub fn agreed(
     studio: &dyn Runs,
     run: &str,
     confirmed: &BTreeSet<String>,
-    now: u64,
+    now: impl FnOnce() -> u64,
 ) -> Result<Command, String> {
     let step = owner_yes(studio, run, &ASKED, confirmed)?;
     let answered = step.result["answeredAt"]
         .as_str()
         .and_then(whole_seconds)
         .ok_or("the Yes doesn't say when it was given")?;
-    if now.checked_sub(answered).is_none_or(|age| age > COUNTS) {
+    if now().checked_sub(answered).is_none_or(|age| age > COUNTS) {
         return Err("the Yes was not given in the last 15 minutes".into());
     }
     let data = step.request["data"]
@@ -207,7 +208,7 @@ pub fn report(config: &Config, run: &str) -> Result<Value, String> {
         .as_ref()
         .ok_or("the config has no gate, so no Yes counts")?;
     let studio = config.studio()?;
-    let command = agreed(&studio, run, &gate.confirmed_sessions, unix_now())?;
+    let command = agreed(&studio, run, &gate.confirmed_sessions, unix_now)?;
     let scripts: Vec<Value> = command
         .scripts
         .iter()
@@ -225,6 +226,8 @@ pub fn report(config: &Config, run: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
     use crate::runs::{Step, StepRead};
 
@@ -291,7 +294,8 @@ mod tests {
     }
 
     fn read(step: StepRead, now: u64) -> Result<Command, String> {
-        agreed(&One(step), "r1", &BTreeSet::from(["phone".to_owned()]), now)
+        let confirmed = BTreeSet::from(["phone".to_owned()]);
+        agreed(&One(step), "r1", &confirmed, || now)
     }
 
     #[test]
@@ -325,6 +329,28 @@ mod tests {
             let said = at(time.clone()).unwrap_err();
             assert!(said.contains("doesn't say when"), "{time}: {said}");
         }
+    }
+
+    #[test]
+    fn a_yes_that_ran_out_while_v3_studio_answered_counts_no_more() {
+        /// V3 Studio, which takes so many seconds to answer.
+        struct Slow(AtomicU64, u64);
+        impl Runs for Slow {
+            fn step(&self, run: &str, name: &str) -> Result<Option<StepRead>, String> {
+                self.0.fetch_add(self.1, Ordering::Relaxed);
+                One(asked()).step(run, name)
+            }
+            fn step_names(&self, _: &str) -> Result<Option<Vec<String>>, String> {
+                Ok(None)
+            }
+        }
+        let read = |seconds| {
+            let studio = Slow(AtomicU64::new(THEN + 895), seconds);
+            let now = || studio.0.load(Ordering::Relaxed);
+            agreed(&studio, "r1", &BTreeSet::from(["phone".into()]), now)
+        };
+        assert!(read(5).is_ok());
+        assert!(read(6).unwrap_err().contains("last 15 minutes"));
     }
 
     #[test]
@@ -399,7 +425,12 @@ mod tests {
             let said = read(step, THEN).unwrap_err();
             assert!(said.contains(why), "{why}: {said}");
         }
-        let other = agreed(&One(asked()), "r2", &BTreeSet::from(["phone".into()]), THEN);
+        let other = agreed(
+            &One(asked()),
+            "r2",
+            &BTreeSet::from(["phone".into()]),
+            || THEN,
+        );
         assert!(other.unwrap_err().contains("no such run"));
     }
 }
