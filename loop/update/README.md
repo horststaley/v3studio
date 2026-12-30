@@ -177,8 +177,8 @@ question in V3 Studio, which `loop-warden root` reads by the rules a merge's Yes
   `/var/lib/v3studio-root/runs/RUN/files`, which only root can enter, and compared with the digests on the
   card. The command starts there, as a list of words that no shell reads.
 - **A Yes counts for 15 minutes and for one start.** The start is noted on the disk before it happens. Asked
-  again, the command only says how it went. After a crash between the note and the end it says `unknown`,
-  names the log, and starts nothing: a second try is a new card.
+  again, the command only says how it went, or that it goes on. If the start is noted and no end ever was, as
+  after a power cut, it says `unknown`, names the log, and starts nothing: a second try is a new card.
 - **It runs in a unit of its own**, `v3studio-root-command`, with only `PATH`, `HOME` and `LC_ALL` set and no
   input. At the end, or at the time limit, systemd ends every process left in the unit, by force after 10
   seconds.
@@ -193,8 +193,8 @@ In both, each byte that isn't plain ASCII is a `?`.
 - `v3studio-root` ends what is in the command's unit. What a command has another service start, as
   `systemctl start`, `systemd-run`, `su -` or a container's daemon do, goes on after it.
 - Nothing limits how much a command prints, and the folders in `/var/lib/v3studio-root/runs`, with each whole
-  output, stay until root removes them. A run's folder holds the note that its command was started, so leave it
-  for 15 minutes at least. In `/var/log/v3studio-root`, only the newest 20 logs stay.
+  output, stay until root removes them. A run's folder holds the notes of its command's start and end, so leave
+  it until the run in V3 Studio has ended. In `/var/log/v3studio-root`, only the newest 20 logs stay.
 
 - A paid experiment can hold an update up for hours, and one that doesn't stop holds it up until it does:
   the owner is told of that.

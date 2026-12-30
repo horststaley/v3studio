@@ -7,7 +7,7 @@ const PROGRAM = "/usr/local/sbin/v3studio-root";
 const RUN_MS = 250 * 60_000;
 
 export const Ran = Schema.Union([
-  /** It started: how it ended, in systemd's words, or "unknown", as after a crash. */
+  /** Its start was noted: how it ended, in systemd's words, or "unknown", as after a power cut. */
   Schema.Struct({
     end: Schema.Literal("ran"),
     result: Schema.String,
@@ -18,6 +18,8 @@ export const Ran = Schema.Union([
   Schema.Struct({ end: Schema.Literal("no yes") }),
   /** Nothing ran, and why. */
   Schema.Struct({ end: Schema.Literal("refused"), why: Schema.String }),
+  /** It can't be told whether it started, from this that was said. */
+  Schema.Struct({ end: Schema.Literal("untold"), said: Schema.String }),
 ]);
 export type Ran = typeof Ran.Type;
 
@@ -26,12 +28,9 @@ export const logOf = (runId: string) => `/var/lib/v3studio-root/runs/${runId}/ou
 
 /**
  * Runs it, or says how it went when it had started before: it never starts one twice, so asking again
- * is always safe. "busy" while another command is at work, "going" while this one still is, and
- * "untold", with what was said, when it can't be told whether it started.
+ * is always safe. "busy" while another command is at work, and "going" while this one still is.
  */
-export const run = async (
-  runId: string,
-): Promise<Ran | "busy" | "going" | { readonly end: "untold"; readonly said: string }> => {
+export const run = async (runId: string): Promise<Ran | "busy" | "going"> => {
   const { stdout, stderr } = await root(PROGRAM, ["run", runId], RUN_MS);
   const said = /^RESULT (.+)\nLOG (.+)\nOUTPUT\n([^]*)$/m.exec(stdout);
   if (said !== null) {

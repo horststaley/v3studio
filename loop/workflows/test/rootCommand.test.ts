@@ -219,11 +219,11 @@ describe("one command as root", () => {
       }
       const last = runs.at(-1)!;
       expect(last.run.result).toEqual({
-        state: "ran",
-        ok: false,
-        text: expect.stringContaining("didn't say whether it started"),
-        output: `${WARNING}v3studio-root: odd`,
-        log: `/var/lib/v3studio-root/runs/${last.id}/output`,
+        state: "unknown",
+        text: expect.stringContaining(
+          `didn't say whether it started. If it did, its log is /var/lib/v3studio-root/runs/${last.id}/output.`,
+        ),
+        said: `${WARNING}v3studio-root: odd`,
       });
       expect(last.calls.filter((call) => call.endsWith(last.id))).toHaveLength(3);
     },

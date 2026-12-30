@@ -47,10 +47,13 @@ const Result = Schema.Union([
     output: Schema.String,
     log: Schema.String,
   }),
+  /** It can't be told whether it started. `said` is what root's command said instead. */
+  Schema.Struct({ state: Schema.Literal("unknown"), text: Schema.String, said: Schema.String }),
 ]);
 
 /** Systemd's words for an end without an error. A command that SIGTERM ends is a "success TERM". */
 const CLEAN = "success 0";
+const ONCE = "It is never started again: a second try needs a new card.";
 /** How it ended, from systemd's word for it and its exit status or signal. */
 const ending = (result: string, minutes: number) => {
   if (result === CLEAN) return "It ran and ended without an error.";
@@ -61,9 +64,7 @@ const ending = (result: string, minutes: number) => {
     case "timeout":
       return `It was stopped after ${minutes === 1 ? "1 minute" : `${minutes} minutes`}, its limit.`;
     case "unknown":
-      return "It isn't known whether it ended, or how. It is never started again: a second try needs a new card.";
-    case "untold":
-      return "Root's command didn't say whether it started, or how it ended. It is never started again: a second try needs a new card.";
+      return `Its start was noted and its end wasn't, so it isn't known how far it got. ${ONCE}`;
     case "oom-kill":
       return "It was ended because memory ran out.";
     default:
@@ -78,11 +79,7 @@ const runOnce = Effect.fn("runOnce")(function* (runId: string, times: typeof TIM
   for (let busy = 0, untold = 0; ;) {
     const ran = yield* Effect.promise(() => program.run(runId));
     if (typeof ran !== "string") {
-      if (ran.end !== "untold") return ran;
-      if (++untold >= times.untold) {
-        const log = program.logOf(runId);
-        return { end: "ran" as const, result: "untold", log, output: ran.said };
-      }
+      if (ran.end !== "untold" || ++untold >= times.untold) return ran;
     } else if (ran === "busy" && ++busy >= times.looks) {
       const why = "another command was at work until your Yes ran out";
       return { end: "refused" as const, why };
@@ -153,7 +150,9 @@ export const rootCommandWorkflow = (times = TIMES) =>
                         ? []
                         : value.output.trimEnd().split("\n").slice(-12),
                   }
-                : "Nothing ran",
+                : value.end === "untold"
+                  ? "It isn't known whether it ran"
+                  : "Nothing ran",
           },
         },
         runOnce(run.id, times),
@@ -165,6 +164,10 @@ export const rootCommandWorkflow = (times = TIMES) =>
       }
       if (ran.end === "refused") {
         return declined(`${ran.why.replace(/[;,] nothing ran$|\.$/, "")}.`);
+      }
+      if (ran.end === "untold") {
+        const text = `Root's command didn't say whether it started. If it did, its log is ${program.logOf(run.id)}. ${ONCE}`;
+        return { state: "unknown", text, said: ran.said } as const;
       }
       const { result, output, log } = ran;
       const ok = result === CLEAN;
