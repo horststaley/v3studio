@@ -328,6 +328,23 @@ fn the_browser_image_pins_each_download_and_installs_from_the_snapshot_alone() {
     assert!(text.starts_with("---\nname: box-browser\n"), "{text}");
 }
 
+#[test]
+fn every_image_waits_out_a_short_outage_of_ubuntu_s_archive() {
+    let _watch = watch(TEST_LIMIT, None);
+    for file in [
+        "browser/Containerfile",
+        "dispatcher/Containerfile",
+        "packages/add-packages",
+    ] {
+        let text = std::fs::read_to_string(image_dir().join(file)).unwrap();
+        let settings = text
+            .find(r#"'Acquire::Retries "14";' 'Acquire::https::Timeout "5";'"#)
+            .unwrap_or_else(|| panic!("{file} keeps apt's own patience"));
+        let first = text.find("    apt-get update").unwrap();
+        assert!(settings < first, "{file} sets it too late");
+    }
+}
+
 fn browser_pins() -> BTreeMap<String, String> {
     std::fs::read_to_string(image_dir().join("browser/pins"))
         .unwrap()

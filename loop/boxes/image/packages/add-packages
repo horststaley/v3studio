@@ -40,6 +40,9 @@ case $stage in
     printf '%s\n' 'Types: deb' "URIs: https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT" \
       'Suites: noble noble-updates noble-security' 'Components: main universe' \
       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' >"$sources"
+    # As in the browser image: it waits out about five minutes without the archive.
+    printf '%s\n' 'Acquire::Retries "14";' 'Acquire::https::Timeout "5";' \
+      >/etc/apt/apt.conf.d/80-ubuntu-snapshot
     rm -rf /var/lib/apt/lists/*
     apt-get update --error-on=any
     # apt takes a name it doesn't know for a pattern, and one with a `-` or `+` at its end for an

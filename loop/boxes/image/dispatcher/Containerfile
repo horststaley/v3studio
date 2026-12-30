@@ -13,8 +13,8 @@ ARG BUILDER
 
 FROM ${BUILDER}
 COPY image/browser/pins /usr/local/share/loop-box/browser-pins
-# apt reads Ubuntu's archive as the browser image's pinned snapshot has it. The builder image's
-# proxy variables name the box's relay, which isn't there at build time.
+# apt reads Ubuntu's archive as the browser image's pinned snapshot has it, and waits out a short outage
+# as there. The builder image's proxy variables name the box's relay, which isn't there at build time.
 RUN set -eu; unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; \
     . /usr/local/share/loop-box/browser-pins; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
@@ -23,6 +23,8 @@ RUN set -eu; unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; \
       'Suites: noble noble-updates noble-security' 'Components: main universe' \
       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
       > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    printf '%s\n' 'Acquire::Retries "14";' 'Acquire::https::Timeout "5";' \
+      > /etc/apt/apt.conf.d/80-ubuntu-snapshot; \
     rm -rf /var/lib/apt/lists/*; \
     apt-get update --error-on=any; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
