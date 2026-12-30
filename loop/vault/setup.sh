@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Installs loop-vault, the store of logins, and makes its encrypted file. The owner runs it as root,
+# in a terminal of their own: it shows the recovery key there, once. See README.md.
+#
+#   sudo ./setup.sh [--dry-run] [--restore FILE] OWNER
+#
+# OWNER is the user V3 Studio runs as. Build the program as OWNER first (README.md, "Setup").
+# Safe to run again: it installs the program anew and keeps the store that is there. --restore puts
+# a downloaded file in the store's place, with its recovery key. --dry-run prints the commands
+# instead, and needs no root.
+set -euo pipefail
+
+VAULT=loop-vault
+WARDEN=loop-warden
+BIN=/usr/local/bin/loop-vault
+KEYS=/etc/loop-vault
+KEY=$KEYS/server-key.cred
+STORE=/var/lib/loop-vault/logins.age
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+built=$here/target/release/loop-vault
+
+die() {
+  echo "setup.sh: $*" >&2
+  exit 1
+}
+usage() {
+  echo "usage: sudo $0 [--dry-run] [--restore FILE] OWNER" >&2
+  exit 2
+}
+
+dry=0
+backup=
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --dry-run) dry=1 ;;
+    --restore)
+      backup=${2:-}
+      [[ -n $backup ]] || usage
+      shift
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
+[[ $# -eq 1 ]] || usage
+owner=$1
+
+run() {
+  if ((dry)); then
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+# Runs the program once, as the store's user, with the sealed key in $1 and no network.
+vault() {
+  local key=$1
+  shift
+  run systemd-run --quiet --wait --collect --pipe --unit=loop-vault-setup --uid="$VAULT" --gid="$VAULT" \
+    -p LoadCredentialEncrypted="server-key:$key" -p StateDirectory=loop-vault -p StateDirectoryMode=0700 \
+    -p UMask=0077 -p LimitCORE=0 -p MemorySwapMax=0 -p NoNewPrivileges=yes -p ProtectSystem=strict \
+    -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes -p PrivateNetwork=yes \
+    "$BIN" "$@"
+}
+
+# Seals a new key for this machine. Its TPM, if it has one, isn't bound to the firmware's state: an
+# update of the firmware would lock the store.
+new_key() {
+  if ((dry)); then
+    echo "+ $BIN key | systemd-creds encrypt --name=server-key --tpm2-pcrs= - $1"
+  else
+    "$BIN" key | systemd-creds encrypt --name=server-key --tpm2-pcrs= - "$1"
+  fi
+}
+
+if ((!dry)); then
+  [[ $EUID -eq 0 ]] || die "run it with sudo (or --dry-run to see the commands)"
+  id -u "$owner" >/dev/null 2>&1 || die "no user $owner"
+  id -u "$WARDEN" >/dev/null 2>&1 || die "set up the warden first (loop/warden/README.md)"
+  command -v systemd-creds >/dev/null || die "this needs systemd 250 or newer, for systemd-creds"
+  [[ -x $built ]] || die "build $built first (README.md, \"Setup\")"
+  [[ -z $backup || -f $backup ]] || die "no file $backup"
+fi
+
+make=0
+if [[ -n $backup ]]; then
+  :
+elif ((dry)) || [[ ! -e $STORE ]]; then
+  make=1
+elif [[ ! -e $KEY ]]; then
+  die "$STORE is there, but not the key that opens it, $KEY: put a downloaded file back with --restore"
+fi
+# The recovery key goes to and from the terminal alone, never through a pipe or a log.
+if ((!dry && make)) || [[ $dry == 0 && -n $backup ]]; then
+  { exec 3<>/dev/tty; } 2>/dev/null || die "run it in a terminal: the recovery key is shown or typed there"
+fi
+
+if ((dry)) || ! id -u "$VAULT" >/dev/null 2>&1; then
+  run useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$VAULT"
+fi
+# It asks the warden whether the owner made a change; V3 Studio's server asks it.
+run usermod --append --groups "$WARDEN" "$VAULT"
+restart=
+[[ $dry == 0 && " $(id -nG "$owner") " == *" $VAULT "* ]] || restart=1
+run usermod --append --groups "$VAULT" "$owner"
+
+run install -m 0755 -o root -g root "$built" "$BIN.new"
+run mv -f "$BIN.new" "$BIN"
+run install -m 0644 -o root -g root "$here/loop-vault.service" /etc/systemd/system/loop-vault.service
+run install -d -m 0700 -o root -g root "$KEYS"
+run systemctl daemon-reload
+
+if [[ -n $backup ]]; then
+  # A new machine has no key, and another machine's doesn't open here. The new one takes its place
+  # only once the store is written for it.
+  key=$KEY
+  if ((dry)) || ! systemd-creds decrypt --name=server-key "$KEY" - >/dev/null 2>&1; then
+    key=$KEY.new
+    run rm -f "$key"
+    new_key "$key"
+  fi
+  if ((dry)); then
+    run systemctl stop loop-vault
+    vault "$key" restore --store "$STORE"
+  else
+    printf '%s takes the place of every login the store holds now.\nIts recovery key: ' "$backup" >&3
+    IFS= read -rs recovery <&3
+    printf '\n' >&3
+    # Stopped, so no change of its own is written over the file that goes back.
+    active=$(systemctl is-active loop-vault || true)
+    systemctl stop loop-vault
+    if ! { printf '%s\n' "$recovery" && cat -- "$backup"; } | vault "$key" restore --store "$STORE"; then
+      [[ $active != active ]] || systemctl start loop-vault
+      die "$backup wasn't put back"
+    fi
+    unset recovery
+  fi
+  [[ $key == "$KEY" ]] || run mv -f "$key" "$KEY"
+elif ((make)); then
+  # A key without a store opens nothing yet, so a setup cut short here starts over.
+  run rm -f "$KEY.new"
+  new_key "$KEY.new"
+  run mv -f "$KEY.new" "$KEY"
+  if ((dry)); then
+    vault "$KEY" make --store "$STORE"
+  else
+    recovery=$(vault "$KEY" make --store "$STORE" </dev/null) || die "the store wasn't made"
+    cat >&3 <<END
+
+The store's recovery key, shown this once:
+
+  $recovery
+
+Keep it somewhere other than this machine. With it and a file downloaded from the Logins page,
+the logins can be put back if this machine is lost. Without it they can't.
+
+END
+    unset recovery
+  fi
+fi
+
+run systemctl enable loop-vault
+run systemctl restart loop-vault
+
+echo "setup.sh: done.${restart:+ Restart V3 Studio, so its server may ask the store: it runs as $owner, who is now in the $VAULT group.}" >&2

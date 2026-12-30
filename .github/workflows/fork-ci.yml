@@ -711,6 +711,33 @@ jobs:
           systemd-analyze verify "$unit"
           systemd-analyze security --offline=yes --threshold=25 "$unit"
 
+      # LOOP_VAULT_REQUIRE_SOCKET makes a test that would skip without a Unix socket fail instead.
+      - name: Build, lint and test the store of logins
+        working-directory: loop/vault
+        env:
+          LOOP_VAULT_REQUIRE_SOCKET: "1"
+        run: |
+          cargo fmt -- --check
+          cargo build --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          shellcheck -x setup.sh tests/setup.sh
+          bash setup.sh --dry-run "$USER" > /dev/null
+
+      - name: Check the store's systemd unit
+        run: |
+          unit="$RUNNER_TEMP/loop-vault.service"
+          sed "s#/usr/local/bin/loop-vault#$PWD/loop/vault/target/debug/loop-vault#" \
+            loop/vault/loop-vault.service > "$unit"
+          systemd-analyze verify "$unit"
+          systemd-analyze security --offline=yes --threshold=25 "$unit"
+
+      # On the runner itself: users, systemd, a sealed key and the real warden.
+      - name: Set the store up for real, and try to read it as others
+        run: |
+          cargo build --release --locked --manifest-path loop/vault/Cargo.toml
+          sudo LOOP_VAULT_CI=1 loop/vault/tests/setup.sh loop/warden/target/debug/loop-warden
+
   # The loop's box launcher, its egress proxy and its agent image, with real rootless podman as
   # the runner's user. This shows the box works on a stock runner, not on the owner's machine.
   # LOOP_BOX_CI makes every test that would skip (no podman, no Unix socket, no ACLs, no

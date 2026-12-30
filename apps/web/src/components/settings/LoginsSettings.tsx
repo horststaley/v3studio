@@ -85,7 +85,7 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
     toastManager.add({ type: "error", title, description: loginFailureText(error, m) });
   const deleteLogin = async (login: LoginSummary) => {
     const sure = await ensureLocalApi().dialogs.confirm(
-      `${gt`Delete ${{ login: login.name }}?`}\n\n${gt`Agents can no longer use it. Only a downloaded copy of the store still has it.`}`,
+      `${gt`Delete ${{ login: login.name }}?`}\n\n${gt`Only a copy of the store you downloaded still has it.`}`,
       { variant: "destructive", confirmLabel: gt`Delete` },
     );
     if (!sure) return;

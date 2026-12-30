@@ -62,7 +62,8 @@ export function createLoginEnvironmentAtoms<R, E>(
 }
 
 /** What makes a store on a server that has none, run on it in a checkout of V3 Studio. */
-export const LOGIN_STORE_INSTALL_COMMAND = "sudo ./loop/vault/setup.sh $USER";
+export const LOGIN_STORE_INSTALL_COMMAND =
+  "cargo build --release --locked --manifest-path loop/vault/Cargo.toml && sudo ./loop/vault/setup.sh $USER";
 export const LOGIN_FILE_NAME = "v3studio-logins.age";
 
 const FAILURES: Readonly<Record<LoginFailureReason, string | Msg>> = {

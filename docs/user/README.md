@@ -107,6 +107,7 @@ V3 Studio is an open-source control plane for coding agents. It gives the coding
 - [Guest links](./guest-links.md) — Why V3 Studio can't share a live thread with a guest.
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to V3 Studio over MCP, plus `v3studio thread` host scripting.
 - [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
+- [Logins](./logins.md) — An encrypted store on the server for the logins its agents may use.
 - [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.
 - [1Password Connect](./secrets-1password-connect.md) — Headless 1Password setup with a Connect server.
 

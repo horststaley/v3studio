@@ -142,7 +142,7 @@ export function LoginSheet(props: {
               onPress={() =>
                 void Dialog.confirm({
                   title: gt`Delete ${{ login: login.name }}?`,
-                  message: gt`Agents can no longer use it. Only a downloaded copy of the store still has it.`,
+                  message: gt`Only a copy of the store you downloaded still has it.`,
                   confirmText: gt`Delete`,
                   destructive: true,
                   onConfirm: () => void deleteLogin(login.id),
