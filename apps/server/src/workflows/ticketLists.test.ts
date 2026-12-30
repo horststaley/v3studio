@@ -34,25 +34,28 @@ import { approvedMove } from "./setupTickets.ts";
 const OWN = BuiltInIssueTracker.KIND;
 const GITHUB = IssueTrackerKind.make("github");
 const LINEAR = IssueTrackerKind.make("linear");
+const GITLAB = IssueTrackerKind.make("gitlab");
 const GEN = { tracker: OWN, scope: "GEN" };
 const TAIL = { tracker: OWN, scope: "TAIL" };
 const REPOSITORY = { tracker: GITHUB, scope: "owner/tailspin" };
 const TEAM = { tracker: LINEAR, scope: "TEAM" };
+const ELSEWHERE = { tracker: GITLAB, scope: "Owner/gears" };
 
 const NEW = ProjectId.make("tailspin");
 const OTHER = ProjectId.make("archimedes");
-const shell = (id: ProjectId, title: string): OrchestrationProjectShell => ({
+const GEARS = ProjectId.make("gears");
+const shell = (id: ProjectId, title: string, host = "github"): OrchestrationProjectShell => ({
   id,
   title,
   workspaceRoot: `/w/${id}`,
   repositoryIdentity: {
-    canonicalKey: `github.com/owner/${id}`,
+    canonicalKey: `${host}.com/owner/${id}`,
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: `https://github.com/owner/${id}.git`,
+      remoteUrl: `https://${host}.com/owner/${id}.git`,
     },
-    provider: SourceControlProviderKind.make("github"),
+    provider: SourceControlProviderKind.make(host),
     // As its remote has it: GitHub takes any case.
     displayName: `Owner/${id}`,
   },
@@ -107,11 +110,15 @@ const server = Layer.merge(IssueService.layer, IssueTrackerConnections.layer).pi
   Layer.provideMerge(
     Layer.mergeAll(
       IssueTrackerBindings.layer,
-      projectServiceLayer([shell(NEW, "Tailspin"), shell(OTHER, "Archimedes")]),
+      projectServiceLayer([
+        shell(NEW, "Tailspin"),
+        shell(OTHER, "Archimedes"),
+        shell(GEARS, "Gears", "gitlab"),
+      ]),
       Layer.effect(
         IssueTrackerRegistry.IssueTrackerRegistry,
         Effect.map(BuiltInIssueTracker.make, (own) =>
-          IssueTrackerRegistry.fromTrackers([stand(GITHUB), linear, own]),
+          IssueTrackerRegistry.fromTrackers([stand(GITHUB), stand(GITLAB), linear, own]),
         ),
       ),
       Layer.succeed(
@@ -148,9 +155,14 @@ const move = (
   tickets: TicketPlace,
   { from, project = NEW }: { readonly from?: TicketPlace; readonly project?: ProjectId } = {},
 ) =>
-  Effect.flatMap(IssueTrackerConnections.IssueTrackerConnections, (connections) =>
-    moveTickets(connections, { project, tickets, from, labels: ["loop"] }),
-  );
+  Effect.gen(function* () {
+    const issues = yield* IssueService.IssueService;
+    const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+    return yield* moveTickets(
+      { issues, connections },
+      { project, tickets, from, labels: ["loop"] },
+    );
+  });
 const bind = (projectId: ProjectId, tracker: IssueTrackerKind, scope: string) =>
   Effect.flatMap(IssueTrackerConnections.IssueTrackerConnections, (connections) =>
     connections.bindProject({ projectId, binding: { tracker, scope } }),
@@ -329,6 +341,7 @@ describe("a project's tickets", () => {
 
   it.effect("lets no other change of the binding in between its look and its move", () =>
     Effect.gen(function* () {
+      const issues = yield* IssueService.IssueService;
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       const [looked, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
       const slow: typeof connections = {
@@ -342,7 +355,7 @@ describe("a project's tickets", () => {
           ),
       };
       const input = { project: NEW, tickets: TAIL, from: undefined, labels: [] };
-      const moving = yield* Effect.forkChild(moveTickets(slow, input));
+      const moving = yield* Effect.forkChild(moveTickets({ issues, connections: slow }, input));
       yield* Deferred.await(looked);
       const settings = yield* Effect.forkChild(bind(NEW, LINEAR, "TEAM"), {
         startImmediately: true,
@@ -355,6 +368,18 @@ describe("a project's tickets", () => {
       yield* Fiber.join(settings);
       expect((yield* read()).now).toEqual(TEAM);
       expect(yield* move(REPOSITORY, { from: TAIL })).toEqual({ state: "elsewhere", now: TEAM });
+    }).pipe(Effect.provide(server)),
+  );
+
+  it.effect("knows the list of a project on another git host, and the runs there", () =>
+    Effect.gen(function* () {
+      const project = GEARS;
+      expect(yield* read(GEARS, "Gears")).toMatchObject({ now: ELSEWHERE, bound: false });
+      expect(yield* move(ELSEWHERE, { project })).toEqual({ state: "done" });
+      expect(yield* move(REPOSITORY, { project })).toEqual({ state: "elsewhere", now: ELSEWHERE });
+      yield* run("there", GEARS, GITLAB);
+      expect(yield* move(GEN, { project })).toEqual({ state: "busy", runs: 1 });
+      expect(yield* file(GEARS)).toMatchObject({ tracker: GITLAB });
     }).pipe(Effect.provide(server)),
   );
 

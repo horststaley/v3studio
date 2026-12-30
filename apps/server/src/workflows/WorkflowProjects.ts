@@ -175,7 +175,7 @@ export const layer = Layer.effect(
     });
 
     const move = (input: TicketMove) =>
-      moveTickets(connections, input).pipe(
+      moveTickets({ issues, connections }, input).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.mapError(
           (cause) =>

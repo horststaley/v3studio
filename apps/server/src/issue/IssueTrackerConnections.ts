@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlError from "effect/sql/SqlError";
 import {
+  type IssueError,
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
@@ -62,7 +63,7 @@ export class IssueTrackerConnections extends Context.Service<
       input: IssueTrackerBindProjectInput,
       may?: (
         current: IssueTrackerProjectBinding | undefined,
-      ) => Effect.Effect<boolean, SqlError.SqlError>,
+      ) => Effect.Effect<boolean, SqlError.SqlError | IssueError>,
     ) => Effect.Effect<void, IssueTrackerConnectionError>;
   }
 >()("t3/issue/IssueTrackerConnections") {}

@@ -95,6 +95,18 @@ export const newPrefixes = (title: string, used: ReadonlySet<string>): ReadonlyA
 type Issues = IssueService["Service"];
 type Connections = IssueTrackerConnections["Service"];
 
+/** The list a project's new tickets go to: the one it is bound to, else its git host's. */
+const listOf = Effect.fnUntraced(function* (
+  issues: Issues,
+  id: ProjectId,
+  binding: IssueTrackerProjectBinding | undefined,
+) {
+  const mine = placeOf(binding);
+  if (mine !== undefined) return mine;
+  const { tracker, scope } = yield* issues.projectScope(id);
+  return small({ tracker, scope });
+});
+
 const choices = (names: ReadonlyArray<string>): WorkflowSettingsChoices => ({
   choices: names.map((name) => ({ value: name, label: name })),
   problem: null,
@@ -113,13 +125,7 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
     const listed = yield* connections.list;
     const bindings = Object.entries({ ...listed.bindings, ...listed.accountBindings });
     const binding = bindings.find(([bound]) => bound === id)?.[1];
-    const mine = placeOf(binding);
-    const place = yield* Effect.option(issues.projectScope(id));
-    const now =
-      mine ??
-      (place._tag === "Some"
-        ? small({ tracker: place.value.tracker, scope: place.value.scope })
-        : null);
+    const now = yield* listOf(issues, id, binding).pipe(Effect.orElseSucceed(() => null));
 
     const own = (listed.trackers.find(({ tracker }) => tracker === OWN)?.scopes ?? []).map(
       ({ key }) => key,
@@ -178,7 +184,7 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
     }
     return {
       now,
-      bound: mine !== undefined,
+      bound: binding !== undefined,
       lists: onSeveral(binding) ? lists.filter((one) => samePlace(one, now)) : lists,
     } satisfies ProjectTickets;
   },
@@ -187,23 +193,25 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
 
 /** Moves a project to the list its owner picked, unless something has changed since or is at work. */
 export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
-  connections: Connections,
+  { issues, connections }: { readonly issues: Issues; readonly connections: Connections },
   { project, tickets, from, labels }: TicketMove,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const own = tickets.tracker === OWN;
   let moved: TicketsMoved = { state: "done" };
   const look = Effect.fnUntraced(function* (binding: IssueTrackerProjectBinding | undefined) {
-    const now = placeOf(binding);
-    const isThere = tickets.tracker === GITHUB ? now === undefined : samePlace(now, tickets);
+    const now = yield* listOf(issues, project, binding).pipe(
+      Effect.catchTags({ IssueUnavailableError: () => Effect.succeed(null) }),
+    );
+    const isThere = samePlace(now, tickets);
     if (!isThere) {
       // Only the owner's settings page binds a project to another tracker.
-      const makes = own || tickets.tracker === GITHUB;
-      if (!makes || onSeveral(binding) || !samePlace(now, from)) {
-        moved = { state: "elsewhere", now: now ?? null };
+      const makes = own || (tickets.tracker === GITHUB && binding !== undefined);
+      if (!makes || onSeveral(binding) || !samePlace(placeOf(binding), from)) {
+        moved = { state: "elsewhere", now };
         return false;
       }
-      const left = now === undefined ? GITHUB : IssueTrackerKind.make(now.tracker);
+      const left = now === null ? GITHUB : IssueTrackerKind.make(now.tracker);
       const runs = yield* ticketRunsGoing(sql, project, left);
       if (runs > 0) {
         moved = { state: "busy", runs };
