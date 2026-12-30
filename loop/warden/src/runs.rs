@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::answer::signed_answer;
 use crate::object::Object;
 use crate::signed::Signers;
 use crate::studio::{self, HttpStudio, LookupError};
@@ -80,7 +79,9 @@ pub fn owner_yes<'a>(
         return Err("the run has ended or is paused, so its Yes no longer counts".into());
     }
     // An unsigned No comes back as an answer too, so only the one Yes may pass here.
-    if signed_answer(&read.step, run, asked.kind, confirmed, signers())?.choice != asked.yes {
+    if crate::answer::signed_answer(&read.step, run, asked.kind, confirmed, signers())?.choice
+        != asked.yes
+    {
         return Err("the owner didn't say Yes to it".into());
     }
     Ok(read.step)
