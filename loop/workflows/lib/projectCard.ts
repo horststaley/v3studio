@@ -316,7 +316,7 @@ export const cardBody = (settings: ProjectSettings) =>
     ...(settings.tickets?.tracker === OWN_LIST
       ? [
           "",
-          "V3 Studio makes that start of the numbers and those labels on its own list, unless they are there.",
+          `If V3 Studio's own list has no numbers that start with ${settings.tickets.scope} yet, or lacks one of those labels, the setup adds them.`,
         ]
       : []),
     "",

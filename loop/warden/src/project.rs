@@ -490,12 +490,11 @@ impl Settings {
         if names.is_some_and(|names| !names.is_empty()) {
             lines.extend(["", "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive."].map(String::from));
         }
-        if self
-            .tickets
-            .as_ref()
-            .is_some_and(|tickets| tickets.tracker == OWN_LIST)
+        if let Some(TicketList { tracker, scope }) = &self.tickets
+            && tracker == OWN_LIST
         {
-            lines.extend(["", "V3 Studio makes that start of the numbers and those labels on its own list, unless they are there."].map(String::from));
+            lines.push(String::new());
+            lines.push(format!("If V3 Studio's own list has no numbers that start with {scope} yet, or lacks one of those labels, the setup adds them."));
         }
         lines.push(String::new());
         lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.".into());

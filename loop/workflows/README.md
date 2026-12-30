@@ -1000,6 +1000,8 @@ Known limits:
   workspace too.
 - A label is made on V3 Studio's own list alone, not on GitHub or another tracker. A standard workspace is
   not made.
+- A project on several lists at once, as one with tickets brought over from Linear can be, keeps them all.
+  Change them in the project's settings.
 - Tickets can move to V3 Studio's own list or GitHub's issues only. Another tracker is offered when the
   project is bound to it already; connecting one is in the project's settings.
 - The page offers the choice once the warden is as new as V3 Studio, which an ordinary update of the server

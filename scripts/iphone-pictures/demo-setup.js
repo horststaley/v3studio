@@ -293,7 +293,7 @@ const cardFor = (project, name, choices) =>
       ? []
       : [
           "",
-          "V3 Studio makes that start of the numbers and those labels on its own list, unless they are there.",
+          `If V3 Studio's own list has no numbers that start with ${choices.tickets.scope} yet, or lacks one of those labels, the setup adds them.`,
         ]),
     "",
     "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",

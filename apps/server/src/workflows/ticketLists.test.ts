@@ -291,6 +291,24 @@ describe("a project's tickets", () => {
     }).pipe(Effect.provide(server)),
   );
 
+  it.effect("leaves a project that is on several lists where it is", () =>
+    Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* move(TAIL, { project: OTHER });
+      yield* bind(NEW, OWN, "GEN");
+      expect((yield* read()).lists.length).toBeGreaterThan(1);
+      // Another list came to it after the card was made.
+      const binding = { ...GEN, additionalScopes: ["TAIL"] };
+      yield* connections.bindProject({ projectId: NEW, binding });
+      expect(yield* read()).toMatchObject({ now: GEN, bound: true, lists: [GEN] });
+      for (const to of [TAIL, REPOSITORY]) {
+        expect(yield* move(to, { from: GEN })).toEqual({ state: "elsewhere", now: GEN });
+      }
+      expect(yield* move(GEN)).toEqual({ state: "done" });
+      expect((yield* connections.list).bindings[NEW]).toEqual(binding);
+    }).pipe(Effect.provide(server)),
+  );
+
   it.effect("stops when the project is bound to something else by then", () =>
     Effect.gen(function* () {
       yield* bind(NEW, OWN, "GEN");

@@ -63,6 +63,9 @@ const small = <A extends TicketPlace>(place: A): A =>
   place.tracker === GITHUB ? { ...place, scope: place.scope.toLowerCase() } : place;
 const placeOf = (binding: IssueTrackerProjectBinding | undefined): TicketPlace | undefined =>
   binding === undefined ? undefined : { tracker: binding.tracker, scope: binding.scope };
+/** A setup's card names one list to leave, so a project on several stays on them. */
+const onSeveral = (binding: IssueTrackerProjectBinding | undefined) =>
+  binding !== undefined && issueTrackerBindingScopes(binding).length > 1;
 
 /** Up to three prefixes made from a project's name that `used` doesn't have, such as TAIL. */
 export const newPrefixes = (title: string, used: ReadonlySet<string>): ReadonlyArray<string> => {
@@ -109,7 +112,8 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
     const { id } = project;
     const listed = yield* connections.list;
     const bindings = Object.entries({ ...listed.bindings, ...listed.accountBindings });
-    const mine = placeOf(bindings.find(([bound]) => bound === id)?.[1]);
+    const binding = bindings.find(([bound]) => bound === id)?.[1];
+    const mine = placeOf(binding);
     const place = yield* Effect.option(issues.projectScope(id));
     const now =
       mine ??
@@ -172,7 +176,11 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
     if (now !== null && !lists.some((one) => samePlace(one, now))) {
       lists.push({ ...now, isNew: false, ...current });
     }
-    return { now, bound: mine !== undefined, lists } satisfies ProjectTickets;
+    return {
+      now,
+      bound: mine !== undefined,
+      lists: onSeveral(binding) ? lists.filter((one) => samePlace(one, now)) : lists,
+    } satisfies ProjectTickets;
   },
   Effect.orElseSucceed(() => null),
 );
@@ -191,7 +199,8 @@ export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
   if (!isThere) {
     // Only the owner's settings page binds a project to another tracker.
     const makes = tickets.tracker === OWN || tickets.tracker === GITHUB;
-    if (!makes || !samePlace(now, from)) return { state: "elsewhere", now: now ?? null } as const;
+    if (!makes || onSeveral(binding) || !samePlace(now, from))
+      return { state: "elsewhere", now: now ?? null } as const;
     const runs = yield* ticketRunsGoing(
       sql,
       project,
@@ -211,17 +220,9 @@ export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
       ...(binding?.accountId === undefined ? {} : { accountId: binding.accountId }),
     });
   } else {
-    const others =
-      binding?.tracker === OWN
-        ? (binding.additionalScopes ?? []).filter((scope) => scope !== tickets.scope)
-        : [];
     yield* connections.bindProject({
       projectId: project,
-      binding: {
-        tracker: OWN,
-        scope: tickets.scope,
-        ...(others.length === 0 ? {} : { additionalScopes: others }),
-      },
+      binding: { tracker: OWN, scope: tickets.scope },
     });
   }
   return { state: "done" } as const;
