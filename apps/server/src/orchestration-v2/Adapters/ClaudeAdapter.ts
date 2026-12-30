@@ -7501,25 +7501,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     Effect.provideService(Path.Path, path),
   );
 
-  /** The window Claude settings give for the selected model alone. */
-  const modelCompactWindow = (settings: unknown, modelSelection: ModelSelection): unknown => {
-    const model = compileClaudeModelSelection(modelSelection).apiModelId.replace(/\[1m\]$/i, "");
-    const models = Predicate.hasProperty(settings, "modelSettings") ? settings.modelSettings : null;
-    const modelSetting = Predicate.hasProperty(models, model) ? models[model] : null;
-    return Predicate.hasProperty(modelSetting, "autoCompactWindow")
-      ? modelSetting.autoCompactWindow
-      : undefined;
-  };
-
   const settingsForThread = (
     thread: Pick<OrchestrationV2AppThread, "workflowRun">,
-    modelSelection: ModelSelection,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ): ClaudeSettings =>
     isBoxedDispatcher(thread) &&
     adapterOptions.settings.autoCompactWindow === "" &&
     launchArgSettings?.autoCompactWindow === undefined &&
-    modelCompactWindow(launchArgSettings, modelSelection) === undefined &&
+    // For whichever model: Claude Code reads these keys more loosely than by the model's id.
+    !Object.values(launchArgSettings?.modelSettings ?? {}).some((model) =>
+      Predicate.hasProperty(model, "autoCompactWindow"),
+    ) &&
     launchArgSettings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined &&
     adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined
       ? { ...adapterOptions.settings, autoCompactWindow: BOXED_DISPATCHER_COMPACT_WINDOW }
@@ -7571,9 +7563,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const envWindow =
       envValue === undefined ? undefined : validWindow(parseClaudeEnvTokenCount(envValue));
     if (envWindow !== undefined) return envWindow;
+    const model = compileClaudeModelSelection(modelSelection).apiModelId.replace(/\[1m\]$/i, "");
     const windowFrom = (settings: unknown) => {
       if (typeof settings !== "object" || settings === null) return undefined;
-      const modelWindow = modelCompactWindow(settings, modelSelection);
+      const models = Reflect.get(settings, "modelSettings");
+      const modelSetting =
+        typeof models === "object" && models !== null ? Reflect.get(models, model) : undefined;
+      const modelWindow =
+        typeof modelSetting === "object" && modelSetting !== null
+          ? Reflect.get(modelSetting, "autoCompactWindow")
+          : undefined;
       return modelWindow === "auto"
         ? ""
         : (validWindow(modelWindow) ?? validWindow(Reflect.get(settings, "autoCompactWindow")));
@@ -17351,11 +17350,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
-            settings: settingsForThread(
-              turnInput.appThread,
-              turnInput.modelSelection,
-              launchArgSettings,
-            ),
+            settings: settingsForThread(turnInput.appThread, launchArgSettings),
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
@@ -17971,11 +17966,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               querySession.settingsCwd,
               turnInput.modelSelection,
               querySession.launchArgSettings,
-              settingsForThread(
-                turnInput.appThread,
-                turnInput.modelSelection,
-                querySession.launchArgSettings,
-              ).autoCompactWindow,
+              settingsForThread(turnInput.appThread, querySession.launchArgSettings)
+                .autoCompactWindow,
             );
             const context: ActiveClaudeTurnContext = {
               input:

@@ -1796,10 +1796,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps a window the launch arguments give for the dispatcher's model alone", () =>
+  it.effect("keeps a window the launch arguments give a boxed dispatcher for a model alone", () =>
     Effect.gen(function* () {
-      const window = Effect.fnUntraced(function* (model: string) {
-        const modelSettings = { [model]: { autoCompactWindow: 300_000 } };
+      const window = Effect.fnUntraced(function* (modelSettings: object) {
         const h = yield* makeClaudeHarness({
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,
@@ -1815,8 +1814,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           ? settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW
           : undefined;
       });
-      assert.isUndefined(yield* window(CLAUDE_TEST_MODEL_SELECTION.model));
-      assert.equal(yield* window("another-model"), "125000");
+      assert.isUndefined(yield* window({ sonnet: { autoCompactWindow: 300_000 } }));
+      assert.equal(yield* window({ sonnet: { maxEffortLevel: "high" } }), "125000");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
