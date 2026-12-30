@@ -9,7 +9,9 @@ import type {
   IssueTrackerApi,
   StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -322,6 +324,37 @@ describe("a project's tickets", () => {
       expect(yield* move(TAIL, { project: OTHER, from: TEAM })).toMatchObject({
         state: "elsewhere",
       });
+    }).pipe(Effect.provide(server)),
+  );
+
+  it.effect("lets no other change of the binding in between its look and its move", () =>
+    Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const [looked, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const slow = {
+        ...connections,
+        bindProject: ((input, may) =>
+          connections.bindProject(input, (current) =>
+            Deferred.succeed(looked, undefined).pipe(
+              Effect.andThen(Deferred.await(go)),
+              Effect.andThen(may!(current)),
+            ),
+          )) as typeof connections.bindProject,
+      };
+      const input = { project: NEW, tickets: TAIL, from: undefined, labels: [] };
+      const moving = yield* Effect.forkChild(moveTickets(slow, input));
+      yield* Deferred.await(looked);
+      const settings = yield* Effect.forkChild(bind(NEW, LINEAR, "TEAM"), {
+        startImmediately: true,
+      });
+      yield* Effect.yieldNow;
+      expect((yield* read()).now).toEqual(REPOSITORY);
+      yield* Deferred.succeed(go, undefined);
+      expect(yield* Fiber.join(moving)).toEqual({ state: "done" });
+      // The owner's own change came last, so it stays, and a move made for the list before stops.
+      yield* Fiber.join(settings);
+      expect((yield* read()).now).toEqual(TEAM);
+      expect(yield* move(REPOSITORY, { from: TAIL })).toEqual({ state: "elsewhere", now: TEAM });
     }).pipe(Effect.provide(server)),
   );
 

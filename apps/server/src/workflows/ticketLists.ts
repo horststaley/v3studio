@@ -188,42 +188,35 @@ export const readTickets = Effect.fn("ticketLists.readTickets")(
 /** Moves a project to the list its owner picked, unless something has changed since or is at work. */
 export const moveTickets = Effect.fn("ticketLists.moveTickets")(function* (
   connections: Connections,
-  move: TicketMove,
+  { project, tickets, from, labels }: TicketMove,
 ) {
-  const { project, tickets, from } = move;
   const sql = yield* SqlClient.SqlClient;
-  const listed = yield* connections.list;
-  const binding = listed.bindings[project] ?? listed.accountBindings?.[project];
-  const now = placeOf(binding);
-  const isThere = tickets.tracker === GITHUB ? now === undefined : samePlace(now, tickets);
-  if (!isThere) {
-    // Only the owner's settings page binds a project to another tracker.
-    const makes = tickets.tracker === OWN || tickets.tracker === GITHUB;
-    if (!makes || onSeveral(binding) || !samePlace(now, from))
-      return { state: "elsewhere", now: now ?? null } as const;
-    const runs = yield* ticketRunsGoing(
-      sql,
-      project,
-      now === undefined ? GITHUB : IssueTrackerKind.make(now.tracker),
-    );
-    if (runs > 0) return { state: "busy", runs } as const;
-  }
-  if (tickets.tracker === OWN) {
-    yield* BuiltInIssueTracker.addScope(tickets.scope, 1);
-    yield* BuiltInIssueTracker.addLabels(tickets.scope, move.labels);
-  }
-  if (isThere) return { state: "done" } as const;
-  if (tickets.tracker === GITHUB) {
-    yield* connections.bindProject({
-      projectId: project,
-      binding: null,
-      ...(binding?.accountId === undefined ? {} : { accountId: binding.accountId }),
-    });
-  } else {
-    yield* connections.bindProject({
-      projectId: project,
-      binding: { tracker: OWN, scope: tickets.scope },
-    });
-  }
-  return { state: "done" } as const;
+  const own = tickets.tracker === OWN;
+  let moved: TicketsMoved = { state: "done" };
+  const may = Effect.fnUntraced(function* (binding: IssueTrackerProjectBinding | undefined) {
+    const now = placeOf(binding);
+    const isThere = tickets.tracker === GITHUB ? now === undefined : samePlace(now, tickets);
+    if (!isThere) {
+      // Only the owner's settings page binds a project to another tracker.
+      const makes = own || tickets.tracker === GITHUB;
+      if (!makes || onSeveral(binding) || !samePlace(now, from)) {
+        moved = { state: "elsewhere", now: now ?? null };
+        return false;
+      }
+      const left = now === undefined ? GITHUB : IssueTrackerKind.make(now.tracker);
+      const runs = yield* ticketRunsGoing(sql, project, left);
+      if (runs > 0) {
+        moved = { state: "busy", runs };
+        return false;
+      }
+    }
+    if (own) {
+      yield* BuiltInIssueTracker.addScope(tickets.scope, 1);
+      yield* BuiltInIssueTracker.addLabels(tickets.scope, labels);
+    }
+    return !isThere;
+  });
+  const binding = own ? { tracker: OWN, scope: tickets.scope } : null;
+  yield* connections.bindProject({ projectId: project, binding }, may);
+  return moved;
 });

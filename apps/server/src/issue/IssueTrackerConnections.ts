@@ -53,10 +53,14 @@ export class IssueTrackerConnections extends Context.Service<
     readonly connect: (
       input: IssueTrackerConnectInput,
     ) => Effect.Effect<IssueTrackerConnection, IssueTrackerConnectionError>;
-    /** Binds a project to one of an account's scopes, or unbinds it with a null binding. */
-    readonly bindProject: (
+    /**
+     * Binds a project to one of an account's scopes, or unbinds it with a null binding. `may` is
+     * asked first with the binding it has, and no other call changes that until this one is over.
+     */
+    readonly bindProject: <E = never, R = never>(
       input: IssueTrackerBindProjectInput,
-    ) => Effect.Effect<void, IssueTrackerConnectionError>;
+      may?: (current: IssueTrackerProjectBinding | undefined) => Effect.Effect<boolean, E, R>,
+    ) => Effect.Effect<void, IssueTrackerConnectionError | E, R>;
   }
 >()("t3/issue/IssueTrackerConnections") {}
 
@@ -459,19 +463,23 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
-    "IssueTrackerConnections.bindProject",
-  )(function* (input) {
-    if (input.binding === null) {
-      // Older clients cannot see a project bound with an added account and offer it as unbound;
-      // an unbind that does not name the binding's account leaves it alone.
+  const bind = Effect.fn("IssueTrackerConnections.bindProject")(function* <E, R>(
+    input: IssueTrackerBindProjectInput,
+    may: ((current: IssueTrackerProjectBinding | undefined) => Effect.Effect<boolean, E, R>) | null,
+  ) {
+    if (may !== null || input.binding === null) {
       const current = (yield* bindings
         .list(input.projectId)
         .pipe(
           Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
         )).get(input.projectId);
-      if (current !== undefined && current.accountId !== input.accountId) return;
-    } else {
+      if (may !== null) {
+        if (!(yield* may(current))) return;
+        // Older clients cannot see a project bound with an added account and offer it as unbound;
+        // an unbind that does not name the binding's account leaves it alone.
+      } else if (current !== undefined && current.accountId !== input.accountId) return;
+    }
+    if (input.binding !== null) {
       yield* requireAccount(
         (yield* requireTracker(input.binding.tracker)).kind,
         input.binding.accountId,
@@ -483,7 +491,9 @@ const make = Effect.gen(function* () {
     yield* bindings
       .set({ projectId: input.projectId, binding: input.binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
-  }, accountLock.withPermits(1));
+  });
+  const bindProject: IssueTrackerConnections["Service"]["bindProject"] = (input, may) =>
+    accountLock.withPermits(1)(bind(input, may ?? null));
 
   return IssueTrackerConnections.of({ list, connect, bindProject });
 });
