@@ -90,6 +90,7 @@ import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestSha
 import { LinkRequestCard } from "./LinkRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { fieldRevealDelta } from "./fieldReveal";
+import { FLOATING_WORKING_CONTROL_COVERAGE } from "./floating-working-control";
 import { SecretRequestCard, type FieldFocusChange } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -4831,31 +4832,35 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the header. Once the keyboard is up, the feed goes back as far as that field needs.
   const focusedFieldRef = useRef<RefObject<ViewInstance | null> | null>(null);
   const revealFocusedField = useStableCallback(() => {
-    const field = focusedFieldRef.current;
-    if (!field) return;
-    viewportRef.current?.measureInWindow((_x, viewTop, _width, viewHeight) =>
-      field.current?.measureInWindow((_fieldX, top, _fieldWidth, height) => {
-        const list = listRef.current;
-        if (!list || height === 0 || focusedFieldRef.current !== field) return;
-        const keyboard = Math.max(0, KeyboardController.state().height - props.keyboardOffset);
-        const delta = fieldRevealDelta(
-          { top, bottom: top + height },
-          {
-            top: viewTop + anchorTopInset,
-            bottom: viewTop + viewHeight - keyboard - contentInsetEndAdjustment.get(),
-          },
-        );
-        if (Math.abs(delta) < 1) return;
-        void list
-          .scrollToOffset({ offset: list.getState().scroll + delta, animated: !reduceMotion })
-          .then(() => {
-            // Following the end again would take the field away with the next reply that comes in.
-            if (listRef.current === list && focusedFieldRef.current === field) {
-              list.anchorVisibleContent();
-            }
-          });
-      }),
-    );
+    const list = listRef.current;
+    const focused = focusedFieldRef.current;
+    const field = focused?.current?.getBoundingClientRect();
+    const view = viewportRef.current?.getBoundingClientRect();
+    if (!list || !field?.height || !view) return;
+    const keyboard = Math.max(0, KeyboardController.state().height - props.keyboardOffset);
+    const delta = fieldRevealDelta(field, {
+      top: view.top + anchorTopInset,
+      // Clear of the "Scroll to end" button too, which shows once the feed has left its end.
+      bottom:
+        view.bottom -
+        keyboard -
+        contentInsetEndAdjustment.get() -
+        FLOATING_WORKING_CONTROL_COVERAGE,
+    });
+    // The list learns of the lift late, and so may this layout. `scrollTop` is of the same layout as
+    // `field`, so the target holds either way; scroll there even without a delta, or a lift that
+    // isn't in the layout yet would stay.
+    void list
+      .scrollToOffset({
+        offset: list.getNativeScrollRef().scrollTop + delta,
+        animated: !reduceMotion,
+      })
+      .then(() => {
+        // Following the end again would take the field away with the next reply that comes in.
+        if (listRef.current === list && focusedFieldRef.current === focused) {
+          list.anchorVisibleContent();
+        }
+      });
   });
   const onFieldFocusChange: FieldFocusChange = useStableCallback((field, focused) => {
     if (focused) {
