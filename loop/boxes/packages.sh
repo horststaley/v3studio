@@ -22,6 +22,8 @@ PREFIX=v3studio-project
 MOST=100
 ROOM_GIB=6
 MINUTES=60
+# The setup's workflow builds again when it reads this (loop/workflows/lib/projectPrograms.ts).
+NO_ARCHIVE="Ubuntu's archive couldn't be read"
 # shellcheck disable=SC2016 # dpkg-query fills these in.
 INSTALLED='${db:Status-Status} ${Package}\n'
 
@@ -70,12 +72,15 @@ why() {
   elif grep -q '^FAILED ' "$1"; then
     sed -n 's/^FAILED [^:]*: \(Ubuntu has no package .*\)/\1/p; /: Ubuntu has no package /d; s/^FAILED //p' "$1" |
       awk '!seen[$0]++' | head -n 5 | paste -sd ';' | sed 's/;/; /g'
-  elif grep -qE '^(E|Err): .*(Failed to fetch|Temporary failure|Could not)' "$1"; then
-    echo "Ubuntu's archive couldn't be read"
+  elif grep -q '^E: Failed to fetch ' "$1"; then
+    echo "$NO_ARCHIVE"
   else
     grep -v '^ *$' "$1" | tail -n 3 | paste -sd ' '
   fi
 }
+
+# Whether apt's last try of a download in this log failed.
+unanswered() { grep -E '^(Get|Hit|Ign|Err):' "$1" | tail -n 1 | grep -qE '^(Ign|Err):'; }
 
 # Starts the image as a box is started, without a network, and checks that each package is there.
 try() {
@@ -88,7 +93,7 @@ try() {
 }
 
 build() {
-  local standard=$1 name=$2 key image work free
+  local standard=$1 name=$2 key image work free ended
   pinned "$standard"
   [[ $name =~ ^$PREFIX/[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "$name isn't a name for such an image"
   read_names
@@ -120,7 +125,12 @@ build() {
     --build-arg BASE="localhost/$BUILDING" --build-arg UBUNTU_SNAPSHOT="$UBUNTU_SNAPSHOT" \
     --label "$PREFIX=$name" --tag "localhost/$BUILDING-new" "$work" </dev/null 2>&1 |
     tee "$work/log" | sed -u 's/^/  | /' >&2 || {
-    ((PIPESTATUS[0] != 124)) || die "it took longer than $MINUTES minutes"
+    ended=${PIPESTATUS[0]}
+    # 137 is a build that had to be killed, at the limit or by the machine before it.
+    if ((ended == 124 || (ended == 137 && SECONDS >= MINUTES * 60))); then
+      ! unanswered "$work/log" || die "it took longer than $MINUTES minutes: $NO_ARCHIVE"
+      die "it took longer than $MINUTES minutes"
+    fi
     die "$(why "$work/log")"
   }
   try "localhost/$BUILDING-new"

@@ -810,6 +810,11 @@ jobs:
           (cd loop/boxes && shellcheck -x packages.sh image/packages/add-packages tests/packages.sh)
           loop/boxes/tests/packages.sh
 
+      - name: Check an image and a workspace wait out an outage of Ubuntu's archive
+        run: |
+          shellcheck -x loop/boxes/tests/archive.sh
+          loop/boxes/tests/archive.sh
+
       - name: Check the server's update command, in a container with systemd
         run: |
           shellcheck -x loop/update/setup.sh loop/update/v3studio-{update,project,root} \

@@ -57,6 +57,9 @@ export const TIMES = {
   /** Between two tries while something is at work, each of which waits too, and how many tries. */
   busy: 2 * 60_000,
   tries: 96,
+  /** Before it builds a workspace again as Ubuntu's archive didn't answer, and how often it does. */
+  archive: 5 * 60_000,
+  archiveTries: 3,
 };
 type Times = typeof TIMES;
 
@@ -252,9 +255,11 @@ const lacks = (slug: string, permissions: ReadonlyArray<string>) =>
 
 /**
  * Has root build and try the project's own workspace, before anything on the server changes. One that
- * can't be built leaves all as it is. Undefined when no Yes counted.
+ * can't be built leaves all as it is, and is built again when only Ubuntu's archive was out of reach.
+ * Undefined when no Yes counted.
  */
 const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, times: Times) {
+  let archiveTries = 0;
   for (let nth = 1; ; nth++) {
     const tried = yield* step.try(
       `workspace/${nth}`,
@@ -267,7 +272,11 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
           outcome: (end) =>
             end.outcome === "done" && end.value.end === "done"
               ? "It is built, and it starts"
-              : missed("workspace"),
+              : end.outcome === "done" &&
+                  end.value.end === "failed" &&
+                  end.value.why === programs.NO_ARCHIVE
+                ? "Ubuntu's archive didn't answer"
+                : missed("workspace"),
         },
       },
       asked(() => programs.build(run.id)),
@@ -280,6 +289,22 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
       case "no yes":
         return undefined;
       case "failed":
+        if (said.why === programs.NO_ARCHIVE && archiveTries < times.archiveTries) {
+          archiveTries++;
+          yield* sleep(`workspace/${nth}/wait`, times.archive, {
+            label: {
+              title: "Ubuntu's archive doesn't answer: waiting a little, then trying again",
+              ...GROUP,
+            },
+          });
+          continue;
+        }
+        if (said.why.includes(programs.NO_ARCHIVE)) {
+          return missing(
+            "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
+            "Start the setup again later with the same choices.",
+          );
+        }
         // Which package it was is for the owner to change. The rest is for the server.
         return /^(?:Ubuntu has no package called |the list: |[a-z0-9][a-z0-9+.-]+: )/.test(said.why)
           ? {
