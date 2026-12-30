@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { openPanel } from "../../../test/openPanel";
 import { act, render } from "../../../test/render";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SourceControlHosts } from "./SourceControlSettings";
@@ -126,7 +127,7 @@ describe("SourceControlHosts", () => {
     await expect.element(more).toHaveAttribute("aria-expanded", "false");
     await expect.element(gitlab).not.toBeInTheDocument();
 
-    await userEvent.click(more);
+    await openPanel(more);
     await expect.element(gitlab).toBeVisible();
     await expect.element(screen.getByText(/brew install gitlab/)).not.toBeInTheDocument();
     await userEvent.click(gitlab);
@@ -144,7 +145,7 @@ describe("SourceControlHosts", () => {
   it("keeps a host open where it is while someone turns it on", async () => {
     setSearchTarget(null);
     await using screen = await render(hosts(both));
-    await userEvent.click(screen.getByRole("button", { name: /^More code hosts/ }));
+    await openPanel(screen.getByRole("button", { name: /^More code hosts/ }));
     await userEvent.click(screen.getByRole("button", { name: "Toggle GitLab details" }));
     await screen.rerender(
       hosts(both, {
@@ -159,7 +160,7 @@ describe("SourceControlHosts", () => {
   it("keeps it there too when no other host is in use any more", async () => {
     setSearchTarget(null);
     await using screen = await render(hosts(both));
-    await userEvent.click(screen.getByRole("button", { name: /^More code hosts/ }));
+    await openPanel(screen.getByRole("button", { name: /^More code hosts/ }));
     await userEvent.click(screen.getByRole("button", { name: "Toggle GitLab details" }));
     await screen.rerender(
       hosts([host("github", "GitHub"), host("gitlab", "GitLab")], {

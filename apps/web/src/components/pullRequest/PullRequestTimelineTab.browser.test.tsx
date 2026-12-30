@@ -14,6 +14,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
   },
 }));
 
+import { openPanel } from "../../../test/openPanel";
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
@@ -292,7 +293,7 @@ it("keeps an unsaved comment edit when its row scrolls out of view", async () =>
       />
     </div>,
   );
-  await screen.getByText("1 comment", { exact: true }).click();
+  await openPanel(screen.getByRole("button", { name: /^1 comment/ }));
   await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
   const input = screen.getByRole("textbox", { name: "Edit comment" });
   await input.fill("Unsaved words");
