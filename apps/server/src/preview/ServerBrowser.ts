@@ -803,13 +803,13 @@ const make = Effect.gen(function* () {
     await reopening.catch(Function.constVoid);
   };
 
-  const dialogStatus = (tab: ServerTab) =>
+  const dialogStatus = (tab: ServerTab, shown = (text: string) => text) =>
     tab.dialog
       ? {
           dialogId: tab.dialog.dialogId,
           type: tab.dialog.type,
-          message: graphemePrefix(tab.dialog.message, 4_000),
-          defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
+          message: graphemePrefix(shown(tab.dialog.message), 4_000),
+          defaultValue: graphemePrefix(shown(tab.dialog.defaultValue), 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -1632,7 +1632,7 @@ const make = Effect.gen(function* () {
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
+        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(request.url())),
         method: request.method(),
         status: null,
         failed: true,
@@ -1671,7 +1671,7 @@ const make = Effect.gen(function* () {
     });
     page.on("response", (response) => {
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(response.url()),
+        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(response.url())),
         method: response.request().method(),
         status: response.status(),
         failed: false,
@@ -1681,7 +1681,8 @@ const make = Effect.gen(function* () {
     page.on("console", (message) => {
       pushBounded(tab.consoleEntries, {
         level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        // Hidden before the cut, which could leave a value's start.
+        text: tab.storedLogins.hide(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
         timestamp: new Date().toISOString(),
       });
     });
@@ -1689,7 +1690,7 @@ const make = Effect.gen(function* () {
     page.on("pageerror", (error) => {
       pushBounded(tab.consoleEntries, {
         level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        text: tab.storedLogins.hide(`Uncaught ${String(error)}`).slice(0, 2_000),
         timestamp: new Date().toISOString(),
         source: "exception",
       });
@@ -2561,7 +2562,7 @@ const make = Effect.gen(function* () {
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
       },
-      dialog: dialogStatus(tab),
+      dialog: dialogStatus(tab, (text) => tab.storedLogins.hide(text)),
       fileChooser: tab.fileChooser
         ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
         : null,
@@ -4762,7 +4763,8 @@ const make = Effect.gen(function* () {
         loginTab(tab, at.agentSessionId).control.agent(at.agentSessionId, async () => {
           loginTab(tab, at.agentSessionId);
           // Closed before anything is typed: from here to the fill's end no script can start.
-          const { document, undo } = tab.storedLogins.close(tab);
+          const secrets = [values.password, values.oneTimeCode].filter((secret) => !!secret);
+          const { document, undo } = tab.storedLogins.close(tab, secrets as Array<string>);
           const result = await LoginFill.fillStoredLogin(tab.cdp, document, origin, values);
           const nothing =
             result.outcome === "noField" ||

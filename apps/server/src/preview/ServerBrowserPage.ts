@@ -212,7 +212,7 @@ const targetPoint = async (
 
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
 
-const MASKED_VALUE = "••••••••";
+export const MASKED_VALUE = "••••••••";
 
 /**
  * A `data:` URL carries its content, which can be a whole file, and URLs and diagnostics
@@ -429,7 +429,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
 };
 
 /** Short values need word boundaries to avoid masking unrelated text. */
-const dottedPattern = (values: ReadonlyArray<string>) => {
+export const dottedPattern = (values: ReadonlyArray<string>) => {
   const sources = values
     .flatMap((value) => {
       const json = JSON.stringify(value).slice(1, -1);

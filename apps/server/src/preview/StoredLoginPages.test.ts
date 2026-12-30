@@ -10,7 +10,7 @@ const never = () => false;
 const signedIn = () => {
   const pages = new StoredLoginPages();
   pages.loaded(opener, "sign-in");
-  pages.close(opener);
+  pages.close(opener, []);
   return pages;
 };
 
@@ -122,11 +122,34 @@ describe("a page with a stored login", () => {
   it("is an ordinary one again when nothing was typed", () => {
     const pages = new StoredLoginPages();
     pages.loaded(opener, "one");
-    pages.close(opener).undo();
+    pages.close(opener, []).undo();
     expect(pages.holdsLogin(opener)).toBe(false);
-    pages.close(opener);
+    pages.close(opener, []);
     // An earlier login is still there.
-    pages.close(opener).undo();
+    pages.close(opener, []).undo();
     expect(pages.holdsLogin(opener)).toBe(true);
+  });
+});
+
+describe("what a page says", () => {
+  it("has a typed login hidden, however it writes it, on every later page too", () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "sign-in");
+    expect(pages.hide("a b&c")).toBe("a b&c");
+    pages.close(opener, ["a b&c"]);
+    pages.loaded(opener, "next");
+    for (const written of ["a b&c", "a%20b%26c", "a+b%26c"]) {
+      expect(pages.hide(`${written}!`)).toBe("••••••••!");
+    }
+    pages.close(opener, ["424242"]);
+    expect(pages.hide("a b&c 424242 4242")).toBe("•••••••• •••••••• 4242");
+  });
+
+  it("is as it was when nothing was typed", () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "sign-in");
+    pages.close(opener, ["first"]);
+    pages.close(opener, ["first", "second"]).undo();
+    expect(pages.hide("first second")).toBe("•••••••• second");
   });
 });

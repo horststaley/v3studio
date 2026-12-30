@@ -155,7 +155,7 @@ password, key or code out, for a use the owner's phone signed a Yes to.
   page its scripts, copies and drags are refused there.
 - **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place, to get
   one login while a Yes to it holds. A script it ran on the same site earlier may have left something a later
-  sign-in page uses. A site can write a password into its address or its messages. Once signed in, the agent can do
+  sign-in page uses. A site can write a password into its address, or show it on a page after the sign-in. Once signed in, the agent can do
   what the account can.
 - **With the owner's OK:** a key saved in an MCP server's settings can be read by a chat agent from then on, and the
   card says so. It goes only to an `https` address on a site saved with that login.

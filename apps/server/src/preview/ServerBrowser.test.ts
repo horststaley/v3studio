@@ -3880,6 +3880,44 @@ it.live("types a stored login for an agent, which then can't read it in any way 
         for (const form of [secret, JSON.stringify(secret).slice(1, -1)])
           expect(seen).not.toContain(form);
 
+      // What the page logs, throws, sends or asks with it, on its way to the next page too.
+      yield* open(
+        `${SIGN_IN_SITE}/noisy`,
+        `<input name="pass" type="password"><button type="button" onclick="
+            const { value } = document.querySelector('[name=pass]');
+            console.log('sent', value, { value });
+            fetch('/check?' + new URLSearchParams({ pass: value }));
+            fetch('/check/' + encodeURIComponent(value));
+            setTimeout(() => { throw new Error('refused ' + value); });
+            setTimeout(() => { prompt('Is it ' + value, value); location.href = '/after'; }, 200);
+          ">Send</button>`,
+      );
+      yield* fill({ password: SIGN_IN.password });
+      const send = /button "Send".*?\[ref=(\S+?)\]/.exec(
+        String((yield* ask("snapshot")).accessibilityTree),
+      )?.[1];
+      const asks = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("dialog")));
+      yield* ask("click", { locator: `aria-ref=${send}` });
+      yield* Fiber.join(asks);
+      const asking = yield* ask("status");
+      expect(asking).toMatchObject({
+        dialog: { message: "Is it ••••••••", defaultValue: "••••••••" },
+      });
+      yield* ask("dialog", { accept: false });
+      yield* ask("waitFor", { urlIncludes: "/after" });
+      const after = yield* ask("snapshot");
+      const lines = after.consoleEntries.map(({ text }) => text);
+      expect(lines).toContainEqual(expect.stringMatching(/^sent •{8} .*•{8}/));
+      expect(lines).toContainEqual("Uncaught Error: refused ••••••••");
+      expect(after.networkEntries.map(({ url }) => url)).toEqual(
+        expect.arrayContaining([
+          `${SIGN_IN_SITE}/check?pass=••••••••`,
+          `${SIGN_IN_SITE}/check/••••••••`,
+        ]),
+      );
+      const noise = JSON.stringify([asking, after]);
+      for (const form of [SIGN_IN.password, encodeURIComponent(SIGN_IN.password), "%22ss"])
+        expect(noise).not.toContain(form);
       // Another page takes everything again.
       yield* open(`${SIGN_IN_SITE}/home`, `<h1>Welcome</h1>`);
       expect(yield* ask("evaluate", { expression: "document.body.innerText" })).toBe("Welcome");
