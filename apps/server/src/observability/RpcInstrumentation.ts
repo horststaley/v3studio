@@ -215,6 +215,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.loginsSave]: "logins",
   [WS_METHODS.loginsDelete]: "logins",
   [WS_METHODS.loginsFile]: "logins",
+  [WS_METHODS.loginsEndYeses]: "logins",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",

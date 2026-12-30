@@ -3763,6 +3763,7 @@ const layerWsRpc = (
           [WS_METHODS.loginsDelete]: (input) =>
             Effect.flatMap(signedInAs, ({ sessionId }) => logins.delete(input, sessionId)),
           [WS_METHODS.loginsFile]: () => logins.file,
+          [WS_METHODS.loginsEndYeses]: () => logins.endYeses(),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>

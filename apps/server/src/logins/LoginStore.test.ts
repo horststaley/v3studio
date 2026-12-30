@@ -109,6 +109,108 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
     }),
   );
 
+  it.effect("asks for a login's values by a number that names its run once", () =>
+    Effect.gen(function* () {
+      let logins: LoginStore.LoginStore["Service"] | undefined;
+      const seen: Array<string | null> = [];
+      const store = yield* startTestStore((line) => {
+        const { use } = JSON.parse(line);
+        seen.push(logins!.takeSession(use), logins!.takeRun(use), logins!.takeRun(use));
+        return `{"ok":true,"user_name":"ana","password":"${PASSWORD}","code":"123456","until":1}\n`;
+      });
+      logins = yield* storeAt(store.path);
+      const request = {
+        run: "run-1",
+        login: 3,
+        site: "shop.example.com",
+        thread: "thread-1",
+        target: { tab: "tab-1" },
+      };
+      const used = yield* logins.use(request);
+      expect(Redacted.value(used.password)).toBe(PASSWORD);
+      expect(`${JSON.stringify(used)} ${String(used)}`).not.toMatch(/Winter|ana|123456/);
+      const sent = JSON.parse(store.lines[0]!);
+      expect(sent).toEqual({
+        op: "use",
+        use: expect.stringMatching(/^[0-9a-f]{64}$/),
+        ...request,
+      });
+      expect(seen).toEqual([null, "run-1", null]);
+      expect(logins.takeRun(sent.use)).toBeNull();
+    }),
+  );
+
+  it.effect("says why the store gave no values, in words of its own", () =>
+    Effect.gen(function* () {
+      let code = "";
+      const store = yield* startTestStore(() => `{"ok":false,"code":"${code}","reason":"No."}\n`);
+      const logins = yield* storeAt(store.path);
+      for (const [told, tag, reason] of [
+        ["no_yes", "LoginUseRefused", "no_yes"],
+        ["ended", "LoginUseRefused", "ended"],
+        ["other_use", "LoginUseRefused", "other_use"],
+        ["unchecked", "LoginStoreError", "unchecked"],
+        // What an older store says to a request it doesn't know.
+        ["bad_request", "LoginStoreError", "unreachable"],
+        ["toString", "LoginStoreError", "unreachable"],
+      ] as const) {
+        code = told;
+        const error = yield* Effect.flip(
+          logins.use({ run: "r", login: 3, site: "a.example", thread: "t", target: { tab: "b" } }),
+        );
+        expect(error).toMatchObject({ _tag: tag, reason });
+      }
+    }),
+  );
+
+  it.effect("tells each login's last use and the Yeses that hold, and ends them", () =>
+    Effect.gen(function* () {
+      const yes = {
+        run: "run-1",
+        login: 3,
+        site: "shop.example.com",
+        thread: "thread-1",
+        thread_title: "Sort the orders",
+        project: "Garden",
+        until: 1_798_559_161,
+      };
+      const login = { id: 3, name: "Shop", sites: ["shop.example.com"], user_name: "" };
+      const last_use = { at: 1_798_559_000, thread_title: "Sort the orders", project: "Garden" };
+      const store = yield* startTestStore((line) =>
+        line.includes("list")
+          ? `${JSON.stringify({ ok: true, logins: [{ ...login, has_code: false, last_use }], yeses: [yes, { ...yes, tab: "tab-1" }] })}\n`
+          : '{"ok":true}\n',
+      );
+      const logins = yield* storeAt(store.path);
+      const told = {
+        loginId: 3,
+        site: "shop.example.com",
+        thread: "Sort the orders",
+        project: "Garden",
+        until: "2026-12-29T15:46:01.000Z",
+      };
+      expect(yield* logins.list).toMatchObject({
+        logins: [
+          {
+            lastUse: {
+              at: "2026-12-29T15:43:20.000Z",
+              thread: "Sort the orders",
+              project: "Garden",
+            },
+          },
+        ],
+        yeses: [told, told],
+      });
+      expect((yield* logins.held).map(({ thread, tab }) => [thread, tab])).toEqual([
+        ["thread-1", undefined],
+        ["thread-1", "tab-1"],
+      ]);
+      yield* logins.endYeses();
+      yield* logins.endYeses("thread-1");
+      expect(store.lines.slice(2)).toEqual(['{"op":"end"}', '{"op":"end","thread":"thread-1"}']);
+    }),
+  );
+
   it.effect("asks the store nothing for a client that no app signed in as", () =>
     Effect.gen(function* () {
       const store = yield* startTestStore(() => '{"ok":true}\n');
@@ -147,22 +249,25 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
   );
 
   it.effect(
-    "tells the warden once who asked while it asks, over HTTP with orchestration:read alone",
+    "tells the warden once who asked, or for which run, while it asks, over HTTP with orchestration:read alone",
     () =>
       Effect.gen(function* () {
         let scopes: ReadonlyArray<AuthEnvironmentScope> = ["orchestration:read"];
-        let get: ((change: string) => Promise<Response>) | undefined;
+        let get: ((number: string) => Promise<Response>) | undefined;
         const told: Array<unknown> = [];
         const store = yield* startTestStore(async (line) => {
-          const { change } = JSON.parse(line);
+          const { change, use } = JSON.parse(line);
+          const number = change ?? use;
           scopes = ["settings:write"];
-          told.push([(await get!(change)).status]);
+          told.push([(await get!(number)).status]);
           scopes = ["orchestration:read"];
-          for (const asked of ["cd".repeat(32), change, change]) {
+          for (const asked of ["cd".repeat(32), number, number]) {
             const response = await get!(asked);
             told.push([response.status, response.ok ? await response.json() : null]);
           }
-          return '{"ok":true}\n';
+          return change === undefined
+            ? `{"ok":true,"password":"${PASSWORD}","until":1}\n`
+            : '{"ok":true}\n';
         });
         const logins = yield* storeAt(store.path);
         const routes = HttpApiBuilder.layer(LoginTestApi).pipe(
@@ -188,7 +293,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
         );
         const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
-        get = (change) => handler(new Request(`http://localhost/api/logins/changes/${change}`));
+        let kind = "changes";
+        get = (number) => handler(new Request(`http://localhost/api/logins/${kind}/${number}`));
         yield* logins.save(save, PHONE);
         const { change } = JSON.parse(store.lines[0]!);
         expect(told).toEqual([
@@ -197,6 +303,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
           [200, { change, session: "phone" }],
           [404, null],
         ]);
+        told.length = 0;
+        kind = "uses";
+        const target = { tab: "tab-1" };
+        yield* logins.use({ run: "run-1", login: 1, site: "a.example", thread: "t", target });
+        const { use } = JSON.parse(store.lines[1]!);
+        expect(told).toEqual([[403], [404, null], [200, { use, run: "run-1" }], [404, null]]);
       }),
   );
 });
