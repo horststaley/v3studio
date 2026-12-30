@@ -440,7 +440,7 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         expect(result.text).toContain(words);
         expect(seen.told).toMatchObject([{ used: done }]);
         const again = bench({ answer: "yes", fills: [fill] });
-          quiet([result, seen.told, yield* recorded(use()).pipe(Effect.provide(again.layer))]);
+        quiet([result, seen.told, yield* recorded(use()).pipe(Effect.provide(again.layer))]);
       }
     }),
   );

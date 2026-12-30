@@ -38,6 +38,7 @@
         "test/dispatching.ts",
         "test/setting-up.ts",
         "test/rooting.ts",
+        "test/signing-in.ts",
       ],
     },
     "scripts": {
