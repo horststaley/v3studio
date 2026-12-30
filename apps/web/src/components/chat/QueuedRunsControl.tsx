@@ -22,11 +22,16 @@ import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contrac
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  WORKFLOW_MESSAGE_LABEL,
+  WORKFLOW_MESSAGE_SUMMARY,
+} from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
+  WorkflowIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   Clock3Icon,
@@ -613,6 +618,7 @@ function QueuedMessage(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
@@ -643,7 +649,14 @@ function QueuedMessage(props: {
             fitLabel: !senderTitle,
             summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
           }
-        : null;
+        : attribution === "workflow"
+          ? {
+              icon: WorkflowIcon,
+              label: m(WORKFLOW_MESSAGE_LABEL),
+              fitLabel: true,
+              summary: presentation?.headline ?? m(WORKFLOW_MESSAGE_SUMMARY),
+            }
+          : null;
   const bodyVisible = fold === null || expanded;
 
   return (
@@ -675,6 +688,7 @@ function QueuedMessage(props: {
             label={fold.label}
             fitLabel={fold.fitLabel}
             summary={fold.summary}
+            wrapSummary={attribution === "workflow"}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={

@@ -107,6 +107,7 @@ interface Turn {
   readonly role: string | undefined;
   readonly thread: string | undefined;
   readonly prompt: string;
+  readonly headline: string | undefined;
 }
 
 let lifetimes = 3000;
@@ -236,6 +237,7 @@ export const world = (
           role: input.origin.role,
           thread: input.thread,
           prompt: input.prompt,
+          headline: input.headline,
         });
       }
       // Each new thread its own, the same again for a step started again.

@@ -21,6 +21,8 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  WORKFLOW_MESSAGE_LABEL,
+  WORKFLOW_MESSAGE_SUMMARY,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -46,6 +48,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
+  WorkflowIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
@@ -434,6 +437,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
+  const { attribution } = resolveUserMessagePresentation(row.message);
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
@@ -458,7 +462,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
+      ) : attribution === "automation" || attribution === "workflow" ? (
         <AutomationMessageRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />
@@ -520,7 +524,11 @@ function ThreadMovedRow(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/**
+ * Automation prompts are long, repeated runbooks, and a workflow's messages are written for its
+ * agent; a folded bubble keeps them out of the way. A workflow's is outlined, not filled, so it
+ * never reads as the owner's own.
+ */
 function AutomationMessageRow({
   row,
   note,
@@ -532,34 +540,45 @@ function AutomationMessageRow({
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
-  const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const m = useMessages();
+  const { text, attribution, headline, scheduledTaskId } = resolveUserMessagePresentation(
+    row.message,
+  );
+  const workflow = attribution === "workflow";
+  const label = workflow ? m(WORKFLOW_MESSAGE_LABEL) : gt`Automation`;
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  const summary = workflow
+    ? (headline ?? m(WORKFLOW_MESSAGE_SUMMARY))
+    : (taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "");
 
   const revertTurnCount = row.revertTurnCount;
-  const promptLink = promptLinkFor(text);
+  const promptLink = workflow ? null : promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
   const bodyMounted = expanded || ctx.findActive;
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
+    <div
+      className="group flex flex-col items-end gap-1"
+      data-user-message-attribution={attribution}
+    >
       <UserMessageDeliveryMarker row={row} />
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
-          BUBBLE_CHIP_CLASS_NAME,
+          "min-w-0 max-w-[80%] rounded-2xl",
+          workflow
+            ? "border border-border text-foreground"
+            : ["bg-message text-message-foreground", BUBBLE_CHIP_CLASS_NAME],
           expanded && "w-full",
         )}
         data-user-message-bubble=""
       >
-        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
+        <MessageAuthorHeading>{label}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={CalendarClockIcon}
-          label={gt`Automation`}
+          icon={workflow ? WorkflowIcon : CalendarClockIcon}
+          label={label}
           fitLabel
           summary={summary}
+          wrapSummary={workflow}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
         />
@@ -632,6 +651,8 @@ export function FoldedMessageHeader(props: {
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
+  /** Opened, shows the whole summary, for one that the body doesn't repeat. */
+  wrapSummary?: boolean;
   expanded: boolean;
   onToggle: () => void;
   /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
@@ -668,7 +689,13 @@ export function FoldedMessageHeader(props: {
         </>
       )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
+      <span
+        className={cn(
+          "min-w-0 flex-1",
+          props.expanded && props.wrapSummary ? "wrap-anywhere" : "truncate",
+        )}
+        dir={textDirection(props.summary)}
+      >
         {props.summary.normalize("NFC")}
       </span>
       <ChevronDownIcon

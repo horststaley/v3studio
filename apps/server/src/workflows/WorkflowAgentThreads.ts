@@ -171,6 +171,7 @@ const make = Effect.gen(function* () {
       const messageId = MessageId.make(id);
       const outputSchema =
         input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
+      const headline = input.headline === undefined ? {} : { headline: input.headline };
 
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
@@ -263,6 +264,7 @@ const make = Effect.gen(function* () {
                 threadId,
                 messageId,
                 text: input.prompt,
+                ...headline,
                 attachments: [],
                 mode: "queue",
                 ...outputSchema,
@@ -323,7 +325,13 @@ const make = Effect.gen(function* () {
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
+          initialMessage: {
+            messageId,
+            text: input.prompt,
+            ...headline,
+            attachments: [],
+            ...outputSchema,
+          },
           createdBy: "system",
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },

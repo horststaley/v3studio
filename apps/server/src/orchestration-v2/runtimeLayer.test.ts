@@ -5226,6 +5226,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           origin: { runId, workflow: "resend", step: "step" },
           title: "Step",
           prompt: "Do the step.",
+          headline: "2 runs ended",
           outputSchema: undefined,
           model: modelSelection,
           project: kind === "new" ? projectId : undefined,
@@ -5257,12 +5258,18 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
 
         yield* recovery.recover;
 
+        const after = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
-          (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => [
-            run.id,
-            run.status,
-          ]),
+          after.runs.map((run) => [run.id, run.status]),
           [[turn.turnId, outcome]],
+        );
+        // The line the message shows folded is kept with it, on the message and its row.
+        assert.deepEqual(
+          [
+            ...after.messages,
+            ...after.turnItems.filter((item) => item.type === "user_message"),
+          ].map(({ headline }) => headline),
+          ["2 runs ended", "2 runs ended"],
         );
         const resends = yield* outbox.listByCommandId(
           CommandId.make(`command:restart-resend:${turn.turnId}`),

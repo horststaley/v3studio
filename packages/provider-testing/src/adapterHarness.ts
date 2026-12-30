@@ -278,6 +278,7 @@ export interface ThreadHandle {
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly importedNativeSession?: boolean;
+    readonly deliveredDispatcherSession?: boolean;
     readonly restartContinuationRunId?: RunId;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>;
   readonly rollback: (
@@ -947,6 +948,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
               ...(resumeOptions.importedNativeSession === undefined
                 ? {}
                 : { importedNativeSession: resumeOptions.importedNativeSession }),
+              ...(resumeOptions.deliveredDispatcherSession === undefined
+                ? {}
+                : { deliveredDispatcherSession: resumeOptions.deliveredDispatcherSession }),
               ...(resumeOptions.restartContinuationRunId === undefined
                 ? {}
                 : { restartContinuationRunId: resumeOptions.restartContinuationRunId }),

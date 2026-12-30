@@ -43,6 +43,7 @@ import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
+import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
@@ -1845,6 +1846,28 @@ describe("MessagesTimeline automation prompts", () => {
   });
 });
 
+describe("MessagesTimeline workflow messages", () => {
+  it("shows one line of a workflow's message until it is opened", async () => {
+    setup();
+    const workflow = { createdBy: "system", creationSource: "server" } as const;
+    const text = "This message comes from example's workflows.\n\n1. The run ended.";
+    await using screen = await renderTimeline([
+      message(text, { ...workflow, headline: "2 runs ended" }, `workflow:${"1".repeat(64)}`),
+      // Stored before a workflow's message had a line of its own.
+      message(text, workflow, `workflow:${"2".repeat(64)}`),
+      message("Start the next ticket", {}, "message-owner"),
+    ]);
+    const row = screen.button(/2 runs ended$/);
+    expect(row.textContent).toBe("Workflows2 runs ended");
+    expect(screen.button(/A message from the workflows$/).textContent).toMatch(/^Workflows/);
+    expect(screen.text()).not.toContain("This message comes from");
+    expect(screen.text()).toContain("Start the next ticket");
+
+    await click(row);
+    expect(screen.text()).toContain("The run ended.");
+  });
+});
+
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 
@@ -3063,6 +3086,46 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     await userEvent.keyboard("{Escape}");
     await userEvent.keyboard(key);
     expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  }
+});
+
+it("names a workflow's message in the minimap by its line, never by its text", async () => {
+  const text = "This message comes from example's workflows.";
+  const items = deriveTimelineMinimapItems(
+    [{ headline: "2 runs ended" }, {}].map((headline, index) => {
+      const id = `workflow:${String(index).repeat(64)}`;
+      const workflow = { createdBy: "system", creationSource: "server", ...headline } as const;
+      const entry = message(text, workflow, id);
+      return { ...entry, kind: "message" };
+    }) as never,
+  );
+  const ref = createRef<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>();
+  await using _screen = await render(
+    <div style={{ position: "relative", height: "240px", width: "200px" }}>
+      <TimelineMinimap
+        ref={ref}
+        hasPersistentGutter
+        hitStrip={{ left: 0, width: 24 }}
+        items={items}
+        stripMap={new Map()}
+        scrollNode={document.body}
+        onSelect={() => undefined}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = document.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Jump to message"]',
+  )!;
+  for (const [index, line] of ["2 runs ended", "A message from the workflows"].entries()) {
+    await act(() => ref.current?.setCurrentIndex(index));
+    await act(() => button.blur());
+    await act(() => button.focus());
+    expect(button.ariaLabel).toBe(`Jump to message: ${line}`);
   }
 });
 

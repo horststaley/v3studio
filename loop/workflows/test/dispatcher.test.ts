@@ -396,6 +396,11 @@ describe("a project's dispatcher", () => {
     expect(w.turns).toHaveLength(2);
     for (const { prompt } of w.turns) expect(prompt).toContain(WHEN_TO_WRITE);
     expect(w.turns[0]?.prompt).toContain("Set yourself no wake-up to look whether");
+    // The thread shows the owner one line of each, none of it those words.
+    expect(w.turns.map((turn) => turn.headline)).toEqual([
+      "The dispatcher's instructions",
+      "No ticket is left to start",
+    ]);
     // The server holds back a notification by the same words.
     expect(NOTHING_TO_DO).toBe(server.NOTHING_TO_DO);
   });

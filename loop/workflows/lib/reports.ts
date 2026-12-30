@@ -272,6 +272,15 @@ export const WEEKLY_BRIEF = `Look back on the week for someone who didn't follow
 /** The longest brief a message has room for beside the longest facts. */
 export const BRIEF_MOST = 20_000;
 
+/** What a message about a digest or report shows the owner in the thread, until they open it. */
+export const reportHeadline = ({ kind, again }: Report) => {
+  const name = TITLES[kind].toLowerCase();
+  if (again === undefined) return `Time for the ${name}`;
+  return again.missing.length === 0
+    ? `The ${name}, with its facts alone`
+    : `Asked again for the ${name}`;
+};
+
 /** The message that asks for a digest or report, or gives its facts alone. */
 export const reportText = (
   project: string,

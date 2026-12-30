@@ -75,6 +75,27 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  const system = { role: "user", createdBy: "system", creationSource: "server" } as const;
+  const workflowId = `workflow:${"0a".repeat(32)}`;
+
+  it.each([
+    ["a workflow's", { ...system, id: workflowId, headline: "2 runs ended" }, "workflow"],
+    ["a workflow's from before it had a headline", { ...system, id: workflowId }, "workflow"],
+    // The importers keep the ids of the app the messages came from, or make their own.
+    ["a person's, imported", { ...system, id: "import:session-1:message-4" }, null],
+    ["a person's, imported with a headline", { ...system, id: "m1", headline: "Hi" }, null],
+    ["the owner's", { ...system, createdBy: "user", creationSource: "web", id: "m1" }, null],
+    ["the owner's under a workflow's id", { ...system, createdBy: "user", id: workflowId }, null],
+    ["another agent's", { ...system, createdBy: "agent", creationSource: "mcp" }, "agent"],
+  ] as const)("says whose a message is: %s", (_name, message, attribution) => {
+    const shown = resolveUserMessagePresentation({ ...message, text: "2 runs ended today" });
+    expect(shown.attribution).toBe(attribution);
+    expect(shown.text).toBe("2 runs ended today");
+    expect(shown.headline).toBe(
+      attribution === "workflow" && "headline" in message ? message.headline : undefined,
+    );
+  });
+
   it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(
       resolveUserMessagePresentation({

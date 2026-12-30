@@ -18,7 +18,15 @@ import {
   readDispatching,
 } from "./projects.ts";
 import { DispatcherThreads } from "./schemas.ts";
-import { afterReply, factsOf, type Kind, mark, reportText, TITLES } from "./reports.ts";
+import {
+  afterReply,
+  factsOf,
+  type Kind,
+  mark,
+  reportHeadline,
+  reportText,
+  TITLES,
+} from "./reports.ts";
 import {
   Answered,
   capDelay,
@@ -36,6 +44,7 @@ import {
   takenBy,
   type WakeEvent,
   Watched,
+  wakeHeadline,
   wakeText,
   watch as watchRuns,
   WHEN_TO_WRITE,
@@ -107,6 +116,9 @@ const firstBrief = (d: DispatchingType, notes: string | undefined) =>
         ]),
   ].join("\n");
 
+/** What the thread shows of the brief, whose words are for the dispatcher. */
+const BRIEF_HEADLINE = "The dispatcher's instructions";
+
 const Earlier = Schema.Union([
   Schema.Struct({ thread: Schema.NullOr(Schema.String) }),
   Schema.Struct({ unknown: Schema.String }),
@@ -114,6 +126,8 @@ const Earlier = Schema.Union([
 const Batch = Schema.Struct({
   count: Schema.Number,
   text: Schema.String,
+  /** The line the message shows folded in the thread. Absent in a batch taken before it was. */
+  headline: Schema.optional(Schema.String),
   /** Whether events were left for the next batch, which then waits for no nudge. */
   more: Schema.optional(Schema.Boolean),
   /** The digest or report the message asks for, and the facts its reply must hold. */
@@ -353,6 +367,7 @@ export const dispatcherWorkflow = (
         title: `${name}'s dispatcher`,
         workspace: { type: "worktree", baseRef: d.base, startFromOrigin: true },
         brief,
+        headline: BRIEF_HEADLINE,
         label: { title: "Starting the dispatcher's thread" },
       } as const;
       const watched = store.entry(keys.dispatcherWatched(name), Watched);
@@ -469,7 +484,7 @@ export const dispatcherWorkflow = (
               going: listed.filter(going).length,
               number: d.runs,
             });
-            return { ...batch, count: news.length, text };
+            return { ...batch, count: news.length, text, headline: wakeHeadline(news) };
           }),
         );
 
@@ -532,6 +547,7 @@ export const dispatcherWorkflow = (
             role,
             thread: { threadId: earlier.thread },
             brief,
+            headline: BRIEF_HEADLINE,
             label: { title: "Going on in the dispatcher's thread" },
           });
           // A turn that started took the thread, even one that then failed or was stopped.
@@ -624,6 +640,7 @@ export const dispatcherWorkflow = (
                   facts,
                   asked.kind === "weekly" ? entry.weeklyBrief : undefined,
                 ),
+                headline: reportHeadline(asked),
                 more: left,
                 report: { asked, facts },
               };
@@ -632,6 +649,7 @@ export const dispatcherWorkflow = (
             return {
               count: events.length,
               text: wakeText(name, events, { going: listed.filter(going).length, number: d.runs }),
+              headline: wakeHeadline(events),
               more: left,
               undone: events.flatMap((event) =>
                 event.undone === undefined || event.runId === null ? [] : [event.runId],
@@ -664,6 +682,7 @@ export const dispatcherWorkflow = (
             role,
             thread: { threadId },
             brief: (news ?? batch).text,
+            headline: (news ?? batch).headline,
             label: { title: "Waking the dispatcher", ...kept },
           });
           // A turn that started, then failed or was stopped, left the message in the thread: it

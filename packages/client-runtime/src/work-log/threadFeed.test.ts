@@ -214,6 +214,11 @@ it("finds a cited HTML preview by its tool item id", () => {
   ).toMatchObject({ _tag: "unfold", fold: { runId } });
 });
 
+it("keeps the line a workflow's message shows folded", () => {
+  const [entry] = buildThreadFeed([projected({ ...userMessage(), headline: "2 runs ended" }, 0)]);
+  expect(entry?.type === "message" ? entry.message.headline : null).toBe("2 runs ended");
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "workflow-news",
+    "press": ["control:Workflows", "Garden dispatcher, Waiting for news"],
+    "shows": "Workflows: 1 run ended, 1 run asks you a question",
+    "gone": "Write to the owner only when"
+  },
+  {
+    "name": "workflow-news-open",
+    "press": [
+      "control:Workflows",
+      "Garden dispatcher, Waiting for news",
+      "Workflows: 1 run ended, 1 run asks you a question"
+    ],
+    "shows": "Write to the owner only when"
+  }
+]

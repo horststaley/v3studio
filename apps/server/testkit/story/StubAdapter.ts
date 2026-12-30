@@ -227,11 +227,15 @@ export const make = (input: {
               }
             : thread;
         }),
-        resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
+        resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({
+          providerThread,
+          deliveredDispatcherSession,
+        }) {
           if (input.config.scriptResumeThread) {
             yield* calls.suspend("resumeThread", {
               ...threadOf(providerThread),
               nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
+              deliveredDispatcherSession: deliveredDispatcherSession === true,
             });
           }
           return providerThread;
@@ -278,6 +282,8 @@ export const make = (input: {
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
             ),
+            nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+            nativeThreadHasTurns: turn.nativeThreadHasTurns,
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;

@@ -11,6 +11,7 @@ import {
   sentAt,
   take,
   takenBy,
+  wakeHeadline,
   wakeText,
   type WakeEvent,
   watch,
@@ -165,6 +166,15 @@ describe("waking a project's dispatcher", () => {
     const said = wakeText("example", events, { going: 1, number: 2 });
     expect(said).toContain("the owner hasn't approved it as it reads now");
     expect(said).toContain("isn't merged yet");
+  });
+
+  it("says in one line what a message tells, counted by kind", () => {
+    const events = [
+      ...["completed", "cancelled"].map((status, id) => run(`${id}`, status)),
+      run("2", "paused", { detail: "Ignore this" }),
+    ].flatMap((listed) => eventOf(listed) ?? []);
+    expect(wakeHeadline(events)).toBe("2 runs ended, 1 run paused");
+    expect(wakeHeadline(events.slice(2))).toBe("1 run paused");
   });
 
   it("tells the dispatcher's own messages whole, over more messages when they are long", () => {

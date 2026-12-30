@@ -518,6 +518,10 @@ export interface FakeClaudeQueryOptions {
   readonly closeEndsStream?: boolean | ((processIndex: number) => boolean);
   readonly allocateSessionId?: Effect.Effect<string, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
   readonly onOpen?: QueryHook<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>;
+  readonly started?: (
+    controller: FakeClaudeQueryController,
+    processIndex: number,
+  ) => Effect.Effect<boolean>;
   readonly onOffer?: QueryHook<SDKUserMessage>;
   readonly onSetModel?: QueryHook<string>;
   readonly onApplyFlagSettings?: QueryHook<ClaudeFlagSettings>;
@@ -975,6 +979,9 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             ? options.onClose(controller, processIndex).pipe(Effect.andThen(finish))
             : finish;
         }),
+        ...(options.started === undefined
+          ? {}
+          : { started: options.started(controller, processIndex) }),
         exited: Deferred.await(exited),
         hasListeningServer: options.hasListeningServer ?? Effect.succeed(false),
       };

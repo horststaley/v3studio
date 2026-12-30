@@ -116,6 +116,7 @@ interface SendOptions {
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly headline?: string;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -144,6 +145,7 @@ const dispatchMessage = (
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+  ...(options.headline === undefined ? {} : { headline: options.headline }),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
@@ -174,6 +176,10 @@ export const Thread = {
         OrchestrationV2Command,
         { type: "thread.create" }
       >["importedNativeThread"];
+      readonly workflowRun?: Extract<
+        OrchestrationV2Command,
+        { type: "thread.create" }
+      >["workflowRun"];
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -194,6 +200,7 @@ export const Thread = {
         ...(options.importedNativeThread === undefined
           ? {}
           : { importedNativeThread: options.importedNativeThread }),
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
         createdBy: "user",
         creationSource: "web",
       }),

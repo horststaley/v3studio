@@ -149,6 +149,8 @@ export class WorkflowAgents extends Context.Service<
       };
       readonly title: string;
       readonly prompt: string;
+      /** The line the prompt shows folded in its thread, on this server only. */
+      readonly headline?: string | undefined;
       readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;
       readonly model: AgentModel | undefined;
       /** The project a new thread is made in: its id, or its folder. Not needed to continue `thread`. */

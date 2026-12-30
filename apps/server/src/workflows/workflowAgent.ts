@@ -64,6 +64,11 @@ const LOST_READS = 4;
 export interface AgentOptions<A, I, V = A> extends AgentLaunch {
   readonly brief: string;
   /**
+   * One plain line on what the brief tells, which its thread shows until the message is opened.
+   * The label's `title` by default. Not shown in a linked `environment`.
+   */
+  readonly headline?: string | undefined;
+  /**
    * Makes the brief anew when the step starts its job again from the top: resumed after a pause,
    * or once more after its turn died. Without it, the job starts again with `brief`.
    */
@@ -95,12 +100,24 @@ export interface AgentOptions<A, I, V = A> extends AgentLaunch {
   readonly label?: StepLabel<V>;
 }
 
+const HEADLINE_MOST = 200;
+/** A headline as a thread shows it: one line, of a length a row can hold, or none. */
+const headlineOf = (line: string | undefined): string | undefined => {
+  const words = line?.replace(/\s+/gu, " ").trim();
+  if (words === undefined || words === "") return undefined;
+  const letters = Array.from(words);
+  return letters.length <= HEADLINE_MOST
+    ? words
+    : `${letters.slice(0, HEADLINE_MOST - 1).join("")}…`;
+};
+
 type Attempt<A> =
   | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
   | { readonly outcome: "failed"; readonly reason: string; readonly thread?: AgentThread };
 
 const AGENT_OPTIONS = [
   "brief",
+  "headline",
   "rebrief",
   "returns",
   "model",
@@ -264,6 +281,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
   checkLabel(`agent("${name}")`, options.label);
+  if (options.headline !== undefined && typeof options.headline !== "string") {
+    return yield* Effect.die(new Error(`agent("${name}")'s \`headline\` must be a string.`));
+  }
   if (options.role !== undefined && !isRole(options.role)) {
     return yield* Effect.die(
       new Error(
@@ -334,6 +354,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
         launch: thread === undefined || thread === options.thread ? launch : undefined,
         prompt,
+        headline: correction
+          ? "Asked again for its result"
+          : (headlineOf(options.headline) ?? headlineOf(options.label?.title)),
         outputSchema,
         model: options.model,
         project: options.project,

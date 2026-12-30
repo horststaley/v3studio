@@ -1,3 +1,4 @@
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -21,6 +22,8 @@ export interface TimelineMinimapItem {
   readonly id: string;
   readonly rowIndex: number;
   readonly userText: string | null;
+  /** A workflow's message; without a `userText` of its own it is named as one. */
+  readonly fromWorkflow?: true;
   readonly assistantText: string | null;
 }
 
@@ -34,10 +37,13 @@ export function deriveTimelineMinimapItems(
       continue;
     }
 
+    const presentation = resolveUserMessagePresentation(row.message);
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+      ...(presentation.attribution === "workflow"
+        ? { userText: presentation.headline ?? null, fromWorkflow: true as const }
+        : { userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text }),
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }
