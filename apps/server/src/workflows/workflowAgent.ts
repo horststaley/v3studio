@@ -101,7 +101,9 @@ const headlineOf = (line: string | undefined): string | undefined => {
   const words = line?.replace(/\s+/gu, " ").trim();
   if (words === undefined || words === "") return undefined;
   const letters = Array.from(words);
-  return letters.length <= HEADLINE_MOST ? words : `${letters.slice(0, HEADLINE_MOST).join("")}…`;
+  return letters.length <= HEADLINE_MOST
+    ? words
+    : `${letters.slice(0, HEADLINE_MOST - 1).join("")}…`;
 };
 
 type Attempt<A> =
@@ -274,6 +276,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
   checkLabel(`agent("${name}")`, options.label);
+  if (options.headline !== undefined && typeof options.headline !== "string") {
+    return yield* Effect.die(new Error(`agent("${name}")'s \`headline\` must be a string.`));
+  }
   if (options.role !== undefined && !isRole(options.role)) {
     return yield* Effect.die(
       new Error(
@@ -346,7 +351,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         prompt,
         headline: correction
           ? "Asked again for its result"
-          : headlineOf(options.headline ?? options.label?.title),
+          : (headlineOf(options.headline) ?? headlineOf(options.label?.title)),
         outputSchema,
         model: options.model,
         project: options.project,

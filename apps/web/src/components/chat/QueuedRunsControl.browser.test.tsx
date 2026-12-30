@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -276,4 +277,38 @@ it("shows model mentions in a queued message as chips", async () => {
   await expect
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
+});
+
+it("shows one line of a queued message of a workflow until it is opened", async () => {
+  setup();
+  const text = "This message comes from example's workflows.";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:workflow"), userMessageId: "message:workflow" },
+        message: {
+          id: `workflow:${"1".repeat(64)}`,
+          role: "user",
+          createdBy: "system",
+          creationSource: "server",
+          headline: "2 runs ended",
+          text,
+          attachments: [],
+          createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+        },
+        text,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  const line = page.getByRole("button", { name: "Workflows 2 runs ended" });
+  await expect.element(line).toBeVisible();
+  await expect.element(page.getByText(text)).not.toBeInTheDocument();
+  await line.click();
+  await expect.element(page.getByText(text)).toBeVisible();
 });

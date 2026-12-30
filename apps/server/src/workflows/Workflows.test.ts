@@ -403,6 +403,8 @@ const fix = workflow(
     Effect.gen(function* () {
       const written = yield* agent("write", {
         brief: "Write the fix.",
+        headline: " ",
+        label: { title: `Writing ${"x".repeat(200)}` },
         project: payload.project,
         ...(payload.environment === undefined ? {} : { environment: payload.environment }),
         // A script is not type-checked, so it can name any role.
@@ -1781,6 +1783,8 @@ it.effect(
           assert.equal(write.project, "p1");
           assert.equal(write.thread, undefined);
           assert.equal(write.correction, false);
+          // A blank headline counts as none, so its label's title stands in, cut to a row's length.
+          assert.equal(write.headline, `Writing ${"x".repeat(191)}…`);
           assert.deepStrictEqual(write.origin, { runId, workflow: "fix", step: "write" });
           assert.deepStrictEqual(
             [write.outputSchema?.required, write.outputSchema?.additionalProperties],
@@ -6054,6 +6058,26 @@ it.effect("a link to anything but a web page, or without a title, is refused, sa
         }
       }),
       [linking],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a headline that isn't text pauses the run, saying so", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const headed = workflow(
+      "headed",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.Void },
+      () => agent("fix", { brief: "Fix it.", headline: 3 as never }).pipe(Effect.asVoid),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("headed", {}, { idempotencyKey: "headed" });
+        const paused = yield* workflows.waitFor(runId, status("paused"));
+        assert.include(paused.detail ?? "", "`headline` must be a string");
+      }),
+      [headed],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

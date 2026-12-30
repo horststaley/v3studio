@@ -688,6 +688,7 @@ function QueuedMessage(props: {
             label={fold.label}
             fitLabel={fold.fitLabel}
             summary={fold.summary}
+            wrapSummary={attribution === "workflow"}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={
