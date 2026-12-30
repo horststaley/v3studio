@@ -149,15 +149,19 @@ grep -q '^-----BEGIN AGE ENCRYPTED FILE-----$' "$work/logins.age" || fail "the d
 before=$(sha256sum "$store" "$key")
 wrong=$(/usr/local/bin/loop-vault key)
 for typed in "$wrong" "" "${recovery%?}"; do
+  # systemd counts five starts in ten seconds as a service that keeps failing. No one types this fast.
+  systemctl reset-failed loop-vault
   ! in_terminal "$typed"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "it took a wrong key"
   [[ $(sha256sum "$store" "$key") == "$before" ]] || fail "a wrong key changed the store or its key"
   answers
 done
+systemctl reset-failed loop-vault
 in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore"
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list after the restore"
 
 test_ "on a new machine, too: another sealed key, and no store"
+systemctl reset-failed loop-vault
 systemctl stop loop-vault
 rm "$key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store and no key"
