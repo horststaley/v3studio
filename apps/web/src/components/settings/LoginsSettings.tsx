@@ -147,7 +147,10 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
   }
   return (
     <>
-      <SettingsSection {...setting("logins")} headerAction={canChange ? add : null}>
+      <SettingsSection
+        {...setting("logins")}
+        headerAction={canChange && list.logins.length > 0 ? add : null}
+      >
         {list.logins.length === 0 ? (
           <div className="px-4 py-10">
             <PageEmptyState
@@ -270,7 +273,7 @@ function NoStore({
     >
       {unsupported ? null : (
         <div className="flex max-w-full items-center gap-2 rounded-lg border bg-muted/40 py-1.5 ps-3 pe-1.5">
-          <code dir="ltr" className="min-w-0 overflow-x-auto text-xs whitespace-nowrap">
+          <code dir="ltr" className="min-w-0 text-start text-xs wrap-anywhere">
             {LOGIN_STORE_INSTALL_COMMAND}
           </code>
           <Button
@@ -384,7 +387,7 @@ function LoginForm({
               type="password"
               value={draft.password}
               autoComplete="current-password"
-              placeholder={login === null ? undefined : gt`Saved. Type to replace it.`}
+              placeholder={login === null ? undefined : gt`Saved, type to replace`}
               aria-invalid={problem?.field === "password"}
               onChange={(event) => update({ password: event.target.value })}
             />

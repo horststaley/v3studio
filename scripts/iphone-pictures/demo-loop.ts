@@ -38,10 +38,11 @@ const model = (slug: string, effort?: string) => ({
   ...(effort === undefined ? {} : { options: [{ id: "effort", value: effort }] }),
 });
 
-/** The demo server's own settings: workflows on, and two Claude providers, both signed out. */
+/** The demo server's own settings: a made-up name, workflows on, and two Claude providers, both signed out. */
 export const serverSettings = Effect.map(Path.Path, (path) => {
   const binaryPath = path.join(import.meta.dirname, "demo-claude.mjs");
   return {
+    environmentName: "Greenhouse",
     workflowsEnabled: true,
     defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
     providerModelPreferences: {
