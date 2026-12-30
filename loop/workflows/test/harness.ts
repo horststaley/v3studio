@@ -261,10 +261,10 @@ export interface Scenario {
   /**
    * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
    * run is doing. It's checked each time the fake's state changes. With `from`, it ran that
-   * workflow file until then, as before an update.
+   * workflow file until then, as before an update. The run of `beside` goes on over it too.
    */
   readonly restart?: {
-    readonly when: (fake: FakeAristotle) => boolean;
+    readonly when: (fake: FakeAristotle, world: World) => boolean;
     readonly from?: string;
   };
   /**
@@ -1358,11 +1358,11 @@ export const runTicket = async (scenario: Scenario) => {
     const upgrade = scenario.upgrade;
     const restart = scenario.restart;
     /** Waits until `when` holds of the fake's state, woken by each change to its folder. */
-    const until = (when: (fake: FakeAristotle) => boolean) =>
+    const until = (when: (fake: FakeAristotle, world: World) => boolean) =>
       Effect.callback<void>((resume) => {
         const check = () => {
           const fake = world.aristotle();
-          if (fake !== undefined && when(fake)) {
+          if (fake !== undefined && when(fake, world)) {
             watcher.close();
             resume(Effect.void);
           }
@@ -1371,14 +1371,32 @@ export const runTicket = async (scenario: Scenario) => {
         check();
         return Effect.sync(() => watcher.close());
       });
+    /** Starts the run of `beside`, or finds it where it started before a restart. */
+    const startBeside = Effect.fn("test.startBeside")(function* (
+      workflows: Workflows.Workflows["Service"],
+      second: Issue,
+    ) {
+      const { runId: other } = yield* workflows.start(
+        "loop-ticket",
+        { project: "example", issue: second },
+        { idempotencyKey: "second-ticket" },
+      );
+      runOf.set(other, second.displayKey);
+      return other;
+    });
     const runId =
       restart !== undefined
         ? yield* Effect.scoped(
             Effect.provide(
               Effect.gen(function* () {
+                const workflows = yield* Workflows.Workflows;
                 const started = yield* startRun;
+                if (scenario.beside !== undefined) {
+                  const other = yield* startBeside(workflows, scenario.beside);
+                  yield* Effect.forkScoped(drive(workflows, other));
+                }
                 const first = yield* Effect.raceFirst(
-                  Effect.map(drive(yield* Workflows.Workflows, started), (ended) => ended ?? null),
+                  Effect.map(drive(workflows, started), (ended) => ended ?? null),
                   Effect.as(until(restart.when), undefined),
                 );
                 if (first !== undefined) {
@@ -1427,12 +1445,7 @@ export const runTicket = async (scenario: Scenario) => {
           if (second === undefined) {
             return (yield* drive(workflows, runId ?? (yield* startRun)))!;
           }
-          const { runId: other } = yield* workflows.start(
-            "loop-ticket",
-            { project: "example", issue: second },
-            { idempotencyKey: "second-ticket" },
-          );
-          runOf.set(other, second.displayKey);
+          const other = yield* startBeside(workflows, second);
           const [ended, also] = yield* Effect.all(
             [drive(workflows, runId ?? (yield* startRun)), drive(workflows, other)],
             { concurrency: 2 },

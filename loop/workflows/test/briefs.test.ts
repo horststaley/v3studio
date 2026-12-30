@@ -120,6 +120,8 @@ describe("the briefs", () => {
       },
     });
     expect(brief).toContain("1. bad: refuted");
+    // A long summary takes none of their room.
+    expect(brief).not.toContain("It stated many.");
     expect(brief).toContain("(Cut to its first 50,000 of ");
     expect(brief.length).toBeLessThan(60_000);
   });

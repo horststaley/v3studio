@@ -284,14 +284,14 @@ const countedResult = (result: View, left = 0) => {
 /**
  * The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the
  * comment lists. `carried` are those first refuted at a head the PR moved past, which this proof
- * may not have checked again.
+ * may not have checked again. The builder may quote them on the pull request, so they are `nameless`.
  */
 export const refutedPoints = (result: Result, carried: ReadonlySet<string> = new Set()) => {
   const refuted = ofOutcome(result, "refuted");
   const more = refuted.length - LISTED.properties;
   return [
     ...refuted.slice(0, LISTED.properties).map((property) => ({
-      summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}${carried.has(property.id) ? ". Aristotle first refuted it at an earlier head the pull request moved past, so this may come from that head" : ""}`,
+      summary: `${nameless(`The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`)}${carried.has(property.id) ? ". Aristotle first refuted it at an earlier head the pull request moved past, so this may come from that head" : ""}`,
     })),
     ...(more > 0
       ? [

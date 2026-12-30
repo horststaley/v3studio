@@ -1582,8 +1582,8 @@ export interface Proofs {
   /** The heads the run has proved, or tried or declined to. */
   readonly proved: Set<string>;
   /**
-   * Those refuted at a head the PR moved past: kept until a proof of a standing head in the same
-   * project reports them.
+   * Those refuted at a head the PR moved past, or by a proof that didn't count: kept until a proof
+   * of a standing head in the same project counts, and reports them.
    */
   readonly unsent: Map<string, ReadonlySet<string>>;
   /** What the merge question says of each head's proof, as a PR may come back to a head. */
@@ -1618,14 +1618,14 @@ export const proofsOf = (
       };
 
 /** Keeps what a proof left for where the run's next one goes. */
-const keepLast = (proofs: Proofs, proven: Proven, moved: boolean) => {
+const keepLast = (proofs: Proofs, proven: Proven, untold: boolean) => {
   if (proven.kind === "ended") {
-    // Refutations the PR moved past wait for the next proof: this result's, which hold the carried
-    // ones still refuted. A standing head's proof reported them.
+    // Refutations the builder isn't told of wait for the next proof: this result's, which hold the
+    // carried ones still refuted.
     const refuted = proven.result.properties.filter(
       ({ id, outcome }) => outcome === "refuted" && id !== "",
     );
-    if (moved) proofs.unsent.set(proven.sent.project, new Set(refuted.map(({ id }) => id)));
+    if (untold) proofs.unsent.set(proven.sent.project, new Set(refuted.map(({ id }) => id)));
     else proofs.unsent.delete(proven.sent.project);
   }
   // Every proof looks at a project the settings name afresh, and none takes it for the run's own.
@@ -1669,7 +1669,8 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
   const job: Job = { purpose: "spec", at: "spec", head };
   const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Map());
   keepLast(proofs, proven, false);
-  const { files } = asked;
+  // Only a refused run's can hold what `scrub` takes out.
+  const files = asked.files.map(proof.scrub);
   const none = (why: string): Spec => ({ kind: "none", head, files, why });
   switch (proven.kind) {
     case "ended": {
@@ -1689,7 +1690,9 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
     case "skipped":
       return none("the owner said no to it");
     case "refused":
-      return none(`some files couldn't go to Aristotle: ${proven.problems.join("; ")}`);
+      return none(
+        `some files couldn't go to Aristotle: ${proof.nameless(proven.problems.map(proof.scrub).join("; "))}`,
+      );
     case "failed":
     case "lost":
       return none(proof.nameless(proven.why));
@@ -1719,13 +1722,14 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
   if (!moved) proofs.proved.add(head);
   if (proven.kind === "skipped") proofs.skipped = true;
-  keepLast(proofs, proven, moved);
+  // One that may be of older files is no finding on this head.
+  const uncounted = proven.kind === "ended" && proven.result.uncounted !== undefined;
+  keepLast(proofs, proven, moved || uncounted);
   if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
   if (line !== undefined) proofs.said.set(head, { line, url: pageOf(proven) });
-  // One that may be of older files is no finding on this head.
   const refuted =
-    proven.kind === "ended" && proven.result.uncounted === undefined
+    proven.kind === "ended" && !uncounted
       ? proof.refutedPoints(proven.result, carried.get(proven.sent.project))
       : [];
   return refuted.length === 0

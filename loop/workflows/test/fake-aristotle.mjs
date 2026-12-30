@@ -493,6 +493,11 @@ if (command === "questions" && !args.includes("--answer")) {
   const project = state.projects.find((each) => each.id === args[1]);
   const task =
     option("--task") === undefined ? project.tasks.at(-1) : taskById(state, option("--task"));
+  // A project nothing ran in yet has no task, and nothing asked.
+  if (task === undefined) {
+    print({ project_id: project.id, task: null, questions: [] });
+    process.exit(0);
+  }
   // A conversation project lists every prompt's, and says PENDING of each without an answer.
   const asking = project.conversation ? project.tasks : [task];
   print({

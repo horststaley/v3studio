@@ -284,7 +284,8 @@ Known limits:
   the run says so: prove it by hand on Aristotle, or pick a new project.
 - The setting's lists are kept for a minute. They show 50 at a time, and a search finds the rest.
 - A check before the build and a proof are two runs, each with its own yes.
-- The builder gets the first 50,000 characters of what a check found, what it refuted first.
+- The builder gets the first 50,000 characters of what a check found: what it refuted first, its summary
+  last.
 - The loop renames and deletes no Aristotle project, and makes one only where a run starts a new one.
 
 To set it up for a project:

@@ -277,6 +277,16 @@ describe("how a result reads", () => {
     expect(refutedPoints(result)).toEqual([
       { summary: "The property no_overflow doesn't hold: n = 2^31 - 1 overflows" },
     ]);
+    // The builder may quote it on the pull request, so it names nothing of Aristotle's.
+    const id = "aaaaaaaa-0000-4000-8000-000000000001";
+    const naming = {
+      ...result.properties[1]!,
+      name: `no_overflow_x (${id})`,
+      why: `see https://aristotle.harmonic.fun/projects/${id}`,
+    };
+    expect(refutedPoints({ ...result, properties: [naming] })).toEqual([
+      { summary: "The property no_overflow_x ([removed]) doesn't hold: see [removed]" },
+    ]);
     // As many as the comment lists, and how many more.
     const many = Array.from({ length: 30 }, (_, n) => ({
       ...result.properties[1]!,
