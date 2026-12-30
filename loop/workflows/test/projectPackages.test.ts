@@ -24,7 +24,7 @@ describe("what a project's files install", () => {
     ["what comes after it", "apt install xvfb > /dev/null; echo done", ["xvfb"]],
     [
       "an action that installs them",
-      "- uses: awalsh123/cache-apt-pkgs-action@v1\n  with:\n    packages: xvfb xauth\n    version: 1\n",
+      "- uses: awalsh123/cache-apt-pkgs-action@v1\n  with:\n    packages: xvfb xauth # make them all\n    version: 1\n",
       ["xvfb", "xauth"],
     ],
     ["no install", "apt-get update\napt-get remove xvfb\necho apt install", []],

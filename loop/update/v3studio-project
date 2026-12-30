@@ -442,7 +442,7 @@ front() {
       ;;
     back:*) word=${2,,} ;;
     rebuild:*)
-      outdated=$(settings outdated <(read_file box) <(read_file saved)) || exit 1
+      outdated=$(settings outdated <(read_file box) <(read_file saved)) || die "can't read the settings"
       if [[ -z $outdated && ! -e $STATE/journal ]]; then
         say "Every project's workspace is built on its standard one"
         return

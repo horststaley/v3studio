@@ -742,7 +742,8 @@ to start otherwise. `config.example.json` shows every field but `homes` and `wor
 - `workspaces`: optional, images that are loaded here and that no project has yet, for
   `v3studio-project` (`loop/update/README.md`) to give a new one: each a `name` (small letters, digits
   and `-`) and its `images`, as a project's. Of two with the same images, only the first is offered. No box
-  starts from this list itself.
+  starts from this list itself. Keep a workspace's name when you give it new images: a project with packages
+  of its own is built again from the workspace of that name, and not once the name is gone.
 
 To offer a new workspace, build and load its images as `loop-agent` ("The image"), then add it as root:
 

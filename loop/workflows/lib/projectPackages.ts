@@ -234,7 +234,7 @@ const byAction = (text: string) =>
     ...text.matchAll(
       /\buses: *["']?[\w.-]+\/[\w.-]*apt[\w.-]*@.*\n(?:(?! *- ).*\n){0,8}? *packages: *([^>|\n]+)/g,
     ),
-  ].flatMap(([, names = ""]) => wordsOf(names));
+  ].flatMap(([, names = ""]) => wordsOf(names.replace(/(?:^|\s)#.*$/, "")));
 
 /** The names a file installs with apt, and what a CI file gets from elsewhere, as it says it. */
 export const installsIn = ({ path, text }: Pick<QuotedFile, "path" | "text">) => {
