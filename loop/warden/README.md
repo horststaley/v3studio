@@ -710,7 +710,8 @@ V3 Studio could make up an answer, and so could anything that runs as its user. 
 risk, the owner's phone signs the Yes with a key that no server ever has. `src/signed.rs` checks it. These
 are its rules; `tests/signed-yes.json` holds the phones' code and the warden's to the same bytes.
 
-**Which answers.** Those to a question of kind `root` (a command as root) or `login` (a stored login). The
+**Which answers.** Every answer but `No` to a question of kind `root` (a command as root) or `login` (a stored
+login). A `No` needs no signature, as it lets nothing happen, but it still has to pass all the checks above. The
 list is a constant in `src/signed.rs`. Nothing in a question, an answer or the config adds to it or takes
 from it. A question of another kind is answered as ever, and a signature on it is not read.
 

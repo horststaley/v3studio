@@ -12,6 +12,9 @@ use crate::runs::Step;
 /// The kinds of question whose Yes counts only with a signature. Nothing outside this list decides it.
 const KINDS: [&str; 2] = ["root", "login"];
 
+/// The one choice of such a question that counts without a signature: it lets nothing happen.
+pub const NO: &str = "No";
+
 pub fn needed(kind: &str) -> bool {
     KINDS.contains(&kind)
 }

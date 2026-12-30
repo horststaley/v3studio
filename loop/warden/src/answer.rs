@@ -91,7 +91,8 @@ pub fn owner_answer<'a>(
 }
 
 /// As `owner_answer`, for a question of `run` of any kind. If the kind needs it, one of the owner's
-/// phones must also have signed the answer within the last hour, over all that it was shown.
+/// phones must also have signed the answer within the last hour, over all that it was shown. A `No`
+/// needs no signature, so the caller must hold the choice to the one that is its Yes.
 pub fn signed_answer<'a>(
     step: &'a Step,
     run: &str,
@@ -100,7 +101,7 @@ pub fn signed_answer<'a>(
     signers: Signers<'_>,
 ) -> Result<OwnerAnswer<'a>, String> {
     let answer = confirmed_answer(step, kind, confirmed)?;
-    if signed::needed(kind) {
+    if signed::needed(kind) && answer.choice != signed::NO {
         signed::check(step, run, answer.choice, signers)?;
     }
     Ok(answer)
@@ -275,6 +276,16 @@ mod tests {
                 ..signers
             };
             assert!(signed_answer(&step, run, kind, &confirmed, late).is_err());
+            // Only a No counts without one, and only from a confirmed session.
+            for choice in ["no", "No ", "", "Yes"] {
+                unsigned.result["choice"] = json!(choice);
+                assert!(signed_answer(&unsigned, run, kind, &confirmed, signers).is_err());
+            }
+            unsigned.result["choice"] = json!("No");
+            let no = signed_answer(&unsigned, run, kind, &confirmed, signers).unwrap();
+            assert_eq!(no.choice, "No");
+            assert!(signed_answer(&unsigned, run, kind, &BTreeSet::new(), signers).is_err());
+            unsigned.result["choice"] = example["choice"].clone();
             // A question can't say of itself that it needs none: its kind must be the one asked for.
             let mut merge = unsigned;
             merge.request["kind"] = json!("merge");

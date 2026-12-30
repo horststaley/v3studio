@@ -299,8 +299,8 @@ impl HttpStudio {
         Ok(list.steps)
     }
 
-    /// The keys that apps gave V3 Studio for its owner to add, as it answers them: `phones` holds each
-    /// against the code the owner typed.
+    /// The keys that apps gave V3 Studio for its owner to add, each with the app's name. Its code isn't
+    /// among them: `crate::phones` works that out from the key.
     pub fn phone_keys(&self) -> Result<Vec<OfferedKey>, String> {
         #[derive(Deserialize)]
         struct Offered {
