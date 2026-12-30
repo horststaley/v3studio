@@ -395,6 +395,11 @@ describe("a project's tickets", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE workflow_runs SET ended_at = '2026-01-03' WHERE run_id = 'going'`;
       expect(yield* move(TAIL)).toEqual({ state: "done" });
+      // The same on V3 Studio's own list.
+      yield* run("on its own", NEW, OWN);
+      expect(yield* move(GEN, { from: TAIL })).toEqual({ state: "busy", runs: 1 });
+      yield* sql`UPDATE workflow_runs SET ended_at = '2026-01-04' WHERE run_id = 'on its own'`;
+      expect(yield* move(GEN, { from: TAIL })).toEqual({ state: "done" });
     }).pipe(Effect.provide(server)),
   );
 });

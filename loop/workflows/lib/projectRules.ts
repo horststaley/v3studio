@@ -234,7 +234,7 @@ export const problemsOf = (all: Facts, choices: Choices): ReadonlyArray<Problem>
     need(
       picked === undefined || !unreadList(picked),
       "tickets",
-      `The labels or states of that list can't be read. ${TODO_UNREAD}`,
+      `The labels or states of that list can't be read. ${todoUnread(facts)}`,
     );
   }
   need(
@@ -270,7 +270,11 @@ export const unread = (list: Facts["labels"]) =>
   !list.typed && list.problem !== null && list.values.length === 0;
 const unreadList = ({ labels, states }: Pick<Facts, "labels" | "states">) =>
   unread(labels) || unread(states);
-const TODO_UNREAD = "If it has no ticket yet, add one there and look again, or pick another list.";
+/** A project that is set up can't pick another list, so what helps is reading the one it has. */
+const todoUnread = ({ held }: Facts) =>
+  held.tickets === undefined
+    ? "If it has no ticket yet, add one there and look again, or pick another list."
+    : "Check its connection under Issue trackers in V3 Studio's settings. If it has no ticket yet, add one there. Then look again.";
 /** Whether the tracker has one of them, as far as can be told. */
 const has = (list: Facts["labels"], name: string) =>
   list.typed || unread(list) || list.values.includes(name);
@@ -436,7 +440,7 @@ export const unreadIn = (facts: Facts, tickets: Tickets | null | undefined): Rea
     .filter((list) => sameList(list, tickets) && unreadList(list))
     .map((list) => ({
       text: `The labels or states of ${listWords(list)} can't be read now.`,
-      todo: TODO_UNREAD,
+      todo: todoUnread(facts),
       choice: "tickets",
     }));
 

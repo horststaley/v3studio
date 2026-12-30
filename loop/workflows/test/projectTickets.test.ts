@@ -142,6 +142,37 @@ describe("proposing where a project's tickets live", () => {
   );
 
   it(
+    "names what helps when the list of a project that is set up can't be read",
+    async () => {
+      const broken = { choices: [], problem: "The credential was refused." };
+      const s = await world({ now: ENGI, bound: true });
+      const read = await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            yield* setUp(s, workflows);
+            const lists = [{ ...ENGI, isNew: false, labels: broken, states: broken }];
+            s.track({ tickets: { ...LISTS, now: ENGI, bound: true, lists } });
+            const proposal = yield* s.propose(workflows);
+            const id = yield* s.begin(workflows, keep(proposal));
+            return { proposal, result: (yield* s.result(workflows, id)).result };
+          }),
+        ),
+      );
+      const todo = "Check its connection under Issue trackers in V3 Studio's settings.";
+      expect(read.proposal.lists.tickets).toHaveLength(1);
+      expect(read.proposal.notYet).toContainEqual({
+        text: "The labels or states of V3 Studio's own list, with numbers that start with ENGI can't be read now.",
+        todo: expect.stringContaining(todo),
+        choice: "tickets",
+      });
+      expect(read.result).toMatchObject({
+        problems: [{ choice: "tickets", text: expect.stringContaining(todo) }],
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
     "offers no choice where the warden couldn't read it on a card, and sets up as before",
     async () => {
       const s = await world({}, { warden: {} });
