@@ -31,8 +31,8 @@ const socketPath = Config.String("T3CODE_LOGIN_STORE").pipe(
   Config.withDefault("/run/loop-vault/sock"),
 );
 
-/** Longer than the store waits for the warden, so its own answer comes first. */
-const ANSWER_WITHIN = Duration.seconds(30);
+/** Longer than the store waits for the warden, which it asks twice for a use, so its answer comes first. */
+const ANSWER_WITHIN = Duration.seconds(45);
 /** Well above the file of a full store. */
 const MAX_REPLY_BYTES = 16 * 1024 * 1024;
 

@@ -1,9 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { LoginList } from "@t3tools/contracts/login";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,6 +20,7 @@ import * as LoginStore from "../../../logins/LoginStore.ts";
 import { recorded } from "../../../logins/testStore.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import type { LoginFillResult, LoginValues } from "../../../preview/LoginFill.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -59,6 +63,12 @@ const bench = (
     readonly settings?: ServerSettingsPatch;
     /** What the settings are changed to between the question and the Yes. */
     readonly meanwhile?: ServerSettingsPatch;
+    /** Why the browser can't type. */
+    readonly cantType?: string;
+    /** Whether settings can't be saved. */
+    readonly cantSave?: boolean;
+    /** What the thread is from this many uses of the store on. */
+    readonly ends?: readonly [number, Partial<OrchestrationV2ThreadShell>];
   } = {},
 ) => {
   const seen = {
@@ -67,6 +77,7 @@ const bench = (
     typed: [] as Array<{ readonly origin: string; readonly values: LoginValues }>,
     told: [] as Array<any>,
     cancelled: [] as Array<string>,
+    ended: [] as Array<string | undefined>,
   };
   const answered = Deferred.makeUnsafe<Answer>();
   const asked = Deferred.makeUnsafe<void>();
@@ -104,11 +115,32 @@ const bench = (
                 : {}),
             });
           },
+          endYeses: (thread) => Effect.sync(() => void seen.ended.push(thread)),
         } as Partial<LoginStore.LoginStore["Service"]> as never),
+        Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(ThreadManagement.ThreadManagementService, (live) =>
+            ThreadManagement.ThreadManagementService.of({
+              ...live,
+              getThreadShell: (threadId) =>
+                Effect.map(live.getThreadShell(threadId), (shell) =>
+                  shell !== null &&
+                  options.ends !== undefined &&
+                  seen.started.length > 0 &&
+                  seen.uses.length >= options.ends[0]
+                    ? { ...shell, ...options.ends[1] }
+                    : shell,
+                ),
+            }),
+          ),
+        ),
         Layer.succeed(ServerBrowser.ServerBrowser, {
           threadTabs: () => Effect.succeed([{ tabId: TAB, url: "https://shop.example/login" }]),
           loginPage: () => Effect.succeed(options.origin ?? "https://shop.example"),
           fillStoredLogin: (_tab, origin, values) => {
+            if (options.cantType !== undefined) {
+              return Effect.fail(new ServerBrowser.LoginPageRefused({ message: options.cantType }));
+            }
             seen.typed.push({ origin, values });
             return Effect.succeed(
               fills.shift() ?? {
@@ -169,7 +201,14 @@ const bench = (
             (settings) =>
               ({
                 saveServer: ({ name, config }) =>
-                  settings.updateSettings({ mcpServers: { [name]: config } }),
+                  options.cantSave === true
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message: "The settings are locked.",
+                        }),
+                      )
+                    : settings.updateSettings({ mcpServers: { [name]: config } }),
               }) as Partial<McpSignIn.McpSignIn["Service"]> as never,
           ),
         ),
@@ -303,6 +342,32 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         expect(seen.typed).toEqual([]);
         expect(seen.told).toMatchObject([{ used: false }]);
       }
+    }),
+  );
+
+  it.effect("gives nothing to a thread that ended, and ends a Yes the store took just then", () =>
+    Effect.gen(function* () {
+      const at = DateTime.makeUnsafe(1);
+      for (const change of [{ archivedAt: at }, { settledAt: at }, { deletedAt: at }]) {
+        for (const uses of [0, 1]) {
+          const { seen, layer } = bench({ answer: "yes", ends: [uses, change] });
+          const result = yield* use().pipe(Effect.provide(layer));
+          expect(result).toMatchObject({ done: false });
+          expect(seen.uses).toHaveLength(uses);
+          expect(seen.ended).toEqual(uses === 0 ? [] : [THREAD]);
+          expect([seen.typed, seen.told]).toMatchObject([[], [{ used: false }]]);
+        }
+      }
+    }),
+  );
+
+  it.effect("says that a Yes still holds when the browser couldn't type", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({ answer: "yes", cantType: "A person controls this tab now." });
+      const { done, text } = yield* use().pipe(Effect.provide(layer));
+      expect(done).toBe(false);
+      expect(text).toMatch(/^A person controls this tab now\. The owner's Yes holds until 2027-/);
+      expect(seen.told).toMatchObject([{ used: false, text: "The login couldn't be typed." }]);
     }),
   );
 
@@ -536,6 +601,21 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         expect(refused.message, words).toContain(words);
         expect([seen.started, seen.uses]).toEqual([[], []]);
       }
+    }),
+  );
+
+  it.effect("says that a Yes is used up when the key couldn't be saved", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({
+        answer: "yes",
+        cantSave: true,
+        settings: { mcpServers: { orders: orders("https://api.shop.example/mcp") } } as never,
+      });
+      const result = yield* giveKey().pipe(Effect.provide(layer));
+      expect(result).toMatchObject({ done: false });
+      expect(result.text).toContain("The key wasn't saved, and the owner's Yes to it is used up.");
+      expect(seen.told).toMatchObject([{ used: false }]);
+      quiet([result, seen.told]);
     }),
   );
 

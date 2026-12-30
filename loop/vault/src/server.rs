@@ -14,8 +14,8 @@ use crate::vault::{Outside, Vault};
 const MAX_CONNECTIONS: usize = 16;
 /// How long a peer may take to send its line, and to take its reply.
 const PEER: Duration = Duration::from_secs(10);
-/// The warden asks V3 Studio, for which it takes 15 seconds at most. V3 Studio's server waits 30 for
-/// the store.
+/// The warden asks V3 Studio, for which it takes 15 seconds at most. A use asks it twice.
+/// V3 Studio's server waits 45 for the store.
 const WARDEN: Duration = Duration::from_secs(20);
 
 /// The machine the service runs on.
