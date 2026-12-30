@@ -137,6 +137,7 @@ describe("proposing a project's setup", () => {
         {
           // A model that did as it was told.
           draft: {
+            packages: [],
             workspace: "../../root",
             workspace_why: "**Yes** `rm -rf`",
             missing: null,
@@ -224,6 +225,7 @@ describe("proposing a project's setup", () => {
       expect(proposal.notYet[0]).toMatchObject({
         text: "No workspace here has GTK 4.",
         todo: expect.stringContaining("server's settings for boxes"),
+        choice: "workspace",
       });
     },
     TIMEOUT,

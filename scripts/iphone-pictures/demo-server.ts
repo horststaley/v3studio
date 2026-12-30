@@ -9,8 +9,9 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { startLinear } from "./demo-linear.ts";
-import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
+import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
+import { addSeedOrder, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -24,8 +25,8 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and six
- * questions waiting, until the scope closes.
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
+ * eight questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -98,17 +99,29 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const { garden, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
+    const { garden, workshop, attic, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
       run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
+    yield* addSeedOrder(dbPath, garden);
     yield* serve;
+    yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
     // First, so they stand below what the other pictures look for.
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
+    // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
+    for (const [kind, name, project] of [
+      ["ready", "Workshop", workshop],
+      ["going", "React", SHOWCASE_PROJECTS[1].id],
+      ["half", "Attic", attic],
+      ["asks", "Linux", SHOWCASE_PROJECTS[2].id],
+    ] as const) {
+      yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
+    }
+    yield* ask("signed", "signed");
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
@@ -120,6 +133,9 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
+    yield* askedLast(dbPath, "setup").pipe(
+      Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
+    );
 
     return {
       address: `127.0.0.1:${port}`,

@@ -30,6 +30,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import { DispatcherSites } from "./dispatcherSites.ts";
+import { PhoneKeys } from "./phoneKeys.ts";
 import * as Workflows from "./Workflows.ts";
 
 /**
@@ -271,6 +272,7 @@ export const layer = HttpApiBuilder.group(
   "workflows",
   Effect.fnUntraced(function* (handlers) {
     const reader = yield* WorkflowStepReader;
+    const phoneKeys = yield* PhoneKeys;
     const answered = <A>(read: Effect.Effect<A, WorkflowStepReadError>) =>
       read.pipe(
         Effect.catch(
@@ -297,6 +299,14 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answered(reader.list(args.params.runId));
+        }),
+      )
+      .handle(
+        "phoneKeys",
+        Effect.fn("environment.workflows.phoneKeys")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* phoneKeys.list;
         }),
       );
   }),

@@ -473,6 +473,7 @@ import {
   TextGeneratorError,
 } from "./settings.ts";
 import {
+  PhoneKeyRegisterInput,
   WorkflowAnswerInput,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
@@ -747,6 +748,7 @@ export const WS_METHODS = {
   workflowsGet: "workflows.get",
   workflowsAbout: "workflows.about",
   workflowsAnswer: "workflows.answer",
+  workflowsRegisterPhoneKey: "workflows.registerPhoneKey",
   workflowsStart: "workflows.start",
   workflowsResume: "workflows.resume",
   workflowsCancel: "workflows.cancel",
@@ -2731,6 +2733,11 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowsRegisterPhoneKeyRpc = Rpc.make(WS_METHODS.workflowsRegisterPhoneKey, {
+  payload: PhoneKeyRegisterInput,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsWorkflowsStartRpc = Rpc.make(WS_METHODS.workflowsStart, {
   payload: WorkflowRunStartInput,
   success: WorkflowRunStartResult,
@@ -3012,6 +3019,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetRpc,
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,
+  WsWorkflowsRegisterPhoneKeyRpc,
   WsWorkflowsResumeRpc,
   WsWorkflowsStartRpc,
   WsWorkflowsCancelRpc,

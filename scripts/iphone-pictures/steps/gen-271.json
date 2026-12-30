@@ -1,0 +1,46 @@
+[
+  {
+    "name": "setup-tools",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse"
+    ],
+    "shows": "Draws the plan of the beds."
+  },
+  {
+    "name": "setup-tool-off",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:graphviz"
+    ],
+    "shows": "control:Add a tool"
+  },
+  {
+    "name": "setup-tool-add",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:Add a tool"
+    ],
+    "shows": "Type a tool's name, or a word for what it does."
+  },
+  {
+    "name": "setup-tool-type",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:Add a tool",
+      "control:Search for a tool"
+    ],
+    "shows": "key:space"
+  }
+]

@@ -44,7 +44,9 @@ import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as messages from "./lib/messages.ts";
 import { paidExperiments } from "./lib/paidExperiment.ts";
+import { packageSearch } from "./lib/projectPackages.ts";
 import { projectProposal } from "./lib/projectProposal.ts";
+import { workspaceRebuild } from "./lib/projectRebuild.ts";
 import { projectSetupWorkflow } from "./lib/projectSetup.ts";
 import * as proving from "./lib/proving.ts";
 import { rootCommandWorkflow } from "./lib/rootCommand.ts";
@@ -1587,6 +1589,8 @@ dispatcherActions(loop, ticket);
 // Sets a project up for all of the above, on one Yes.
 projectProposal(loop);
 projectSetupWorkflow(loop);
+packageSearch();
+workspaceRebuild();
 
 // One command as root, on one Yes.
 rootCommandWorkflow();

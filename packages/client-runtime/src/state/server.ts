@@ -2274,6 +2274,11 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.runId, input.name, input.asking]),
       },
     }),
+    // The key this phone signs a Yes with, given to each server for its owner to add there.
+    registerPhoneKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:register-phone-key",
+      tag: WS_METHODS.workflowsRegisterPhoneKey,
+    }),
     // One start per workflow and key at a time: a double tap waits on the first, and gets the same run.
     startWorkflowRun: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:start",

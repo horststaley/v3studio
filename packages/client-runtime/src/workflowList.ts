@@ -1,4 +1,8 @@
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  PACKAGE_SEARCH_WORKFLOW,
+  PROJECT_PROPOSAL_WORKFLOW,
+} from "@t3tools/contracts/projectSetup";
 import type {
   WorkflowRun,
   WorkflowRunsSnapshot,
@@ -8,6 +12,7 @@ import type {
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { setupProjectOf, unfinishedSetupOf } from "./projectSetup.ts";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./state/models.ts";
 import {
   allWorkflowRunNodes,
@@ -39,6 +44,8 @@ export interface WorkflowListRow {
   readonly project: string | null;
   /** The thread of its latest agent step, where this app has it. */
   readonly thread: EnvironmentThreadShell | null;
+  /** The id of the project whose setup this run left unfinished: its page goes on with it. */
+  readonly unfinishedSetup?: string;
 }
 
 export interface WorkflowListProject {
@@ -69,7 +76,7 @@ export interface WorkflowListSources {
  * project its subject names, else that thread's, else the one of the thread it is about.
  */
 export function workflowProjectOf(
-  run: Pick<WorkflowRun, "subject" | "thread">,
+  run: Pick<WorkflowRun, "subject" | "thread" | "workflow" | "tags">,
   { environmentId, threadOf, projectTitle }: WorkflowListSources,
 ): {
   readonly key: string | null;
@@ -81,12 +88,15 @@ export function workflowProjectOf(
     run.thread === undefined ? null : (threadOf(threadAt, run.thread.threadId) ?? null);
   const address = run.subject?.address as { readonly projectId?: unknown } | null | undefined;
   const about = run.subject === undefined ? null : workflowReferenceThreadId(run.subject);
+  const setup = setupProjectOf(run);
   const [at, projectId] =
-    typeof address?.projectId === "string"
-      ? [environmentId, address.projectId as ProjectId]
-      : thread !== null
-        ? [threadAt, thread.projectId]
-        : [environmentId, about === null ? null : threadOf(environmentId, about)?.projectId];
+    setup !== null
+      ? [environmentId, setup as ProjectId]
+      : typeof address?.projectId === "string"
+        ? [environmentId, address.projectId as ProjectId]
+        : thread !== null
+          ? [threadAt, thread.projectId]
+          : [environmentId, about === null ? null : threadOf(environmentId, about)?.projectId];
   const title = projectId == null ? null : projectTitle(at, projectId);
   return { key: title === null ? null : JSON.stringify([at, projectId]), title, thread };
 }
@@ -133,7 +143,14 @@ export function workflowList(
     .sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt));
   const rowOf = (node: WorkflowRunNode) => {
     const { key, title, thread } = workflowProjectOf(node.run, sources);
-    const row: WorkflowListRow = { node, kind: "run", project: title, thread };
+    const unfinished = unfinishedSetupOf(node.run, snapshot.runs);
+    const row: WorkflowListRow = {
+      node,
+      kind: "run",
+      project: title,
+      thread,
+      ...(unfinished === null ? {} : { unfinishedSetup: unfinished }),
+    };
     return { row, projectKey: key };
   };
   const projects = new Map<string | null, WorkflowListRow[]>();
@@ -159,9 +176,15 @@ export function workflowList(
     if (!same) dispatchers.set(node, projectKey);
   }
   for (const node of roots) {
-    if (tab === "running" && !underWay(node)) continue;
     const { run } = node;
+    // The page that asked for a proposal or a search shows it, and one that failed.
+    const asked =
+      run.workflow === PROJECT_PROPOSAL_WORKFLOW || run.workflow === PACKAGE_SEARCH_WORKFLOW;
+    if (asked && run.status !== "paused") continue;
     const { row, projectKey } = rowOf(node);
+    // One its owner cancelled can go on, but isn't work under way.
+    const goesOn = row.unfinishedSetup !== undefined && run.status !== "cancelled";
+    if (tab === "running" && !underWay(node) && !goesOn) continue;
     const as = listedAs.get(run.workflow);
     if (dispatchers.has(node) && (run.endedAt === null || row.project !== null)) {
       put(projects, projectKey, { ...row, kind: "dispatcher" });
@@ -233,7 +256,7 @@ export interface WorkflowListWords {
 
 /** How a row reads. */
 export function workflowListWords(
-  { node, kind, project, thread }: WorkflowListRow,
+  { node, kind, project, thread, unfinishedSetup }: WorkflowListRow,
   workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title" | "listed">>,
   resolve: M,
   clock: WorkflowClock,
@@ -243,7 +266,17 @@ export function workflowListWords(
   const needsPerson = workflowNeedsPerson(node);
   const endedEarly = run.endedAt !== null && run.status !== "completed";
   const said = {
-    state: needsPerson || endedEarly ? { word, tone } : null,
+    state:
+      unfinishedSetup !== undefined
+        ? {
+            word: resolve(
+              msg({ context: "a project's setup that is still to go on" })`Not finished`,
+            ),
+            tone: "input" as const,
+          }
+        : needsPerson || endedEarly
+          ? { word, tone }
+          : null,
     line: workflowRunNow(node, resolve, clock),
     since: since(node),
   };

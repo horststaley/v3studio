@@ -1,6 +1,6 @@
 //! The owner's Yes to one command as root, read for `v3studio-root run` by the rules a merge's is:
 //! the one question of a live `loop-root-command` run, answered from a confirmed session at most 15
-//! minutes ago, whose body is exactly the command it holds. `body` and `problem` are `rootBody` and
+//! minutes ago and signed by one of the owner's phones, whose body is exactly the command it holds. `body` and `problem` are `rootBody` and
 //! `rootProblem` of `loop/workflows/lib/rootCard.ts`, to the letter: `tests/root-cards.json` holds
 //! both to it.
 
@@ -12,9 +12,11 @@ use serde_json::{Value, json};
 use crate::config::Config;
 use crate::digest::sha256_hex;
 use crate::github::parse_utc;
+use crate::phones::{PhoneKey, Phones, server_name};
 use crate::project::{all, fenced, line, word};
 use crate::runs::{Asked, Runs, owner_yes};
 use crate::server::unix_now;
+use crate::signed::Signers;
 
 const ASKED: Asked = Asked {
     workflow: "loop-root-command",
@@ -150,14 +152,21 @@ impl Command {
 }
 
 /// The command the owner said Yes to in `run`, at most 15 minutes before `now`, or why there is none.
-/// The clock is read once V3 Studio has answered, so the time that takes counts too.
+/// One of `phones` must have signed it on this `server`. The clock is read once V3 Studio has answered,
+/// so the time that takes counts too.
 pub fn agreed(
     studio: &dyn Runs,
     run: &str,
     confirmed: &BTreeSet<String>,
-    now: impl FnOnce() -> u64,
+    server: &str,
+    phones: &[PhoneKey],
+    now: impl Fn() -> u64,
 ) -> Result<Command, String> {
-    let step = owner_yes(studio, run, &ASKED, confirmed)?;
+    let step = owner_yes(studio, run, &ASKED, confirmed, || Signers {
+        server,
+        phones,
+        now: now(),
+    })?;
     let answered = step.result["answeredAt"]
         .as_str()
         .and_then(whole_seconds)
@@ -202,13 +211,20 @@ fn whole_seconds(text: &str) -> Option<u64> {
 
 /// What `loop-warden root RUN` prints: the command the owner said Yes to, and its scripts' digests.
 /// It writes nothing and changes nothing.
-pub fn report(config: &Config, run: &str) -> Result<Value, String> {
+pub fn report(config: &Config, phones: &Phones, run: &str) -> Result<Value, String> {
     let gate = config
         .gate
         .as_ref()
         .ok_or("the config has no gate, so no Yes counts")?;
     let studio = config.studio()?;
-    let command = agreed(&studio, run, &gate.confirmed_sessions, unix_now)?;
+    let command = agreed(
+        &studio,
+        run,
+        &gate.confirmed_sessions,
+        &server_name()?,
+        &phones.keys(),
+        unix_now,
+    )?;
     let scripts: Vec<Value> = command
         .scripts
         .iter()
@@ -226,10 +242,15 @@ pub fn report(config: &Config, run: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    use ring::rand::SystemRandom;
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 
     use super::*;
     use crate::runs::{Step, StepRead};
+    use crate::signed::message;
 
     fn cards() -> Value {
         serde_json::from_str(include_str!("../tests/root-cards.json")).unwrap()
@@ -274,6 +295,43 @@ mod tests {
     /// 2026-12-29T15:46:01Z, when the fixture's Yes was given.
     const THEN: u64 = 1_798_559_161;
 
+    const SERVER: &str = "garden-server";
+    /// The owner's phone, and one that isn't added.
+    static PHONE: LazyLock<EcdsaKeyPair> = LazyLock::new(new_phone);
+    static OTHER: LazyLock<EcdsaKeyPair> = LazyLock::new(new_phone);
+
+    fn new_phone() -> EcdsaKeyPair {
+        let (kind, random) = (&ECDSA_P256_SHA256_ASN1_SIGNING, SystemRandom::new());
+        let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+        EcdsaKeyPair::from_pkcs8(kind, key.as_ref(), &random).unwrap()
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The question as `phone` signs its answer at `at`, here `server` and `run`.
+    fn signed(
+        mut read: StepRead,
+        phone: &EcdsaKeyPair,
+        server: &str,
+        run: &str,
+        at: &str,
+    ) -> StepRead {
+        let choice = read.step.result["choice"].as_str().unwrap();
+        let bytes = message(server, run, &read.step, choice, at).unwrap();
+        let signature = phone.sign(&SystemRandom::new(), &bytes).unwrap();
+        read.step.result["signature"] = hex(signature.as_ref()).into();
+        read.step.result["signedAt"] = at.into();
+        read
+    }
+
+    /// As the owner's phone signs it when it is answered.
+    fn by_phone(read: StepRead) -> StepRead {
+        signed(read, &PHONE, SERVER, "r1", "2026-12-29T15:46:01Z")
+    }
+
+    /// The question answered with a Yes that nobody signed.
     fn asked() -> StepRead {
         let cards = cards();
         let command = changed(&cards, &cards["cards"][3]["change"]);
@@ -293,22 +351,85 @@ mod tests {
         }
     }
 
-    fn read(step: StepRead, now: u64) -> Result<Command, String> {
+    fn agreed_by(
+        studio: &dyn Runs,
+        run: &str,
+        phones: &[&EcdsaKeyPair],
+        now: impl Fn() -> u64,
+    ) -> Result<Command, String> {
+        let keys = phones.iter().map(|phone| hex(phone.public_key().as_ref()));
+        let keys: Vec<PhoneKey> = keys.map(|key| PhoneKey::parse(&key).unwrap()).collect();
         let confirmed = BTreeSet::from(["phone".to_owned()]);
-        agreed(&One(step), "r1", &confirmed, || now)
+        agreed(studio, run, &confirmed, SERVER, &keys, now)
+    }
+
+    fn read(step: StepRead, now: u64) -> Result<Command, String> {
+        agreed_by(&One(step), "r1", &[&PHONE], || now)
+    }
+
+    #[test]
+    fn a_yes_counts_only_as_one_of_the_owner_s_phones_signed_it() {
+        let at = "2026-12-29T15:46:01Z";
+        let right = by_phone(asked());
+        assert!(read(right.clone(), THEN).is_ok());
+        let says = |step: StepRead, why: &str| {
+            let said = read(step, THEN).unwrap_err();
+            assert!(said.contains(why), "{why}: {said}");
+        };
+        says(asked(), "isn't signed by the owner's phone");
+        let none = "none of the owner's phones signed this answer";
+        says(signed(asked(), &OTHER, SERVER, "r1", at), none);
+        says(signed(asked(), &PHONE, "other-server", "r1", at), none);
+        says(signed(asked(), &PHONE, SERVER, "r2", at), none);
+        // Signed as the answer to an earlier asking, whose text was the same.
+        let mut earlier = asked();
+        earlier.step.asking = Some("a0".into());
+        let mut again = asked();
+        again.step.result = signed(earlier, &PHONE, SERVER, "r1", at).step.result;
+        says(again, none);
+        // Another command, which V3 Studio put in the place of the one signed, body and all.
+        let mut swapped = right.clone();
+        let data = &mut swapped.step.request["data"];
+        data["command"]["words"][1] = "--none".into();
+        let command: Command = serde_json::from_value(data["command"].clone()).unwrap();
+        data["body"] = command.body().into();
+        says(swapped, none);
+        // A Yes made of a signed No.
+        let mut no = asked();
+        no.step.result["choice"] = "No".into();
+        let mut no = by_phone(no);
+        says(no.clone(), "didn't say Yes");
+        no.step.result["choice"] = ASKED.yes.into();
+        says(no, none);
+        // An old one that V3 Studio gives out as just answered.
+        for (at, counts) in [
+            ("2026-12-29T14:46:01Z", true),
+            ("2026-12-29T14:46:00Z", false),
+        ] {
+            let old = read(signed(asked(), &PHONE, SERVER, "r1", at), THEN);
+            assert_eq!(old.is_ok(), counts, "{at}");
+        }
+        // Where no phone is added, no Yes counts.
+        let alone = agreed_by(&One(right.clone()), "r1", &[], || THEN).unwrap_err();
+        assert!(alone.contains("no phone is added"), "{alone}");
+        assert!(agreed_by(&One(right), "r1", &[&OTHER, &PHONE], || THEN).is_ok());
     }
 
     #[test]
     fn a_yes_counts_for_15_minutes() {
         for now in [THEN, THEN + 1, THEN + 900] {
-            assert_eq!(read(asked(), now).unwrap().words, ["./fix_it.sh", "--all"]);
+            let command = read(by_phone(asked()), now).unwrap();
+            assert_eq!(command.words, ["./fix_it.sh", "--all"]);
         }
-        for now in [0, THEN - 1, THEN + 901, u64::MAX] {
-            let said = read(asked(), now).unwrap_err();
+        for now in [THEN - 1, THEN + 901] {
+            let said = read(by_phone(asked()), now).unwrap_err();
             assert!(said.contains("last 15 minutes"), "{now}: {said}");
         }
+        for now in [0, u64::MAX] {
+            assert!(read(by_phone(asked()), now).is_err(), "{now}");
+        }
         let at = |time: Value| {
-            let mut step = asked();
+            let mut step = by_phone(asked());
             step.step.result["answeredAt"] = time;
             read(step, THEN)
         };
@@ -338,7 +459,7 @@ mod tests {
         impl Runs for Slow {
             fn step(&self, run: &str, name: &str) -> Result<Option<StepRead>, String> {
                 self.0.fetch_add(self.1, Ordering::Relaxed);
-                One(asked()).step(run, name)
+                One(by_phone(asked())).step(run, name)
             }
             fn step_names(&self, _: &str) -> Result<Option<Vec<String>>, String> {
                 Ok(None)
@@ -347,7 +468,7 @@ mod tests {
         let read = |seconds| {
             let studio = Slow(AtomicU64::new(THEN + 895), seconds);
             let now = || studio.0.load(Ordering::Relaxed);
-            agreed(&studio, "r1", &BTreeSet::from(["phone".into()]), now)
+            agreed_by(&studio, "r1", &[&PHONE], now)
         };
         assert!(read(5).is_ok());
         assert!(read(6).unwrap_err().contains("last 15 minutes"));
@@ -419,18 +540,14 @@ mod tests {
                 s.step.request["data"]["command"]["words"][1] = "a ` b".into();
             }),
         ];
+        // Each is signed as it then is, so the signature never is what fails.
         for (why, change) in refused {
             let mut step = asked();
             change(&mut step);
-            let said = read(step, THEN).unwrap_err();
+            let said = read(by_phone(step), THEN).unwrap_err();
             assert!(said.contains(why), "{why}: {said}");
         }
-        let other = agreed(
-            &One(asked()),
-            "r2",
-            &BTreeSet::from(["phone".into()]),
-            || THEN,
-        );
+        let other = agreed_by(&One(by_phone(asked())), "r2", &[&PHONE], || THEN);
         assert!(other.unwrap_err().contains("no such run"));
     }
 }

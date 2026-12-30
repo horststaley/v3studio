@@ -3,9 +3,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import { readSignedQuestion } from "../../../packages/client-runtime/src/signedAnswer.ts";
 import { rootBody } from "../lib/rootCard.ts";
 import { world as studio } from "./dispatcher-harness.ts";
 
@@ -86,7 +88,11 @@ cat "$n.out"; cat "$n.err" >&2; exit "$(cat "$n.code")"
     }),
     answer: Effect.fn("test.answer")(function* (workflows: Service, runId: string, choice: string) {
       const [question] = (yield* workflows.get(runId)).questions;
-      yield* workflows.answer(runId, "root", { choice, asking: question!.asking! }, PHONE);
+      // The warden alone checks a signature; V3 Studio only wants one beside a Yes.
+      const signedAt = `${DateTime.formatIso(yield* DateTime.now).slice(0, 19)}Z`;
+      const signature = choice === "No" ? {} : { signature: "30".repeat(70), signedAt };
+      const asking = question!.asking!;
+      yield* workflows.answer(runId, "root", { choice, asking, ...signature }, PHONE);
       return question!;
     }),
     run: <A, E>(body: Parameters<typeof w.run<A, E>>[0]) =>
@@ -129,6 +135,8 @@ describe("one command as root", () => {
         minutes: 5,
       };
       expect(read!.question.request).toMatchObject({ kind: "root", choices: ["Run it", "No"] });
+      // A phone can show and sign it as it is.
+      expect(readSignedQuestion(read!.question)?.body).toBe(rootBody(command));
       expect((read!.question.request as { data: unknown }).data).toEqual({
         command,
         body: rootBody(command),

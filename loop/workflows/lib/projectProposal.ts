@@ -6,12 +6,15 @@ import type { PROJECT_PROPOSAL_WORKFLOW } from "@t3tools/contracts/projectSetup"
 
 import { inline, quoted } from "./briefs.ts";
 import { projectSetup } from "./keys.ts";
-import { fencedAsWritten, MOST, showsAsWritten } from "./projectCard.ts";
+import { fencedAsWritten, isPackage, MOST, showsAsWritten } from "./projectCard.ts";
 import { asked, type QuotedFile, readFacts, readFiles } from "./projectFacts.ts";
+import { ARCHIVE, findPackages, Packages } from "./projectPackages.ts";
 import {
   blockedIn,
   choicesFor,
   githubOf,
+  HAS_ALREADY,
+  LAST_TIME,
   listsOf,
   notYetIn,
   problemsOf,
@@ -19,7 +22,7 @@ import {
   unread,
   WORKSPACE_GUIDE,
 } from "./projectRules.ts";
-import { Choices, Facts, type Note, Proposal } from "./projectSchemas.ts";
+import { Choices, Facts, type Note, Proposal, Tool } from "./projectSchemas.ts";
 import type { Loop } from "./projects.ts";
 
 const { step, stop } = T3;
@@ -37,6 +40,7 @@ export const Draft = Schema.Struct({
   sites: Schema.NullOr(Schema.String),
   sites_why: Schema.String,
   instructions: Schema.String,
+  packages: Schema.Array(Schema.Struct({ name: Schema.String, why: Schema.String })),
 });
 export type Draft = typeof Draft.Type;
 
@@ -45,6 +49,7 @@ export const draftPrompt = (facts: Facts, files: ReadonlyArray<QuotedFile>) => {
   const server = serverOf(facts);
   const uses = (key: "workspace" | "sites", name: string) =>
     (server?.projects ?? []).filter((one) => one[key] === name).map(({ repo }) => repo);
+  const adds = server?.packages !== undefined;
   const used = (repos: ReadonlyArray<string>) =>
     repos.length === 0 ? "no project uses it yet" : `used by ${repos.join(", ")}`;
   return [
@@ -54,9 +59,14 @@ export const draftPrompt = (facts: Facts, files: ReadonlyArray<QuotedFile>) => {
       server?.workspaces ?? []
     )
       .map(({ name }) => `- ${name}: ${used(uses("workspace", name))}`)
-      .join(
-        "\n",
-      )}\nJudge by the name and by what the projects that use it are. When none has what this project needs to build and test, answer null and name in \`missing\` what is missing, in a few words such as "GTK 4". Otherwise \`missing\` is null.`,
+      .join("\n")}\nJudge by the name and by what the projects that use it are. ${
+      adds
+        ? 'Ubuntu packages can be added to it for this project alone, so pick the one that comes closest. Only when the project can\'t be built or tested on Ubuntu at all, answer null and name in `missing` what it needs, in a few words such as "macOS".'
+        : 'When none has what this project needs to build and test, answer null and name in `missing` what is missing, in a few words such as "GTK 4".'
+    } Otherwise \`missing\` is null.`,
+    adds
+      ? `List in \`packages\` the Ubuntu 24.04 packages that building and testing the project needs, by their exact names, such as libgtk-4-dev for GTK 4: those its CI installs, and those its README and build files ask for. Only name what the files show it needs, at most ${MOST.packages}, and say for each in one short plain sentence what it is for.`
+      : "Leave `packages` empty.",
     `Pick the list of sites the agents may reach, by its exact name:\n${(server?.sites ?? [])
       .map(
         ({ name, opens }) =>
@@ -97,7 +107,12 @@ const Drafted = Proposal.fields.choices.mapFields(({ workspace, sites, instructi
   sites: Schema.optionalKey(sites),
   instructions: Schema.optionalKey(instructions),
 }));
-const DraftRead = Schema.Struct({ picks: Drafted, missing: Schema.NullOr(Schema.String) });
+const DraftRead = Schema.Struct({
+  picks: Drafted,
+  missing: Schema.NullOr(Schema.String),
+  /** Names a model thinks are packages; Ubuntu's list says which are. A run from before has none. */
+  tools: Schema.optional(Schema.Array(Tool)),
+});
 
 /** What of a model's answer counts: a pick that is in its list, and text a card shows whole. */
 export const checkedDraft = (facts: Facts, draft: Draft): typeof DraftRead.Type => {
@@ -112,6 +127,10 @@ export const checkedDraft = (facts: Facts, draft: Draft): typeof DraftRead.Type 
   const instructions = written(draft.instructions);
   return {
     missing,
+    tools: draft.packages
+      .filter(({ name }) => isPackage(name))
+      .slice(0, MOST.packages)
+      .map(({ name, why }) => ({ name, why: reason(why, "A model picked it."), by })),
     picks: {
       ...(workspace !== undefined
         ? {
@@ -154,13 +173,48 @@ export const checkedDraft = (facts: Facts, draft: Draft): typeof DraftRead.Type 
 
 const NO_DRAFT: typeof DraftRead.Type = { picks: {}, missing: null };
 
+/** The choice of packages, from what was found and what the workspace is. */
+const packagesPicked = ({ tools }: Packages, workspace: string | null) => ({
+  value: tools.map(({ name }) => name).toSorted(),
+  why:
+    tools.length === 0
+      ? "The workspace has all that its files say they install."
+      : `Its files need these${workspace === null ? "" : `, and the workspace ${workspace} doesn't have them`}.`,
+  by: tools.some(({ by }) => by === "model") ? ("model" as const) : ("rules" as const),
+});
+/** Each package picked, with why, and the others that were found. */
+const toolsOf = (
+  picked: NonNullable<Proposal["choices"]["packages"]>,
+  found: Packages | undefined,
+): ReadonlyArray<Tool> => {
+  const tools = found?.tools ?? [];
+  const has = new Set(picked.value);
+  return [
+    ...(picked.value ?? []).map(
+      (name): Tool =>
+        tools.find((tool) => tool.name === name) ?? {
+          name,
+          why: picked.why === LAST_TIME ? LAST_TIME : HAS_ALREADY,
+          by: "rules",
+        },
+    ),
+    ...tools.filter(({ name }) => !has.has(name)),
+  ];
+};
+
 /** The proposal from all that was read. */
 export const proposalOf = (
   facts: Facts,
   last: Choices | undefined,
   { picks, missing }: typeof DraftRead.Type,
+  found?: Packages,
 ): Proposal => {
-  const choices = choicesFor(facts, last, picks);
+  const workspace = choicesFor(facts, last, picks).workspace.value;
+  const choices = choicesFor(facts, last, {
+    ...picks,
+    ...(found === undefined ? {} : { packages: packagesPicked(found, workspace) }),
+  });
+  const others = found?.others ?? [];
   const added: ReadonlyArray<Note> =
     missing !== null && choices.workspace.value === null
       ? [
@@ -168,24 +222,39 @@ export const proposalOf = (
             text: `No workspace here has ${missing}.`,
             todo: "Build one with it and name it in the server's settings for boxes, or pick one that comes close.",
             url: WORKSPACE_GUIDE,
+            choice: "workspace",
           },
         ]
       : [];
+  const left: ReadonlyArray<Note> =
+    others.length === 0
+      ? []
+      : [
+          {
+            text: `Its checks also get tools that can't be added here: ${others.join(", ")}.`,
+            todo: "Look whether the workspace has them. If not, its agents can't run what needs them.",
+            choice: "packages",
+          },
+        ];
   return {
     project: facts.project,
     name: facts.name,
     already: facts.already,
     choices,
-    lists: listsOf(facts),
+    lists: {
+      ...listsOf(facts),
+      ...(choices.packages === undefined ? {} : { packages: toolsOf(choices.packages, found) }),
+    },
     blocked: blockedIn(facts),
     notYet: [
       ...added,
+      ...left,
       ...notYetIn(facts, { base: choices.base.value, workspace: choices.workspace.value }),
     ],
   };
 };
 
-export const projectProposal = (loop: Loop) =>
+export const projectProposal = (loop: Loop, archive: string = ARCHIVE) =>
   T3.workflow(
     PROPOSAL,
     {
@@ -230,10 +299,10 @@ export const projectProposal = (loop: Loop) =>
             facts.held.sites !== undefined &&
             facts.held.instructions !== undefined
           : problemsOf(facts, last).length === 0;
-      if (repo === null || githubOf(facts) === undefined || settled) {
+      if (repo === null || githubOf(facts) === undefined) {
         return proposalOf(facts, last ?? undefined, NO_DRAFT);
       }
-      const drafted = yield* step.try(
+      const drafting = step.try(
         "draft",
         {
           returns: DraftRead,
@@ -256,10 +325,42 @@ export const projectProposal = (loop: Loop) =>
           return checkedDraft(facts, value);
         }),
       );
+      const drafted = settled ? undefined : yield* drafting;
+      const draft = drafted?.outcome === "done" ? drafted.value : NO_DRAFT;
+      const snapshot = serverOf(facts)?.packages?.snapshot;
+      if (snapshot === undefined || head === null) {
+        return proposalOf(facts, last ?? undefined, draft);
+      }
+      const found = yield* step.try(
+        "packages",
+        {
+          returns: Packages,
+          label: {
+            title: "Looking what its workspace lacks",
+            outcome: (end) =>
+              end.outcome === "failed"
+                ? "It couldn't be compared with Ubuntu's list"
+                : end.value.tools.length === 0
+                  ? "Nothing that Ubuntu has"
+                  : `Found ${end.value.tools.length}`,
+          },
+        },
+        asked(() =>
+          findPackages({
+            archive,
+            snapshot,
+            repo,
+            head,
+            workspace: choicesFor(facts, last ?? undefined, draft.picks).workspace.value,
+            drafted: draft.tools ?? [],
+          }),
+        ),
+      );
       return proposalOf(
         facts,
         last ?? undefined,
-        drafted.outcome === "done" ? drafted.value : NO_DRAFT,
+        draft,
+        found.outcome === "done" ? found.value : undefined,
       );
     }),
   );

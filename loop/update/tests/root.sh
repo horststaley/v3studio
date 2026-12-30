@@ -39,12 +39,14 @@ nothing() {
 }
 once='{"words":["bash","-c","echo x >>/srv/ran"]}'
 
-test_ "the setup installs it only when it is told to, with a sudo rule for this command alone"
-[[ ! -e /usr/local/sbin/v3studio-root && ! -e /etc/sudoers.d/v3studio-root ]] || fail "it was there"
-! "$here/../setup.sh" --other >"$out" 2>&1 || fail "the setup took an odd word"
-"$here/../setup.sh" --root-commands >"$out" 2>&1 || fail "the setup"
-! as_studio sudo -n /bin/true 2>/dev/null || fail "the user can run more than this"
+node "$here/phone.mjs" phone other >/tmp/codes
+{ read -r code && read -r other; } </tmp/codes
+
+test_ "the setup installed it with a sudo rule for this command alone, and it runs nothing without a phone"
 ask root-1 "$once"
+nothing 1 "no phone is added here" run root-1
+loop-warden phone add "$code" >"$out" 2>&1 || fail "the phone wasn't added"
+! as_studio sudo -n /bin/true 2>/dev/null || fail "the user can run more than this"
 ! as_studio sudo -n BASH_ENV=/tmp/x v3studio-root run root-1 >"$out" 2>&1 || fail "the user can set root's environment"
 says "not allowed to set"
 [[ $(times) == 0 ]] || fail "it ran"
@@ -69,6 +71,18 @@ ask root-1 "$once" '{"asking":"asking-0"}'
 nothing 1 "asking it was given for" run root-1
 ask root-1 "$once" '{"minutesAgo":16}'
 nothing 1 "not given in the last 15 minutes" run root-1
+# Whatever V3 Studio says, unless the owner's phone signed exactly this answer.
+ask root-1 "$once" '{"signer":null}'
+nothing 1 "isn't signed by the owner's phone" run root-1
+ask root-1 "$once" '{"signer":"other"}'
+nothing 1 "none of the owner's phones signed" run root-1
+for signs in '{"run":"root-2"}' '{"asking":"asking-0"}' '{"question":"other"}' '{"choice":"No"}' \
+  '{"server":"another-server"}' '{"body":"Another command."}'; do
+  ask root-1 "$once" "{\"signs\":$signs}"
+  nothing 1 "none of the owner's phones signed" run root-1
+done
+ask root-1 "$once" '{"signs":{"minutesAgo":61}}'
+nothing 1 "more than an hour ago" run root-1
 ask root-1 "$once" '{"then":{"words":["bash","-c","echo y >>/srv/ran"]}}'
 nothing 1 "didn't show the owner exactly" run root-1
 ask root-1 '{"words":["./a.sh"],"scripts":[{"name":"a.sh","text":"true"}]}' \
@@ -196,5 +210,18 @@ root run root-7 || fail "after the earlier crash"
 says "^RESULT success 0$"
 root run root-7 || fail "the time after"
 [[ $(times) == 2 && ! -e $runs/root-7/files/odd ]] || fail "it didn't run just once"
+
+test_ "a phone that was removed signs nothing more"
+loop-warden phone add "$other" >"$out" 2>&1 || fail "the other phone wasn't added"
+loop-warden phone remove "$code" >"$out" 2>&1 || fail "the phone wasn't removed"
+ask root-9 "$once"
+status=0
+root run root-9 || status=$?
+[[ $status == 1 && $(times) == 2 && ! -e $runs/root-9 ]] || fail "it ran"
+says "none of the owner's phones signed"
+ask root-9 "$once" '{"signer":"other"}'
+root run root-9 || fail "the other phone's Yes"
+says "^RESULT success 0$"
+[[ $(times) == 3 ]] || fail "it didn't run just once"
 
 echo "root.sh: passed"

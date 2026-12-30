@@ -345,6 +345,28 @@ describe("the list of work", () => {
     ]);
   });
 
+  it("keeps a project's unfinished setup in both lists, and leaves out what its page asked", () => {
+    const setup = (runId: string, minute: number, state: string) =>
+      run(runId, {
+        workflow: "loop-project-setup",
+        tags: ["project:garden"],
+        byHand: true,
+        startedAt: at(minute),
+        ...done(minute),
+        detail: "Set up in part.",
+        result: { state, parts: [] },
+      });
+    const proposal = run("proposal", { workflow: "loop-project-proposal", byHand: true });
+    const search = run("search", { workflow: "loop-package-search", byHand: true });
+    const half = setup("half", 1, "incomplete");
+    for (const tab of ["running", "all"] as const) {
+      const list = listOf([proposal, search, half], { tab });
+      expect(list.projects).toEqual([["Garden", ["half | Not finished | Set up in part."]]]);
+      expect(list.background).toEqual([]);
+    }
+    expect(listOf([half, setup("whole", 2, "ready")], { tab: "running" }).projects).toEqual([]);
+  });
+
   it("tells a round, a wake-up's time, and since when, with no step's name or id", () => {
     const progress = (step: Partial<NonNullable<WorkflowRun["progress"]>["step"]>) => ({
       progress: {
@@ -383,6 +405,7 @@ describe("the list of work", () => {
       }),
       run("news", { status: "waiting", detail: "events 9" }),
       run("queued", { status: "waiting", detail: "queue builders" }),
+      run("second", { status: "waiting", detail: "queue loop-project-setup/p1" }),
     ]);
     const words = list.projects[0]!.rows.map((row) =>
       workflowListWords(row, workflows, mSource, clock),
@@ -399,6 +422,7 @@ describe("the list of work", () => {
       expect.stringMatching(/^Wakes on Nov \d, 2027 at \d+:50\s[AP]M$/),
       "Waiting for news",
       "Waiting for its turn",
+      "Waits for the setup of this project that is already going",
     ]);
   });
 });

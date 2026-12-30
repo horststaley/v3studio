@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::answer::owner_answer;
+use crate::answer::signed_answer;
+use crate::object::Object;
+use crate::signed::Signers;
 use crate::studio::{self, HttpStudio, LookupError};
 
 /// A workflow run as the gate sees it: the steps it read, by name.
@@ -56,11 +58,14 @@ pub struct Asked {
 
 /// The question `asked` of `run`, a live run of its workflow, once the owner said Yes to it from a
 /// confirmed session, or why that doesn't count. All that root does on a Yes rests on this check.
-pub fn owner_yes(
+/// `signers` is what a signature is held against, for a kind whose Yes needs one, and is asked for once
+/// V3 Studio has answered, so that the time that takes counts too.
+pub fn owner_yes<'a>(
     studio: &dyn Runs,
     run: &str,
     asked: &Asked,
     confirmed: &BTreeSet<String>,
+    signers: impl FnOnce() -> Signers<'a>,
 ) -> Result<Step, String> {
     let read = studio
         .step(run, asked.question)?
@@ -74,7 +79,8 @@ pub fn owner_yes(
     if !matches!(read.status.as_str(), "running" | "waiting") {
         return Err("the run has ended or is paused, so its Yes no longer counts".into());
     }
-    if owner_answer(&read.step, asked.kind, confirmed)?.choice != asked.yes {
+    // An unsigned No comes back as an answer too, so only the one Yes may pass here.
+    if signed_answer(&read.step, run, asked.kind, confirmed, signers())?.choice != asked.yes {
         return Err("the owner didn't say Yes to it".into());
     }
     Ok(read.step)
@@ -224,7 +230,7 @@ impl From<studio::StepRead> for StepRead {
 /// A step from V3 Studio's route, which must be the run and step asked for, read as
 /// `HttpStudio` reads one.
 pub fn parse_step(value: &Value, run_id: &str, name: &str) -> Result<StepRead, String> {
-    let read: studio::StepRead = serde_json::from_value(value.clone())
+    let Object(read): Object<studio::StepRead> = serde_json::from_value(value.clone())
         .map_err(|_| "V3 Studio's answer didn't parse".to_owned())?;
     if read.run.run_id != run_id || read.step.name != name {
         return Err("V3 Studio answered for another run or step".into());
@@ -396,6 +402,25 @@ mod tests {
         assert!(parse_step(&answer, "r2", "merge/abc").is_err());
         assert!(parse_step(&answer, "r1", "merge/abd").is_err());
         assert!(parse_step(&json!({"step": {}}), "r1", "merge/abc").is_err());
+        // The same fields in order, as a list, aren't an answer.
+        let run = json!(["r1", "loop", "running"]);
+        let step = json!([
+            "merge/abc",
+            "ask",
+            "completed",
+            null,
+            null,
+            {},
+            {},
+            "asking-1"
+        ]);
+        for (at, list) in [("run", run), ("step", step)] {
+            let mut listed = answer.clone();
+            listed[at] = list;
+            assert!(parse_step(&listed, "r1", "merge/abc").is_err(), "{at}");
+        }
+        let listed = json!([answer["run"], answer["step"], null, null, null]);
+        assert!(parse_step(&listed, "r1", "merge/abc").is_err());
         // A question asked before the side table has no request: it reads as null.
         let mut unasked = answer.clone();
         unasked["step"].as_object_mut().unwrap().remove("request");

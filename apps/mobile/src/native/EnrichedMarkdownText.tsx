@@ -202,6 +202,7 @@ function codeBlockElement(
   scheme: HighlightScheme,
   accessibilityLabels: AccessibilityLabels,
   selectionMenuConfig: TextSelectionMenuConfig,
+  wrapTextFences: boolean,
 ): ReactElement | undefined {
   const renderer = codeFenceRenderer(block.language, mathRenderingEnabled);
   if (renderer.kind === "mermaid") {
@@ -230,16 +231,18 @@ function codeBlockElement(
       />
     ) : undefined;
   }
-  if (renderer.kind === "highlight" && markdownStyle.codeBlock) {
+  const startsWrapped = wrapTextFences && block.language === "text";
+  if ((renderer.kind === "highlight" || startsWrapped) && markdownStyle.codeBlock) {
     return (
       <HighlightedCodeBlock
         code={block.code}
         fence={block.language}
-        language={renderer.language}
+        language={renderer.kind === "highlight" ? renderer.language : "text"}
         complete={block.isComplete}
         scheme={scheme}
         textStyle={textStyle}
         codeStyle={markdownStyle.codeBlock}
+        startsWrapped={startsWrapped}
       />
     );
   }
@@ -437,6 +440,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         themeAppearance,
         accessibilityLabels,
         selectionMenuConfig,
+        props.wrapTextFences ?? false,
       ),
   };
   // Refusing keeps an image's placeholder; the next resolver asks again once it may load.

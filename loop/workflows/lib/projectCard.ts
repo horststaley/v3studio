@@ -23,6 +23,7 @@ export const MOST = {
   labels: 10,
   options: 10,
   reviewers: 6,
+  packages: 100,
 } as const;
 export const DAILY = { min: 1_000_000, max: 500_000_000 } as const;
 const CENT = 10_000;
@@ -74,6 +75,8 @@ export const isEntryName = (text: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(te
 
 export const isModelName = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9][A-Za-z0-9._/:@[\]-]*$/.test(text) && !loose.test(text);
+/** The name of a package as Ubuntu's archive has them. None starts like an option. */
+export const isPackage = (text: string) => /^[a-z0-9][a-z0-9+.-]{1,99}$/.test(text);
 export const isWord = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !loose.test(text);
 
@@ -144,6 +147,20 @@ export const cardProblems = (
     if (problem !== undefined) need(false, "reviewers", `Reviewer ${at + 1}: ${problem}`);
   });
   need(showsAsWritten(settings.workspace, 140), "workspace", plain);
+  const { packages = [] } = settings;
+  const odd = packages.find((name) => !isPackage(name));
+  need(
+    odd === undefined,
+    "packages",
+    odd !== undefined && showsAsWritten(odd)
+      ? `Ubuntu has no package called ${odd}.`
+      : "One of the tools has a name that no Ubuntu package has.",
+  );
+  need(
+    packages.length <= MOST.packages && unlike(packages),
+    "packages",
+    `Pick at most ${MOST.packages} tools, each once.`,
+  );
   need(showsAsWritten(settings.sites), "sites", plain);
   need(
     settings.labels.length >= 1 && settings.labels.length <= MOST.labels && unlike(settings.labels),
@@ -223,6 +240,9 @@ export const cardBody = (settings: ProjectSettings) =>
     `- Builder: ${modelWords(settings.builder)}`,
     ...settings.reviewers.map((model, at) => `- Reviewer ${at + 1}: ${modelWords(model)}`),
     `- Workspace: ${settings.workspace}`,
+    ...(settings.packages === undefined
+      ? []
+      : [`- Ubuntu packages added to it: ${settings.packages.join(", ") || "none"}`]),
     `- Sites its agents may reach: ${settings.sites}`,
     ...settings.labels.map((label) => `- Its tickets have the label: ${label}`),
     settings.started === null
@@ -240,6 +260,12 @@ export const cardBody = (settings: ProjectSettings) =>
           "The first ticket, filed at the end:",
           "",
           ...block(`${settings.firstTicket.title}\n\n${settings.firstTicket.body}`),
+        ]),
+    ...(settings.packages === undefined || settings.packages.length === 0
+      ? []
+      : [
+          "",
+          "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive.",
         ]),
     "",
     "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",

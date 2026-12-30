@@ -81,6 +81,12 @@ as_server() {
   runuser -u "$server_user" -- env -i HOME="$server_home" PATH="$PATH" LC_ALL=C.UTF-8 "$@" 9>&-
 }
 
+# The user that owns the boxes and their images.
+as_box() {
+  runuser -u "$BOX_USER" -- env -i HOME="$(getent passwd "$BOX_USER" | cut -d: -f6)" PATH="$PATH" \
+    XDG_RUNTIME_DIR="/run/user/$(id -u "$BOX_USER")" "$@" 9>&-
+}
+
 # One expression over the JSON on stdin, `d`. A list prints a line each, with no control characters.
 json() {
   "$NODE" -e "const d = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
@@ -225,7 +231,6 @@ check_units() {
   [[ -z $changed ]] || die "nothing changed: $commit has other unit or sudo files than those set up here, and" \
     "they need the owner's password (README.md, \"When it stops for a unit or sudo file\"):"$'\n'"$changed"
   for changed in v3studio-update v3studio-project v3studio-root; do
-    [[ $changed != v3studio-root || -e /usr/local/sbin/$changed ]] || continue
     cmp -s "$ROOT/versions/$commit/loop/update/$changed" "/usr/local/sbin/$changed" ||
       say "Note: $commit has another $changed than the one installed. loop/update/setup.sh installs it."
   done
@@ -276,8 +281,7 @@ at_work() {
     LEFT JOIN workflow_runs r ON r.run_id = json_extract(k.value_json, '\$.run')
     WHERE k.key >= 'at-work/' AND k.key < 'at-work0'" || return 1
   [[ -n $BOX_USER ]] || return 0
-  runuser -u "$BOX_USER" -- env -i HOME="$(getent passwd "$BOX_USER" | cut -d: -f6)" PATH="$PATH" \
-    XDG_RUNTIME_DIR="/run/user/$(id -u "$BOX_USER")" podman ps --format 'box {{.Names}}' </dev/null 9>&-
+  as_box podman ps --format 'box {{.Names}}' </dev/null
 }
 
 wait_idle() {

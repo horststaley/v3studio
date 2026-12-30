@@ -67,6 +67,7 @@
         // iphone-pictures/job.sh runs the first in a container; the demo server loads the others.
         "iphone-pictures/check.ts",
         "iphone-pictures/demo-workflow.js",
+        "iphone-pictures/demo-setup.js",
         "iphone-pictures/demo-claude.mjs",
         "prepare-server-compile-cache.cjs",
         "runtime-connection-check.ts",

@@ -76,6 +76,8 @@ export function useNewProject() {
       readonly environmentId: EnvironmentId;
       readonly name: string;
       readonly publishTo: NewProjectPublishTarget | null;
+      /** Opens the project only once it is published, for a page that reads it there. */
+      readonly openPublished?: boolean;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
   ): Promise<boolean> => {
@@ -115,11 +117,12 @@ export function useNewProject() {
       ),
     );
     if (input.publishTo) {
-      void publishNewRepository({
+      const published = publishNewRepository({
         environmentId: input.environmentId,
         workspaceRoot,
         target: input.publishTo,
       });
+      if (input.openPublished) await published;
     }
 
     const projectRef = scopeProjectRef(input.environmentId, projectId);

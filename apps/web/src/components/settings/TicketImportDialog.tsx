@@ -37,6 +37,27 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { SettingsRow } from "./settingsLayout";
 
+export function TicketImportDialog({
+  environmentId,
+  into,
+  open,
+  onOpenChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** The project it opens on; null for the one looked at last. */
+  readonly into: ProjectId | null;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-xl">
+        {open ? <TicketImportSession environmentId={environmentId} into={into} /> : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 /** Opens the page that brings a Linear project's tickets over to V3 Studio's tracker. */
 export function TicketImportRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -52,19 +73,26 @@ export function TicketImportRow({ environmentId }: { readonly environmentId: Env
           </Button>
         }
       />
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="max-w-xl">
-          {open ? <TicketImportSession environmentId={environmentId} /> : null}
-        </DialogPopup>
-      </Dialog>
+      <TicketImportDialog
+        environmentId={environmentId}
+        into={null}
+        open={open}
+        onOpenChange={setOpen}
+      />
     </>
   );
 }
 
-function TicketImportSession({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function TicketImportSession({
+  environmentId,
+  into,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly into: ProjectId | null;
+}) {
   const messages = useMessages();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [picked, setPicked] = useState<ProjectId | null>(null);
+  const [picked, setPicked] = useState(into);
   // Without a pick, the page opens on what was looked at last.
   const status = useEnvironmentQuery(
     issueTrackerEnvironment.importStatus({

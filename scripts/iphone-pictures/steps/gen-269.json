@@ -1,0 +1,64 @@
+[
+  {
+    "name": "setup-list",
+    "press": ["control:Workflows"],
+    "shows": "control:Set up demo/attic: go on"
+  },
+  {
+    "name": "setup-menu",
+    "press": ["control:Workflows", "control:More actions"],
+    "shows": "control:Set up a project",
+    "on": ["duo-folded", "duo-open", "duo-open-turned"]
+  },
+  {
+    "name": "setup-pick",
+    "press": ["control:Workflows", "control:Set up a project"],
+    "shows": "control:Another repository"
+  },
+  {
+    "name": "setup-page",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse"
+    ],
+    "shows": "Your choices"
+  },
+  {
+    "name": "setup-page-end",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse"
+    ],
+    "shows": "control:Set it up"
+  },
+  {
+    "name": "setup-needs-you",
+    "press": ["control:Workflows", "Set up demo/linux"],
+    "shows": "Its agents may spend each day: 20.00 US dollars"
+  },
+  {
+    "name": "setup-going",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:React",
+      "control:Open"
+    ],
+    "shows": "control:Cancel run"
+  },
+  {
+    "name": "setup-ready",
+    "press": ["control:Workflows", "control:All", "Set up demo/workshop"],
+    "shows": "control:Turn it on"
+  },
+  {
+    "name": "setup-half",
+    "press": ["control:Workflows", "Set up demo/attic, Not finished"],
+    "shows": "control:Go on"
+  }
+]

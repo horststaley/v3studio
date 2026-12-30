@@ -74,6 +74,13 @@ const SWITCH: Readonly<Record<string, { other: string; menu: string; list: strin
   },
 };
 
+/** The Workflows tab's own buttons. A Duo has no room for two in its bar, and lists them in this menu. */
+const IN_BAR: ReadonlySet<string> = new Set([
+  "control:Set up a project",
+  "control:Workflow settings",
+]);
+const BAR_MENU = "control:More actions";
+
 // `control:` is anything that can be pressed, so a heading or a row's text isn't taken for a tab.
 export const PAGES: ReadonlyArray<Page> = [
   // Not the thread that the next page opens, whose own page has its title too.
@@ -240,8 +247,10 @@ export const photograph = Effect.fn("photograph")(function* (
     );
   const expected = (target: string, seconds: number) =>
     sim("expect", target, "--timeout", String(seconds));
-  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does.
-  const activate = (target: string) => sim("ax-action", "activate", target);
+  // A touch can land beside its target on a folded Duo, so everything is pressed as VoiceOver does. Only
+  // a touch opens the bar's native menu, though: VoiceOver's press does nothing to it on a simulated Duo.
+  const activate = (target: string) =>
+    target === BAR_MENU ? sim("tap", target) : sim("ax-action", "activate", target);
   let step = "";
   // The button says "Hide sidebar", but no sidebar is there: a person presses it twice. It is counted, not hidden.
   const reopenSidebar = Effect.gen(function* () {
@@ -264,7 +273,21 @@ export const photograph = Effect.fn("photograph")(function* (
           sim("scroll", "down", "0.3").pipe(Effect.ignore, Effect.andThen(expected(target, 8))),
           reopenSidebar.pipe(Effect.andThen(expected(target, 8))),
         ]);
-  const press = (target: string) => shown(target).pipe(Effect.andThen(activate(target)));
+  const pressInBar = Effect.fnUntraced(function* (target: string) {
+    // The page is there before its buttons are.
+    const there = yield* expected(target, 1).pipe(
+      Effect.as(target),
+      Effect.catch(() => expected(BAR_MENU, 1).pipe(Effect.as(BAR_MENU))),
+      Effect.retry({ times: 10 }),
+    );
+    if (there === BAR_MENU) {
+      yield* activate(BAR_MENU);
+      yield* expected(target, 8);
+    }
+    yield* activate(target);
+  });
+  const press = (target: string) =>
+    IN_BAR.has(target) ? pressInBar(target) : shown(target).pipe(Effect.andThen(activate(target)));
   /** Waits until this tab is there, or the other one, and returns the one that is. */
   const tabThere = (tab: string, other = tab) =>
     expected(tab, 1).pipe(

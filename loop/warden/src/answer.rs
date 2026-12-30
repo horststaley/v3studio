@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::runs::Step;
+use crate::signed::{self, Signers};
 
 /// The choice that approves a `merge` question.
 pub const MERGE: &str = "Merge";
@@ -74,8 +75,39 @@ pub struct OwnerAnswer<'a> {
 /// the asking `step.request` is. Says why not otherwise. What the step's own value says of who
 /// answered is never read: V3 Studio stamps `answeredBySession` from the answering connection's
 /// session, and drops any the sender names. It takes an answer only to the asking the answer
-/// names, and stamps that asking on it.
+/// names, and stamps that asking on it. A kind that needs a signature gets no answer here, but from
+/// `signed_answer`.
 pub fn owner_answer<'a>(
+    step: &'a Step,
+    kind: &str,
+    confirmed: &BTreeSet<String>,
+) -> Result<OwnerAnswer<'a>, String> {
+    if signed::needed(kind) {
+        return Err(format!(
+            "a {kind} question's answer counts only with the signature of the owner's phone"
+        ));
+    }
+    confirmed_answer(step, kind, confirmed)
+}
+
+/// As `owner_answer`, for a question of `run` of any kind. If the kind needs it, one of the owner's
+/// phones must also have signed the answer within the last hour, over all that it was shown. A `No`
+/// needs no signature, so the caller must hold the choice to the one that is its Yes.
+pub fn signed_answer<'a>(
+    step: &'a Step,
+    run: &str,
+    kind: &str,
+    confirmed: &BTreeSet<String>,
+    signers: Signers<'_>,
+) -> Result<OwnerAnswer<'a>, String> {
+    let answer = confirmed_answer(step, kind, confirmed)?;
+    if signed::needed(kind) && answer.choice != signed::NO {
+        signed::check(step, run, answer.choice, signers)?;
+    }
+    Ok(answer)
+}
+
+fn confirmed_answer<'a>(
     step: &'a Step,
     kind: &str,
     confirmed: &BTreeSet<String>,
@@ -210,6 +242,75 @@ mod tests {
                 owner_answer(&old, "merge", &confirmed).is_err(),
                 "{asking:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_signed_kind_counts_only_with_the_phone_s_signature_and_a_confirmed_session() {
+        use crate::signed::tests::{answered, phone, shared, signed_at};
+        let confirmed = BTreeSet::from(["phone".to_owned()]);
+        let phones = [phone("phone")];
+        for example in shared()["examples"].as_array().unwrap() {
+            let kind = example["request"]["kind"].as_str().unwrap();
+            let run = example["run"].as_str().unwrap();
+            let signers = Signers {
+                server: example["server"].as_str().unwrap(),
+                phones: &phones,
+                now: signed_at(example),
+            };
+            let step = answered(example);
+            let answer = signed_answer(&step, run, kind, &confirmed, signers).unwrap();
+            assert_eq!(answer.choice, example["choice"].as_str().unwrap());
+            // Who doesn't know the phones gets no answer, signed or not.
+            assert!(owner_answer(&step, kind, &confirmed).is_err());
+            // The signature is one more condition, and takes none of the others away.
+            assert!(signed_answer(&step, run, kind, &BTreeSet::new(), signers).is_err());
+            let mut stale = step.clone();
+            stale.result["asking"] = json!("asking-1");
+            assert!(signed_answer(&stale, run, kind, &confirmed, signers).is_err());
+            let mut unsigned = step.clone();
+            unsigned.result.as_object_mut().unwrap().remove("signature");
+            assert!(signed_answer(&unsigned, run, kind, &confirmed, signers).is_err());
+            let late = Signers {
+                now: signers.now + 3601,
+                ..signers
+            };
+            assert!(signed_answer(&step, run, kind, &confirmed, late).is_err());
+            // Only a No counts without one, and only from a confirmed session.
+            for choice in ["no", "No ", "", "Yes"] {
+                unsigned.result["choice"] = json!(choice);
+                assert!(signed_answer(&unsigned, run, kind, &confirmed, signers).is_err());
+            }
+            unsigned.result["choice"] = json!("No");
+            let no = signed_answer(&unsigned, run, kind, &confirmed, signers).unwrap();
+            assert_eq!(no.choice, "No");
+            assert!(signed_answer(&unsigned, run, kind, &BTreeSet::new(), signers).is_err());
+            unsigned.result["choice"] = example["choice"].clone();
+            // A question can't say of itself that it needs none: its kind must be the one asked for.
+            let mut merge = unsigned;
+            merge.request["kind"] = json!("merge");
+            assert!(signed_answer(&merge, run, kind, &confirmed, signers).is_err());
+        }
+    }
+
+    #[test]
+    fn other_kinds_are_answered_as_ever_whatever_their_signature() {
+        let confirmed = BTreeSet::from(["phone".to_owned()]);
+        let signers = Signers {
+            server: "garden-server",
+            phones: &[],
+            now: 0,
+        };
+        for kind in ["merge", "permit", "hold", "release", "project"] {
+            for signature in [None, Some(json!("30")), Some(json!(1))] {
+                let mut answered =
+                    step(kind, json!({"choice": "Yes", "answeredBySession": "phone"}));
+                if let Some(signature) = signature {
+                    answered.result["signature"] = signature;
+                }
+                assert!(owner_answer(&answered, kind, &confirmed).is_ok());
+                assert!(signed_answer(&answered, "run-1", kind, &confirmed, signers).is_ok());
+            }
         }
     }
 

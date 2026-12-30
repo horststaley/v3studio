@@ -121,6 +121,11 @@ the server and on GitHub.
 - **As the server's user:** the loop's own list of projects, its briefs, the branch rules and the first
   ticket are written with V3 Studio's own sign-ins, after the warden read the Yes. Anything that runs as that
   user could do the same without a card, as before.
+- **Packages for a project's workspace (GEN-271):** trusted are Ubuntu's signed archive and your Yes, on a
+  card that names each package. The build runs as the boxes' user in a container, and takes only names, each
+  checked again before it is a word of apt's. Its first stage has a network that isn't limited to Ubuntu's
+  archive, and runs apt alone. The packages' scripts run in the second, without one. The proposal's reasons
+  and names come from a repository's text and a model, and only suggest.
 - A project's agents could change a branch other than its base, such as the default one, until you add a
   rule for it. The proposal says so when the base isn't the default branch.
 
@@ -130,10 +135,27 @@ Written with the change; no pass above covers it. `loop-root-command` and `v3stu
 (`loop/update/README.md`, "v3studio-root") let an agent's command run as root on your Yes.
 
 - **Trusted:** your Yes on a card that shows the command and its scripts whole, from a session the warden's
-  config lists, and you as its reader. Someone with your unlocked phone could say it too, as with a merge.
-- **Not to be installed before a Yes is signed:** V3 Studio keeps your answers as the server's own user, and a
-  thread outside a box runs as it, so it could make up a Yes. A Yes to a root command will need your phone's
-  signature, checked by the warden. Until then the setup leaves `v3studio-root` out unless told otherwise.
+  config lists, and you as its reader.
+- **Signed:** V3 Studio keeps your answers as the server's own user, and a thread outside a box runs as it, so it
+  could make up a Yes. The warden takes one only with your phone's signature (next section). The setup always
+  installs `v3studio-root`, and with no phone added it runs nothing.
 - **Not trusted:** the agent that asks, the run's input, and the caller of the command, which gives a run's id
   alone. The agent's words on the card are marked as its own.
 - **On purpose:** no list of allowed commands and no sandbox round one. The Yes is the decision.
+
+## A Yes signed by the owner's phone (GEN-281)
+
+Written with the change; no pass above covers it. A Yes to a command as root or to a login needs a signature
+that only the owner's phone can make. The rules are in `loop/warden/README.md`, "Signed answers".
+
+- **Trusted:** the phone, its system and our app on it; root on the server, who adds and removes phones.
+- **Not trusted:** V3 Studio and everything that runs as its user. It passes the question, the answer and the
+  phone's public key on, and can change none of them unseen: the phone signs what it showed, the warden checks
+  that against what it read itself, and a key is added by a code worked out from the key.
+- **What is shown is what is signed.** The phone draws such a question from the same texts that it signs, with
+  no Markdown, links or folding, and signs nothing that holds signs it could show as others. It freezes the
+  question as first shown.
+- **The key** is made in the phone's security chip and signs only after Face ID, a fingerprint or the passcode,
+  each time. The simulator's stand-in, an ordinary key and an alert, is compiled for the simulator alone.
+- **Not stopped:** someone with the phone and its passcode; a V3 Studio that holds a signed Yes back and passes
+  it on within the hour, in the same live run (the phone signs its time, and an older Yes is refused); two servers with one host name.

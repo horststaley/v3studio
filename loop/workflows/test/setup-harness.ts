@@ -7,6 +7,7 @@ import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import {
   PROJECT_PROPOSAL_WORKFLOW,
@@ -46,6 +47,21 @@ const file = (text: string, at: number, mode?: string) => ({
 /** A repository's files, by path. */
 export const filesOf = (texts: Readonly<Record<string, string>>) =>
   Object.fromEntries(Object.entries(texts).map(([path, text], at) => [path, file(text, at + 1)]));
+
+const SNAPSHOT = "20261220T000000Z";
+/** Ubuntu's list, by the part of the archive each package is in. */
+const UBUNTU: Record<string, ReadonlyArray<readonly [string, string]>> = {
+  "noble/main": [
+    ["git", "fast, scalable, distributed revision control system"],
+    ["python3", "interactive high-level object-oriented language"],
+    ["libgtk-4-dev", "development files for the GTK library"],
+    ["libgtk-4-1", "GTK graphical user interface library"],
+    ["g++", "GNU C++ compiler"],
+    ["build-essential", "Informational list of build-essential packages"],
+  ],
+  "noble/universe": [["xvfb", "Virtual Framebuffer 'fake' X server"]],
+  "noble-updates/main": [["libgtk-4-dev", "development files for the GTK library, newer"]],
+};
 
 /** The world `fake-setup.mjs` plays: a project in Node that has a check and one pull request. */
 const start = () => ({
@@ -91,6 +107,18 @@ const start = () => ({
     /** What root's command does next, each once and then the last: "done" when nothing is left. */
     add: [] as Array<"done" | "busy" | "no yes" | "no GitHub" | "broken">,
     lacks: [] as Array<string>,
+    /** What a build comes to, each once: "done" when nothing is left, else why it failed. */
+    build: [] as Array<string>,
+    /** The lists it built, and how each rebuild ends: its code and what it says. */
+    built: [] as Array<ReadonlyArray<string>>,
+    rebuild: [[0, "Every project's workspace is built on its standard one"]] as Array<
+      [number, string]
+    >,
+    /** The packages each workspace has. */
+    installed: { node: ["git", "python3"], c: ["build-essential", "git"] } as Record<
+      string,
+      Array<string>
+    >,
     list: {
       workspaces: [
         { name: "node", roles: ["builder", "dispatcher", "reviewer"] },
@@ -106,6 +134,7 @@ const start = () => ({
       confirmed: true,
       dailyUsdMicros: { "project-1": 15_000_000 } as Record<string, number>,
       buildersChangeChecks: [] as Array<string>,
+      packages: { snapshot: SNAPSHOT } as { snapshot: string } | undefined,
       projects: [
         { repo: "owner/repo", workspace: "node", sites: "default", checks: ["Check"] },
       ] as Array<Record<string, unknown>>,
@@ -131,6 +160,7 @@ export const DRAFT: Draft = {
   sites: "default",
   sites_why: "It installs its packages from npm.",
   instructions: "Engine is an engine in Node.\n\nRun its tests with:\n  npm test",
+  packages: [],
 };
 
 const decodeProposal = Schema.decodeUnknownEffect(ProjectProposal);
@@ -149,6 +179,8 @@ export const setup = async (
     /** Whether the clone has a commit. */
     readonly commits?: boolean;
     readonly models?: Record<string, ReadonlyArray<string>>;
+    /** Ubuntu's archive can't be read. */
+    readonly noArchive?: boolean;
   } = {},
 ) => {
   const folder = NodeFS.realpathSync(
@@ -195,8 +227,26 @@ export const setup = async (
   }
   NodeFS.writeFileSync(at("app.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
 
-  // GitHub as the loop's own App asks it.
+  /** The parts of Ubuntu's list that were read. */
+  const archiveReads: Array<string> = [];
+  // GitHub as the loop's own App asks it, and Ubuntu's archive.
   const api = NodeHttp.createServer((request, response) => {
+    const part = /^\/ubuntu\/(\w+)\/dists\/([a-z-]+)\/([a-z]+)\/binary-amd64\/Packages\.gz$/.exec(
+      request.url ?? "",
+    );
+    if (part !== null) {
+      archiveReads.push(request.url!);
+      const listed = UBUNTU[`${part[2]}/${part[3]}`] ?? [];
+      const text = listed
+        .map(([name, line]) => `Package: ${name}\nVersion: 1\nDescription: ${line}\nSize: 1\n\n`)
+        .join("");
+      response.writeHead(options.noArchive === true || part[1] !== SNAPSHOT ? 503 : 200);
+      // Several streams in a row, as Ubuntu's are.
+      response.end(
+        Buffer.concat([text.slice(0, 30), text.slice(30)].map((one) => NodeZlib.gzipSync(one))),
+      );
+      return;
+    }
     const { github } = read();
     const answers: Record<string, unknown> = {
       "/app": { id: github.loopApp, slug: "loop-app" },
@@ -227,6 +277,9 @@ export const setup = async (
   });
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
 
+  const address = `http://127.0.0.1:${(api.address() as NodeNet.AddressInfo).port}`;
+  process.env["SETUP_ARCHIVE"] = `${address}/ubuntu`;
+
   const prompts: Array<string> = [];
   const list = (...values: ReadonlyArray<string>) => ({
     choices: values.map((value) => ({ value, label: value })),
@@ -246,7 +299,7 @@ export const setup = async (
   const w = studio(undefined, {
     saves: true,
     github: {
-      api: `http://127.0.0.1:${(api.address() as NodeNet.AddressInfo).port}`,
+      api: address,
       app: { client_id: "Iv-test", private_key: at("app.pem"), installation: 42 },
       gate_app: "gate-app[bot]",
     },
@@ -383,6 +436,7 @@ export const setup = async (
     /** Changes what the project's tracker says from now on. */
     track: (change: Partial<WorkflowProject>) => void Object.assign(project, change),
     prompts,
+    archiveReads,
     calls,
     writes,
     list: list_,
@@ -398,6 +452,7 @@ export const setup = async (
     run: <A, E>(body: Parameters<typeof w.run<A, E>>[0]) =>
       w.run(Effect.andThen(w.migrate, body)).finally(() => {
         process.env["PATH"] = path;
+        delete process.env["SETUP_ARCHIVE"];
         api.close();
         for (const name of ["world.json", "calls.jsonl"]) left.set(name, textOf(name));
         NodeFS.rmSync(folder, { recursive: true, force: true });

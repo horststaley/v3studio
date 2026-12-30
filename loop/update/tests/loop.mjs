@@ -1,6 +1,7 @@
 // Stand-ins on one port for GitHub's API as the loop's App sees it, and for V3 Studio: its database,
 // its address and its runs' questions. `/srv/loop/` holds what they answer: `step.json`,
-// `root-<n>.json` for a root command's run, and `installation.json` where the App has access.
+// `root-<n>.json` for a root command's run, `phone-keys.json`, and `installation.json` where the App has
+// access.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -23,6 +24,7 @@ const routes = [
   [/^\/\.well-known\/t3\/environment$/, () => "{}"],
   [/^\/api\/workflows\/runs\/run-1\/steps\/setup$/, () => read("step.json")],
   [/^\/api\/workflows\/runs\/root-\d+\/steps\/root$/, (path) => read(`${path.split("/")[4]}.json`)],
+  [/^\/api\/workflows\/phone-keys$/, () => read("phone-keys.json")],
   [/^\/api\/v3\/app$/, () => '{"id":1234,"slug":"loop-app"}'],
   [/^\/api\/v3\/repos\/example\/[^/]+\/installation$/, () => read("installation.json")],
 ];

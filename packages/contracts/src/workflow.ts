@@ -386,8 +386,54 @@ export const WorkflowQuestion = Schema.Struct({
    * answer. Absent when it added none.
    */
   advice: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.String })),
+  /**
+   * There when any answer but "No" needs the signature of one of the owner's phones, with the
+   * name of this server, which the signature covers. Absent from an older server.
+   */
+  signed: Schema.optional(Schema.Struct({ server: Schema.String })),
 });
 export type WorkflowQuestion = typeof WorkflowQuestion.Type;
+
+/**
+ * The kinds of question whose Yes a phone signs, as the loop's warden has them in its own code
+ * (`loop/warden/src/signed.rs`), which alone decides what counts. Here they mark the card.
+ */
+const SIGNED_QUESTION_KINDS: ReadonlyArray<unknown> = ["root", "login"];
+export const workflowKindSigned = (kind: unknown): boolean => SIGNED_QUESTION_KINDS.includes(kind);
+/** The one choice of a signed question that needs no signature. */
+export const UNSIGNED_CHOICE = "No";
+
+/** An ECDSA signature by a phone's P-256 key over SHA-256, in DER, as lower-case hex. */
+const PhoneSignature = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){8,72}$/));
+
+/** When a phone signed an answer, by its own clock: whole seconds, in UTC. */
+const PhoneSignedAt = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
+);
+
+/** How long a signed Yes counts, and how far a phone's clock may be ahead: as in the warden. */
+const SIGNED_YES_LASTS_SECONDS = 3600;
+const SIGNED_YES_AHEAD_SECONDS = 300;
+
+/** Why a Yes signed at `signedAt` doesn't count at `now`, in milliseconds since 1970. */
+export const signedYesOutOfTime = (signedAt: string, now: number): "old" | "ahead" | undefined => {
+  const age = Math.floor(now / 1000) - Date.parse(signedAt) / 1000;
+  if (age < -SIGNED_YES_AHEAD_SECONDS) return "ahead";
+  return age <= SIGNED_YES_LASTS_SECONDS ? undefined : "old";
+};
+
+/** A phone's public key: an uncompressed P-256 point, as lower-case hex. */
+export const PhonePublicKey = Schema.String.check(Schema.isPattern(/^04[0-9a-f]{128}$/));
+
+/** A phone telling this server the key it signs with, kept with the phone's sign-in session. */
+export const PhoneKeyRegisterInput = Schema.Struct({ publicKey: PhonePublicKey });
+export type PhoneKeyRegisterInput = typeof PhoneKeyRegisterInput.Type;
+
+/** The keys phones told this server, for the warden's owner to add one by its code. */
+export const PhoneKeyList = Schema.Struct({
+  keys: Schema.Array(Schema.Struct({ publicKey: PhonePublicKey, name: Schema.String })),
+});
+export type PhoneKeyList = typeof PhoneKeyList.Type;
 
 /** Where a workflow takes requests. `path` holds the hook's secret. */
 export const WorkflowHook = Schema.Struct({
@@ -663,6 +709,10 @@ export const WorkflowAnswerInput = Schema.Struct({
   asking: Schema.String,
   choice: Schema.String,
   reason: Schema.optional(Schema.String),
+  /** The phone's, over what it showed: see `WorkflowQuestion.signed`. */
+  signature: Schema.optional(PhoneSignature),
+  /** The time that the phone signed with it. */
+  signedAt: Schema.optional(PhoneSignedAt),
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });

@@ -778,6 +778,11 @@ jobs:
       - name: Check a dispatcher's home lasts and keeps to its size
         run: sudo LOOP_BOX_CI=1 loop/boxes/tests/home.sh
 
+      - name: Check a project's own workspace is built and tried, with an app in C and GTK
+        run: |
+          (cd loop/boxes && shellcheck -x packages.sh image/packages/add-packages tests/packages.sh)
+          loop/boxes/tests/packages.sh
+
       - name: Check the server's update command, in a container with systemd
         run: |
           shellcheck -x loop/update/setup.sh loop/update/v3studio-{update,project,root} \

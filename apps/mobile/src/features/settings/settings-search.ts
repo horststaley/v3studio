@@ -46,6 +46,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("From any network, through T3 Connect"),
     msg("Open its local sites from other devices"),
     msg("Such as a page an agent is building"),
+    msg("Signed answers"),
+    msg("Sign with this phone"),
     msg("Keep webhooks while it's off"),
     // What these were called before, so a remembered name still leads here.
     msg("Preview tunnel"),

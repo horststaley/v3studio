@@ -2,6 +2,7 @@ import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { IssueRef } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
@@ -18,6 +19,7 @@ import {
   type WorkflowRunStartInput,
   type WorkflowStepPicture,
   readableWorkflowStepName,
+  UNSIGNED_CHOICE,
   workflowPausedBy,
   workflowStepWaiting,
   workflowResultCut,
@@ -29,6 +31,7 @@ import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { projectSetupUnfinished } from "./projectSetup.ts";
 import { oldGateRefusal, oldGateWords } from "./workflowGate.ts";
 
 export interface WorkflowQuestionChoice {
@@ -72,10 +75,15 @@ const text = (value: unknown): string | null =>
 
 /**
  * What a question shows. `request` is whatever the workflow handed `ask`, so a part that is
- * missing or of another shape is left out instead of failing the whole list.
+ * missing or of another shape is left out instead of failing the whole list. Of a signed question
+ * these are the choices that need no signature; `readSignedQuestion` has them all.
  */
 export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuestionView {
-  const choices = field(question.request, "choices");
+  const asked = field(question.request, "choices");
+  const choices =
+    question.signed !== undefined && Array.isArray(asked)
+      ? asked.filter((choice) => choice === UNSIGNED_CHOICE)
+      : asked;
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
   const pictures = field(field(question.request, "data"), "pictures");
@@ -177,14 +185,21 @@ export function workflowPictureMark(
 /**
  * What answers `question` with `choice`, and `reason` unless it is empty. It names the question's
  * asking, so an asking opened since under the same name refuses it. An older server names none.
+ * `signed` is what the phone adds to a signed question's answer.
  */
-export function workflowAnswerInput(question: WorkflowQuestion, choice: string, reason: string) {
+export function workflowAnswerInput(
+  question: WorkflowQuestion,
+  choice: string,
+  reason: string,
+  signed?: { readonly signature: string; readonly signedAt: string },
+) {
   return {
     runId: question.runId,
     name: question.name,
     asking: question.asking ?? "",
     choice,
     ...(reason === "" ? {} : { reason }),
+    ...signed,
   };
 }
 
@@ -532,6 +547,12 @@ export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
 const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
   workflowText(step.outcome, OUTCOME_SHOWN);
 
+/** What a wait for a place in a pool reads as: a setup's is the one of its project's setups. */
+const workflowQueueText = (pool: string, resolve: M) =>
+  pool.startsWith(`${PROJECT_SETUP_WORKFLOW}/`)
+    ? resolve(msg("Waits for the setup of this project that is already going"))
+    : resolve(msg("Waiting for its turn"));
+
 /**
  * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
  * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
@@ -545,7 +566,7 @@ const untitledStepLabel = (
     : step.kind === "sleep"
       ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
       : step.kind === "queue"
-        ? resolve(msg("Waiting for its turn"))
+        ? workflowQueueText(step.name.replace("@pool:", ""), resolve)
         : readableWorkflowStepName(step.name);
 
 /** What a step reads as on its own row: its title, else its name made readable. */
@@ -581,7 +602,8 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: {
-    readonly run: Pick<WorkflowRun, "status" | "detail">;
+    readonly run: Pick<WorkflowRun, "status" | "detail"> &
+      Partial<Pick<WorkflowRun, "workflow" | "result">>;
     readonly questions: ReadonlyArray<unknown>;
     readonly children: ReadonlyArray<WorkflowRunNode>;
   },
@@ -628,7 +650,14 @@ export function workflowRunState(
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
-      return { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
+      return projectSetupUnfinished(run)
+        ? {
+            word: resolve(
+              msg({ context: "a project's setup that is still to go on" })`Not finished`,
+            ),
+            tone: "quiet",
+          }
+        : { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
     case "stopped":
       return { word: resolve(msg({ context: "workflow run status" })`Stopped`), tone: "quiet" };
     case "skipped":
@@ -907,7 +936,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M, clock: Workflo
           workflowWakes(step?.wakesAt, resolve, clock)
         );
       }
-      if (detail.startsWith("queue ")) return resolve(msg("Waiting for its turn"));
+      if (detail.startsWith("queue ")) return workflowQueueText(detail.slice(6), resolve);
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1

@@ -26,7 +26,8 @@ const sorted = (texts: ReadonlyArray<string>) => [...texts].toSorted();
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /** A choice as two of them are compared: the order of checks and labels says nothing. */
 const plain = (choice: Choice, value: unknown) => {
-  if (choice === "checks" || choice === "labels") return sorted(value as ReadonlyArray<string>);
+  if (choice === "checks" || choice === "labels" || choice === "packages")
+    return sorted(value as ReadonlyArray<string>);
   const model = (one: Model) => [
     one.instanceId,
     one.model,
@@ -67,8 +68,9 @@ export const listsOf = (facts: Facts): Lists => {
 };
 
 /** All of a setup: the choices, and what code works out beside them. */
-export const settingsOf = (facts: Facts, choices: Choices): ProjectSettings => ({
+export const settingsOf = (facts: Facts, { packages, ...choices }: Choices): ProjectSettings => ({
   ...choices,
+  ...(packages === undefined ? {} : { packages: sorted(packages) }),
   project: facts.project,
   name: facts.name,
   checkout: facts.root,
@@ -100,6 +102,8 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
   };
   for (const [key, value] of Object.entries(facts.held)) {
     const choice = key as Choice;
+    // The one setting another setup may change.
+    if (choice === "packages") continue;
     if (value === undefined || same(plain(choice, value), plain(choice, choices[choice]))) continue;
     found.push({
       choice,
@@ -158,6 +162,11 @@ export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Proble
     server === undefined || lists.workspaces.some(({ name }) => name === choices.workspace),
     "workspace",
     "This server has no such workspace.",
+  );
+  need(
+    (choices.packages ?? []).length === 0 || server === undefined || server.packages !== undefined,
+    "packages",
+    "This server can't add tools to a workspace yet. Set BOX_USER in /etc/v3studio-update.conf, and run sudo loop/update/setup.sh once in its checkout.",
   );
   need(
     server === undefined || lists.sites.some(({ name }) => name === choices.sites),
@@ -592,10 +601,20 @@ const rulesPick = (facts: Facts): Proposed => {
             ? why
             : "It has checks already, so it needs none.",
     ),
+    ...(server?.packages === undefined
+      ? {}
+      : {
+          packages: byRules(
+            [],
+            "What it needs couldn't be told from its files now, so add that yourself.",
+          ),
+        }),
   };
 };
 
 export const LAST_TIME = "You chose this last time.";
+export const HAS_ALREADY = "The project has this already.";
+const NONE_ADDED = "Nothing was added to its workspace yet.";
 
 /**
  * All choices filled in: what the project's settings have, else what the last setup got its Yes
@@ -616,11 +635,18 @@ export const choicesFor = (
       if (choice === "firstTicket" && facts.filed) return [name, own];
       const held = choice === "firstTicket" ? undefined : facts.held[choice];
       const last = kept?.[choice];
-      if (held !== undefined) {
-        const again = kept !== undefined && same(plain(choice, held), plain(choice, last));
-        return [name, byRules(held, again ? LAST_TIME : "The project has this already.")];
+      // It may differ from what the project has, so what was asked for last counts first.
+      if (choice === "packages" && last !== undefined && !gone.has(choice)) {
+        return [name, byRules(last, LAST_TIME)];
       }
-      if (kept === undefined) return [name, own];
+      if (held !== undefined) {
+        if (choice === "packages" && facts.held.packages?.length === 0) {
+          return [name, byRules(held, NONE_ADDED)];
+        }
+        const again = last !== undefined && same(plain(choice, held), plain(choice, last));
+        return [name, byRules(held, again ? LAST_TIME : HAS_ALREADY)];
+      }
+      if (kept === undefined || (choice === "packages" && last === undefined)) return [name, own];
       return gone.has(choice)
         ? [name, { ...own, why: `What you chose last time isn't possible any more. ${own.why}` }]
         : [name, byRules(last, LAST_TIME)];

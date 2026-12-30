@@ -24,6 +24,7 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 When an agent calls `request_secret`, V3 Studio displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
+- For a login, your password manager (1Password, iCloud Passwords and others) can fill the card's user name, password and one-time code: on iPhone and Android it is offered above the keyboard, in the browser as on any sign-in page. The card names the site when the agent gave its address. Filling never sends the card; you still choose **Save securely**. A one-time code stays visible as you type it. A field that the agent asked for as an API key or token is not marked for password managers, though an iPhone can still show its own **Passwords** button there, as over any hidden field.
 - Values never appear in conversation history. For V3 Studio tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
 ## When you paste API keys

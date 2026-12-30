@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Sets up v3studio-update and v3studio-project, run by the owner as root. See README.md.
+# Sets up v3studio-update, v3studio-project and v3studio-root, run by the owner as root. See README.md.
 #
 #   sudo ./setup.sh
-#   sudo ./setup.sh --root-commands  # v3studio-root too, which isn't to be installed yet
 #
 # The first run writes /etc/v3studio-update.conf and stops, for the owner to read it. The next one
 # does the rest. Safe to run again, and to be run again from a checkout whose unit or sudo files
@@ -15,13 +14,7 @@ cd /
 # shellcheck source=v3studio-update source-path=SCRIPTDIR
 . "$here/v3studio-update"
 
-names=(v3studio-update v3studio-project)
-# Once it is there, every setup brings its new version.
-if [[ $* == --root-commands || $# == 0 && -e /usr/local/sbin/v3studio-root ]]; then
-  names+=(v3studio-root)
-else
-  [[ $# == 0 ]] || die "usage: sudo $0 [--root-commands]"
-fi
+[[ $# == 0 ]] || die "usage: sudo $0"
 [[ $EUID == 0 ]] || die "run it with sudo"
 for tool in curl git flock systemd-run runuser visudo; do
   command -v "$tool" >/dev/null || die "install $tool first"
@@ -29,7 +22,7 @@ done
 
 if [[ ! -e $CONFIG ]]; then
   install -m 0644 "$here/config.example" "$CONFIG"
-  say "Wrote $CONFIG. Put this machine's values in it, then run this again: sudo $0${*:+ $*}"
+  say "Wrote $CONFIG. Put this machine's values in it, then run this again."
   exit 0
 fi
 read_config
@@ -88,13 +81,17 @@ fi
 
 (units_of "$repo") >"$STATE/units.new"
 mv -f "$STATE/units.new" "$STATE/units"
-install -d -m 0755 /usr/local/libexec/v3studio-project
-install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" /usr/local/libexec/v3studio-project/
-if [[ " ${names[*]} " == *" v3studio-root "* ]]; then
-  install -d -m 0750 -g "$(id -g "$server_user")" /var/log/v3studio-root
-  install -d -m 0700 /var/lib/v3studio-root /var/lib/v3studio-root/runs
-fi
-for name in "${names[@]}"; do
+lib=/usr/local/libexec/v3studio-project
+install -d -m 0755 "$lib" "$lib/image" "$lib/image/packages" "$lib/image/browser"
+install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" "$here/../boxes/packages.sh" "$lib/"
+install -m 0644 "$here/../boxes/image/packages/"* "$lib/image/packages/"
+install -m 0644 "$here/../boxes/image/browser/pins" "$lib/image/browser/"
+# What each project's own workspace is made of, which v3studio-project keeps.
+[[ -e /var/lib/v3studio-project/workspaces.json ]] ||
+  install -m 0644 /dev/stdin /var/lib/v3studio-project/workspaces.json <<<'{}'
+install -d -m 0750 -g "$(id -g "$server_user")" /var/log/v3studio-root
+install -d -m 0700 /var/lib/v3studio-root /var/lib/v3studio-root/runs
+for name in v3studio-update v3studio-project v3studio-root; do
   install -m 0755 "$here/$name" "/usr/local/sbin/$name"
   sudoers=$(mktemp)
   sed "s/^OWNER /$server_user /" "$here/$name.sudoers" >"$sudoers"
@@ -103,5 +100,5 @@ for name in "${names[@]}"; do
   rm -f "${sudoers:?}"
 done
 visudo --check --quiet
-say "Done. $server_user can now run: sudo v3studio-update COMMIT, and sudo v3studio-project add RUN"
-[[ " ${names[*]} " != *" v3studio-root "* ]] || say "It can also run: sudo v3studio-root run RUN"
+say "Done. $server_user can now run: sudo v3studio-update COMMIT, sudo v3studio-project add RUN, and" \
+  "sudo v3studio-root run RUN, which runs nothing until you add your phone: loop/update/README.md"

@@ -114,9 +114,7 @@ export function WorkflowSettingsMore({
             <T context="the settings people seldom change, folded">More</T>
           </span>
           {open ? null : (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">
-              {groups.join(", ")}
-            </span>
+            <span className="min-w-0 text-xs text-muted-foreground">{groups.join(", ")}</span>
           )}
         </CollapsibleTrigger>
         {open || notes.length === 0 ? null : (
