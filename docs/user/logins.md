@@ -51,7 +51,7 @@ An agent can also ask to put a stored key into an MCP server's settings. The ser
 
 - An agent in a chat runs as V3 Studio's own Linux user, not in a [box](../../loop/boxes/README.md). One that sets out to could change V3 Studio itself, and get the password and the current code of a login while your Yes to it holds. It gets no other login, and without your phone's signature none.
 - A script the agent ran on the same site earlier may have left something there that a later sign-in page uses.
-- A site that writes your password into its own address or messages shows it to the agent.
+- A site that writes your password into its own address, or shows it on a page after the sign-in, shows it to the agent.
 
 ## Keep a copy
 

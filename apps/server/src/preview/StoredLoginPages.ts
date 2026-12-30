@@ -19,7 +19,7 @@ export class StoredLoginPages {
   private readonly typed = new Set<string>();
   /** What was typed, in memory alone: a page's console lines and requests are heard of after it is gone. */
   private readonly secrets = new Set<string>();
-  private hidden: RegExp | undefined;
+  private inText: RegExp | undefined;
   /** A script ran out of time and may still run, in whatever document is there by then. */
   private late = false;
 
@@ -82,19 +82,41 @@ export class StoredLoginPages {
   }
 
   private hideSecrets() {
-    this.hidden = dottedPattern(
-      [...this.secrets].flatMap((secret) => [
-        secret,
-        encodeURIComponent(secret),
-        // As a form sends it.
-        new URLSearchParams([["", secret]]).toString().slice(1),
-      ]),
-    );
+    this.inText = dottedPattern([...this.secrets]);
   }
 
   /** What a page of the tabs said, with every password and code typed into one of them as dots. */
   hide(text: string) {
-    return this.hidden ? text.replace(this.hidden, MASKED_VALUE) : text;
+    if (!this.inText) return text;
+    let whole = text.replace(this.inText, MASKED_VALUE);
+    for (const secret of this.secrets) whole = withoutEncoded(whole, secret);
+    if (!whole.includes(CUT)) return whole;
+    const parts = whole.split(CUT);
+    return parts
+      .map((part, at) => {
+        const ended = at < parts.length - 1 ? this.hideStart(part) : part;
+        return at > 0 ? this.hideEnd(ended) : ended;
+      })
+      .join(CUT);
+  }
+
+  /** `text` without the start of a secret that it ends with, cut off there. */
+  private hideStart(text: string) {
+    for (const secret of this.secrets) {
+      for (let length = Math.min(secret.length, text.length); length >= SHORTEST_PART; length--) {
+        if (text.endsWith(secret.slice(0, length))) return text.slice(0, -length) + MASKED_VALUE;
+      }
+    }
+    return text;
+  }
+
+  private hideEnd(text: string) {
+    for (const secret of this.secrets) {
+      for (let length = Math.min(secret.length, text.length); length >= SHORTEST_PART; length--) {
+        if (text.startsWith(secret.slice(-length))) return MASKED_VALUE + text.slice(length);
+      }
+    }
+    return text;
   }
 
   /** Why the agent can't do this now, in words for it; null when it can. */
@@ -133,6 +155,51 @@ export class StoredLoginPages {
     return null;
   }
 }
+
+/** How a browser shortens a long text inside an object that a page logs: its middle gone. */
+const CUT = "…";
+const SHORTEST_PART = 4;
+
+/**
+ * `text` without `secret` as an address has it. Which characters are encoded there depends on the part
+ * and the page. No pattern for this: one for a long password is too large, and its error would quote it.
+ */
+const withoutEncoded = (text: string, secret: string) => {
+  const signs = Array.from(secret, (sign) => ({
+    encoded: [...Buffer.from(sign)]
+      .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
+      .join(""),
+    raw: sign === " " ? [" ", "+"] : sign === "\\" ? ["\\", "/"] : [sign],
+  }));
+  const endAt = (start: number) => {
+    let at = start;
+    for (const { encoded, raw } of signs) {
+      if (
+        text.startsWith("%", at) &&
+        text.slice(at, at + encoded.length).toLowerCase() === encoded
+      ) {
+        at += encoded.length;
+        continue;
+      }
+      const found = raw.find((form) => text.startsWith(form, at));
+      if (found === undefined) return undefined;
+      at += found.length;
+    }
+    return at;
+  };
+  let left = "";
+  let kept = 0;
+  for (let at = 0; at < text.length; at++) {
+    const end = endAt(at);
+    // As it is, a short one may be part of a word; `dottedPattern` has looked at those.
+    if (end === undefined || (secret.length < SHORTEST_PART && text.slice(at, end) === secret))
+      continue;
+    left += text.slice(kept, at) + MASKED_VALUE;
+    kept = end;
+    at = end - 1;
+  }
+  return left + text.slice(kept);
+};
 
 const AGAIN =
   "Everything works again once another page has loaded there: after the sign-in goes on, or with preview_navigate, which can also load this page anew.";

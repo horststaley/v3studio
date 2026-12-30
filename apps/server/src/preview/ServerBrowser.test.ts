@@ -3888,6 +3888,8 @@ it.live("types a stored login for an agent, which then can't read it in any way 
             console.log('sent', value, { value });
             fetch('/check?' + new URLSearchParams({ pass: value }));
             fetch('/check/' + encodeURIComponent(value));
+            fetch('/plain?pass=' + value);
+            fetch('/plain/' + value);
             setTimeout(() => { throw new Error('refused ' + value); });
             setTimeout(() => { prompt('Is it ' + value, value); location.href = '/after'; }, 200);
           ">Send</button>`,
@@ -3913,11 +3915,26 @@ it.live("types a stored login for an agent, which then can't read it in any way 
         expect.arrayContaining([
           `${SIGN_IN_SITE}/check?pass=••••••••`,
           `${SIGN_IN_SITE}/check/••••••••`,
+          `${SIGN_IN_SITE}/plain?pass=••••••••`,
+          `${SIGN_IN_SITE}/plain/••••••••`,
         ]),
       );
       const noise = JSON.stringify([asking, after]);
       for (const form of [SIGN_IN.password, encodeURIComponent(SIGN_IN.password), "%22ss"])
         expect(noise).not.toContain(form);
+
+      // The browser shortens a long text inside an object that a page logs.
+      const long = Array.from({ length: 40 }, (_, at) => `k${at}`).join("-");
+      yield* open(
+        `${SIGN_IN_SITE}/long`,
+        `<input name="pass" type="password" onchange="
+            console.log({ value: this.value }, [this.value], { said: 'It is ' + this.value });
+          ">`,
+      );
+      yield* fill({ password: long });
+      const logged = (yield* ask("snapshot")).consoleEntries.at(-1)!.text;
+      expect(logged).toContain("••••••••…••••••••");
+      expect(logged).not.toMatch(/k\d/);
       // Another page takes everything again.
       yield* open(`${SIGN_IN_SITE}/home`, `<h1>Welcome</h1>`);
       expect(yield* ask("evaluate", { expression: "document.body.innerText" })).toBe("Welcome");
