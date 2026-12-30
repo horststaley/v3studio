@@ -115,8 +115,11 @@ export class LoginStore extends Context.Service<
       session: AuthSessionId | undefined,
     ) => Effect.Effect<void, LoginStoreError>;
     readonly file: Effect.Effect<LoginFile, LoginStoreError>;
-    /** Who asked for a change that is being passed on right now; null for any other. */
-    readonly sessionOf: (change: string) => AuthSessionId | null;
+    /**
+     * Who asked for a change that is being passed on right now; null for any other. It tells once, so
+     * a change's number counts for that change alone: the request's trace shows it afterwards.
+     */
+    readonly takeSession: (change: string) => AuthSessionId | null;
   }
 >()("t3/logins/LoginStore") {}
 
@@ -193,7 +196,11 @@ export const make = Effect.gen(function* () {
       present,
       Effect.map(({ file }) => ({ file })),
     ),
-    sessionOf: (id) => changes.get(id) ?? null,
+    takeSession: (id) => {
+      const session = changes.get(id) ?? null;
+      changes.delete(id);
+      return session;
+    },
   });
 });
 

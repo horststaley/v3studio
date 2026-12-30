@@ -266,8 +266,8 @@ site.
 
 `loop-vault` keeps the logins the owner's agents may use (`loop/vault/README.md`). It asks this before it
 adds, changes or deletes one, so the rule for confirmed sessions stays here alone. `change` is the random
-number V3 Studio gave the change; V3 Studio's `GET /api/logins/changes/<change>` says which session asked for
-it, while the change is under way. These are its rules:
+number V3 Studio gave the change; V3 Studio's `GET /api/logins/changes/<change>` says once which session
+asked for it, while the change is under way. These are its rules:
 
 1. It allows only if all of this holds: the config has a gate; `change` is exactly 64 of `0-9a-f`; V3 Studio
    answered 200 with a readable answer; that answer is for exactly this change; and its session is one of

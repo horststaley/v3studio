@@ -117,7 +117,8 @@ run systemctl daemon-reload
 
 if [[ -n $backup ]]; then
   # A new machine has no key, and another machine's doesn't open here. The new one takes its place
-  # only once the store is written for it.
+  # only once the store is written for it. Cut short between the two, the store doesn't open, as it
+  # didn't before without its key: the same command again puts the file back.
   key=$KEY
   if ((dry)) || ! systemd-creds decrypt --name=server-key "$KEY" - >/dev/null 2>&1; then
     key=$KEY.new

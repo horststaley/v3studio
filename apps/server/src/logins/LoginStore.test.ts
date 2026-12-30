@@ -68,12 +68,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
     }),
   );
 
-  it.effect("passes a change on whole, and knows who asked only while it does", () =>
+  it.effect("passes a change on whole, and tells once who asked", () =>
     Effect.gen(function* () {
       let logins: LoginStore.LoginStore["Service"] | undefined;
       const seen: Array<string | null> = [];
       const store = yield* startTestStore((line) => {
-        seen.push(logins!.sessionOf(JSON.parse(line).change));
+        const { change } = JSON.parse(line);
+        seen.push(logins!.takeSession(change), logins!.takeSession(change));
         return '{"ok":true,"id":1}\n';
       });
       logins = yield* storeAt(store.path);
@@ -104,8 +105,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
       });
       expect(remove).toEqual({ op: "delete", id: 1, change: expect.any(String) });
       expect(new Set([add.change, change.change, remove.change]).size).toBe(3);
-      expect(seen).toEqual([PHONE, PHONE, PHONE]);
-      for (const { change: id } of [add, change, remove]) expect(logins.sessionOf(id)).toBeNull();
+      expect(seen).toEqual([PHONE, null, PHONE, null, PHONE, null]);
     }),
   );
 
@@ -141,12 +141,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
         for (const secret of [PASSWORD, SETUP_KEY]) expect(told).not.toContain(secret);
       }
       // Nor does a failed save leave its change behind.
-      for (const line of store.lines) expect(logins.sessionOf(JSON.parse(line).change)).toBeNull();
+      for (const line of store.lines)
+        expect(logins.takeSession(JSON.parse(line).change)).toBeNull();
     }),
   );
 
   it.effect(
-    "tells the warden who asked while it asks, over HTTP with orchestration:read alone",
+    "tells the warden once who asked while it asks, over HTTP with orchestration:read alone",
     () =>
       Effect.gen(function* () {
         let scopes: ReadonlyArray<AuthEnvironmentScope> = ["orchestration:read"];
@@ -154,13 +155,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
         const told: Array<unknown> = [];
         const store = yield* startTestStore(async (line) => {
           const { change } = JSON.parse(line);
-          for (const asked of [change, "cd".repeat(32)]) {
-            const response = await get!(asked);
-            told.push([response.status, response.ok ? await response.json() : null]);
-          }
           scopes = ["settings:write"];
           told.push([(await get!(change)).status]);
           scopes = ["orchestration:read"];
+          for (const asked of ["cd".repeat(32), change, change]) {
+            const response = await get!(asked);
+            told.push([response.status, response.ok ? await response.json() : null]);
+          }
           return '{"ok":true}\n';
         });
         const logins = yield* storeAt(store.path);
@@ -190,9 +191,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
         get = (change) => handler(new Request(`http://localhost/api/logins/changes/${change}`));
         yield* logins.save(save, PHONE);
         const { change } = JSON.parse(store.lines[0]!);
-        expect(told).toEqual([[200, { change, session: "phone" }], [404, null], [403]]);
-        // Once the store has answered, the change is nobody's.
-        expect((yield* Effect.promise(() => get!(change))).status).toBe(404);
+        expect(told).toEqual([
+          [403],
+          [404, null],
+          [200, { change, session: "phone" }],
+          [404, null],
+        ]);
       }),
   );
 });

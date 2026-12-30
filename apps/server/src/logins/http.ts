@@ -22,7 +22,7 @@ export const layer = HttpApiBuilder.group(
         yield* annotateEnvironmentRequest(args.endpoint.identifier);
         yield* requireEnvironmentScope(AuthOrchestrationReadScope);
         const { change } = args.params;
-        const session = logins.sessionOf(change);
+        const session = logins.takeSession(change);
         if (session === null) return yield* failEnvironmentNotFound("login_change_not_found");
         return { change, session };
       }),

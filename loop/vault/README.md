@@ -33,6 +33,7 @@ sudo ./loop/vault/setup.sh --restore v3studio-logins.age $USER
 
 It asks for the recovery key, and the file then takes the place of every login the store holds. With a wrong
 key, or a file that isn't whole, nothing changes. The recovery key stays the same.
+If the command is cut short, run it again.
 
 If you lose the recovery key, the store goes on working on this machine, but nothing can put its file back
 on another. Then make a new store: stop the service, move `/var/lib/loop-vault/logins.age` away, run the
@@ -64,7 +65,8 @@ It isn't tied to the firmware's state, as an update of the firmware would then l
 A change counts only if one of your **confirmed sessions** made it, the ones in the warden's config
 (`gate.confirmed_sessions`). V3 Studio's server gives each change a random number and remembers which
 session asked for it. The store sends the number to the warden, the warden asks V3 Studio whose it is, and
-answers by its own list. If the warden or V3 Studio doesn't answer, nothing changes.
+answers by its own list. V3 Studio answers for a number once, so nobody can use it again. If the warden or
+V3 Studio doesn't answer, nothing changes.
 
 This trusts V3 Studio's server to name the session truly, as the warden does for a Yes.
 
