@@ -1,0 +1,16 @@
+[package]
+name = "loop-vault"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Keeps the logins V3 Studio's agents may use, in one file encrypted with age."
+
+[dependencies]
+age = { version = "=0.13.0", default-features = false, features = ["armor"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+totp-rs = { version = "=6.0.0", default-features = false, features = ["std"] }
+
+[profile.release]
+panic = "abort"

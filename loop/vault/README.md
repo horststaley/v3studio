@@ -113,7 +113,7 @@ it can make codes from it.
 ## What it's built on
 
 `age` 0.13.0 (MIT or Apache-2.0) for all encryption, with its post-quantum keys, and `totp-rs` 6.0.0 (MIT) for
-the codes, both pinned. Then `serde`, `serde_json` and `libc`, as the warden has.
+the codes, both pinned. Then `serde` and `serde_json`, as the warden has.
 
 ## Checks
 
