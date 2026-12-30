@@ -61,7 +61,7 @@ property of `T3`: take what you use at the top of the file, as the quick start d
 `step(…)` without that line is a `ReferenceError`.
 
 - **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`
-- **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`
+- **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`, `project`, `generate`
 - **Trackers & hosts**: `issues`, `pullRequests` (triggers, step calls, and `pullRequests.wait` in the body)
 - **Triggers**: `every`, `daily`, `webhook`
 - **Schemas**: `Tick`, `WebhookRequest`, `Issue`, `IssueDetail`, `PullRequest`, `PullRequestStanding`
@@ -226,6 +226,13 @@ workflow(
 | `link(url, title)`                                                                 | `step` / `onEnd` | Links a web page the running step is about, such as a job it started elsewhere. The step and its run show it from then on, called `title`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 To find the runs about an issue or pull request, give them a `subject` and use `runs({ subject: issue })`. When matching on keys instead, end them with a separator (e.g. `issue/412/`), so `runs({ workflow: fix, keyPrefix: "issue/412/" })` does not match `issue/4120`.
+
+## Projects, and a model without tools
+
+Both are for `step` / `onEnd` only.
+
+- `project(id)` reads a project of this server: `{ id, title, root, worktrees, repos, labels, states }`, or `null` when there is none. `repos`, `labels` and `states` are what its remotes and its tracker offer, each `{ choices: [{ value, label }], problem }`, where `problem` says why a list could not be read, or is `null`.
+- `generate({ prompt, returns, models? })` gets one answer that fits `returns` from a model with no tools, in an empty folder: `{ value, model }`. Use it for text nobody vouches for, such as a stranger's README, and check every value it gives before you use it. `models` are tried in order, then the server's own. The prompt may be 100,000 characters long, and each of two tries takes at most 3 minutes. No project's daily limit counts it. For work in a repository, use `agent`.
 
 ## Pools and limits
 

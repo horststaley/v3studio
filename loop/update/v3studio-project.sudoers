@@ -1,0 +1,9 @@
+# v3studio-project: the user V3 Studio runs as may have a project set up on the server, as root, with
+# no password. Installed as /etc/sudoers.d/v3studio-project, mode 0440, by setup.sh, with OWNER replaced
+# by that user. See README.md.
+#
+# The script takes only the id of a workflow run, and whether to wait, and does what the owner said Yes to in it, from a
+# confirmed device, as the warden reads it. It does its work in a unit of systemd's, so nothing else of
+# the caller's reaches it.
+Defaults!/usr/local/sbin/v3studio-project env_reset, !setenv
+OWNER ALL = (root) NOPASSWD: NOSETENV: /usr/local/sbin/v3studio-project

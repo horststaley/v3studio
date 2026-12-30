@@ -19,6 +19,7 @@ import type { ExperimentReading, WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
 import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
+import { type GenerateRequest, WorkflowProjects } from "./WorkflowProjects.ts";
 import {
   prefixUpperBound,
   type ReferenceInput,
@@ -162,7 +163,14 @@ export class RunPictures extends Context.Service<
   { readonly seen: Effect.Effect<PicturesSeen> }
 >()("t3/workflows/stepServices/RunPictures") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences | RunPictures;
+export type InStep =
+  | KeyValues
+  | Signals
+  | Runs
+  | WorkflowForge
+  | WorkflowProjects
+  | StepReferences
+  | RunPictures;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -181,6 +189,8 @@ export class EngineLink extends Context.Service<
           readonly questionEnd: ReadQuestionEnd;
           readonly list: ListRuns;
           readonly experiment: ReadExperiment;
+          /** This server's projects and its models without tools; undefined where it has none. */
+          readonly projects: WorkflowProjects["Service"] | undefined;
           /** Tell the run that invoked `runId`, if one did, how it ended. */
           readonly ended: (runId: string) => Effect.Effect<void>;
           /** Watch the agent turn behind an open wait of `runId` until it ends. */
@@ -252,6 +262,19 @@ const engineOf = (link: EngineLink["Service"]) =>
     ? Effect.die(new Error("The workflow engine is not up."))
     : Effect.succeed(link.current);
 
+// The engine reads 64-bit ids; the services behind these don't.
+const plainProjects = (
+  projects: WorkflowProjects["Service"] | undefined,
+): WorkflowProjects["Service"] => {
+  if (projects === undefined) throw new Error("This server can't read projects for a workflow.");
+  return {
+    read: (project) =>
+      projects.read(project).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+    generate: (request) =>
+      projects.generate(request).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+  };
+};
+
 /**
  * The services for the step `name` of `runId`. Each signal it sends is the two, where it goes,
  * and how many it sent there before, so a retry that sends the same again is not new. What it
@@ -283,6 +306,19 @@ export const forStep = (
       }),
     ),
     Context.merge(stepReferences(store, runId, name)),
+    Context.add(
+      WorkflowProjects,
+      WorkflowProjects.of({
+        read: Effect.fn("WorkflowProjects.read")(function* (project) {
+          const { projects } = yield* engineOf(link);
+          return yield* plainProjects(projects).read(project);
+        }),
+        generate: Effect.fn("WorkflowProjects.generate")(function* (request) {
+          const { projects } = yield* engineOf(link);
+          return yield* plainProjects(projects).generate(request);
+        }),
+      }),
+    ),
     Context.add(
       Signals,
       Signals.of({
@@ -656,6 +692,24 @@ export const runs = (filter?: {
  */
 export const experiment = (workflow: string, input: Schema.Json) =>
   Effect.flatMap(Runs, (runs) => runs.experiment(workflow, input));
+
+/**
+ * A project of this server by its id: its title, its folder, the folder of its worktrees, and what
+ * its remotes and its tracker offer; null when there is none. Inside `step` or `onEnd` only: the
+ * answer changes.
+ */
+export const project = (id: string) => Effect.flatMap(WorkflowProjects, (all) => all.read(id));
+
+/**
+ * One answer that fits `returns` from a model with no tools: for text nobody vouches for, which
+ * then can only change the answer. `WITHOUT_TOOLS` bounds it. No project's daily limit counts it.
+ * Inside `step` or `onEnd` only.
+ */
+export const generate = <S extends Schema.Top>(request: GenerateRequest<S>) =>
+  Effect.flatMap(WorkflowProjects, (all) => {
+    checkOptions("generate", request, ["prompt", "returns", "models"]);
+    return all.generate(request);
+  });
 
 /**
  * This run's pictures, which its agents took in loop boxes: each one's step, the role that took

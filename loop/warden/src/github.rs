@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::config::GATE_CONTEXT;
 use crate::http::{self, Base};
+use crate::project::AppOnRepo;
 use crate::pulls::{
     CheckResult, MAX_SUITES, PAGE, PullRequest, Pulls, Required, encode_branch, parse_check_runs,
     parse_pull, parse_required, parse_statuses, suite_count,
@@ -101,6 +102,24 @@ pub const GATE_PERMISSIONS: &[(&str, &str)] = &[
     ("pull_requests", "read"),
     ("statuses", "write"),
 ];
+
+/// All that a project's agents and the gate ask of the App's installation on its repo, by name.
+pub fn setup_permissions(changes_ci: bool) -> BTreeMap<&'static str, &'static str> {
+    let mut wanted = BTreeMap::new();
+    let builders = if changes_ci {
+        BUILDER_CHANGING_CI
+    } else {
+        BUILDER
+    };
+    let roles = ROLES.iter().map(|(_, permissions)| *permissions);
+    for (name, level) in roles.chain([builders, GATE_PERMISSIONS]).flatten() {
+        let level_now = wanted.entry(*name).or_insert(*level);
+        if *level == "write" {
+            *level_now = level;
+        }
+    }
+    wanted
+}
 
 /// How long before it expires the gate stops using a token and mints another.
 const GATE_TOKEN_MARGIN: u64 = 10 * 60;
@@ -444,6 +463,65 @@ impl HttpGitHub {
         Ok((answer.status, value))
     }
 
+    /// One GET as the App itself, with its JWT: its status and its JSON body, null when it isn't
+    /// JSON.
+    fn app_get(&self, path: &str) -> Result<(u16, Value), String> {
+        let jwt = self.jwt(crate::server::unix_now())?;
+        let auth = bearer(&jwt)?;
+        let answer = http::call(
+            self.agent
+                .get(&self.api.join(path))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", auth.expose_str().unwrap_or_default())
+                .call(),
+            "GitHub",
+        )?;
+        let value = serde_json::from_slice(answer.body.expose()).unwrap_or(Value::Null);
+        Ok((answer.status, value))
+    }
+
+    /// The App, and its installation on `repo` if GitHub has one that isn't suspended. Only names
+    /// of the form GitHub gives them are kept from its answers.
+    pub fn on_repo(&self, repo: &RepoName) -> Result<AppOnRepo, String> {
+        let app = match self.app_get("/app")? {
+            (200, app) => app,
+            (status, _) => return Err(format!("GitHub answered HTTP {status} for the App")),
+        };
+        let (Some(id), Some(slug)) = (app["id"].as_u64(), app["slug"].as_str()) else {
+            return Err("GitHub's answer for the App has no id and name".into());
+        };
+        if !is_slug(slug) {
+            return Err("GitHub's name for the App isn't one".into());
+        }
+        let path = format!("/repos/{}/installation", repo.full());
+        let installation = match self.app_get(&path)? {
+            (404, _) => None,
+            (200, found) if !found["suspended_at"].is_null() => None,
+            (200, found) => {
+                let of = found["id"].as_u64().filter(|id| *id > 0);
+                let permissions = serde_json::from_value(found["permissions"].clone()).ok();
+                if found["app_id"].as_u64() != Some(id) {
+                    return Err("GitHub's answer names another App's installation".into());
+                }
+                Some(
+                    of.zip(permissions)
+                        .ok_or("GitHub's answer for the installation didn't parse")?,
+                )
+            }
+            (status, _) => {
+                return Err(format!(
+                    "GitHub answered HTTP {status} for the App's installation"
+                ));
+            }
+        };
+        Ok(AppOnRepo {
+            id,
+            slug: slug.to_owned(),
+            installation,
+        })
+    }
+
     fn repo_get(&self, repo: &str, path: &str) -> Result<Value, String> {
         match self.repo_call(repo, path, None)? {
             (200, value) => Ok(value),
@@ -545,28 +623,12 @@ impl Pulls for HttpGitHub {
         }
         // Read with the App's JWT, once: it never changes, and a JWT's calls aren't charged to
         // the installations' limit.
-        let jwt = self.jwt(crate::server::unix_now())?;
-        let auth = bearer(&jwt)?;
-        let answer = http::call(
-            self.agent
-                .get(&self.api.join("/app"))
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", auth.expose_str().unwrap_or_default())
-                .call(),
-            "GitHub",
-        )?;
-        drop(auth);
-        drop(jwt);
-        if answer.status != 200 {
-            return Err(format!(
-                "GitHub answered HTTP {} for the App",
-                answer.status
-            ));
-        }
-        let id = serde_json::from_slice::<Value>(answer.body.expose())
-            .ok()
-            .and_then(|app| app["id"].as_u64())
+        let app = match self.app_get("/app")? {
+            (200, app) => app,
+            (status, _) => return Err(format!("GitHub answered HTTP {status} for the App")),
+        };
+        let id = app["id"]
+            .as_u64()
             .filter(|id| *id > 0)
             .ok_or("GitHub's answer for the App has no id")?;
         Ok(*self.app_id.get_or_init(|| id))
@@ -605,6 +667,14 @@ fn holds_signature(text: &[u8], jwt: &[u8]) -> bool {
 /// nothing else. GitHub's were 40; its stateless ones, `ghs_<app>_<JWT>`, are about 520.
 fn is_token_text(text: &str) -> bool {
     (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// An App's name in its GitHub address.
+fn is_slug(text: &str) -> bool {
+    (1..=100).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Whether `text` holds something shaped like a GitHub token, by the prefixes GitHub gives them.

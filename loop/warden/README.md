@@ -304,6 +304,34 @@ At start the warden adds up the day from the log: allowed spends and reservation
 each settled reservation's `usage` counted in its place, and opens again the reservations of the
 last five hours, so a report after a restart still settles.
 
+## A project's setup
+
+```sh
+loop-warden project RUN --config FILE
+```
+
+reads whether the owner said Yes to setting up a project in a run of `loop-project-setup`, and prints
+the settings they said Yes to. `v3studio-project add RUN` (`loop/update/README.md`) runs it as
+`loop-warden`, before it changes a file. The command is a reader: it changes nothing, writes no
+record, and doesn't talk to the running warden. The Yes counts by the rules a merge's does (see "The
+owner's answers"), and only when all of these hold:
+
+- the run is one of `loop-project-setup`, and is `running` or `waiting`;
+- its step `setup` is a question of kind `project`, answered `Set up`, from a confirmed session, to
+  the asking V3 Studio has now;
+- the question's `data` is `settings` and `body` and nothing else, and the settings have every field
+  and no other, each of a form a card shows as written;
+- `body` is, to the letter, the text the warden writes for those settings: what you decide on in short
+  words, then every exact name;
+- they name at least `gate.reviewers` reviewers.
+
+The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
+tests read `tests/project-cards.json`, so a change to one alone fails.
+
+It prints one line of JSON: the `settings`, and the `app` as GitHub has it: its `id` and `slug`, its
+`installation` on the repo (null when it has none, or a suspended one), and the permissions it `lacks`
+there. On a No, or anything it can't read, it prints nothing, says why on stderr and exits 1.
+
 ## The config
 
 Credentials, spending and the gate need `--config FILE`, a JSON file only the warden's user can

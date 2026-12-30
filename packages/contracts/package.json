@@ -58,6 +58,7 @@
     "./ticketImport": "./src/ticketImport.ts",
     "./projectClone": "./src/projectClone.ts",
     "./projectTickets": "./src/projectTickets.ts",
+    "./projectSetup": "./src/projectSetup.ts",
     "./provider": "./src/provider.ts",
     "./providerInstance": "./src/providerInstance.ts",
     "./providerPolicy": "./src/providerPolicy.ts",

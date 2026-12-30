@@ -105,6 +105,7 @@ import * as WorkflowStore from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { END_LABEL, labelStart, stepLabelFields } from "./stepLabel.ts";
 import { WorkflowPictures } from "./WorkflowPictures.ts";
+import { WorkflowProjects } from "./WorkflowProjects.ts";
 
 const SWEEP_EVERY = Duration.seconds(15);
 const STOP_RETRY_EVERY = Duration.seconds(30);
@@ -231,6 +232,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   );
   // Steps read their run's pictures, and a picture kept or refused tells the run's watchers.
   const pictures = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowPictures));
+  const projects = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowProjects));
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -1889,6 +1891,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
     questionEnd,
+    projects,
     experiment: Effect.fn("WorkflowEngine.experiment")(function* (name, input) {
       const found = latest(name);
       return found === undefined

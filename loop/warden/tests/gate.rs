@@ -141,6 +141,7 @@ impl Runs for FakeStudio {
             .find(|s| s.name == name)
             .map(|step| StepRead {
                 workflow: run.workflow.clone(),
+                status: "running".into(),
                 step: step.clone(),
             }))
     }

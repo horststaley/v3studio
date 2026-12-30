@@ -1,6 +1,6 @@
 //! The box's config: `config.json` beside the installed binary, root's like the binary.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -34,6 +34,10 @@ pub struct Config {
     pub homes: Option<PathBuf>,
     pub providers: BTreeMap<String, Provider>,
     pub projects: Vec<Project>,
+    /// Images that are loaded here and that no project has yet, by a name to pick them by.
+    /// Nothing starts a box from one: `v3studio-project add` copies its images to a project's.
+    #[serde(default)]
+    pub workspaces: Vec<Workspace>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +81,14 @@ pub struct Project {
     pub repo: String,
     /// The image for each role a step may have, each pinned by digest. A step whose role has
     /// no image here starts no box.
+    pub images: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub name: String,
+    /// As a project's.
     pub images: BTreeMap<String, String>,
 }
 
@@ -204,10 +216,15 @@ impl Config {
             names::box_path(&project.checkout.to_string_lossy())
                 .map_err(|e| format!("projects[{i}].checkout: {e}"))?;
             names::repo(&project.repo).map_err(|e| format!("projects[{i}].repo: {e}"))?;
-            for (role, image) in &project.images {
-                names::role(role).map_err(|e| format!("projects[{i}].images: {e}"))?;
-                names::image(image).map_err(|e| format!("projects[{i}].images.{role}: {e}"))?;
+            check_images(&project.images).map_err(|e| format!("projects[{i}].images{e}"))?;
+        }
+        let mut taken = BTreeSet::new();
+        for (i, workspace) in self.workspaces.iter().enumerate() {
+            names::workspace(&workspace.name).map_err(|e| format!("workspaces[{i}].name: {e}"))?;
+            if !taken.insert(&workspace.name) {
+                return Err(format!("workspaces[{i}].name: another has it"));
             }
+            check_images(&workspace.images).map_err(|e| format!("workspaces[{i}].images{e}"))?;
         }
         Ok(())
     }
@@ -217,6 +234,14 @@ impl Config {
         let parent = worktree.parent()?;
         self.projects.iter().find(|p| p.worktrees == parent)
     }
+}
+
+fn check_images(images: &BTreeMap<String, String>) -> Result<(), String> {
+    for (role, image) in images {
+        names::role(role).map_err(|e| format!(": {e}"))?;
+        names::image(image).map_err(|e| format!(".{role}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The folder must be owned by `owner` and writable by no one else.
@@ -325,6 +350,39 @@ mod tests {
             ))
             .unwrap();
             assert!(config.validate().is_err(), "{name} was taken");
+        }
+    }
+
+    #[test]
+    fn a_named_workspace_is_one_a_project_could_have() {
+        let with = |workspaces: &str| {
+            let text = include_str!("../config.example.json").replacen(
+                r#""projects": ["#,
+                &format!(r#""workspaces": {workspaces}, "projects": ["#),
+                1,
+            );
+            serde_json::from_str::<Config>(&text)
+                .map_err(|e| e.to_string())
+                .and_then(|config| config.validate())
+        };
+        let image = format!("localhost/box@sha256:{}", "2".repeat(64));
+        let one =
+            |name: &str| format!(r#"{{"name": "{name}", "images": {{"builder": "{image}"}}}}"#);
+        assert_eq!(with("[]"), Ok(()));
+        assert_eq!(
+            with(&format!("[{}, {}]", one("c-gtk"), one("node"))),
+            Ok(())
+        );
+        assert!(with(&format!("[{}, {}]", one("node"), one("node"))).is_err());
+        for name in ["", "-a", "C", "a/b", "a b", "a_b", &"a".repeat(41)] {
+            assert!(with(&format!("[{}]", one(name))).is_err(), "{name:?}");
+        }
+        for bad in [
+            one("a").replace("sha256:2", "sha256:x"),
+            one("a").replace("builder", "root"),
+            one("a").replace(r#""images""#, r#""network": "host", "images""#),
+        ] {
+            assert!(with(&format!("[{bad}]")).is_err(), "{bad}");
         }
     }
 

@@ -447,7 +447,8 @@ jobs:
           set -o pipefail
           # The runner's trace writer can crash on surrogate pairs in test output.
           vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' \
-            --filter '!@t3tools/web' --filter '!@t3tools/scripts' test 2>&1 | python3 -u -c '
+            --filter '!@t3tools/web' --filter '!@t3tools/scripts' \
+            --filter '!@t3tools/loop-workflows' test 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
@@ -541,6 +542,33 @@ jobs:
 
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  test_loop:
+    name: Test Loop ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Test
+        run: vp run --filter @t3tools/loop-workflows test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # apps/server runs one test file at a time (`fileParallelism: false`), so its files are
   # spread over runners by recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
@@ -752,8 +780,10 @@ jobs:
 
       - name: Check the server's update command, in a container with systemd
         run: |
-          shellcheck -x loop/update/setup.sh loop/update/v3studio-update loop/update/tests/{update.sh,container.sh,npx,cargo}
+          shellcheck -x loop/update/setup.sh loop/update/v3studio-{update,project} \
+            loop/update/tests/{update.sh,project.sh,container.sh,npx,cargo}
           visudo --check --file loop/update/v3studio-update.sudoers
+          visudo --check --file loop/update/v3studio-project.sudoers
           sudo loop/update/tests/container.sh "$(command -v node)"
 
       # The image tests build the agent image for each role, downloading its pinned tools.
@@ -769,6 +799,15 @@ jobs:
           cargo test --locked --no-fail-fast
           shellcheck -x setup.sh home.sh proxy/log-room.sh image/git-credential-loop tests/browser-vm.sh tests/log-room.sh tests/home.sh
           bash setup.sh --dry-run "$USER" > /dev/null
+
+      - name: Check the command that adds a project, in a container with systemd
+        run: |
+          programs="$RUNNER_TEMP/programs"
+          mkdir "$programs"
+          cargo build --locked --manifest-path loop/warden/Cargo.toml
+          cp loop/warden/target/debug/loop-warden loop/boxes/proxy/target/debug/loop-proxy \
+            loop/boxes/target/debug/loop-box "$programs"
+          sudo loop/update/tests/container.sh "$(command -v node)" "$programs"
 
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners
   # may never pick a job up when short of capacity.
@@ -966,6 +1005,7 @@ jobs:
         test,
         test_scripts,
         test_web,
+        test_loop,
         test_server,
         rust,
         loop_box,

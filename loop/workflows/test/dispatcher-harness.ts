@@ -26,6 +26,7 @@ import {
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { issueReference, noteReference } from "../../../apps/server/src/workflows/runReferences.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import { WorkflowProjects } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import type { GitHubConfig } from "../lib/github.ts";
@@ -40,6 +41,8 @@ export interface Ticket {
   /** The state it is in, by the tracker's name for it: Done or Todo by default. */
   state?: string;
   labels: ReadonlyArray<string>;
+  /** The states it can have, where they aren't the usual ones. */
+  readonly states?: typeof STATES;
   /** Another V3 Studio project's ticket, as its link resolves. */
   readonly projectId?: string;
   /** In a team the project's account reaches but no binding of the project names. */
@@ -69,6 +72,7 @@ export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 /** The tracker's states, as Linear's: one it calls closed isn't always done or cancelled. */
 const STATES = [
   { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
   { category: "closed", name: "Duplicate" },
   { category: "closed", name: "Canceled" },
   { category: "closed", name: "Done" },
@@ -88,7 +92,7 @@ const detailOf = (ticket: Ticket) =>
       : { category: "open", name: ticket.state ?? "Todo" },
     labels: ticket.labels.map((name) => ({ name, color: null })),
     writable: true,
-    states: STATES,
+    states: ticket.states ?? STATES,
     comments: [],
   }) as unknown as IssueDetail;
 
@@ -143,6 +147,8 @@ export const world = (
     readonly paid?: unknown;
     /** Whether the loop's settings are saved, as in the app; else they are read from the file. */
     readonly saves?: boolean;
+    /** What this server has of projects and of models without tools; nothing by default. */
+    readonly projects?: WorkflowProjects["Service"];
     /** What the dispatcher replies to a message; "Noted." by default. */
     readonly replies?: (prompt: string) => string;
   } = {},
@@ -281,7 +287,19 @@ export const world = (
     ...unavailable,
     issues: {
       ...unavailable.issues,
-      list: () => Effect.succeed([]),
+      // The open tickets, for a setup that looks whether its first ticket is there.
+      list: (query) =>
+        Effect.succeed(
+          options.projects === undefined
+            ? []
+            : [...tracker.values()]
+                .filter(
+                  (ticket) =>
+                    !ticket.closed &&
+                    (query.labels ?? []).every((label) => ticket.labels.includes(label)),
+                )
+                .map(detailOf),
+        ),
       // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
       listPage: (query) =>
         Effect.succeed({
@@ -359,16 +377,16 @@ export const world = (
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
   /** The loop's settings saved in the app, kept across the test server's lives. */
   const settings = WorkflowSettings.memoryStore();
-  /** Changes the project's saved settings, for the test server's next life. */
-  const change = (fields: Record<string, Schema.Json>) =>
+  /** Changes a project's saved settings, or its switch, for the test server's next life. */
+  const change = (fields: Record<string, Schema.Json>, name = "example", on?: boolean) =>
     Effect.gen(function* () {
       const last = (yield* settings.latest).get("loop");
-      const entry = last?.values.entries["example"];
+      const entry = last?.values.entries[name];
       if (last === undefined || entry === undefined) {
         return yield* Effect.die(new Error("No settings are saved yet."));
       }
       const values = { ...entry.values, ...fields };
-      const entries = { ...last.values.entries, example: { ...entry, values } };
+      const entries = { ...last.values.entries, [name]: { on: on ?? entry.on, values } };
       yield* settings.insert(
         "loop",
         last.version,
@@ -438,6 +456,11 @@ export const world = (
           WorkflowEngine.layer(loaded).pipe(
             Layer.provide(Layer.succeed(WorkflowAgents, agents)),
             Layer.provide(Layer.succeed(WorkflowForge, forge)),
+            Layer.provide(
+              options.projects === undefined
+                ? Layer.empty
+                : Layer.succeed(WorkflowProjects, options.projects),
+            ),
             Layer.provide(database),
             Layer.provide(PlatformCrypto.layer),
             Layer.orDie,

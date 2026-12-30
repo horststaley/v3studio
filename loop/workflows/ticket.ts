@@ -44,6 +44,8 @@ import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as messages from "./lib/messages.ts";
 import { paidExperiments } from "./lib/paidExperiment.ts";
+import { projectProposal } from "./lib/projectProposal.ts";
+import { projectSetupWorkflow } from "./lib/projectSetup.ts";
 import * as proving from "./lib/proving.ts";
 import {
   LOOP,
@@ -1580,3 +1582,7 @@ paidExperiments();
 // it proposes and starts.
 dispatcherWorkflow(loop, WORKFLOW);
 dispatcherActions(loop, ticket);
+
+// Sets a project up for all of the above, on one Yes.
+projectProposal(loop);
+projectSetupWorkflow(loop);

@@ -1,0 +1,629 @@
+// What a project's setup may be, by rules: the choices there are, what is wrong with some, what
+// stands in the way of a setup, and what is picked with no model. No call to the world.
+import type { ProjectSettings } from "./projectCard.ts";
+import { cardProblems, DAILY, isFolder, MOST, showsAsWritten } from "./projectCard.ts";
+import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
+import type {
+  Choice,
+  Choices,
+  Facts,
+  Lists,
+  Model,
+  Note,
+  Problem,
+  Proposal,
+  Repository,
+  Server,
+} from "./projectSchemas.ts";
+
+const GUIDE = "https://github.com/horststaley/v3studio/blob/main/loop";
+export const WORKSPACE_GUIDE = `${GUIDE}/boxes/README.md#the-config`;
+const DAILY_USUAL = 20_000_000;
+
+type Proposed = Proposal["choices"];
+const byRules = <A>(value: A, why: string) => ({ value, why, by: "rules" as const });
+const sorted = (texts: ReadonlyArray<string>) => [...texts].toSorted();
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** A choice as two of them are compared: the order of checks and labels says nothing. */
+const plain = (choice: Choice, value: unknown) => {
+  if (choice === "checks" || choice === "labels") return sorted(value as ReadonlyArray<string>);
+  const model = (one: Model) => [
+    one.instanceId,
+    one.model,
+    (one.options ?? []).map(({ id, value }) => [id, value]).toSorted(),
+  ];
+  if (choice === "planner" || choice === "builder") return model(value as Model);
+  return choice === "reviewers" ? (value as ReadonlyArray<Model>).map(model) : value;
+};
+
+/** Whether the project's settings have a choice, and as it is here. */
+export const isHeld = (facts: Facts, choices: Choices, choice: Exclude<Choice, "firstTicket">) =>
+  facts.held[choice] !== undefined &&
+  same(plain(choice, facts.held[choice]), plain(choice, choices[choice]));
+
+export const serverOf = (facts: Facts): Server | undefined =>
+  "found" in facts.server ? facts.server.found : undefined;
+export const githubOf = (facts: Facts): Repository | undefined =>
+  "found" in facts.github ? facts.github.found : undefined;
+
+/** What each choice may be. */
+export const listsOf = (facts: Facts): Lists => {
+  const server = serverOf(facts);
+  const github = githubOf(facts);
+  return {
+    repos: facts.repos.values,
+    branches: github?.branches ?? [],
+    checks: sorted([
+      ...new Set([...(github?.checks ?? []).map(({ name }) => name), ...(facts.held.checks ?? [])]),
+    ]),
+    models: facts.models,
+    fewestReviewers: Math.max(2, server?.fewestReviewers ?? 2),
+    dailyUsdMicros: DAILY,
+    workspaces: server?.workspaces ?? [],
+    sites: server?.sites ?? [],
+    labels: facts.labels.values,
+    states: facts.states.values,
+  };
+};
+
+/** All of a setup: the choices, and what code works out beside them. */
+export const settingsOf = (facts: Facts, choices: Choices): ProjectSettings => ({
+  ...choices,
+  project: facts.project,
+  name: facts.name,
+  checkout: facts.root,
+  worktrees: facts.worktrees ?? "",
+  // One that is filed isn't filed again, so no card may say it is.
+  firstTicket: facts.filed ? null : choices.firstTicket,
+});
+
+/** Where a choice that is set already is changed. */
+const ON_THE_SERVER = new Set<Choice>([
+  "dailyUsdMicros",
+  "checks",
+  "buildersChangeChecks",
+  "workspace",
+  "sites",
+]);
+const allows = (allowed: ReadonlyArray<string> | null, model: string) =>
+  allowed === null ||
+  allowed.some((one) => (one.endsWith("*") ? model.startsWith(one.slice(0, -1)) : model === one));
+
+/** What is wrong with the choices, each with the choice it is about. */
+export const problemsOf = (facts: Facts, choices: Choices): ReadonlyArray<Problem> => {
+  const lists = listsOf(facts);
+  // What couldn't be read at all is said once, by `blockedIn`, and refutes no choice.
+  const [github, server] = [githubOf(facts), serverOf(facts)];
+  const found: Array<Problem> = [];
+  const need = (right: boolean, choice: Choice, text: string) => {
+    if (!right) found.push({ choice, text });
+  };
+  for (const [key, value] of Object.entries(facts.held)) {
+    const choice = key as Choice;
+    if (value === undefined || same(plain(choice, value), plain(choice, choices[choice]))) continue;
+    found.push({
+      choice,
+      text: `The project has another one already. A setup only adds, so change it ${
+        ON_THE_SERVER.has(choice) ? "by hand on the server" : "in the workflows' settings"
+      } first, or pick the one it has.`,
+    });
+  }
+  need(
+    unread(facts.repos) || lists.repos.includes(choices.repo),
+    "repo",
+    "The project's folder on this server has no remote for it.",
+  );
+  need(
+    github === undefined || lists.branches.includes(choices.base),
+    "base",
+    "GitHub has no such branch.",
+  );
+  const known = choices.checks.filter((check) => lists.checks.includes(check));
+  const first =
+    choices.checks.includes(FIRST_CHECK) &&
+    choices.buildersChangeChecks &&
+    (choices.firstTicket !== null || facts.filed) &&
+    lacksFirst(facts);
+  need(
+    github === undefined ||
+      choices.checks.every((check) => known.includes(check) || (check === FIRST_CHECK && first)),
+    "checks",
+    `Pick checks that ran here. Only one named ${FIRST_CHECK} may be new, when the builders may change the checks and a first ticket adds it.`,
+  );
+  need(
+    choices.firstTicket === null || facts.filed || github === undefined || lacksFirst(facts),
+    "firstTicket",
+    "The repository has checks already, so it needs no first ticket.",
+  );
+  for (const role of ["planner", "builder"] as const) {
+    need(
+      allows(lists.models[role].allowed, choices[role].model),
+      role,
+      `This server can't run ${choices[role].model} as the ${role}.`,
+    );
+  }
+  for (const [at, { model }] of choices.reviewers.entries()) {
+    need(
+      allows(lists.models.reviewers.allowed, model),
+      "reviewers",
+      `This server can't run reviewer ${at + 1}'s model.`,
+    );
+  }
+  need(
+    choices.reviewers.length >= lists.fewestReviewers,
+    "reviewers",
+    `Pick at least ${lists.fewestReviewers} reviewers.`,
+  );
+  need(
+    server === undefined || lists.workspaces.some(({ name }) => name === choices.workspace),
+    "workspace",
+    "This server has no such workspace.",
+  );
+  need(
+    server === undefined || lists.sites.some(({ name }) => name === choices.sites),
+    "sites",
+    "This server has no such list of sites.",
+  );
+  need(
+    choices.labels.every((label) => has(facts.labels, label)),
+    "labels",
+    facts.labels.problem === null
+      ? "The project's tracker has no such label."
+      : "Not all of the tracker's labels could be read, and this isn't one of those read.",
+  );
+  need(has(facts.states, choices.done), "done", "The project's tracker has no such state.");
+  need(
+    choices.started === null || has(facts.states, choices.started),
+    "started",
+    "The project's tracker has no such state.",
+  );
+  const shown = cardProblems(settingsOf(facts, choices)).map(({ choice, text }) => ({
+    choice: Object.hasOwn(choices, choice) ? choice : null,
+    text,
+  }));
+  // One word on each choice is enough: the first says the most.
+  const all = [...found, ...shown];
+  return all.filter(
+    (one, at) => one.choice === null || all.findIndex((each) => each.choice === one.choice) === at,
+  );
+};
+
+const accountOf = (repo: string) => repo.split("/")[0] ?? "";
+
+/** Whether a list couldn't be read at all. One that is `typed` was read, and has nothing in it. */
+export const unread = (list: Facts["labels"]) =>
+  !list.typed && list.problem !== null && list.values.length === 0;
+/** Whether the tracker has one of them, as far as can be told. */
+const has = (list: Facts["labels"], name: string) =>
+  list.typed || unread(list) || list.values.includes(name);
+/** Whether the tracker has the states chosen for its tickets, as far as can be told. */
+export const hasStates = (states: Facts["states"], { started, done }: Choices) =>
+  [started, done].every((state) => state === null || has(states, state));
+
+const UNNAMED = "Its checks on GitHub all have names that a card can't show.";
+/** Whether the check that a first ticket adds is still to come. */
+const lacksFirst = (facts: Facts) => {
+  const ran = githubOf(facts)?.checks;
+  if (ran === undefined) return false;
+  return facts.held.checks === undefined
+    ? ran.length === 0 && !unnamed(facts)
+    : facts.held.checks.includes(FIRST_CHECK) && !ran.some(({ name }) => name === FIRST_CHECK);
+};
+/** Whether it has checks, and none that can be picked. */
+const unnamed = (facts: Facts) => {
+  const github = githubOf(facts);
+  return (
+    github !== undefined &&
+    github.checks.length === 0 &&
+    github.unshown > 0 &&
+    facts.held.checks === undefined
+  );
+};
+
+/** What must be put right before a setup can start. */
+export const blockedIn = (facts: Facts): ReadonlyArray<Note> => {
+  const found: Array<Note> = [];
+  const { repo } = facts;
+  const stop = (stops: boolean, note: Note) => {
+    if (stops) found.push(note);
+  };
+  if (facts.list !== null) found.push(facts.list);
+  if ("problem" in facts.server) found.push(facts.server.problem);
+  else {
+    const { workspaces, sites, fewestReviewers, confirmed } = facts.server.found;
+    stop(fewestReviewers === null || !confirmed, {
+      text: "The server knows no device of yours that can say Yes to a merge or a setup.",
+      todo: "Set merging up on the server first.",
+      url: `${GUIDE}/warden/README.md#the-config`,
+    });
+    stop((fewestReviewers ?? 0) > MOST.reviewers, {
+      text: `The server wants ${fewestReviewers} reviewers of each change, and a setup can have ${MOST.reviewers}.`,
+      todo: "Lower that number in the warden's settings on the server, or set the project up by hand.",
+      url: BY_HAND,
+    });
+    stop(workspaces.length === 0, {
+      text: "The server has no workspace for agents.",
+      todo: "Build one and name it in the server's settings for boxes.",
+      url: WORKSPACE_GUIDE,
+    });
+    stop(sites.length === 0, {
+      text: "The server has no list of sites that agents may reach.",
+      todo: "Add one to the server's settings for boxes.",
+      url: `${GUIDE}/boxes/README.md#the-proxys-config`,
+    });
+  }
+  if (unread(facts.repos)) {
+    stop(true, {
+      text: "The remotes of the project's folder on this server couldn't be read.",
+      todo: "Check that the folder is there and is a git repository. Then look again.",
+    });
+  } else if (repo === null && facts.repos.values.length > 0) {
+    stop(true, {
+      text: "The repository has a name on GitHub that a card can't show.",
+      todo: "Rename it there to letters, digits, dots and dashes, and change the address of the clone's remote to that.",
+    });
+  } else if (repo === null) {
+    stop(true, {
+      text: "The project's folder on this server has no remote on GitHub.",
+      todo: "Publish it there from the project's page. If it is there already, give its clone a remote at github.com.",
+    });
+  } else {
+    if ("problem" in facts.github) found.push(facts.github.problem);
+    else {
+      const github = facts.github.found;
+      stop(github.archived, {
+        text: `${repo} is archived on GitHub, so nothing can change in it.`,
+        todo: "Take it out of the archive first.",
+        url: `https://github.com/${repo}/settings`,
+      });
+      stop(github.name !== repo, {
+        text: showsAsWritten(github.name, 140)
+          ? `GitHub calls the repository ${github.name} now.`
+          : "The repository has another name on GitHub now, one that a card can't show.",
+        todo: "Change the address of the clone's remote on the server to the new name.",
+      });
+      stop(github.branches.length === 0, {
+        text: "Its branches on GitHub all have names that a card can't show.",
+        todo: "Make one with a name of letters, digits, dots and dashes, or rename one to that.",
+        url: `https://github.com/${repo}/branches`,
+      });
+      stop(unnamed(facts), {
+        text: UNNAMED,
+        todo: "Give one a name of letters, digits and spaces, in the file that defines it.",
+        url: `https://github.com/${repo}/actions`,
+      });
+      stop(github.empty && facts.clone.commits, {
+        text: "The project has commits on this server, and none on GitHub.",
+        todo: "Push them there first, from the project's page.",
+      });
+    }
+    if ("problem" in facts.app) {
+      // An App isn't sent on to a repository's new name, so then the name is all there is to say.
+      const renamed = (githubOf(facts)?.name ?? repo) !== repo;
+      if (!renamed && facts.app.problem.text !== facts.list?.text) found.push(facts.app.problem);
+    } else {
+      const { account } = facts.app.found;
+      stop(account !== accountOf(repo), {
+        text: `The workflows can only work in repositories of ${account} on GitHub.`,
+        todo: `Move the repository there, or install the workflows' GitHub App for ${accountOf(repo)} and change it in their settings on the server.`,
+        url: `${GUIDE}/workflows/README.md#setting-it-up`,
+      });
+    }
+    stop(facts.taken !== null, {
+      text: `Another project here uses ${repo} already, and only one can.`,
+      todo: "Pick that one, or take the repository out of its settings first.",
+    });
+  }
+  stop(facts.ownBriefs, {
+    text: "The project has instructions for its agents already that no setup wrote, and they stay.",
+    todo: "Set by hand what it still lacks.",
+    url: BY_HAND,
+  });
+  stop(!facts.clone.there, {
+    text: "The project's folder on this server isn't a clone of its repository.",
+    todo: "Clone it and add that folder as the project.",
+  });
+  stop(facts.worktrees === null || !isFolder(facts.worktrees) || !isFolder(facts.root), {
+    text: "The project's folder on this server, or the one for its worktrees, has a name that a card can't show.",
+    todo: "Move it to one with letters, digits, dots and dashes only.",
+  });
+  stop(facts.worktrees !== null && facts.root.startsWith(`${facts.worktrees}/`), {
+    text: "The project's folder on this server lies in the folder of its own worktrees.",
+    todo: "Move it out of there first.",
+  });
+  if (unread(facts.labels)) {
+    found.push({
+      text: "Its tickets can't be read, so nothing could be picked up.",
+      todo: "Connect the project to its ticket tracker in V3 Studio.",
+    });
+  } else {
+    stop(unread(facts.states), {
+      text: "The states its tickets can have can't be read.",
+      todo: "If it has no ticket yet, add one, since the tracker names them only with a ticket. Then look again.",
+    });
+  }
+  return found;
+};
+
+/** What the project can't do yet once it is set up so. */
+export const notYetIn = (
+  facts: Facts,
+  picked: { readonly base: string | null; readonly workspace: string | null },
+): ReadonlyArray<Note> => {
+  const github = githubOf(facts);
+  const server = serverOf(facts);
+  const workspace = server?.workspaces.find(({ name }) => name === picked.workspace);
+  const rules = `https://github.com/${facts.repo}/settings/rules`;
+  return [
+    ...(github !== undefined && !github.admin
+      ? [
+          {
+            text: "GitHub's branch rules can't be set from here: this server's sign-in isn't an administrator of the repository.",
+            todo: "Let it be one, or set the rules there by hand after the setup.",
+            url: rules,
+          },
+        ]
+      : []),
+    ...(github !== undefined && picked.base !== null && github.defaultBranch !== picked.base
+      ? [
+          {
+            text: `Only ${picked.base} gets branch rules. Its agents could change ${
+              showsAsWritten(github.defaultBranch) ? github.defaultBranch : "the default branch"
+            } on GitHub.`,
+            todo: "Add a rule for that branch there.",
+            url: rules,
+          },
+        ]
+      : []),
+    ...(github !== undefined && github.unshown > 0 && github.checks.length > 0
+      ? [
+          {
+            text: "Some of its checks have names that a card can't show, so no merge waits for them.",
+            todo: "Give them names of letters, digits and spaces, in the files that define them.",
+          },
+        ]
+      : []),
+    ...(workspace !== undefined && !workspace.roles.includes("dispatcher")
+      ? [{ text: `It can't have a dispatcher: ${workspace.name} has no box for one.` }]
+      : workspace !== undefined && server?.homes === false
+        ? [
+            {
+              text: "A dispatcher of it would keep no files from one run to the next: the server has no homes for them.",
+            },
+          ]
+        : []),
+    { text: "Nothing here checks it on a phone or a Mac." },
+  ];
+};
+
+const firstTicket = (repo: string, empty: boolean) => ({
+  title: `Add the ${FIRST_CHECK} check`,
+  body: `${repo} needs a check named ${FIRST_CHECK} on GitHub, and nothing can merge until it passes.
+
+Add a GitHub Actions workflow with one job named ${FIRST_CHECK}. It runs on every pull request, builds the project and runs its tests, and fails when either fails.
+${
+  empty
+    ? "\nThe repository is empty but for its README. Until there is code, let the job check that the README is there.\n"
+    : "\nIf the project has no tests yet, let the job build it, and say so in the pull request.\n"
+}
+Done when the check ${FIRST_CHECK} passes on this ticket's own pull request.`,
+});
+
+/** What every agent is told when no model could draft it. */
+const instructionsFor = (repo: string, checks: ReadonlyArray<string>, first: boolean) =>
+  [
+    `This is ${repo}.`,
+    "Before you change anything, read its README and its own instructions for agents, if it has some.",
+    ...(first
+      ? [`It has no checks on GitHub until the first ticket adds the one named ${FIRST_CHECK}.`]
+      : checks.length === 0
+        ? []
+        : [
+            `These checks on GitHub must pass before a merge: ${checks.join("; ")}. Run what they run before you push.`,
+          ]),
+  ].join("\n");
+
+const usual = (values: ReadonlyArray<string>, first: ReadonlyArray<RegExp>) => {
+  for (const pattern of first) {
+    const found = values.find((value) => pattern.test(value) && showsAsWritten(value));
+    if (found !== undefined) return found;
+  }
+  return null;
+};
+
+/** What the rules pick, before what a model drafts and what was chosen before. */
+const rulesPick = (facts: Facts): Proposed => {
+  const lists = listsOf(facts);
+  const server = serverOf(facts);
+  const github = githubOf(facts);
+  const { repo } = facts;
+  const why = "Nothing could be read to pick it from.";
+  const base = github?.base ?? null;
+  const there = base !== null && lists.branches.includes(base);
+
+  const others = Object.entries(server?.dailyUsdMicros ?? {}).filter(
+    ([id, micros]) =>
+      id !== facts.project && micros >= DAILY.min && micros <= DAILY.max && micros % 10_000 === 0,
+  );
+  const lowest = others.map(([, micros]) => micros).toSorted((a, b) => a - b)[0];
+  const daily = lowest ?? DAILY_USUAL;
+  const dollars = `$${(daily / 1_000_000).toFixed(2).replace(/\.00$/, "")} a day`;
+
+  const ran = github?.checks ?? [];
+  const always = ran.filter(({ everywhere }) => everywhere);
+  const actions = always.filter((check) => check.actions);
+  const pick = (actions.length > 0 ? actions : always).map(({ name }) => name).slice(0, 20);
+  const first = lacksFirst(facts);
+  const checks = first ? [FIRST_CHECK] : pick;
+  const many =
+    github?.pulls === 1
+      ? "the newest pull request"
+      : `the ${github?.pulls ?? 0} newest pull requests`;
+
+  const { planner, builder, reviewers } = facts.models;
+  const models = "The model your other project uses for it.";
+  const none = "No project here has one yet, so pick it yourself.";
+  const known = (list: Lists["models"]["builder"]) =>
+    list.known.find(({ model }) => allows(list.allowed, model));
+  const builds = known(builder);
+  const plans =
+    known(planner) ?? (builds && allows(planner.allowed, builds.model) ? builds : undefined);
+  const reviews = reviewers.known.filter(
+    (one, at) =>
+      allows(reviewers.allowed, one.model) &&
+      reviewers.known.findIndex(({ model }) => model === one.model) === at,
+  );
+  const enough = reviews.length >= lists.fewestReviewers;
+
+  const label = facts.labels.typed ? "loop" : usual(facts.labels.values, [/^loop$/i]);
+  const done = facts.states.typed
+    ? "Done"
+    : usual(facts.states.values, [/^done$/i, /^(?:completed|merged|closed)$/i]);
+  const started = usual(facts.states.values, [
+    /^in progress$/i,
+    /^(?:started|doing|in development)$/i,
+  ]);
+
+  const listed = lists.sites.toSorted(
+    (a, b) =>
+      (server?.projects ?? []).filter(({ sites }) => sites === b.name).length -
+      (server?.projects ?? []).filter(({ sites }) => sites === a.name).length,
+  );
+  const only = lists.workspaces.length === 1 ? lists.workspaces[0]?.name : undefined;
+  return {
+    repo: byRules(repo, repo === null ? why : "The project's repository on GitHub."),
+    base: byRules(
+      there ? base : null,
+      github === undefined
+        ? why
+        : there
+          ? github.defaultBranch === base
+            ? "GitHub's default branch."
+            : "The branch the project's settings name."
+          : "GitHub's default branch has a name that can't be shown safely, so pick another.",
+    ),
+    dailyUsdMicros: byRules(
+      daily,
+      lowest === undefined
+        ? `${dollars} is a usual start. You can change it later on the server.`
+        : `${dollars}, as your other project has.`,
+    ),
+    checks:
+      github === undefined
+        ? byRules(null, why)
+        : first
+          ? byRules(checks, `It has no checks yet. The first ticket adds one named ${FIRST_CHECK}.`)
+          : checks.length === 0
+            ? byRules(
+                null,
+                unnamed(facts)
+                  ? UNNAMED
+                  : "None of its checks ran every time, so pick those that must pass.",
+              )
+            : byRules(
+                checks,
+                github.pulls === 0
+                  ? `They ran on ${there ? base : "GitHub's default branch"}. Look whether they run on pull requests too.`
+                  : `They ran on ${many}.`,
+              ),
+    buildersChangeChecks: byRules(
+      first,
+      first
+        ? "A builder has to add the first check. You see each such change before you say Yes to it."
+        : github === undefined
+          ? "Builders shouldn't loosen a project's checks."
+          : "It has checks already, and builders shouldn't loosen them.",
+    ),
+    planner: byRules(plans ?? null, plans === undefined ? none : models),
+    builder: byRules(builds ?? null, builds === undefined ? none : models),
+    reviewers: byRules(
+      enough ? reviews.slice(0, Math.max(2, lists.fewestReviewers)) : null,
+      enough
+        ? "The models your other project uses for it, each a different one."
+        : `Your other projects have too few to take over: pick at least ${lists.fewestReviewers}, each on a different model.`,
+    ),
+    workspace: byRules(
+      only ?? null,
+      only === undefined
+        ? "No model could look which one fits, so pick it yourself."
+        : "The only one on this server. No model could look whether it fits.",
+    ),
+    sites: byRules(
+      listed[0]?.name ?? null,
+      listed[0] === undefined ? why : "The list most of your projects use.",
+    ),
+    labels: byRules(
+      label === null ? null : [label],
+      label === null
+        ? unread(facts.labels)
+          ? why
+          : facts.labels.problem === null
+            ? "The tracker has no label named loop. Add one there, or pick another."
+            : "Not all of the tracker's labels could be read, and none of those read is named loop."
+        : "Only tickets with this label are worked on.",
+    ),
+    started: byRules(
+      started,
+      started === null
+        ? unread(facts.states)
+          ? why
+          : "No state of the tracker is clearly the one for work that started, so a ticket stays where it is."
+        : "The tracker's state for work that started.",
+    ),
+    done: byRules(
+      done,
+      done === null
+        ? unread(facts.states)
+          ? why
+          : "No state of the tracker is clearly the one for finished work, so pick it yourself."
+        : "The tracker's state for finished work.",
+    ),
+    instructions: byRules(
+      repo === null ? null : instructionsFor(repo, checks, first),
+      "No model could draft them, so these only say where to look.",
+    ),
+    firstTicket: byRules(
+      first && repo !== null && !facts.filed ? firstTicket(repo, github?.empty === true) : null,
+      facts.filed
+        ? "It is filed already."
+        : first
+          ? "Without a check nothing can merge."
+          : github === undefined
+            ? why
+            : "It has checks already, so it needs none.",
+    ),
+  };
+};
+
+export const LAST_TIME = "You chose this last time.";
+
+/**
+ * All choices filled in: what the project's settings have, else what the last setup got its Yes
+ * for, else what a model drafted, else what the rules pick.
+ */
+export const choicesFor = (
+  facts: Facts,
+  kept: Choices | undefined,
+  drafted: Partial<Proposed>,
+): Proposed => {
+  const gone = new Set(
+    kept === undefined ? [] : problemsOf(facts, kept).map(({ choice }) => choice),
+  );
+  const fresh: Proposed = { ...rulesPick(facts), ...drafted };
+  return Object.fromEntries(
+    Object.entries(fresh).map(([name, own]) => {
+      const choice = name as Choice;
+      if (choice === "firstTicket" && facts.filed) return [name, own];
+      const held = choice === "firstTicket" ? undefined : facts.held[choice];
+      const last = kept?.[choice];
+      if (held !== undefined) {
+        const again = kept !== undefined && same(plain(choice, held), plain(choice, last));
+        return [name, byRules(held, again ? LAST_TIME : "The project has this already.")];
+      }
+      if (kept === undefined) return [name, own];
+      return gone.has(choice)
+        ? [name, { ...own, why: `What you chose last time isn't possible any more. ${own.why}` }]
+        : [name, byRules(last, LAST_TIME)];
+    }),
+  ) as Proposed;
+};

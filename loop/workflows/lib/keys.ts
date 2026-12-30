@@ -126,6 +126,9 @@ export const dispatcherCloses = (projectId: string) => `loop/dispatcher-closes/$
 /** The pool a project's starts and closes take turns in, so no run starts of a ticket being closed. */
 export const dispatcherTurns = (projectId: string) => `loop-dispatcher-start/${projectId}`;
 
+/** The pool a project's setups take turns in, so two at once don't both add what neither found. */
+export const projectSetupTurns = (projectId: string) => `loop-project-setup/${projectId}`;
+
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
 
@@ -168,3 +171,9 @@ export const dispatcherApproval = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
 ) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;
+
+/** What a project's last setup was given its Yes for, until all of it is done. */
+export const projectSetup = (project: string) => `loop/project-setup/${project}/`;
+
+/** The first ticket a project's setup filed. */
+export const projectFirstTicket = (project: string) => `loop/project-first-ticket/${project}/`;

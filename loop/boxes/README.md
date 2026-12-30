@@ -690,7 +690,7 @@ boxed projects' checkouts outside the home takes the home out of that, but not t
 
 `config.json` beside the installed binary, `/usr/local/libexec/loop-box/config.json`: a regular
 file owned by root and writable by no one else, in a folder that is the same. Either half refuses
-to start otherwise. `config.example.json` shows every field but `homes`.
+to start otherwise. `config.example.json` shows every field but `homes` and `workspaces`.
 
 - `agent_user`, `warden_socket`, `proxy_socket`, `sudo`, `podman`: as installed.
 - `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
@@ -705,6 +705,26 @@ to start otherwise. `config.example.json` shows every field but `homes`.
   (`owner/name`, as the warden's policies name it) and `images`, the image for each role
   (`builder`, `reviewer`, `dispatch`, `dispatcher`), pinned by digest (`name@sha256:…`). A role with no image
   starts no box. Podman pulls a missing image as `loop-agent`.
+
+- `workspaces`: optional, images that are loaded here and that no project has yet, for
+  `v3studio-project` (`loop/update/README.md`) to give a new one: each a `name` (small letters, digits
+  and `-`) and its `images`, as a project's. Of two with the same images, only the first is offered. No box
+  starts from this list itself.
+
+To offer a new workspace, build and load its images as `loop-agent` ("The image"), then add it as root:
+
+```json
+"workspaces": [
+  {
+    "name": "c-gtk",
+    "images": { "builder": "localhost/c-gtk-builder@sha256:…", "reviewer": "localhost/c-gtk-reviewer@sha256:…" }
+  }
+]
+```
+
+`/usr/local/libexec/loop-box/loop-box check FILE` says whether a file you own is a config the launcher
+takes, and `loop-proxy --check FILE` the same of the proxy's, as its user. Nothing restarts for a new
+workspace: the launcher reads its config for each box.
 
 Paths that reach podman's options hold only letters, digits and `/ . _ + @ -`, so none can split
 an option.

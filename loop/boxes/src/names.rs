@@ -158,6 +158,19 @@ pub fn branch(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A workspace's name. With no `/` in it, it's never a project's repo.
+pub fn workspace(value: &str) -> Result<(), String> {
+    let ok = (1..=40).contains(&value.len())
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        return Err("must be 1 to 40 small letters, digits and -".into());
+    }
+    Ok(())
+}
+
 /// An image pinned by digest, `registry/path@sha256:<64 hex>`, with no tag.
 pub fn image(value: &str) -> Result<(), String> {
     let refuse = || Err("must be an image pinned by digest, name@sha256:<64 hex>".into());

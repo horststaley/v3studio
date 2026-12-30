@@ -204,7 +204,7 @@ impl Config {
         }))
     }
 
-    fn app(&self) -> Result<HttpGitHub, String> {
+    pub(crate) fn app(&self) -> Result<HttpGitHub, String> {
         let key = read_private(&self.github.private_key)?;
         HttpGitHub::new(
             Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?,
@@ -215,7 +215,7 @@ impl Config {
         .map_err(|why| format!("{}: {why}", self.github.private_key.display()))
     }
 
-    fn studio(&self) -> Result<HttpStudio, String> {
+    pub(crate) fn studio(&self) -> Result<HttpStudio, String> {
         Ok(HttpStudio::new(
             Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
             read_token(&self.studio.token)?,
