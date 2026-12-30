@@ -2,6 +2,7 @@
 //! `loop-warden phone` writes, run by root. A phone is added by the code it shows, which the warden
 //! works out from the key itself, so V3 Studio, which passes the keys on, can't have another one added.
 
+use std::ffi::CStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -232,11 +233,21 @@ fn shown(name: &str) -> String {
         .collect()
 }
 
-/// This server's name, as a phone shows and signs it: the kernel's own host name.
+/// This server's name, as a phone shows and signs it: the kernel's own host name. Asked for with a
+/// system call, as the service has no `/proc/sys` (`ProcSubset=pid`).
 pub fn server_name() -> Result<String, String> {
-    const AT: &str = "/proc/sys/kernel/hostname";
-    let name = fs::read_to_string(AT).map_err(|e| format!("{AT}: {e}"))?;
-    Ok(name.trim_end_matches('\n').to_owned())
+    let mut name = [0u8; 256];
+    // SAFETY: `name` is writable for the length given, less the zero that stays at its end.
+    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } != 0 {
+        let why = std::io::Error::last_os_error();
+        return Err(format!("this server's host name: {why}"));
+    }
+    CStr::from_bytes_until_nul(&name)
+        .ok()
+        .and_then(|name| name.to_str().ok())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "this server's host name isn't text".to_owned())
 }
 
 #[cfg(test)]
@@ -263,6 +274,13 @@ mod tests {
 
     fn code(which: &str) -> String {
         shared()[which]["code"].as_str().unwrap().into()
+    }
+
+    #[test]
+    fn the_server_s_name_is_the_kernel_s_host_name() {
+        // Here, unlike in the service, the kernel shows it as a file too.
+        let kernel = fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        assert_eq!(server_name(), Ok(kernel.trim_end().to_owned()));
     }
 
     #[test]

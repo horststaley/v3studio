@@ -716,7 +716,7 @@ from it. A question of another kind is answered as ever, and a signature on it i
 
 **What is signed.** All of this, in this order, as the warden itself read it from the question:
 
-1. the server's name, which is the kernel's host name;
+1. the server's name, which is the kernel's host name (after a change of it, restart V3 Studio and the warden);
 2. the run's id;
 3. the question's name;
 4. the question's asking;
