@@ -211,6 +211,6 @@ function EnvironmentLogins({
 async function shareFile(text: string): Promise<void> {
   const file = new File(Paths.cache, LOGIN_FILE_NAME);
   file.create({ overwrite: true });
-  file.write(text);
+  await file.write(text);
   await Sharing.shareAsync(file.uri, { mimeType: "application/octet-stream" });
 }
