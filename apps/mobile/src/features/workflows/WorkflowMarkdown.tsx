@@ -62,6 +62,8 @@ export function WorkflowMarkdown(props: {
         ...(props.tone === "input" ? { dividerColor: line, quoteMarkerColor: line } : {}),
       }}
       localFileLinks={false}
+      // What a question's Yes covers shows whole.
+      wrapTextFences={props.tone === "input"}
       // A held-back picture shows as the bar that loads it, not as the empty box it would fill;
       // null leaves one that may load to the native view.
       serverFetchesImage={() => true}
