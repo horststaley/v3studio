@@ -23,7 +23,18 @@ const change = (dbPath: string, make: (db: NodeSqlite.DatabaseSync) => void) =>
 export const addThread = (
   dbPath: string,
   project: string,
-  { id, title, text }: { readonly id: string; readonly title: string; readonly text: string },
+  {
+    id,
+    title,
+    text,
+    minutes = 1500,
+  }: {
+    readonly id: string;
+    readonly title: string;
+    readonly text: string;
+    /** How long ago it was written to. */
+    readonly minutes?: number;
+  },
 ) =>
   Effect.flatMap(clock, (minutesAgo) =>
     change(dbPath, (db) => {
@@ -38,15 +49,15 @@ export const addThread = (
         title,
         '{"instanceId":"claudeAgent","model":"claude-opus-5-6"}',
         `${id}-turn`,
-        minutesAgo(1500),
-        minutesAgo(1500),
-        minutesAgo(1499),
+        minutesAgo(minutes),
+        minutesAgo(minutes),
+        minutesAgo(minutes - 1),
       );
       db.prepare(
         `INSERT INTO projection_thread_messages (
            message_id, thread_id, turn_id, role, text, is_streaming, created_at, updated_at
          ) VALUES (?, ?, ?, 'user', ?, 0, ?, ?)`,
-      ).run(`${id}-0`, id, `${id}-turn`, text, minutesAgo(1500), minutesAgo(1500));
+      ).run(`${id}-0`, id, `${id}-turn`, text, minutesAgo(minutes), minutesAgo(minutes));
     }),
   );
 

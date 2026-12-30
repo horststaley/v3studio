@@ -113,6 +113,8 @@ export const startDemo = Effect.fn("startDemo")(
       id: "orders",
       title: "Sort the open orders",
       text: "Please go through the shop's open orders and tell me what is late.",
+      // Below the seed order, which an open Duo's list has no room for further down.
+      minutes: 1510,
     });
     yield* serve;
     yield* askForLogin(dbPath);
@@ -143,9 +145,11 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    yield* askedLast(dbPath, "setup").pipe(
-      Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
-    );
+    for (const name of ["login", "key", "setup"]) {
+      yield* askedLast(dbPath, name).pipe(
+        Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
+      );
+    }
 
     return {
       address: `127.0.0.1:${port}`,

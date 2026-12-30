@@ -1,24 +1,30 @@
 [
   {
     "name": "yes-login",
-    "press": ["control:Needs you", "Let an agent sign in"],
+    "press": ["control:Workflows", "Sign in to shop.example.com"],
     "shows": "Site: shop.example.com"
   },
   {
+    "name": "yes-sign-on",
+    "press": ["control:Settings", "control:Sharing & access", "control:Sign with this phone"],
+    "shows": "This phone's code",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
     "name": "yes-login-choices",
-    "press": ["control:Needs you", "Let an agent sign in"],
+    "press": ["control:Workflows", "Sign in to shop.example.com"],
     "shows": "control:Yes, for this thread",
-    "on": ["duo-open-turned"]
+    "on": ["duo-folded", "pro-upright"]
   },
   {
     "name": "yes-login-thread",
     "press": ["control:Chats", "Sort the open orders"],
     "shows": "Let an agent sign in",
-    "on": ["duo-open", "pro-upright"]
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
   },
   {
     "name": "yes-key",
-    "press": ["control:Needs you", "Give the MCP server"],
+    "press": ["control:Workflows", "A key for api.weather.example"],
     "shows": "Site: api.weather.example"
   },
   {
