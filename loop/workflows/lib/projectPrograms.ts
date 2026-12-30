@@ -194,6 +194,8 @@ export const add = async (runId: string, now = false): Promise<Added> => {
   return { end: "failed", reached: why === refusal, why };
 };
 
+/** In the words of `packages.sh`: alone when a download failed, or after its time limit. */
+export const NO_ARCHIVE = "Ubuntu's archive couldn't be read";
 /** Why no workspace could be built, in the words of `packages.sh`, else the command's own. */
 const notBuilt = (all: string) =>
   [...all.matchAll(/^packages\.sh: (.+)$/gm)].at(-1)?.[1] ??

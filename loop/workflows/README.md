@@ -975,8 +975,9 @@ its folder.
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
 
 1. **Its workspace,** if you picked packages for it: root's `v3studio-project build` has it built and tried
-   (`loop/boxes/README.md`, "A project's own packages"). If that fails, nothing changes, and the part says
-   why, with the package if it was one.
+   (`loop/boxes/README.md`, "A project's own packages"). If only Ubuntu's archive doesn't answer, it waits
+   five minutes and builds again by itself, three times at most, on the same Yes. If it fails, nothing
+   changes, and the part says why, with the package if it was one.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
    adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
    agent is at work, for a day or so if it has to.

@@ -18,14 +18,18 @@ ARG BOX
 FROM ${BOX} AS snapshot
 COPY image/browser/pins /usr/local/share/loop-box/browser-pins
 # apt reads Ubuntu's archive as the pinned snapshot has it, which it checks against the
-# snapshot's signed index, so a rebuild gets the same packages.
+# snapshot's signed index, so a rebuild gets the same packages. It tries a failed download again after
+# 1, 2, 4 and at most 30 seconds: 14 times waits out about five minutes. With its own timeout of 30
+# seconds, an archive that never answers would take it most of an hour.
 RUN set -eu; . /usr/local/share/loop-box/browser-pins; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
     printf '%s\n' 'Types: deb' \
       "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
       'Suites: noble noble-updates noble-security' 'Components: main universe' \
       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
-      > /etc/apt/sources.list.d/ubuntu-snapshot.sources
+      > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    printf '%s\n' 'Acquire::Retries "14";' 'Acquire::https::Timeout "5";' \
+      > /etc/apt/apt.conf.d/80-ubuntu-snapshot
 
 FROM ${BOX} AS fetch
 COPY image/browser/pins /usr/local/share/loop-box/browser-pins
