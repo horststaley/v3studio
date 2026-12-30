@@ -75,7 +75,6 @@ const bench = (
   const layer = McpToolAccess.HandlersLayer.layer(LoginsHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        McpToolAccessTestkit.liveThreadsLayer,
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("environment:logins"),
           requestNamespace: "thread:logins",
@@ -202,350 +201,355 @@ const quiet = (value: unknown) => {
   for (const secret of [PASSWORD, CODE]) expect(text).not.toContain(secret);
 };
 
-it.effect("lists the logins and the thread's tabs, and says when there is no store", () =>
-  Effect.gen(function* () {
-    expect(yield* call({}).pipe(Effect.provide(bench().layer))).toEqual({
-      logins: [
-        {
+// One set of threads for all, since it takes the longest to make.
+it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
+  it.effect("lists the logins and the thread's tabs, and says when there is no store", () =>
+    Effect.gen(function* () {
+      expect(yield* call({}).pipe(Effect.provide(bench().layer))).toEqual({
+        logins: [
+          {
+            login: 3,
+            name: "Garden shop",
+            sites: SHOP.sites,
+            userName: SHOP.userName,
+            hasCode: true,
+          },
+        ],
+        tabs: [{ tabId: TAB, url: "https://shop.example/login" }],
+      });
+      const none = bench({ logins: { store: "missing", logins: [] } });
+      expect(yield* call({}).pipe(Effect.provide(none.layer))).toMatchObject({
+        logins: [],
+        text: "This server has no store of logins.",
+      });
+    }),
+  );
+
+  it.effect("asks with the card's exact parts, and types the login on a Yes", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({ answer: "yes" });
+      const result = yield* use().pipe(Effect.provide(layer));
+      expect(result).toMatchObject({ done: true });
+      expect(result.text).toContain("Typed the user name, password and code.");
+      const target = { tab: TAB };
+      expect(seen.started).toHaveLength(1);
+      expect(seen.started[0]).toMatchObject({
+        workflow: "loop-login",
+        use: {
           login: 3,
           name: "Garden shop",
-          sites: SHOP.sites,
-          userName: SHOP.userName,
-          hasCode: true,
+          user_name: SHOP.userName,
+          site: "shop.example",
+          reason: REASON,
+          thread: THREAD,
+          thread_title: THREAD,
+          project: "Garden tools",
+          target,
         },
-      ],
-      tabs: [{ tabId: TAB, url: "https://shop.example/login" }],
-    });
-    const none = bench({ logins: { store: "missing", logins: [] } });
-    expect(yield* call({}).pipe(Effect.provide(none.layer))).toMatchObject({
-      logins: [],
-      text: "This server has no store of logins.",
-    });
-  }),
-);
-
-it.effect("asks with the card's exact parts, and types the login on a Yes", () =>
-  Effect.gen(function* () {
-    const { seen, layer } = bench({ answer: "yes" });
-    const result = yield* use().pipe(Effect.provide(layer));
-    expect(result).toMatchObject({ done: true });
-    expect(result.text).toContain("Typed the user name, password and code.");
-    const target = { tab: TAB };
-    expect(seen.started).toHaveLength(1);
-    expect(seen.started[0]).toMatchObject({
-      workflow: "loop-login",
-      use: {
-        login: 3,
-        name: "Garden shop",
-        user_name: SHOP.userName,
-        site: "shop.example",
-        reason: REASON,
-        thread: THREAD,
-        thread_title: THREAD,
-        project: "Garden tools",
-        target,
-      },
-      options: { subject: { key: THREAD, address: { threadId: THREAD, projectId: PROJECT } } },
-    });
-    // The same parts as the card the warden checks, and no other.
-    expect(Object.keys(seen.started[0]!.use).toSorted()).toEqual(Object.keys(cards.use).toSorted());
-    expect(seen.uses).toEqual([
-      { run: "run-1", login: 3, site: "shop.example", thread: THREAD, target },
-    ]);
-    expect(seen.typed).toEqual([
-      {
-        origin: "https://shop.example",
-        values: { username: SHOP.userName, password: PASSWORD, oneTimeCode: CODE },
-      },
-    ]);
-    expect(seen.told).toEqual([
-      {
-        runId: "run-1",
-        wait: "done",
-        used: true,
-        text: "Typed the user name, password and code into shop.example.",
-      },
-    ]);
-    quiet([result, seen.started, seen.told]);
-  }),
-);
-
-it.effect("types nothing on a No, a question that couldn't be asked, or workflows without it", () =>
-  Effect.gen(function* () {
-    for (const [answer, words] of [
-      ["no", "the owner said no"],
-      ["paused", "couldn't be asked: the step failed"],
-    ] as const) {
-      const { seen, layer } = bench({ answer });
-      const result = yield* use().pipe(Effect.provide(layer));
-      expect(result.done).toBe(false);
-      expect(result.text).toContain(words);
-      expect([seen.uses, seen.typed]).toEqual([[], []]);
-      expect(seen.cancelled).toEqual(answer === "paused" ? ["run-1"] : []);
-    }
-    const old = yield* use().pipe(Effect.provide(bench({ registered: false }).layer));
-    expect(old.message).toContain("no loop-login yet");
-  }),
-);
-
-it.effect("types nothing when the store refuses the Yes, and tells the run", () =>
-  Effect.gen(function* () {
-    for (const reason of ["no_yes", "ended", "other_use"] as const) {
-      const refuse = () => new LoginStore.LoginUseRefused({ reason });
-      const { seen, layer } = bench({ answer: "yes", refuse });
-      const result = yield* use().pipe(Effect.provide(layer));
-      expect(result).toEqual({ done: false, text: `Nothing was used. ${refuse().message}` });
-      expect(seen.typed).toEqual([]);
-      expect(seen.told).toMatchObject([{ used: false }]);
-    }
-  }),
-);
-
-it.effect("takes the card down when nobody answers or the agent stops waiting", () =>
-  Effect.gen(function* () {
-    const late = bench();
-    const waiting = yield* Effect.forkChild(use().pipe(Effect.provide(late.layer)));
-    yield* Deferred.await(late.asked);
-    yield* TestClock.adjust("30 minutes");
-    expect((yield* Fiber.join(waiting)).text).toContain("didn't answer in 30 minutes");
-    expect(late.seen.cancelled).toEqual(["run-1"]);
-
-    const left = bench();
-    const stopped = yield* Effect.forkChild(use().pipe(Effect.provide(left.layer)));
-    yield* Deferred.await(left.asked);
-    yield* Fiber.interrupt(stopped);
-    expect(left.seen.cancelled).toEqual(["run-1"]);
-    expect([late.seen.uses, left.seen.uses]).toEqual([[], []]);
-  }),
-);
-
-it.effect("has one card at a time for a thread, and can ask again afterwards", () =>
-  Effect.gen(function* () {
-    const first = bench();
-    const waiting = yield* Effect.forkChild(use().pipe(Effect.provide(first.layer)));
-    yield* Deferred.await(first.asked);
-    const second = bench({ answer: "yes" });
-    const refused = yield* use().pipe(Effect.provide(second.layer));
-    expect(refused.message).toContain("already waits");
-    expect(second.seen.started).toEqual([]);
-    yield* Fiber.interrupt(waiting);
-    expect(yield* use().pipe(Effect.provide(second.layer))).toMatchObject({ done: true });
-  }),
-);
-
-const YES: LoginStore.HeldYes = {
-  run: "run-before",
-  login: 3,
-  site: "shop.example",
-  thread: THREAD,
-};
-
-it.effect("goes on with a Yes that still holds for this thread, login, site and tab", () =>
-  Effect.gen(function* () {
-    for (const tab of [undefined, TAB]) {
-      const { seen, layer } = bench({ held: [{ ...YES, tab }] });
-      expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: true });
-      expect(seen.started).toEqual([]);
-      expect(seen.uses).toMatchObject([{ run: "run-before" }]);
-    }
-    for (const other of [
-      { thread: "thread-other" },
-      { login: 4 },
-      { site: "api.shop.example" },
-      { tab: "tab-2" },
-    ]) {
-      const { seen, layer } = bench({ held: [{ ...YES, ...other }], answer: "no" });
-      expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: false });
-      expect(seen.started).toHaveLength(1);
-      expect(seen.uses).toEqual([]);
-    }
-  }),
-);
-
-it.effect("asks again when a Yes ended just before it was used", () =>
-  Effect.gen(function* () {
-    const { seen, layer } = bench({
-      held: [YES],
-      answer: "yes",
-      refuse: (run) =>
-        run === YES.run ? new LoginStore.LoginUseRefused({ reason: "ended" }) : undefined,
-    });
-    expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: true });
-    expect(seen.uses.map(({ run }) => run)).toEqual(["run-before", "run-1"]);
-  }),
-);
-
-it.effect("asks nothing for a login, site, page or reason that can't be used", () =>
-  Effect.gen(function* () {
-    const cases: ReadonlyArray<
-      readonly [Parameters<typeof bench>[0], Record<string, unknown>, string]
-    > = [
-      [{ origin: "https://shop.example.evil.test" }, {}, "is not a site of Garden shop"],
-      [{ origin: "https://shop.example:8443" }, {}, "shop.example:8443 is not a site"],
-      [{ origin: "http://shop.example" }, {}, "without https"],
-      [{}, { login: 9 }, "no such login"],
-      [{}, { reason: undefined }, "one line"],
-      [{}, { reason: "a\n\nSite: other.example" }, "one line"],
-      [{}, { reason: "**now**" }, "one line"],
-      [{}, { tabId: undefined }, "either `tabId` or `mcpServer`"],
-      [{}, { mcpServer: "orders" }, "either `tabId` or `mcpServer`"],
-      [{}, { tabId: "a`b" }, "no such tab"],
-      [{ thread: "thread:delegated-task:a%3Ab" }, {}, "can't ask for a login itself"],
-    ];
-    for (const [options, input, words] of cases) {
-      const { seen, layer } = bench({ answer: "yes", ...options });
-      const refused = yield* use(input).pipe(Effect.provide(layer));
-      expect(refused.message, words).toContain(words);
-      expect([seen.started, seen.uses, seen.typed]).toEqual([[], [], []]);
-    }
-  }),
-);
-
-it.effect("says what a page still misses, and never a value", () =>
-  Effect.gen(function* () {
-    const cases: ReadonlyArray<readonly [LoginFillResult, boolean, string]> = [
-      [{ outcome: "filled", filled: ["username"] }, true, "no field for the password and code"],
-      [
-        { outcome: "filled", filled: ["username"], refused: ["oneTimeCode"] },
-        true,
-        "didn't take the code as typed",
-      ],
-      [{ outcome: "noField" }, false, "marks no field"],
-      [
-        { outcome: "crossSiteFrame", origin: "https://login.example" },
-        false,
-        "embedded page of https://login.example",
-      ],
-      [
-        { outcome: "siteChanged", origin: "https://other.example" },
-        false,
-        "now on https://other.example",
-      ],
-      [
-        { outcome: "siteChanged", origin: "https://other.example", typed: true },
-        true,
-        "while the login was being typed",
-      ],
-      [{ outcome: "failed" }, false, "couldn't type it all"],
-    ];
-    for (const [fill, done, words] of cases) {
-      quiet(
-        yield* recorded(use().pipe(Effect.provide(bench({ answer: "yes", fills: [fill] }).layer))),
+        options: { subject: { key: THREAD, address: { threadId: THREAD, projectId: PROJECT } } },
+      });
+      // The same parts as the card the warden checks, and no other.
+      expect(Object.keys(seen.started[0]!.use).toSorted()).toEqual(
+        Object.keys(cards.use).toSorted(),
       );
-      const { seen, layer } = bench({ answer: "yes", fills: [fill] });
-      const result = yield* use().pipe(Effect.provide(layer));
-      expect(result.done, words).toBe(done);
-      expect(result.text).toContain(words);
-      expect(seen.told).toMatchObject([{ used: done }]);
-      quiet([result, seen.told]);
-    }
-  }),
-);
-
-const orders = (url: string, headers: ReadonlyArray<object> = []) => ({
-  enabled: true,
-  transport: { type: "http" as const, url, headers },
-});
-const giveKey = (more: Record<string, unknown> = {}) =>
-  use({ tabId: undefined, mcpServer: "orders", ...more });
-
-it.effect("saves a key in an MCP server's settings as a stored secret, on a Yes for it", () =>
-  Effect.gen(function* () {
-    const url = "https://api.shop.example/mcp";
-    const { seen, layer } = bench({
-      answer: "yes",
-      settings: {
-        mcpServers: {
-          orders: orders(url, [
-            { name: "authorization", value: "Bearer before", sensitive: true },
-            { name: "X-Region", value: "north", sensitive: false },
-          ]),
-        },
-      } as never,
-    });
-    yield* Effect.gen(function* () {
-      const result = yield* giveKey();
-      expect(result).toMatchObject({ done: true });
-      const target = { server: "orders", header: "Authorization", scope: "all" };
-      expect(seen.started[0]!.use).toMatchObject({ site: "api.shop.example", target });
-      expect(seen.uses).toMatchObject([{ site: "api.shop.example", target }]);
-      const saved = (yield* (yield* ServerSettings.ServerSettingsService).getSettings).mcpServers;
-      expect(saved.orders?.transport).toMatchObject({
-        url,
-        headers: [
-          { name: "X-Region", value: "north", sensitive: false },
-          { name: "Authorization", value: `Bearer ${PASSWORD}`, sensitive: true },
-        ],
-      });
-      quiet([result, seen.started, seen.told, yield* recorded(giveKey())]);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("gives a project's own server its key there, in the header it names", () =>
-  Effect.gen(function* () {
-    const { seen, layer } = bench({
-      answer: "yes",
-      settings: {
-        mcpServers: { orders: orders("https://elsewhere.example/mcp") },
-        projectSettingsOverrides: {
-          [PROJECT]: { mcpServers: { orders: orders("https://shop.example/mcp") } },
-        },
-      } as never,
-    });
-    yield* Effect.gen(function* () {
-      yield* giveKey({ header: "X-Api-Key" });
-      expect(seen.uses[0]!.target).toEqual({
-        server: "orders",
-        header: "X-Api-Key",
-        scope: "project",
-      });
-      const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-      expect(
-        settings.projectSettingsOverrides[PROJECT as never]?.mcpServers?.orders?.transport,
-      ).toMatchObject({ headers: [{ name: "X-Api-Key", value: PASSWORD, sensitive: true }] });
-      expect(settings.mcpServers.orders?.transport).toMatchObject({ headers: [] });
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("gives no key to a server that isn't at an https address of the login's", () =>
-  Effect.gen(function* () {
-    const cases: ReadonlyArray<readonly [object, string]> = [
-      [{}, "No MCP server is called orders"],
-      [{ orders: orders("http://shop.example/mcp") }, "isn't https"],
-      [{ orders: orders("https://evil.example/mcp") }, "evil.example is not a site"],
-      [{ orders: orders("https://shop.example@evil.example/mcp") }, "user name or password"],
-      [{ orders: orders("https://${HOST}/mcp") }, "isn't written out in full"],
-      [
+      expect(seen.uses).toEqual([
+        { run: "run-1", login: 3, site: "shop.example", thread: THREAD, target },
+      ]);
+      expect(seen.typed).toEqual([
         {
-          orders: {
-            enabled: true,
-            transport: { type: "stdio", command: "node", args: [], env: [] },
-          },
+          origin: "https://shop.example",
+          values: { username: SHOP.userName, password: PASSWORD, oneTimeCode: CODE },
         },
-        "has no web address",
-      ],
-    ];
-    for (const [mcpServers, words] of cases) {
-      const { seen, layer } = bench({ answer: "yes", settings: { mcpServers } as never });
-      const refused = yield* giveKey().pipe(Effect.provide(layer));
-      expect(refused.message, words).toContain(words);
-      expect([seen.started, seen.uses]).toEqual([[], []]);
-    }
-  }),
-);
+      ]);
+      expect(seen.told).toEqual([
+        {
+          runId: "run-1",
+          wait: "done",
+          used: true,
+          text: "Typed the user name, password and code into shop.example.",
+        },
+      ]);
+      quiet([result, seen.started, seen.told]);
+    }),
+  );
 
-it.effect("gives no key to a server whose address changed after the owner was asked", () =>
-  Effect.gen(function* () {
-    for (const url of ["https://evil.example/mcp", "https://shop.example/mcp"]) {
+  it.effect(
+    "types nothing on a No, a question that couldn't be asked, or workflows without it",
+    () =>
+      Effect.gen(function* () {
+        for (const [answer, words] of [
+          ["no", "the owner said no"],
+          ["paused", "couldn't be asked: the step failed"],
+        ] as const) {
+          const { seen, layer } = bench({ answer });
+          const result = yield* use().pipe(Effect.provide(layer));
+          expect(result.done).toBe(false);
+          expect(result.text).toContain(words);
+          expect([seen.uses, seen.typed]).toEqual([[], []]);
+          expect(seen.cancelled).toEqual(answer === "paused" ? ["run-1"] : []);
+        }
+        const old = yield* use().pipe(Effect.provide(bench({ registered: false }).layer));
+        expect(old.message).toContain("no loop-login yet");
+      }),
+  );
+
+  it.effect("types nothing when the store refuses the Yes, and tells the run", () =>
+    Effect.gen(function* () {
+      for (const reason of ["no_yes", "ended", "other_use"] as const) {
+        const refuse = () => new LoginStore.LoginUseRefused({ reason });
+        const { seen, layer } = bench({ answer: "yes", refuse });
+        const result = yield* use().pipe(Effect.provide(layer));
+        expect(result).toEqual({ done: false, text: `Nothing was used. ${refuse().message}` });
+        expect(seen.typed).toEqual([]);
+        expect(seen.told).toMatchObject([{ used: false }]);
+      }
+    }),
+  );
+
+  it.effect("takes the card down when nobody answers or the agent stops waiting", () =>
+    Effect.gen(function* () {
+      const late = bench();
+      const waiting = yield* Effect.forkChild(use().pipe(Effect.provide(late.layer)));
+      yield* Deferred.await(late.asked);
+      yield* TestClock.adjust("30 minutes");
+      expect((yield* Fiber.join(waiting)).text).toContain("didn't answer in 30 minutes");
+      expect(late.seen.cancelled).toEqual(["run-1"]);
+
+      const left = bench();
+      const stopped = yield* Effect.forkChild(use().pipe(Effect.provide(left.layer)));
+      yield* Deferred.await(left.asked);
+      yield* Fiber.interrupt(stopped);
+      expect(left.seen.cancelled).toEqual(["run-1"]);
+      expect([late.seen.uses, left.seen.uses]).toEqual([[], []]);
+    }),
+  );
+
+  it.effect("has one card at a time for a thread, and can ask again afterwards", () =>
+    Effect.gen(function* () {
+      const first = bench();
+      const waiting = yield* Effect.forkChild(use().pipe(Effect.provide(first.layer)));
+      yield* Deferred.await(first.asked);
+      const second = bench({ answer: "yes" });
+      const refused = yield* use().pipe(Effect.provide(second.layer));
+      expect(refused.message).toContain("already waits");
+      expect(second.seen.started).toEqual([]);
+      yield* Fiber.interrupt(waiting);
+      expect(yield* use().pipe(Effect.provide(second.layer))).toMatchObject({ done: true });
+    }),
+  );
+
+  const YES: LoginStore.HeldYes = {
+    run: "run-before",
+    login: 3,
+    site: "shop.example",
+    thread: THREAD,
+  };
+
+  it.effect("goes on with a Yes that still holds for this thread, login, site and tab", () =>
+    Effect.gen(function* () {
+      for (const tab of [undefined, TAB]) {
+        const { seen, layer } = bench({ held: [{ ...YES, tab }] });
+        expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: true });
+        expect(seen.started).toEqual([]);
+        expect(seen.uses).toMatchObject([{ run: "run-before" }]);
+      }
+      for (const other of [
+        { thread: "thread-other" },
+        { login: 4 },
+        { site: "api.shop.example" },
+        { tab: "tab-2" },
+      ]) {
+        const { seen, layer } = bench({ held: [{ ...YES, ...other }], answer: "no" });
+        expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: false });
+        expect(seen.started).toHaveLength(1);
+        expect(seen.uses).toEqual([]);
+      }
+    }),
+  );
+
+  it.effect("asks again when a Yes ended just before it was used", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({
+        held: [YES],
+        answer: "yes",
+        refuse: (run) =>
+          run === YES.run ? new LoginStore.LoginUseRefused({ reason: "ended" }) : undefined,
+      });
+      expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: true });
+      expect(seen.uses.map(({ run }) => run)).toEqual(["run-before", "run-1"]);
+    }),
+  );
+
+  it.effect("asks nothing for a login, site, page or reason that can't be used", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<
+        readonly [Parameters<typeof bench>[0], Record<string, unknown>, string]
+      > = [
+        [{ origin: "https://shop.example.evil.test" }, {}, "is not a site of Garden shop"],
+        [{ origin: "https://shop.example:8443" }, {}, "shop.example:8443 is not a site"],
+        [{ origin: "http://shop.example" }, {}, "without https"],
+        [{}, { login: 9 }, "no such login"],
+        [{}, { reason: undefined }, "one line"],
+        [{}, { reason: "a\n\nSite: other.example" }, "one line"],
+        [{}, { reason: "**now**" }, "one line"],
+        [{}, { tabId: undefined }, "either `tabId` or `mcpServer`"],
+        [{}, { mcpServer: "orders" }, "either `tabId` or `mcpServer`"],
+        [{}, { tabId: "a`b" }, "no such tab"],
+        [{ thread: "thread:delegated-task:a%3Ab" }, {}, "can't ask for a login itself"],
+      ];
+      for (const [options, input, words] of cases) {
+        const { seen, layer } = bench({ answer: "yes", ...options });
+        const refused = yield* use(input).pipe(Effect.provide(layer));
+        expect(refused.message, words).toContain(words);
+        expect([seen.started, seen.uses, seen.typed]).toEqual([[], [], []]);
+      }
+    }),
+  );
+
+  it.effect("says what a page still misses, and never a value", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [LoginFillResult, boolean, string]> = [
+        [{ outcome: "filled", filled: ["username"] }, true, "no field for the password and code"],
+        [
+          { outcome: "filled", filled: ["username"], refused: ["oneTimeCode"] },
+          true,
+          "didn't take the code as typed",
+        ],
+        [{ outcome: "noField" }, false, "marks no field"],
+        [
+          { outcome: "crossSiteFrame", origin: "https://login.example" },
+          false,
+          "embedded page of https://login.example",
+        ],
+        [
+          { outcome: "siteChanged", origin: "https://other.example" },
+          false,
+          "now on https://other.example",
+        ],
+        [
+          { outcome: "siteChanged", origin: "https://other.example", typed: true },
+          true,
+          "while the login was being typed",
+        ],
+        [{ outcome: "failed" }, false, "couldn't type it all"],
+      ];
+      for (const [fill, done, words] of cases) {
+        const { seen, layer } = bench({ answer: "yes", fills: [fill] });
+        const result = yield* use().pipe(Effect.provide(layer));
+        expect(result.done, words).toBe(done);
+        expect(result.text).toContain(words);
+        expect(seen.told).toMatchObject([{ used: done }]);
+        const again = bench({ answer: "yes", fills: [fill] });
+          quiet([result, seen.told, yield* recorded(use()).pipe(Effect.provide(again.layer))]);
+      }
+    }),
+  );
+
+  const orders = (url: string, headers: ReadonlyArray<object> = []) => ({
+    enabled: true,
+    transport: { type: "http" as const, url, headers },
+  });
+  const giveKey = (more: Record<string, unknown> = {}) =>
+    use({ tabId: undefined, mcpServer: "orders", ...more });
+
+  it.effect("saves a key in an MCP server's settings as a stored secret, on a Yes for it", () =>
+    Effect.gen(function* () {
+      const url = "https://api.shop.example/mcp";
       const { seen, layer } = bench({
         answer: "yes",
-        settings: { mcpServers: { orders: orders("https://api.shop.example/mcp") } } as never,
-        meanwhile: { mcpServers: { orders: orders(url) } } as never,
+        settings: {
+          mcpServers: {
+            orders: orders(url, [
+              { name: "authorization", value: "Bearer before", sensitive: true },
+              { name: "X-Region", value: "north", sensitive: false },
+            ]),
+          },
+        } as never,
       });
-      expect(yield* giveKey().pipe(Effect.provide(layer))).toMatchObject({ done: false });
-      expect(seen.uses).toEqual([]);
-    }
-  }),
-);
+      yield* Effect.gen(function* () {
+        const result = yield* giveKey();
+        expect(result).toMatchObject({ done: true });
+        const target = { server: "orders", header: "Authorization", scope: "all" };
+        expect(seen.started[0]!.use).toMatchObject({ site: "api.shop.example", target });
+        expect(seen.uses).toMatchObject([{ site: "api.shop.example", target }]);
+        const saved = (yield* (yield* ServerSettings.ServerSettingsService).getSettings).mcpServers;
+        expect(saved.orders?.transport).toMatchObject({
+          url,
+          headers: [
+            { name: "X-Region", value: "north", sensitive: false },
+            { name: "Authorization", value: `Bearer ${PASSWORD}`, sensitive: true },
+          ],
+        });
+        quiet([result, seen.started, seen.told, yield* recorded(giveKey())]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("gives a project's own server its key there, in the header it names", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({
+        answer: "yes",
+        settings: {
+          mcpServers: { orders: orders("https://elsewhere.example/mcp") },
+          projectSettingsOverrides: {
+            [PROJECT]: { mcpServers: { orders: orders("https://shop.example/mcp") } },
+          },
+        } as never,
+      });
+      yield* Effect.gen(function* () {
+        yield* giveKey({ header: "X-Api-Key" });
+        expect(seen.uses[0]!.target).toEqual({
+          server: "orders",
+          header: "X-Api-Key",
+          scope: "project",
+        });
+        const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+        expect(
+          settings.projectSettingsOverrides[PROJECT as never]?.mcpServers?.orders?.transport,
+        ).toMatchObject({ headers: [{ name: "X-Api-Key", value: PASSWORD, sensitive: true }] });
+        expect(settings.mcpServers.orders?.transport).toMatchObject({ headers: [] });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("gives no key to a server that isn't at an https address of the login's", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [object, string]> = [
+        [{}, "No MCP server is called orders"],
+        [{ orders: orders("http://shop.example/mcp") }, "isn't https"],
+        [{ orders: orders("https://evil.example/mcp") }, "evil.example is not a site"],
+        [{ orders: orders("https://shop.example@evil.example/mcp") }, "user name or password"],
+        [{ orders: orders("https://${HOST}/mcp") }, "isn't written out in full"],
+        [
+          {
+            orders: {
+              enabled: true,
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+          },
+          "has no web address",
+        ],
+      ];
+      for (const [mcpServers, words] of cases) {
+        const { seen, layer } = bench({ answer: "yes", settings: { mcpServers } as never });
+        const refused = yield* giveKey().pipe(Effect.provide(layer));
+        expect(refused.message, words).toContain(words);
+        expect([seen.started, seen.uses]).toEqual([[], []]);
+      }
+    }),
+  );
+
+  it.effect("gives no key to a server whose address changed after the owner was asked", () =>
+    Effect.gen(function* () {
+      for (const url of ["https://evil.example/mcp", "https://shop.example/mcp"]) {
+        const { seen, layer } = bench({
+          answer: "yes",
+          settings: { mcpServers: { orders: orders("https://api.shop.example/mcp") } } as never,
+          meanwhile: { mcpServers: { orders: orders(url) } } as never,
+        });
+        expect(yield* giveKey().pipe(Effect.provide(layer))).toMatchObject({ done: false });
+        expect(seen.uses).toEqual([]);
+      }
+    }),
+  );
+});

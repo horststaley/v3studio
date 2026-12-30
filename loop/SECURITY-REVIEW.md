@@ -143,6 +143,23 @@ Written with the change; no pass above covers it. `loop-root-command` and `v3stu
   alone. The agent's words on the card are marked as its own.
 - **On purpose:** no list of allowed commands and no sandbox round one. The Yes is the decision.
 
+## Agents use a stored login (GEN-280)
+
+Written with the change; no pass above covers it. The store of logins (`loop/vault/README.md`) now gives a
+password, key or code out, for a use the owner's phone signed a Yes to.
+
+- **Trusted:** the owner's phone, the warden, the store, V3 Studio's server and its browser, and the site.
+- **Not trusted:** the agent that asks, its words, the page, and any program that only reaches the store's socket.
+- **Kept from the agent:** the values. They go from the store through the server into a page of a site saved with
+  the login, checked in the same call that types. What was typed is hidden in what the agent reads, and until the next
+  page its scripts, copies and drags are refused there.
+- **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place, to get
+  one login while a Yes to it holds. A script it ran on the same site earlier may have left something a later
+  sign-in page uses. A site can write a password into its address or its messages. Once signed in, the agent can do
+  what the account can.
+- **With the owner's OK:** a key saved in an MCP server's settings can be read by a chat agent from then on, and the
+  card says so. It goes only to an `https` address on a site saved with that login.
+
 ## A Yes signed by the owner's phone (GEN-281)
 
 Written with the change; no pass above covers it. A Yes to a command as root or to a login needs a signature
