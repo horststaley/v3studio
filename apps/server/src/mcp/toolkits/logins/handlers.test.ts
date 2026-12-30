@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { LoginList } from "@t3tools/contracts/login";
+import { type LoginList, LoginStoreError } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -47,6 +47,13 @@ const SHOP = {
   hasCode: true,
 };
 
+const YES: LoginStore.HeldYes = {
+  run: "run-before",
+  login: 3,
+  site: "shop.example",
+  thread: THREAD,
+};
+
 type Answer = "yes" | "no" | "paused";
 
 const bench = (
@@ -56,7 +63,7 @@ const bench = (
     readonly origin?: string;
     readonly fills?: ReadonlyArray<LoginFillResult>;
     readonly held?: ReadonlyArray<LoginStore.HeldYes>;
-    readonly refuse?: (run: string) => LoginStore.LoginUseRefused | undefined;
+    readonly refuse?: (run: string) => LoginStore.LoginUseRefused | LoginStoreError | undefined;
     /** Without one the owner never answers. */
     readonly answer?: Answer;
     readonly registered?: boolean;
@@ -69,6 +76,8 @@ const bench = (
     readonly cantSave?: boolean;
     /** What the thread is from this many uses of the store on. */
     readonly ends?: readonly [number, Partial<OrchestrationV2ThreadShell>];
+    /** What the thread is from the start. */
+    readonly ended?: Partial<OrchestrationV2ThreadShell>;
   } = {},
 ) => {
   const seen = {
@@ -129,7 +138,7 @@ const bench = (
                   seen.started.length > 0 &&
                   seen.uses.length >= options.ends[0]
                     ? { ...shell, ...options.ends[1] }
-                    : shell,
+                    : shell && { ...shell, ...options.ended },
                 ),
             }),
           ),
@@ -352,11 +361,43 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         for (const uses of [0, 1]) {
           const { seen, layer } = bench({ answer: "yes", ends: [uses, change] });
           const result = yield* use().pipe(Effect.provide(layer));
-          expect(result).toMatchObject({ done: false });
+          expect(result.done).toBe(false);
+          expect(result.text).toMatch(
+            uses === 0
+              ? /^Nothing was used\. /
+              : /^The store gave the login out, but this thread ended/,
+          );
           expect(seen.uses).toHaveLength(uses);
           expect(seen.ended).toEqual(uses === 0 ? [] : [THREAD]);
           expect([seen.typed, seen.told]).toMatchObject([[], [{ used: false }]]);
         }
+      }
+    }),
+  );
+
+  it.effect("asks nothing for a thread that is settled already", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({
+        answer: "yes",
+        held: [YES],
+        ended: { settledAt: DateTime.makeUnsafe(1) },
+      });
+      const result = yield* use().pipe(Effect.provide(layer));
+      expect(result.message).toContain("no login is used in it");
+      expect([seen.started, seen.uses]).toEqual([[], []]);
+    }),
+  );
+
+  it.effect("doesn't say that nothing was used when the store's answer is lost", () =>
+    Effect.gen(function* () {
+      const lost = () => new LoginStoreError({ reason: "no_answer" });
+      for (const held of [[], [YES]]) {
+        const { seen, layer } = bench({ answer: "yes", held, refuse: lost });
+        expect(yield* use().pipe(Effect.provide(layer))).toEqual({
+          done: false,
+          text: `The login was typed and saved nowhere. ${lost().message}`,
+        });
+        expect(seen.typed).toEqual([]);
       }
     }),
   );
@@ -402,13 +443,6 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
       expect(yield* use().pipe(Effect.provide(second.layer))).toMatchObject({ done: true });
     }),
   );
-
-  const YES: LoginStore.HeldYes = {
-    run: "run-before",
-    login: 3,
-    site: "shop.example",
-    thread: THREAD,
-  };
 
   it.effect("goes on with a Yes that still holds for this thread, login, site and tab", () =>
     Effect.gen(function* () {

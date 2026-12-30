@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 
 import { loginShown, showsAsWritten } from "../../../logins/loginShown.ts";
 import * as LoginStore from "../../../logins/LoginStore.ts";
+import { threadEnded } from "../../../logins/LoginYeses.ts";
 import type { LoginFieldKind } from "../../../preview/LoginFill.ts";
 import * as LoginFill from "../../../preview/LoginFill.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
@@ -134,8 +135,6 @@ interface Asker {
   readonly title: string;
   readonly projectId: ProjectId;
   readonly project: string;
-  /** When the thread was last settled, as it asked. */
-  readonly settledAt: DateTime.Utc | null;
 }
 
 /** The parts of the card that are the same for a tab and a key, in what it can show. */
@@ -252,47 +251,56 @@ const askOwner = Effect.fn("logins.askOwner")(function* <R>(
   );
 });
 
-const goesOn = Effect.fn("logins.goesOn")(function* ({ settledAt }: Asker) {
+const ended = () =>
+  invalid("This thread is settled, archived or deleted, so no login is used in it.");
+const goesOn = Effect.gen(function* () {
   const { caller } = yield* readCaller();
-  const settled = caller?.settledAt?.epochMilliseconds;
-  if (
-    caller === undefined ||
-    caller.archivedAt !== null ||
-    (settled !== undefined && settled !== settledAt?.epochMilliseconds)
-  ) {
-    return yield* invalid("This thread has ended, and the owner's Yes with it.");
-  }
+  if (caller === undefined || threadEnded(caller)) return yield* ended();
 });
 
 /**
- * Has the store give a login out for a thread that goes on. `LoginYeses` ends the Yeses it finds as a
- * thread ends; one the store takes just then may come too late for it, so it is ended here.
+ * Has the store give a login out for a thread that goes on, and does `act` with its values.
+ * `LoginYeses` ends the Yeses it finds as a thread ends; one the store takes just then may come too
+ * late for it, so it is ended here. Once the store is asked, no answer here says that nothing was used.
  */
-const useWhileOpen = Effect.fn("logins.useWhileOpen")(function* (
-  asker: Asker,
+const useWhileOpen = Effect.fn("logins.useWhileOpen")(function* <R>(
   request: LoginStore.LoginUseRequest,
+  act: (values: LoginStore.UsedLogin) => Effect.Effect<Outcome, never, R>,
 ) {
   const store = yield* LoginStore.LoginStore;
-  yield* goesOn(asker);
-  const values = yield* store.use(request);
-  yield* goesOn(asker).pipe(
-    Effect.tapError(() =>
-      store
-        .endYeses(asker.threadId)
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not end a thread's logins", { reason: error.reason }),
-          ),
-        ),
+  yield* goesOn;
+  const endYes = store
+    .endYeses(request.thread)
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not end a thread's logins", { reason: error.reason }),
+      ),
+    );
+  return yield* store.use(request).pipe(
+    Effect.flatMap((values) =>
+      goesOn.pipe(
+        Effect.matchEffect({
+          onFailure: () =>
+            Effect.as(
+              endYes,
+              nothing(
+                "The store gave the login out, but this thread ended just then, so it was typed and saved nowhere. The owner's Yes ended with the thread.",
+                "The thread ended just then, so the login was typed and saved nowhere.",
+              ),
+            ),
+          onSuccess: () => act(values),
+        }),
+      ),
     ),
+    Effect.catchTags({
+      LoginStoreError: ({ message }) =>
+        Effect.succeed(nothing(`The login was typed and saved nowhere. ${message}`)),
+    }),
   );
-  return values;
 });
 
 const REASON_RULE =
   "`reason` is one line of at most 300 characters, in plain letters, digits and these signs: . , : # / ( ) + @ = ' & - _ (the last only inside a word).";
-
-const refusedAgain = (error: { readonly message: string }) => Effect.fail(refused(error));
 
 /** Who asks for which login, and why, once each part is known to fit the card. */
 interface Asked {
@@ -340,32 +348,29 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
     { ...cardParts(login, site, reason, asker), target },
     Effect.fn("logins.saveKeyOnYes")(function* (run) {
       yield* same;
-      const { password } = yield* useWhileOpen(asker, {
-        run,
-        login: login.id,
-        site,
-        thread: threadId,
-        target,
-      }).pipe(Effect.mapError(refused));
-      // Read again: the store takes a moment, and what is saved is the whole entry.
-      return yield* same.pipe(
-        Effect.flatMap((found) =>
-          saveKey(found, { threadId, projectId, name, header, key: password }),
-        ),
-        Effect.as({
-          done: true,
-          text: `Saved the key as ${header} of ${name}. An agent's next session has it.`,
-          owner: `Saved the key in the settings of ${name}.`,
-        }),
-        Effect.catch((error) =>
-          Effect.succeed(
-            nothing(
-              `The key wasn't saved, and the owner's Yes to it is used up. ${error.message}`,
-              `The key wasn't saved in the settings of ${name}.`,
+      return yield* useWhileOpen(
+        { run, login: login.id, site, thread: threadId, target },
+        // Read again: the store takes a moment, and what is saved is the whole entry.
+        ({ password }) =>
+          same.pipe(
+            Effect.flatMap((found) =>
+              saveKey(found, { threadId, projectId, name, header, key: password }),
+            ),
+            Effect.as({
+              done: true,
+              text: `Saved the key as ${header} of ${name}. An agent's next session has it.`,
+              owner: `Saved the key in the settings of ${name}.`,
+            }),
+            Effect.catch((error) =>
+              Effect.succeed(
+                nothing(
+                  `The key wasn't saved, and the owner's Yes to it is used up. ${error.message}`,
+                  `The key wasn't saved in the settings of ${name}.`,
+                ),
+              ),
             ),
           ),
-        ),
-      );
+      ).pipe(Effect.catchTags({ LoginUseRefused: (error) => Effect.fail(refused(error)) }));
     }),
   );
 });
@@ -385,33 +390,27 @@ const signIn = Effect.fn("logins.signIn")(function* (
   }
   if (!login.sites.includes(site)) return yield* notSaved(site, login);
   const target = { tab };
-  const type = Effect.fn("logins.type")(function* (run: string) {
-    const values = yield* useWhileOpen(asker, {
-      run,
-      login: login.id,
-      site,
-      thread: threadId,
-      target,
-    });
-    const username = values.user_name && Redacted.value(values.user_name);
-    const code = values.code && Redacted.value(values.code);
-    const sent: LoginFill.LoginValues = {
-      ...(username ? { username } : {}),
-      password: Redacted.value(values.password),
-      ...(code ? { oneTimeCode: code } : {}),
-    };
-    const kinds = (["username", "password", "oneTimeCode"] as const).filter(
-      (kind) => sent[kind] !== undefined,
-    );
-    return yield* browser.fillStoredLogin(at, origin, sent).pipe(
-      Effect.map((result) => fillOutcome(result, kinds, site, values.until)),
-      Effect.catch(({ message }) =>
-        Effect.succeed(
-          nothing(`${message} ${holdsUntil(values.until)}`, "The login couldn't be typed."),
+  const type = (run: string) =>
+    useWhileOpen({ run, login: login.id, site, thread: threadId, target }, (values) => {
+      const username = values.user_name && Redacted.value(values.user_name);
+      const code = values.code && Redacted.value(values.code);
+      const sent: LoginFill.LoginValues = {
+        ...(username ? { username } : {}),
+        password: Redacted.value(values.password),
+        ...(code ? { oneTimeCode: code } : {}),
+      };
+      const kinds = (["username", "password", "oneTimeCode"] as const).filter(
+        (kind) => sent[kind] !== undefined,
+      );
+      return browser.fillStoredLogin(at, origin, sent).pipe(
+        Effect.map((result) => fillOutcome(result, kinds, site, values.until)),
+        Effect.catch(({ message }) =>
+          Effect.succeed(
+            nothing(`${message} ${holdsUntil(values.until)}`, "The login couldn't be typed."),
+          ),
         ),
-      ),
-    );
-  });
+      );
+    });
   const held = yield* store.held.pipe(Effect.mapError(refused));
   for (const yes of held) {
     if (yes.thread !== threadId || yes.login !== login.id || yes.site !== site) continue;
@@ -421,16 +420,13 @@ const signIn = Effect.fn("logins.signIn")(function* (
       Effect.catchTags({
         // It ended just now, or the login was changed: the owner is asked again.
         LoginUseRefused: () => Effect.succeed(Option.none<Outcome>()),
-        LoginStoreError: refusedAgain,
       }),
       Effect.uninterruptible,
     );
     if (Option.isSome(outcome)) return outcome.value;
   }
   return yield* askOwner(asker, { ...cardParts(login, site, reason, asker), target }, (run) =>
-    type(run).pipe(
-      Effect.catchTags({ LoginUseRefused: refusedAgain, LoginStoreError: refusedAgain }),
-    ),
+    type(run).pipe(Effect.catchTags({ LoginUseRefused: (error) => Effect.fail(refused(error)) })),
   );
 });
 
@@ -446,6 +442,7 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   );
   const { caller } = yield* readCaller();
   if (caller === undefined) return yield* unavailable();
+  if (threadEnded(caller)) return yield* ended();
   const reason = input.reason?.trim() ?? "";
   if (!showsAsWritten(reason, REASON_LIMIT)) return yield* invalid(REASON_RULE);
   const { id: threadId, projectId } = caller;
@@ -468,7 +465,6 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
       title: caller.title,
       projectId,
       project: Option.match(project, { onNone: () => "", onSome: ({ title }) => title }),
-      settledAt: caller.settledAt,
     },
     login,
     reason,

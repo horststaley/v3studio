@@ -64,7 +64,10 @@ it.live("a server keeps no value of a login it passed on", () =>
     });
     // Refuses the third and garbles the fourth, so the server has something to say of a save.
     const replies = ['{"ok":true,"id":1}', '{"ok":true}', '{"ok":false,"code":"full"}', PASSWORD];
-    const store = yield* startTestStore(() => `${replies.shift() ?? ""}\n`);
+    // The server also looks for Yeses on its own as it starts.
+    const store = yield* startTestStore((line) =>
+      line.includes('"op":"list"') ? '{"ok":true,"logins":[]}\n' : `${replies.shift() ?? ""}\n`,
+    );
     const port = yield* freePort;
     const printed: Array<string> = [];
     const server = yield* spawner.spawn(

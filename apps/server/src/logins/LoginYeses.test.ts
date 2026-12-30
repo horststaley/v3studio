@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { LoginStoreError } from "@t3tools/contracts/login";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +15,10 @@ import * as Workflows from "../workflows/Workflows.ts";
 import * as LoginStore from "./LoginStore.ts";
 import * as LoginYeses from "./LoginYeses.ts";
 
+const OPEN = { archivedAt: null, settledAt: null, deletedAt: null };
+
 const bench = Effect.fn(function* (questions: ReadonlyArray<Partial<WorkflowQuestion>> = []) {
+  let thread: object | null = OPEN;
   const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 100 });
   const seen = { ended: [] as Array<string | undefined>, cancelled: [] as Array<string> };
   const ended = yield* Deferred.make<void>();
@@ -37,6 +41,7 @@ const bench = Effect.fn(function* (questions: ReadonlyArray<Partial<WorkflowQues
           } as Partial<LoginStore.LoginStore["Service"]> as never),
           Layer.succeed(Orchestrator.OrchestratorV2, {
             streamReactorEvents: () => Stream.fromPubSub(events),
+            getThreadShell: () => Effect.sync(() => thread),
           } as Partial<Orchestrator.OrchestratorV2["Service"]> as never),
           Layer.succeed(
             Workflows.Workflows,
@@ -54,6 +59,7 @@ const bench = Effect.fn(function* (questions: ReadonlyArray<Partial<WorkflowQues
     seen,
     ended: Deferred.await(ended),
     failing: (times: number) => void (failures = times),
+    is: (now: object | null) => void (thread = now),
     say: (type: string, threadId: string) =>
       PubSub.publish(events, { type, threadId } as OrchestrationV2DomainEvent),
   };
@@ -80,6 +86,24 @@ it.effect("tries again while the store doesn't answer", () =>
     yield* TestClock.adjust("10 seconds");
     yield* ended;
     expect(seen.ended).toEqual(["mine"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("ends the Yeses of a thread whose end it missed", () =>
+  Effect.gen(function* () {
+    const at = DateTime.makeUnsafe(1);
+    const over = [{ archivedAt: at }, { settledAt: at }, { deletedAt: at }];
+    for (const now of [...over.map((change) => ({ ...OPEN, ...change })), null]) {
+      const { seen, failing, is } = yield* bench();
+      yield* TestClock.adjust("5 minutes");
+      expect(seen.ended).toEqual([]);
+      is(now);
+      failing(1);
+      yield* TestClock.adjust("5 minutes");
+      expect(seen.ended).toEqual([]);
+      yield* TestClock.adjust("5 minutes");
+      expect(seen.ended).toEqual(["mine"]);
+    }
   }).pipe(Effect.scoped),
 );
 
