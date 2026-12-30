@@ -5,6 +5,7 @@ import {
   cardProblems,
   DAILY,
   isFolder,
+  isTicketList,
   listWords,
   MOST,
   OWN_LIST,
@@ -62,9 +63,16 @@ export const serverOf = (facts: Facts): Server | undefined =>
 export const githubOf = (facts: Facts): Repository | undefined =>
   "found" in facts.github ? facts.github.found : undefined;
 
-/** The lists that the project's tickets can live in; undefined where a setup can't choose one. */
-const ticketLists = ({ tickets }: Facts) =>
-  tickets?.shown === true && tickets.lists.length > 0 ? tickets.lists : undefined;
+/**
+ * The lists that the project's tickets can live in; undefined where a setup can't choose one, also
+ * as a card can't name the list it would leave.
+ */
+const ticketLists = ({ tickets }: Facts) => {
+  if (tickets?.shown !== true) return undefined;
+  if (tickets.bound && tickets.now !== null && !isTicketList(tickets.now)) return undefined;
+  const lists = tickets.lists.filter(isTicketList);
+  return lists.length > 0 ? lists : undefined;
+};
 /** The facts as they are once the tickets live in `list`: the labels and states are its own. */
 const factsAt = (facts: Facts, tickets: Tickets | undefined): Facts => {
   const list = facts.tickets?.lists.find((one) => sameList(one, tickets));

@@ -199,6 +199,38 @@ describe("proposing where a project's tickets live", () => {
   );
 });
 
+describe("a list of tickets that a card can't name", () => {
+  const JIRA = { tracker: "jira", scope: "OPS_" };
+  const named = LISTS.lists.at(-1)!;
+  const lists = [...LISTS.lists, { ...named, ...JIRA }];
+
+  it(
+    "stays the project's own, with no choice, as before there was one",
+    async () => {
+      const s = await world({ now: JIRA, bound: true, lists });
+      const read = await s.run(s.serve((workflows) => setUp(s, workflows)));
+      expect(read.proposal.blocked).toEqual([]);
+      expect(read.proposal.choices.tickets).toBeUndefined();
+      expect(read.proposal.lists.tickets).toBeUndefined();
+      expect(read.body).not.toContain("Its tickets live in");
+      expect(read.result.state).toBe("ready");
+      expect(s.moves).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "isn't offered to a project bound to nothing",
+    async () => {
+      const s = await world({ now: JIRA, lists });
+      const { choices, lists: offered } = await s.run(s.serve(s.propose));
+      expect(choices.tickets?.value).toEqual(GEN);
+      expect(offered.tickets).toHaveLength(LISTS.lists.length);
+    },
+    TIMEOUT,
+  );
+});
+
 describe("setting up where a project's tickets live", () => {
   const noChecks = (world: ReturnType<Setup["world"]>) => {
     world.github.pulls = [];

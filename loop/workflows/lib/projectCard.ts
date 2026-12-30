@@ -90,7 +90,7 @@ export const isWord = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !loose.test(text);
 
 /** Whether a card can say of these tickets where they live, and nothing else reads the same. */
-const isTicketList = ({ tracker, scope }: ProjectSetupTickets) =>
+export const isTicketList = ({ tracker, scope }: ProjectSetupTickets) =>
   tracker === OWN_LIST
     ? /^[A-Z][A-Z0-9]{0,19}$/.test(scope)
     : tracker === "github"
