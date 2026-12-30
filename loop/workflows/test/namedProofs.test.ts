@@ -284,24 +284,23 @@ describe("a proof of files in a folder whose Aristotle project the settings name
           },
         },
         script: [refuted, elsewhere, proved("ring_pop_in_bounds")],
-        agent: (turn, world) =>
+        agent: (turn) =>
           turn.step === "proof/2/offer"
             ? { ...OFFER, files: ["lib/parse.c"], context: [] }
-            : turn.step === "fix/2"
-              ? builds(world, turn, H3)
-              : turn.step === "fix/3"
-                ? {
-                    pr: 7,
-                    head: H3,
-                    answers: [{ finding: 1, answer: "rejected", reason: "It holds here." }],
-                  }
-                : undefined,
+            : turn.step.startsWith("fix/")
+              ? {
+                  pr: 7,
+                  head: H3,
+                  answers: [{ finding: 1, answer: "rejected", reason: "It holds here." }],
+                }
+              : undefined,
         github: (state) => {
           state.changed = ["src/ring.c", "lib/parse.c"];
           state.files.set("lib/parse.c", PARSE);
         },
         answer: (name, world) => {
           if (name === "proof/1/ask") world.github.push(7, H2);
+          if (name === "proof/2/ask") world.github.push(7, H3);
           return undefined;
         },
       }),
@@ -312,12 +311,10 @@ describe("a proof of files in a folder whose Aristotle project the settings name
       "continue",
       "continue",
     ]);
-    expect(prompt(ended, "fix/2")).toContain("The property parse_in_bounds doesn't hold");
-    expect(prompt(ended, "fix/2")).not.toContain("ring_push_in_bounds doesn't hold");
     expect(prompt(ended, "fix/3")).toContain("The property ring_push_in_bounds doesn't hold");
     expect(prompt(ended, "fix/3")).toContain("at an earlier head the pull request moved past");
-    // Three proofs one after the other take most of the usual minute.
-  }, 120_000);
+    expect(prompt(ended, "fix/3")).not.toContain("parse_in_bounds");
+  });
 
   it("says why it can't be used when the login can't change it, and goes on to the merge", async () => {
     const ended = await runTicket(
