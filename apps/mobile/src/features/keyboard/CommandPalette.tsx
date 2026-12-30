@@ -412,6 +412,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsTools"),
       },
       {
+        key: "logins",
+        kind: "action",
+        title: gt({ context: "noun, settings page of saved logins" })`Logins`,
+        searchTerms: ["password", "api key", "2-factor", "credentials"],
+        run: () => openSettings(navigation, "SettingsLogins"),
+      },
+      {
         key: "wrapped",
         kind: "action",
         title: gt`Open Wrapped 2026`,

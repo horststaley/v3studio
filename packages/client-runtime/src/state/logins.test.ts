@@ -1,0 +1,107 @@
+import { LoginFailureReason, LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
+import * as Redacted from "effect/Redacted";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  type LoginDraft,
+  loginDraft,
+  loginFailureText,
+  loginLine,
+  loginProblem,
+  loginSaveInput,
+} from "./logins.ts";
+
+const saved: LoginSummary = {
+  id: 7,
+  name: "Shop",
+  sites: ["shop.example.com", "pay.example.com:8443"],
+  userName: "ana@example.com",
+  hasCode: true,
+};
+const typed = (patch: Partial<LoginDraft>): LoginDraft => ({
+  ...loginDraft(null),
+  name: "Shop",
+  sites: "shop.example.com",
+  password: "kettle",
+  ...patch,
+});
+const sitesOf = (sites: string) => loginSaveInput(typed({ sites }), null).input?.sites;
+
+describe("loginSaveInput", () => {
+  it("takes a site as people type or paste it", () => {
+    expect(sitesOf("https://ana:x@Shop.Example.com/login?next=/#top")).toEqual([
+      "shop.example.com",
+    ]);
+    expect(sitesOf("a.example, b.example:8080\nhttp://a.example/  c.example.")).toEqual([
+      "a.example",
+      "b.example:8080",
+      "c.example",
+    ]);
+    expect(sitesOf("router")).toEqual(["router"]);
+  });
+
+  it("refuses what no site is", () => {
+    for (const sites of [
+      "",
+      " , ",
+      "shop..example",
+      "-shop.example",
+      "*.example.com",
+      "shop_1.example",
+      "a.example:0",
+      "a.example:70000",
+      "a.example, not/a site!",
+      "[::1]",
+      `${"a".repeat(64)}.example`,
+      Array.from({ length: 11 }, (_, i) => `s${i}.example`).join(" "),
+    ]) {
+      expect(loginSaveInput(typed({ sites }), null).problem, sites).toBe("invalid_sites");
+    }
+  });
+
+  it("needs a name and, for a new login, a password", () => {
+    expect(loginSaveInput(typed({ name: "  " }), null).problem).toBe("invalid_name");
+    expect(loginSaveInput(typed({ name: "é".repeat(101) }), null).problem).toBe("invalid_name");
+    expect(loginSaveInput(typed({ password: "" }), null).problem).toBe("invalid_password");
+  });
+
+  it("sends a new login's password and key as they are, spaces around a key aside", () => {
+    const { input } = loginSaveInput(typed({ password: " a b ", setupKey: " JBSW Y3DP " }), null);
+    expect(input).toMatchObject({ name: "Shop", sites: ["shop.example.com"], userName: "" });
+    expect(input).not.toHaveProperty("id");
+    expect(Redacted.value(input!.password!)).toBe(" a b ");
+    expect(Redacted.value(input!.setupKey as Redacted.Redacted<string>)).toBe("JBSW Y3DP");
+    // Neither shows up where the input is printed.
+    expect(JSON.stringify(input)).not.toContain("JBSW");
+  });
+
+  it("leaves out what a saved login keeps, and takes its 2-factor key away only when told", () => {
+    const kept = loginSaveInput(loginDraft(saved), saved).input;
+    expect(kept).toEqual({
+      id: 7,
+      name: "Shop",
+      sites: ["shop.example.com", "pay.example.com:8443"],
+      userName: "ana@example.com",
+    });
+    const removed = loginSaveInput({ ...loginDraft(saved), removeCode: true }, saved).input;
+    expect(removed).toEqual({ ...kept, setupKey: null });
+  });
+});
+
+describe("what the pages say", () => {
+  it("has the server's sentence for each reason, and the field it is about", () => {
+    for (const reason of LoginFailureReason.literals) {
+      const error = new LoginStoreError({ reason });
+      expect(loginFailureText(error)).toBe(error.message);
+      expect(loginProblem(error)).toEqual(loginProblem(reason));
+    }
+    expect(loginProblem("invalid_setup_key").field).toBe("setupKey");
+    expect(loginProblem("full")).not.toHaveProperty("field");
+    expect(loginProblem(new Error("Offline."))).toEqual({ text: "Offline." });
+  });
+
+  it("puts a login's user name before its sites, and leaves out a key's", () => {
+    expect(loginLine(saved)).toBe("ana@example.com · shop.example.com, pay.example.com:8443");
+    expect(loginLine({ ...saved, userName: "" })).toBe("shop.example.com, pay.example.com:8443");
+  });
+});

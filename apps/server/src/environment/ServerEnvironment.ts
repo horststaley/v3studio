@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       issueTrackerAccounts: true,
       projectTickets: true,
       ticketImport: true,
+      logins: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

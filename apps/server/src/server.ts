@@ -80,6 +80,8 @@ import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerHostLive from "./issue/IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as LinearTicketImport from "./issue/LinearTicketImport.ts";
+import * as LoginHttp from "./logins/http.ts";
+import * as LoginStore from "./logins/LoginStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -1047,7 +1049,7 @@ const layerMakeRoutes = Layer.mergeAll(
           Layer.provide(WorkflowHttp.layerStepReader.pipe(Layer.provide(DispatcherSites.layer))),
         ),
       ),
-      Layer.provide(PullRequestHttp.layer),
+      Layer.provide(Layer.merge(PullRequestHttp.layer, LoginHttp.layer)),
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
@@ -1127,7 +1129,8 @@ const layerMakeRoutes = Layer.mergeAll(
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
-  Layer.provide(layerIssueService),
+  // One instance, so the route the warden reads knows the changes the WebSocket passes on.
+  Layer.provide(Layer.merge(layerIssueService, LoginStore.layer)),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(

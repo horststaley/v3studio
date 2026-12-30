@@ -9,6 +9,7 @@ import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-e
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { startLinear } from "./demo-linear.ts";
+import { startLogins } from "./demo-logins.ts";
 import { adviseOn, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { waterTicket } from "./demo-tickets.ts";
@@ -44,6 +45,7 @@ export const startDemo = Effect.fn("startDemo")(
     );
 
     const linear = yield* startLinear(baseDir);
+    const loginStore = yield* startLogins(baseDir);
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -57,7 +59,7 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: linear.env,
+            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore },
             extendEnv: true,
           },
         ),

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "logins",
+    "press": ["control:Settings", "control:Logins"],
+    "shows": "Garden shop"
+  },
+  {
+    "name": "login-change",
+    "press": ["control:Settings", "control:Logins", "control:Garden shop"],
+    "shows": "Remove the 2-factor key"
+  },
+  {
+    "name": "login-add",
+    "press": ["control:Settings", "control:Logins", "control:Add login"],
+    "shows": "Setup key"
+  },
+  {
+    "name": "login-key-typed",
+    "press": ["control:Settings", "control:Logins", "control:Add login", "control:Setup key"],
+    "shows": "key:space"
+  },
+  {
+    "name": "logins-empty",
+    "press": [
+      "control:Settings",
+      "control:Logins",
+      "control:Garden shop",
+      "control:Delete login",
+      "control:Delete",
+      "control:Weather key",
+      "control:Delete login",
+      "control:Delete"
+    ],
+    "shows": "No logins yet",
+    "on": ["duo-open-turned", "pro-upright"]
+  }
+]

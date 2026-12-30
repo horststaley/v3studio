@@ -310,6 +310,11 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
               },
             ]),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
+        serverPage(
+          "SettingsLogins",
+          "key",
+          gt({ context: "noun, settings page of saved logins" })`Logins`,
+        ),
       ],
     },
     {
