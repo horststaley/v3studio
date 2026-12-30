@@ -17,3 +17,26 @@ export function fieldRevealDelta(field: Span, room: Span) {
   if (below > 0) return below;
   return above < 0 ? Math.max(above, below) : 0;
 }
+
+interface RevealList {
+  scrollToOffset(params: { offset: number; animated: boolean }): Promise<void>;
+  anchorVisibleContent(): unknown;
+}
+
+/** Scrolls the feed to a field, then holds it there while `isFocused` still says so. */
+export function createFieldRevealScroll() {
+  let latest = 0;
+  return (
+    list: RevealList,
+    target: { offset: number; animated: boolean },
+    isFocused: () => boolean,
+  ) => {
+    const reveal = ++latest;
+    return list.scrollToOffset(target).then(() => {
+      // A newer reveal ends this one half-way. Holding the feed there would pull the newer one back.
+      if (reveal !== latest || !isFocused()) return;
+      // Following the end again would take the field away with the next reply that comes in.
+      list.anchorVisibleContent();
+    });
+  };
+}

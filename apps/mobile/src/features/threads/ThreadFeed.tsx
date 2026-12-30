@@ -89,7 +89,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
-import { fieldRevealDelta } from "./fieldReveal";
+import { createFieldRevealScroll, fieldRevealDelta } from "./fieldReveal";
 import { FLOATING_WORKING_CONTROL_COVERAGE } from "./floating-working-control";
 import { SecretRequestCard, type FieldFocusChange } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -4831,6 +4831,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // The feed lifts to its end with the keyboard, which can push the field that is typed in under
   // the header. Once the keyboard is up, the feed goes back as far as that field needs.
   const focusedFieldRef = useRef<RefObject<ViewInstance | null> | null>(null);
+  const [scrollToReveal] = useState(createFieldRevealScroll);
   const revealFocusedField = useStableCallback(() => {
     const list = listRef.current;
     const focused = focusedFieldRef.current;
@@ -4850,17 +4851,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // The list learns of the lift late, and so may this layout. `scrollTop` is of the same layout as
     // `field`, so the target holds either way; scroll there even without a delta, or a lift that
     // isn't in the layout yet would stay.
-    void list
-      .scrollToOffset({
-        offset: list.getNativeScrollRef().scrollTop + delta,
-        animated: !reduceMotion,
-      })
-      .then(() => {
-        // Following the end again would take the field away with the next reply that comes in.
-        if (listRef.current === list && focusedFieldRef.current === focused) {
-          list.anchorVisibleContent();
-        }
-      });
+    void scrollToReveal(
+      list,
+      { offset: list.getNativeScrollRef().scrollTop + delta, animated: !reduceMotion },
+      () => listRef.current === list && focusedFieldRef.current === focused,
+    );
   });
   const onFieldFocusChange: FieldFocusChange = useStableCallback((field, focused) => {
     if (focused) {
