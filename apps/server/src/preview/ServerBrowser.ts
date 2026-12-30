@@ -1682,7 +1682,7 @@ const make = Effect.gen(function* () {
       pushBounded(tab.consoleEntries, {
         level: message.type(),
         // Hidden before the cut, which could leave a value's start.
-        text: tab.storedLogins.hide(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
+        text: tab.storedLogins.hideLine(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
         timestamp: new Date().toISOString(),
       });
     });
@@ -1690,7 +1690,7 @@ const make = Effect.gen(function* () {
     page.on("pageerror", (error) => {
       pushBounded(tab.consoleEntries, {
         level: "error",
-        text: tab.storedLogins.hide(`Uncaught ${String(error)}`).slice(0, 2_000),
+        text: tab.storedLogins.hideLine(`Uncaught ${String(error)}`).slice(0, 2_000),
         timestamp: new Date().toISOString(),
         source: "exception",
       });

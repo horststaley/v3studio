@@ -17,9 +17,11 @@ export class StoredLoginPages {
   private readonly current = new Map<object, string>();
   private readonly scripted = new Set<string>();
   private readonly typed = new Set<string>();
-  /** What was typed, in memory alone: a page's console lines and requests are heard of after it is gone. */
-  private readonly secrets = new Set<string>();
-  private inText: RegExp | undefined;
+  /**
+   * What was typed, each with its pattern in a text, in memory alone: a page's console lines and
+   * requests are heard of after it is gone.
+   */
+  private readonly secrets = new Map<string, RegExp>();
   /** A script ran out of time and may still run, in whatever document is there by then. */
   private late = false;
 
@@ -68,55 +70,40 @@ export class StoredLoginPages {
     const document = this.current.get(tab)!;
     const before = this.typed.has(document);
     const fresh = secrets.filter((secret) => !this.secrets.has(secret));
-    for (const secret of fresh) this.secrets.add(secret);
-    this.hideSecrets();
+    for (const secret of fresh) this.secrets.set(secret, dottedPattern([secret])!);
     this.typed.add(document);
     return {
       document,
       undo: () => {
         for (const secret of fresh) this.secrets.delete(secret);
-        this.hideSecrets();
         if (!before) this.typed.delete(document);
       },
     };
   }
 
-  private hideSecrets() {
-    this.inText = dottedPattern([...this.secrets]);
-  }
-
   /** What a page of the tabs said, with every password and code typed into one of them as dots. */
   hide(text: string) {
-    if (!this.inText) return text;
-    let whole = text.replace(this.inText, MASKED_VALUE);
-    for (const secret of this.secrets) whole = withoutEncoded(whole, secret);
-    if (!whole.includes(CUT)) return whole;
-    const parts = whole.split(CUT);
-    return parts
-      .map((part, at) => {
-        const ended = at < parts.length - 1 ? this.hideStart(part) : part;
-        return at > 0 ? this.hideEnd(ended) : ended;
-      })
-      .join(CUT);
+    // All are found before one is hidden: one may be a part of another.
+    const found = [...this.secrets]
+      .flatMap(([secret, inText]) => [
+        ...text
+          .matchAll(inText)
+          .map((match) => [match.index, match.index + match[0].length] as const),
+        ...encodedIn(text, secret),
+      ])
+      .toSorted(([a], [b]) => a - b);
+    let shown = "";
+    let at = 0;
+    for (const [start, end] of found) {
+      if (start >= at) shown += text.slice(at, start) + MASKED_VALUE;
+      at = Math.max(at, end);
+    }
+    return shown + text.slice(at);
   }
 
-  /** `text` without the start of a secret that it ends with, cut off there. */
-  private hideStart(text: string) {
-    for (const secret of this.secrets) {
-      for (let length = Math.min(secret.length, text.length); length >= SHORTEST_PART; length--) {
-        if (text.endsWith(secret.slice(0, length))) return text.slice(0, -length) + MASKED_VALUE;
-      }
-    }
-    return text;
-  }
-
-  private hideEnd(text: string) {
-    for (const secret of this.secrets) {
-      for (let length = Math.min(secret.length, text.length); length >= SHORTEST_PART; length--) {
-        if (text.startsWith(secret.slice(-length))) return MASKED_VALUE + text.slice(length);
-      }
-    }
-    return text;
+  /** `hide` for a console line. The browser shortens what a page logs, which can leave a part of a login. */
+  hideLine(text: string) {
+    return this.secrets.size > 0 && /…|\.\.\./.test(text) ? SHORTENED : this.hide(text);
   }
 
   /** Why the agent can't do this now, in words for it; null when it can. */
@@ -156,15 +143,14 @@ export class StoredLoginPages {
   }
 }
 
-/** How a browser shortens a long text inside an object that a page logs: its middle gone. */
-const CUT = "…";
-const SHORTEST_PART = 4;
+const SHORTENED =
+  "(Left out: a stored login was typed in this tab, and a shortened line can hold a part of it.)";
 
 /**
- * `text` without `secret` as an address has it. Which characters are encoded there depends on the part
+ * Where `text` has `secret` as an address has it. Which characters are encoded there depends on the part
  * and the page. No pattern for this: one for a long password is too large, and its error would quote it.
  */
-const withoutEncoded = (text: string, secret: string) => {
+const encodedIn = (text: string, secret: string) => {
   const signs = Array.from(secret, (sign) => ({
     encoded: [...Buffer.from(sign)]
       .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
@@ -181,24 +167,19 @@ const withoutEncoded = (text: string, secret: string) => {
         at += encoded.length;
         continue;
       }
-      const found = raw.find((form) => text.startsWith(form, at));
-      if (found === undefined) return undefined;
-      at += found.length;
+      const form = raw.find((one) => text.startsWith(one, at));
+      if (form === undefined) return undefined;
+      at += form.length;
     }
     return at;
   };
-  let left = "";
-  let kept = 0;
-  for (let at = 0; at < text.length; at++) {
-    const end = endAt(at);
-    // As it is, a short one may be part of a word; `dottedPattern` has looked at those.
-    if (end === undefined || (secret.length < SHORTEST_PART && text.slice(at, end) === secret))
-      continue;
-    left += text.slice(kept, at) + MASKED_VALUE;
-    kept = end;
-    at = end - 1;
+  const found: Array<readonly [start: number, end: number]> = [];
+  for (let start = 0; start < text.length; start++) {
+    const end = endAt(start);
+    // As it is, a short one may be part of a word; `dottedPattern` looks at those.
+    if (end !== undefined && text.slice(start, end) !== secret) found.push([start, end]);
   }
-  return left + text.slice(kept);
+  return found;
 };
 
 const AGAIN =

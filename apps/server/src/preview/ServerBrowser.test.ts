@@ -3928,13 +3928,17 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       yield* open(
         `${SIGN_IN_SITE}/long`,
         `<input name="pass" type="password" onchange="
-            console.log({ value: this.value }, [this.value], { said: 'It is ' + this.value });
+            console.log({ value: this.value });
+            console.log([encodeURIComponent(this.value)]);
+            console.log('It is ' + this.value);
+            JSON.parse(this.value);
           ">`,
       );
       yield* fill({ password: long });
-      const logged = (yield* ask("snapshot")).consoleEntries.at(-1)!.text;
-      expect(logged).toContain("••••••••…••••••••");
-      expect(logged).not.toMatch(/k\d/);
+      const logged = (yield* ask("snapshot")).consoleEntries.slice(-4).map(({ text }) => text);
+      expect(logged[2]).toBe("It is ••••••••");
+      for (const at of [0, 1, 3]) expect(logged[at], `${at}`).toMatch(/^\(Left out: /);
+
       // Another page takes everything again.
       yield* open(`${SIGN_IN_SITE}/home`, `<h1>Welcome</h1>`);
       expect(yield* ask("evaluate", { expression: "document.body.innerText" })).toBe("Welcome");

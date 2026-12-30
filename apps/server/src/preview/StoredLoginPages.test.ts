@@ -145,10 +145,10 @@ describe("what a page says", () => {
     expect(pages.hide("a b&c 424242 4242")).toBe("•••••••• •••••••• 4242");
   });
 
-  it("has it hidden however a browser encodes or shortens it", () => {
+  it("has it hidden however a browser encodes it", () => {
     const pages = new StoredLoginPages();
     pages.loaded(opener, "sign-in");
-    pages.close(opener, ["p\\s w%ö😀", "a.c", "0123456789"]);
+    pages.close(opener, ["p\\s w%ö😀", "a.c"]);
     for (const written of [
       "p\\s%20w%%C3%B6%F0%9F%98%80",
       "p/s%20w%25%c3%b6%f0%9f%98%80",
@@ -157,7 +157,35 @@ describe("what a page says", () => {
       expect(pages.hide(`/x?p=${written}&y`)).toBe("/x?p=••••••••&y");
     }
     expect(pages.hide("abc a.cd a.c a%2Ec")).toBe("abc a.cd •••••••• ••••••••");
-    expect(pages.hide("{is 01234…6789} 0123 … 789")).toBe("{is ••••••••…••••••••} 0123 … 789");
+  });
+
+  it("has all of it hidden when another one is a part of it", () => {
+    for (const secrets of [
+      ["p@ss w", "p@ss word"],
+      ["p@ss word", "p@ss w"],
+    ]) {
+      const pages = new StoredLoginPages();
+      pages.loaded(opener, "sign-in");
+      pages.close(opener, secrets);
+      expect(pages.hide("p@ss word p%40ss%20word p@ss%20word p@ss%20wall")).toBe(
+        "•••••••• •••••••• •••••••• ••••••••all",
+      );
+    }
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "sign-in");
+    pages.close(opener, ["abcd", "cdef"]);
+    expect(pages.hide("abcdef abcdabcd")).toBe("•••••••• ••••••••••••••••");
+  });
+
+  it("leaves out a console line that may be shortened, once a login was typed", () => {
+    const pages = new StoredLoginPages();
+    pages.loaded(opener, "sign-in");
+    expect(pages.hideLine("Loading…")).toBe("Loading…");
+    pages.close(opener, ["secret"]);
+    for (const line of ["{v: aasec…tbb}", 'Unexpected token "sec"... is not valid JSON']) {
+      expect(pages.hideLine(line)).toMatch(/^\(Left out: /);
+    }
+    expect(pages.hideLine("sent secret")).toBe("sent ••••••••");
   });
 
   it("takes the longest password the store keeps", () => {
