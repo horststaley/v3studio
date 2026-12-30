@@ -319,7 +319,7 @@ const signIn = Effect.fn("logins.signIn")(function* (
   at: { readonly threadId: ThreadId; readonly tabId: string; readonly agentSessionId: string },
 ) {
   const { threadId, tabId: tab } = at;
-  if (!showsAsWritten(tab)) return yield* invalid("There is no such tab.");
+  if (!showsAsWritten(tab) || tab.includes(" ")) return yield* invalid("There is no such tab.");
   const browser = yield* ServerBrowser.ServerBrowser;
   const store = yield* LoginStore.LoginStore;
   const origin = yield* browser.loginPage(at).pipe(Effect.mapError(refused));
@@ -381,7 +381,7 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   const reason = input.reason?.trim() ?? "";
   if (!showsAsWritten(reason, REASON_LIMIT)) return yield* invalid(REASON_RULE);
   const { id: threadId, projectId } = caller;
-  if (!showsAsWritten(threadId)) {
+  if (!showsAsWritten(threadId) || threadId.includes(" ")) {
     return yield* invalid(
       "This thread can't ask for a login itself. Have the thread that started it ask, for a tab of its own.",
     );

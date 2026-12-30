@@ -18,7 +18,7 @@
   },
   {
     "name": "yes-key",
-    "press": ["control:Needs you", "Give an MCP server"],
+    "press": ["control:Needs you", "Give the MCP server"],
     "shows": "Site: api.weather.example"
   },
   {

@@ -61,13 +61,13 @@ export const loginWorkflow = () =>
       const answer = yield* ask(QUESTION, {
         kind: KIND,
         title: signsIn
-          ? `Let an agent sign in to ${use.site} with ${use.name}?`
-          : `Give an MCP server the key ${use.name}?`,
+          ? `Let an agent sign in to ${use.site} with "${use.name}"?`
+          : `Give the MCP server "${use.target.server}" the key "${use.name}"?`,
         choices: [
           {
             value: ONCE,
             description: signsIn
-              ? "One sign-in, in this tab."
+              ? "One sign-in, in one browser tab."
               : "Save it in this MCP server's settings.",
           },
           ...(signsIn

@@ -18,13 +18,11 @@
       "name": "a browser tab",
       "change": {},
       "body": [
-        "Login 3: Garden shop",
+        "Login: Garden shop",
         "",
         "User name: gardener@example.com",
         "",
         "Site: shop.example",
-        "",
-        "For signing in on the browser tab: tab-1",
         "",
         "Asked for by an agent in the thread: Sort the open orders",
         "",
@@ -34,9 +32,9 @@
         "",
         "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
         "",
-        "Yes, once is for one sign-in: V3 Studio can type the login into this tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
         "",
-        "The thread's id, for the record: mcp:0b0e0000-0000-4000-8000-000000000001"
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
       ]
     },
     {
@@ -53,13 +51,13 @@
         }
       },
       "body": [
-        "Login 7: Orders API",
+        "Login: Orders API",
         "",
         "It has no user name.",
         "",
         "Site: api.shop.example:8443",
         "",
-        "For the header X-Api-Key of every project's MCP server: orders",
+        "MCP server of every project: orders",
         "",
         "Asked for by an agent in the thread: Sort the open orders",
         "",
@@ -67,11 +65,13 @@
         "",
         "Why, in the agent's words: To read the open orders you asked about.",
         "",
-        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site. From then on a chat agent on this server can read the key.",
+        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site.",
+        "",
+        "From then on a chat agent on this server can read the key.",
         "",
         "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
         "",
-        "The thread's id, for the record: mcp:0b0e0000-0000-4000-8000-000000000001"
+        "For the record: login 7, header X-Api-Key, thread mcp:0b0e0000-0000-4000-8000-000000000001"
       ]
     },
     {
@@ -88,13 +88,13 @@
         }
       },
       "body": [
-        "Login 7: Orders API",
+        "Login: Orders API",
         "",
         "It has no user name.",
         "",
         "Site: api.shop.example:8443",
         "",
-        "For the header X-Api-Key of this project's MCP server: orders",
+        "MCP server of this project: orders",
         "",
         "Asked for by an agent in the thread: Sort the open orders",
         "",
@@ -102,11 +102,13 @@
         "",
         "Why, in the agent's words: To read the open orders you asked about.",
         "",
-        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site. From then on a chat agent on this server can read the key.",
+        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site.",
+        "",
+        "From then on a chat agent on this server can read the key.",
         "",
         "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
         "",
-        "The thread's id, for the record: mcp:0b0e0000-0000-4000-8000-000000000001"
+        "For the record: login 7, header X-Api-Key, thread mcp:0b0e0000-0000-4000-8000-000000000001"
       ]
     },
     {
@@ -120,13 +122,11 @@
         "site": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:65535"
       },
       "body": [
-        "Login 3: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        "Login: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
         "",
         "User name: uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
         "",
         "Site: a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:65535",
-        "",
-        "For signing in on the browser tab: tab-1",
         "",
         "Asked for by an agent in the thread: tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
         "",
@@ -136,9 +136,9 @@
         "",
         "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
         "",
-        "Yes, once is for one sign-in: V3 Studio can type the login into this tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
         "",
-        "The thread's id, for the record: mcp:0b0e0000-0000-4000-8000-000000000001"
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
       ]
     },
     {
@@ -147,13 +147,11 @@
         "user_name": ""
       },
       "body": [
-        "Login 3: Garden shop",
+        "Login: Garden shop",
         "",
         "It has no user name.",
         "",
         "Site: shop.example",
-        "",
-        "For signing in on the browser tab: tab-1",
         "",
         "Asked for by an agent in the thread: Sort the open orders",
         "",
@@ -163,9 +161,9 @@
         "",
         "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
         "",
-        "Yes, once is for one sign-in: V3 Studio can type the login into this tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
         "",
-        "The thread's id, for the record: mcp:0b0e0000-0000-4000-8000-000000000001"
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
       ]
     }
   ],
@@ -261,6 +259,12 @@
       }
     },
     {
+      "part": "thread",
+      "change": {
+        "thread": "a, thread b"
+      }
+    },
+    {
       "part": "thread_title",
       "change": {
         "thread_title": "a [b](c)"
@@ -277,6 +281,14 @@
       "change": {
         "target": {
           "tab": ""
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "tab": "a, thread b"
         }
       }
     },

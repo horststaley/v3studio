@@ -110,6 +110,11 @@ pub struct Yes {
     pub signed_at: u64,
 }
 
+/// The card's last line has more than one id, so a space in one could make two uses read the same.
+fn id(text: &str) -> bool {
+    line(text, LINE) && !text.contains(' ')
+}
+
 impl Use {
     /// The first part a card can't show as written, or that is over its limit, by its name.
     pub fn problem(&self) -> Option<&'static str> {
@@ -122,12 +127,12 @@ impl Use {
             ),
             (line(&self.site, SITE), "site"),
             (line(&self.reason, REASON), "reason"),
-            (line(&self.thread, LINE), "thread"),
+            (id(&self.thread), "thread"),
             (line(&self.thread_title, LINE), "thread_title"),
             (line(&self.project, LINE), "project"),
             (
                 match &self.target {
-                    Target::Tab { tab } => line(tab, LINE),
+                    Target::Tab { tab } => id(tab),
                     Target::Server { server, header, .. } => {
                         line(server, LINE)
                             && header.len() <= HEADER
@@ -144,50 +149,50 @@ impl Use {
     /// The card's text for a use `problem` finds nothing in. No two uses have one text.
     /// Never change a word here alone.
     pub fn body(&self) -> String {
-        let (place, means) = match &self.target {
-            Target::Tab { tab } => (
-                format!("For signing in on the browser tab: {tab}"),
-                [
-                    "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
-                    "Yes, once is for one sign-in: V3 Studio can type the login into this tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
-                ],
-            ),
-            Target::Server {
-                server,
-                header,
-                scope,
-            } => (
-                format!(
-                    "For the header {header} of {} MCP server: {server}",
-                    match scope {
-                        Scope::All => "every project's",
-                        Scope::Project => "this project's",
-                    }
-                ),
-                [
-                    "V3 Studio saves the key in that MCP server's settings, if its address is https on this site. From then on a chat agent on this server can read the key.",
-                    "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
-                ],
-            ),
-        };
-        let [does, counts] = means;
-        [
-            format!("Login {}: {}", self.login, self.name),
+        let mut parts = vec![
+            format!("Login: {}", self.name),
             if self.user_name.is_empty() {
                 "It has no user name.".to_owned()
             } else {
                 format!("User name: {}", self.user_name)
             },
             format!("Site: {}", self.site),
-            place,
+        ];
+        if let Target::Server { server, scope, .. } = &self.target {
+            let whose = match scope {
+                Scope::All => "every",
+                Scope::Project => "this",
+            };
+            parts.push(format!("MCP server of {whose} project: {server}"));
+        }
+        parts.extend([
             format!("Asked for by an agent in the thread: {}", self.thread_title),
             format!("Of the project: {}", self.project),
             format!("Why, in the agent's words: {}", self.reason),
-            does.to_owned(),
-            counts.to_owned(),
-            format!("The thread's id, for the record: {}", self.thread),
-        ]
-        .join("\n\n")
+        ]);
+        let (means, place): (&[&str], _) = match &self.target {
+            Target::Tab { tab } => (
+                &[
+                    "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
+                    "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+                ],
+                format!("tab {tab}"),
+            ),
+            Target::Server { header, .. } => (
+                &[
+                    "V3 Studio saves the key in that MCP server's settings, if its address is https on this site.",
+                    "From then on a chat agent on this server can read the key.",
+                    "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
+                ],
+                format!("header {header}"),
+            ),
+        };
+        parts.extend(means.iter().map(|&text| text.to_owned()));
+        parts.push(format!(
+            "For the record: login {}, {place}, thread {}",
+            self.login, self.thread
+        ));
+        parts.join("\n\n")
     }
 }
 
