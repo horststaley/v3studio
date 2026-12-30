@@ -387,7 +387,7 @@ function LoginForm({
               type="password"
               value={draft.password}
               autoComplete="current-password"
-              placeholder={login === null ? undefined : gt`Saved, type to replace`}
+              placeholder={login === null ? undefined : gt`Saved. Type to replace it.`}
               aria-invalid={problem?.field === "password"}
               onChange={(event) => update({ password: event.target.value })}
             />
@@ -406,8 +406,7 @@ function LoginForm({
               dir="ltr"
               value={draft.setupKey}
               disabled={draft.removeCode}
-              configured={login?.hasCode === true}
-              placeholder=""
+              placeholder={login?.hasCode === true ? gt`Saved. Type to replace it.` : ""}
               aria-invalid={problem?.field === "setupKey"}
               onChange={(event) => update({ setupKey: event.target.value })}
             />

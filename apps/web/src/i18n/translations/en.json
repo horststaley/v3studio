@@ -7976,6 +7976,7 @@
   "32ba54fde0d97929": "Map",
   "b11c890761d84354": "List",
   "493685e264877b13": "Showing access for",
+  "3c223b3725af244b": "Showing logins on",
   "5b2287f7b10cfa2f": "Offline",
   "03f150efa96ec728": "Switch to Windows",
   "afc05571f465a89b": ["WSL backend couldn't start: ", { "i": 1, "v": "v" }],

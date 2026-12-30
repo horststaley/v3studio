@@ -181,7 +181,8 @@ function SettingsRouteLayout() {
   const pathname = useRenderedSettingsPathname();
   return (
     <SettingsScopeProvider
-      search={rawSearch}
+      // A login belongs to a server, not to a project.
+      search={pathname === "/settings/logins" ? { machine: rawSearch.machine } : rawSearch}
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||

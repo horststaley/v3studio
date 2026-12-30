@@ -88,6 +88,7 @@ export function SettingsScopeSentence() {
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
   if (pathname === "/settings/access") return <AccessScopeSentence />;
+  if (pathname === "/settings/logins") return <LoginsScopeSentence />;
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
@@ -178,6 +179,27 @@ function AccessScopeSentence() {
         environments={candidates}
         singleEnvironment={false}
         onChange={(next) => selectScope({ ...search, machine: next.machine })}
+      />
+    </p>
+  );
+}
+
+/** Logins belong to a server, so the page's scope has no project (`_chat.settings.tsx`). */
+function LoginsScopeSentence() {
+  const { search, selectScope } = useSettingsScope();
+  const { environments } = useEnvironments();
+  if (environments.length < 2) return null;
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
+      <span className="shrink-0">
+        <T>Showing logins on</T>
+      </span>
+      <EnvironmentScopeMenu
+        value={search}
+        groups={[]}
+        environments={environments}
+        singleEnvironment
+        onChange={selectScope}
       />
     </p>
   );
