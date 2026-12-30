@@ -31,7 +31,7 @@ An agent sees the names, sites and user names of your logins. When it needs one,
 | **Yes, for this thread** | Every sign-in with this login on this site from this thread, until the thread ends or you archive or settle it, 24 hours at most |
 | **No**                   | Nothing                                                                                                                          |
 
-V3 Studio then types the login into the page. It checks right before it types that the page is on a site saved with that login, and it never presses the page's button. What it typed is hidden in the agent's snapshots, with what the page logs and asks for. Until the page goes on to the next one, the agent can't run scripts, copy, drag or wait for a text there, and is told so. You can **take control** of the tab at any time, for example for a captcha.
+V3 Studio then types the login into the page. It checks right before it types that the page is on a site saved with that login, and it never presses the page's button. What it typed is hidden in the agent's snapshots, with what the page logs and asks for. Until the page goes on to the next one, the agent can't run scripts, press keys together (as for copying), drag or wait for a text there, and is told so. You can **take control** of the tab at any time, for example for a captcha.
 
 It types nothing if the form is an embedded page of another site, or if the page marks no field for a user name, password or code. Passkeys and codes by text or email don't work either. The agent hears what is missing, and you can take over the tab.
 

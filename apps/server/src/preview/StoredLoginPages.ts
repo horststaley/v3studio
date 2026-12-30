@@ -1,5 +1,4 @@
 import type {
-  PreviewAutomationClickInput,
   PreviewAutomationPressInput,
   PreviewAutomationRequest,
 } from "@t3tools/contracts/previewAutomation";
@@ -117,12 +116,11 @@ export class StoredLoginPages {
     if (operation === "drag") return refused("Dragging doesn't work");
     if (operation === "press") {
       const { key, modifiers = [] } = input as PreviewAutomationPressInput;
-      if (/Control|Meta|Alt/.test([...modifiers, key].join("+"))) {
-        return refused("Keys with Control, Alt or Meta, such as copy, don't work");
+      const keys = [...modifiers, key].join("+");
+      // Which keys copy or cut differs by system, so only what surely doesn't is let through.
+      if (keys !== "Shift+Tab" && /.\+|\+./.test(keys)) {
+        return refused("Only single keys and Shift+Tab, nothing such as copy, work");
       }
-    }
-    if (operation === "click" && (input as PreviewAutomationClickInput).button === "middle") {
-      return refused("The middle button, which can paste, doesn't work");
     }
     const { locator, selector, text } = (input ?? {}) as Partial<
       Record<"locator" | "selector" | "text", string>

@@ -3867,6 +3867,7 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       for (const [operation, input] of [
         ["evaluate", { expression: "document.querySelector('[name=pass]').value" }],
         ["press", { key: "Control+C" }],
+        ["press", { key: "Delete", modifiers: ["Shift"] }],
         ["click", { locator: "input[name=pass]" }],
         ["waitFor", { locator: `input[name=copy]`, timeoutMs: 500 }],
         ["waitFor", { text: SIGN_IN.password.slice(0, 3), timeoutMs: 500 }],

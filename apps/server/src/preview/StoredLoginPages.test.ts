@@ -88,7 +88,9 @@ describe("a page with a stored login", () => {
     ["press", { key: "Control+C" }],
     ["press", { key: "ControlOrMeta+a" }],
     ["press", { key: "Insert", modifiers: ["Meta"] }],
-    ["click", { locator: "aria-ref=t3-1-e2", button: "middle" }],
+    ["press", { key: "Delete", modifiers: ["Shift"] }],
+    ["press", { key: "Shift+Insert" }],
+    ["press", { key: "ShiftLeft+NumpadDecimal" }],
     ["click", { locator: "input[value^=a]" }],
     ["type", { selector: "input[value^=a]", text: "x" }],
     ["waitFor", { locator: "input[value^=a]" }],
@@ -107,8 +109,12 @@ describe("a page with a stored login", () => {
 
   it.each([
     ["press", { key: "Enter" }],
+    ["press", { key: "Delete" }],
+    ["press", { key: "+" }],
     ["press", { key: "Tab", modifiers: ["Shift"] }],
+    ["press", { key: "Shift+Tab" }],
     ["click", { locator: "aria-ref=t3-1-e2" }],
+    ["click", { locator: "aria-ref=t3-1-e2", button: "middle" }],
     ["click", { x: 1, y: 2 }],
     ["type", { locator: "aria-ref=t3-1-e2", text: "x" }],
     ["waitFor", { urlIncludes: "/orders" }],
