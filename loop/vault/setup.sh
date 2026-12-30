@@ -75,6 +75,7 @@ new_key() {
   else
     "$BIN" key | systemd-creds encrypt --name=server-key --tpm2-pcrs= - "$1"
   fi
+  run chmod 0600 "$1"
 }
 
 if ((!dry)); then
