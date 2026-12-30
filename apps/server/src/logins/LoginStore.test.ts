@@ -23,7 +23,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as LoginHttp from "./http.ts";
 import * as LoginStore from "./LoginStore.ts";
-import { startTestStore } from "./testStore.ts";
+import { recorded, startTestStore } from "./testStore.ts";
 
 const PHONE = AuthSessionId.make("phone");
 const PASSWORD = "Winter-Kettle-41";
@@ -159,6 +159,23 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
           logins.use({ run: "r", login: 3, site: "a.example", thread: "t", target: { tab: "b" } }),
         );
         expect(error).toMatchObject({ _tag: tag, reason });
+      }
+    }),
+  );
+
+  it.effect("writes no value into a log line or a trace, whatever the store answers", () =>
+    Effect.gen(function* () {
+      const whole = `"user_name":"ana","password":"${PASSWORD}","code":"123456"`;
+      const replies = [`{"ok":true,${whole},"until":1}`, `{"ok":true,${whole}}`, `{${whole}`, "{}"];
+      const store = yield* startTestStore(() => `${replies.shift()}\n`);
+      const logins = yield* storeAt(store.path);
+      const target = { tab: "tab-1" };
+      while (replies.length > 0) {
+        const wrote = yield* recorded(
+          logins.use({ run: "run-1", login: 3, site: "a.example", thread: "t", target }),
+        );
+        expect(wrote).toContain("LoginStore.use");
+        for (const value of [PASSWORD, "123456"]) expect(wrote).not.toContain(value);
       }
     }),
   );

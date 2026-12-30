@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import cards from "../../../../../../loop/warden/tests/login-cards.json" with { type: "json" };
 import * as LoginStore from "../../../logins/LoginStore.ts";
+import { recorded } from "../../../logins/testStore.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import type { LoginFillResult, LoginValues } from "../../../preview/LoginFill.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
@@ -428,6 +429,9 @@ it.effect("says what a page still misses, and never a value", () =>
       [{ outcome: "failed" }, false, "couldn't type it all"],
     ];
     for (const [fill, done, words] of cases) {
+      quiet(
+        yield* recorded(use().pipe(Effect.provide(bench({ answer: "yes", fills: [fill] }).layer))),
+      );
       const { seen, layer } = bench({ answer: "yes", fills: [fill] });
       const result = yield* use().pipe(Effect.provide(layer));
       expect(result.done, words).toBe(done);
@@ -473,7 +477,7 @@ it.effect("saves a key in an MCP server's settings as a stored secret, on a Yes 
           { name: "Authorization", value: `Bearer ${PASSWORD}`, sensitive: true },
         ],
       });
-      quiet([result, seen.started, seen.told]);
+      quiet([result, seen.started, seen.told, yield* recorded(giveKey())]);
     }).pipe(Effect.provide(layer));
   }),
 );
