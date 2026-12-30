@@ -39,8 +39,8 @@ describe("sign-in sheet", () => {
   });
 
   it.each([
-    ["ios", "one-time-code"],
-    ["android", "sms-otp"],
+    ["ios", { autoComplete: "one-time-code", keyboardType: "numbers-and-punctuation" }],
+    ["android", { autoComplete: "sms-otp" }],
   ] as const)(
     "gives a private card's fields the same on %s, and a key or setting none",
     (os, code) => {
@@ -53,7 +53,7 @@ describe("sign-in sheet", () => {
         textContentType: "password",
       });
       expect(secretFieldProps("oneTimeCode", os)).toEqual({
-        autoComplete: code,
+        ...code,
         textContentType: "oneTimeCode",
       });
       // A card's key has null; a setting names no kind at all.

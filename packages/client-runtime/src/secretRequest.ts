@@ -71,9 +71,13 @@ export interface SecretRequestInput {
 
 type SecretRequestField = NonNullable<SecretRequestItem["fields"]>[number];
 
-/** A value the agent called a user name is shown unless it says otherwise. */
+/**
+ * A value the agent called a user name is shown unless it says otherwise. A one-time code is always
+ * shown: iOS takes a second hidden field beside a password for a new account's form, and fills both
+ * with a password of its own.
+ */
 const isSecretField = (field: Pick<SecretRequestField, "secret" | "kind">) =>
-  field.secret ?? field.kind !== "username";
+  field.kind !== "code" && (field.secret ?? field.kind !== "username");
 
 /** A kind this build doesn't know is offered nothing, like `key`. */
 function autofillKind(kind: string | undefined, secret: boolean) {

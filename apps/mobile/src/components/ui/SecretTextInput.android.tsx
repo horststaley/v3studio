@@ -27,6 +27,7 @@ interface NativeSecretInputProps extends ViewProps {
   readonly returnKey: "next" | "done";
   readonly autoComplete: string;
   readonly onChangeText: (event: NativeSyntheticEvent<{ readonly value: string }>) => void;
+  readonly onFocusChange: (event: NativeSyntheticEvent<{ readonly focused: boolean }>) => void;
   readonly onSubmit: (event: NativeSyntheticEvent<{ readonly value: string }>) => void;
 }
 
@@ -86,6 +87,7 @@ export function SecretTextInput({
         returnKey={props.returnKeyType ?? "done"}
         autoComplete={secretFieldProps(props.autofill, "android").autoComplete}
         onChangeText={(event) => props.onChangeText(event.nativeEvent.value)}
+        onFocusChange={(event) => props.onFocusChange?.(event.nativeEvent.focused)}
         onSubmit={(event) => props.onSubmitEditing(event.nativeEvent.value)}
         style={{ flex: 1, height: LINE_HEIGHT }}
       />

@@ -3374,7 +3374,7 @@ it("lets a password manager fill a secret request, which only the user's own pre
   ).toEqual([
     ["text", "username", false],
     ["password", "current-password", false],
-    ["password", "one-time-code", false],
+    ["text", "one-time-code", false],
     ["password", "off", true],
   ]);
 

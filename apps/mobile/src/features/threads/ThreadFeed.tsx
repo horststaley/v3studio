@@ -89,7 +89,8 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
-import { SecretRequestCard } from "./SecretRequestCard";
+import { fieldRevealDelta } from "./fieldReveal";
+import { SecretRequestCard, type FieldFocusChange } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
@@ -102,7 +103,7 @@ import {
 } from "./worktree-setup-card";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
-import { KeyboardController } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
@@ -2350,6 +2351,7 @@ function renderFeedEntry(
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onFieldFocusChange: FieldFocusChange;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2624,6 +2626,7 @@ function renderFeedEntry(
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}
+        onFieldFocusChange={props.onFieldFocusChange}
       />
     );
   }
@@ -4824,6 +4827,51 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [listRef],
   );
 
+  // The feed lifts to its end with the keyboard, which can push the field that is typed in under
+  // the header. Once the keyboard is up, the feed goes back as far as that field needs.
+  const focusedFieldRef = useRef<RefObject<ViewInstance | null> | null>(null);
+  const revealFocusedField = useStableCallback(() => {
+    const field = focusedFieldRef.current;
+    if (!field) return;
+    viewportRef.current?.measureInWindow((_x, viewTop, _width, viewHeight) =>
+      field.current?.measureInWindow((_fieldX, top, _fieldWidth, height) => {
+        const list = listRef.current;
+        if (!list || height === 0 || focusedFieldRef.current !== field) return;
+        const keyboard = Math.max(0, KeyboardController.state().height - props.keyboardOffset);
+        const delta = fieldRevealDelta(
+          { top, bottom: top + height },
+          {
+            top: viewTop + anchorTopInset,
+            bottom: viewTop + viewHeight - keyboard - contentInsetEndAdjustment.get(),
+          },
+        );
+        if (Math.abs(delta) < 1) return;
+        void list
+          .scrollToOffset({ offset: list.getState().scroll + delta, animated: !reduceMotion })
+          .then(() => {
+            // Following the end again would take the field away with the next reply that comes in.
+            if (listRef.current === list && focusedFieldRef.current === field) {
+              list.anchorVisibleContent();
+            }
+          });
+      }),
+    );
+  });
+  const onFieldFocusChange: FieldFocusChange = useStableCallback((field, focused) => {
+    if (focused) {
+      focusedFieldRef.current = field;
+      // The next field takes over a keyboard that is already up.
+      if (KeyboardController.isVisible()) revealFocusedField();
+    } else if (focusedFieldRef.current === field) {
+      focusedFieldRef.current = null;
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the native keyboard to scroll the focused field into view
+  useEffect(() => {
+    const subscription = KeyboardEvents.addListener("keyboardDidShow", revealFocusedField);
+    return () => subscription.remove();
+  }, [revealFocusedField]);
+
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
@@ -5461,6 +5509,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            onFieldFocusChange,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,

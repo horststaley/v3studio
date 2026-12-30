@@ -12,7 +12,8 @@
   {
     "name": "login-card-password",
     "press": ["control:Chats", "Order the spring seeds", "control:Password"],
-    "shows": "key:space"
+    "shows": "key:space",
+    "gone": "••••"
   },
   {
     "name": "login-card-code",

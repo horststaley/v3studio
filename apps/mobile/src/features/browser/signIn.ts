@@ -73,7 +73,10 @@ export function secretFieldProps(
 ) {
   if (!kind) return { autoComplete: "off", textContentType: "none" } as const;
   const { autoComplete, textContentType } = signInFieldProps(kind, os);
-  return { autoComplete, textContentType };
+  return kind === "oneTimeCode" && os === "ios"
+    ? // Most codes are digits; the letters stay one key away, as does "next".
+      ({ autoComplete, textContentType, keyboardType: "numbers-and-punctuation" } as const)
+    : { autoComplete, textContentType };
 }
 
 let nextRequest = 0;

@@ -31,14 +31,17 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { Pressable, View, type ColorValue, type ViewInstance } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
-import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
+import type {
+  SecretTextInputHandle,
+  SecretTextInputProps,
+} from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -49,6 +52,8 @@ import { Chip } from "../../components/ui/Chip";
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
 type FillSecret = (value: string) => boolean;
+/** A card's field, with its label, got or lost the focus; the feed keeps the focused one in sight. */
+export type FieldFocusChange = (field: RefObject<ViewInstance | null>, focused: boolean) => void;
 const pendingRequests = new Map<string, Set<FillSecret>>();
 
 /** Web's paste fill: the newest pending card in the thread with an empty secret field takes the key. */
@@ -68,6 +73,7 @@ export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly iconColor: ColorValue;
+  readonly onFieldFocusChange: FieldFocusChange;
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
@@ -79,6 +85,7 @@ export function SecretRequestCard(props: {
         environmentId={props.environmentId}
         item={item}
         iconColor={props.iconColor}
+        onFieldFocusChange={props.onFieldFocusChange}
       />
     );
   }
@@ -98,10 +105,38 @@ export function SecretRequestCard(props: {
   );
 }
 
+function SecretRequestField({
+  label,
+  labelDirection,
+  onFieldFocusChange,
+  ...input
+}: SecretTextInputProps & {
+  /** Null for a single input, which the card's title labels. */
+  readonly label: string | null;
+  readonly labelDirection: ReturnType<typeof textDirection>;
+  readonly onFieldFocusChange: FieldFocusChange;
+}) {
+  const field = useRef<ViewInstance>(null);
+  return (
+    <View ref={field} collapsable={false} className="gap-1.5">
+      {label !== null ? (
+        <Text
+          className="font-t3-medium text-sm text-foreground-muted"
+          style={{ writingDirection: labelDirection }}
+        >
+          {withTextDirectionMark(label, labelDirection)}
+        </Text>
+      ) : null}
+      <SecretTextInput {...input} onFocusChange={(focused) => onFieldFocusChange(field, focused)} />
+    </View>
+  );
+}
+
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
   readonly iconColor: ColorValue;
+  readonly onFieldFocusChange: FieldFocusChange;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -266,10 +301,11 @@ function PendingSecretRequestForm(props: {
       {source === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
-          const field = (
-            <SecretTextInput
+          return (
+            <SecretRequestField
               key={input.key}
-              // A single input is labelled by the card title.
+              label={multiple ? input.label : null}
+              labelDirection={input.labelDirection}
               accessibilityLabel={multiple ? input.label : item.label}
               secret={input.secret}
               autofill={input.autofill}
@@ -281,25 +317,13 @@ function PendingSecretRequestForm(props: {
               onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
               editable={!submitting}
               returnKeyType={last ? "done" : "next"}
+              onFieldFocusChange={props.onFieldFocusChange}
               onSubmitEditing={(value) =>
                 last
                   ? save({ ...values, [input.key]: value })
                   : inputRefs.current[index + 1]?.focus()
               }
             />
-          );
-          return multiple ? (
-            <View key={input.key} className="gap-1.5">
-              <Text
-                className="font-t3-medium text-sm text-foreground-muted"
-                style={{ writingDirection: input.labelDirection }}
-              >
-                {withTextDirectionMark(input.label, input.labelDirection)}
-              </Text>
-              {field}
-            </View>
-          ) : (
-            field
           );
         })
       ) : (

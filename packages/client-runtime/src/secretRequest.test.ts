@@ -104,6 +104,15 @@ describe("what a password manager may fill in a card", () => {
     });
     expect([username?.secret, hidden?.secret]).toEqual([false, true]);
     expect(secretRequestInputs({ label: "User", kind: "username" })[0]?.secret).toBe(false);
+    // A second hidden field beside a password has iOS fill in one of its own.
+    const login = secretRequestInputs({
+      label: "Sign in",
+      fields: [
+        { name: "pass", label: "Password", kind: "password" },
+        { name: "otp", label: "Code", kind: "code", secret: true },
+      ],
+    });
+    expect(login.map((input) => input.secret)).toEqual([true, false]);
   });
 
   it("takes a hidden value for a password and the shown one beside it for its user name", () => {

@@ -22,5 +22,6 @@ export interface SecretTextInputProps {
   readonly autofill?: PreviewStreamLoginFieldKind | null;
   /** "next" keeps the keyboard open for the following field. */
   readonly returnKeyType?: "next" | "done";
+  readonly onFocusChange?: (focused: boolean) => void;
   readonly onMount?: (handle: SecretTextInputHandle | null) => void;
 }
