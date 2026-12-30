@@ -97,6 +97,7 @@ function Page({
       proposal={proposal}
       values={values}
       disabled={false}
+      notes={[]}
       onEdit={(change) => {
         onPackages(change.packages);
         setValues({ ...values, ...change });

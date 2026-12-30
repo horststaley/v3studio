@@ -8,7 +8,7 @@ import {
   withTool,
 } from "@t3tools/client-runtime/project-setup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectProposal } from "@t3tools/contracts/projectSetup";
+import type { ProjectProposal, ProjectSetupNote } from "@t3tools/contracts/projectSetup";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -33,12 +33,15 @@ interface ToolsProps {
 export function ProjectSetupTools({
   field,
   proposal,
+  notes,
   children,
   ...props
 }: ToolsProps & {
   readonly field: ProjectSetupRow["field"];
   readonly proposal: ProjectProposal;
-  /** What is wrong with them, and what they leave out. */
+  /** What they leave out. */
+  readonly notes: ReadonlyArray<ProjectSetupNote>;
+  /** What is wrong with them. */
   readonly children: ReactNode;
 }) {
   const m = useMessages();
@@ -60,6 +63,11 @@ export function ProjectSetupTools({
           onEdit(withTool(values, name, on));
         }}
       />
+      {notes.map(({ text, todo }) => (
+        <p key={text} className="text-xs text-muted-foreground">
+          {todo === undefined ? text : `${text} ${todo}`}
+        </p>
+      ))}
       {searching ? (
         <ToolSearch {...props} />
       ) : (

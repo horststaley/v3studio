@@ -8,17 +8,19 @@ import {
   withTool,
 } from "@t3tools/client-runtime/project-setup";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectProposal } from "@t3tools/contracts/projectSetup";
+import type { ProjectProposal, ProjectSetupNote } from "@t3tools/contracts/projectSetup";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { type ReactNode, useRef, useState } from "react";
+import { type TextInputInstance, View } from "react-native";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { ScreenNotice } from "../../../components/ui/ScreenNotice";
+import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
+import { SearchField } from "../../../components/ui/SearchField";
 import { SelectionRow } from "../../../components/ui/SelectionRow";
 import { useSearchListBottomInset } from "../../../components/ui/useBarInset";
 import { useDebouncedValue } from "../../../state/queries";
@@ -41,6 +43,7 @@ export function ProjectSetupTools({
   disabled,
   onEdit,
   onAdd,
+  notes,
   children,
 }: {
   readonly field: ProjectSetupRow["field"];
@@ -49,7 +52,9 @@ export function ProjectSetupTools({
   readonly disabled: boolean;
   readonly onEdit: (change: Partial<ProjectSetupValues>) => void;
   readonly onAdd: () => void;
-  /** What is wrong with them, and what they leave out. */
+  /** What they leave out. */
+  readonly notes: ReadonlyArray<ProjectSetupNote>;
+  /** What is wrong with them. */
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -77,6 +82,11 @@ export function ProjectSetupTools({
           }}
         />
       ))}
+      {notes.map(({ text, todo }) => (
+        <Text key={text} className="px-4 py-2 text-sm text-foreground-muted">
+          {todo === undefined ? text : `${text} ${todo}`}
+        </Text>
+      ))}
       {disabled ? null : <AddRow icon="plus" label={gt`Add a tool`} onPress={onAdd} />}
     </View>
   );
@@ -97,16 +107,8 @@ export function ProjectSetupToolsRouteScreen({
   const found = useEnvironmentQuery(
     query === null ? null : toolSearch({ environmentId, input: { query } }),
   );
-  const search = {
-    value: typed,
-    onChangeText: setTyped,
-    placeholder: gt`Search for a tool`,
-    accessibilityLabel: gt`Search for a tool`,
-    clearAccessibilityLabel: gt`Clear search`,
-    mode: "inline" as const,
-    compactToolbar: true,
-  };
-  const bottom = useSearchListBottomInset(search);
+  const input = useRef<TextInputInstance>(null);
+  const bottom = useSearchListBottomInset(undefined);
   const title = gt`Add a tool`;
   if (setup === null) {
     return (
@@ -125,8 +127,8 @@ export function ProjectSetupToolsRouteScreen({
   const { values, locked, edit } = setup;
   const { state, text, tools } = toolSearchView(typed, query, found, values, m);
   return (
-    <SettingsScreen title={title} search={search}>
-      <ScrollView
+    <SettingsScreen title={title}>
+      <ScreenScrollView
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentInsetAdjustmentBehavior="automatic"
@@ -135,6 +137,18 @@ export function ProjectSetupToolsRouteScreen({
         contentContainerClassName="gap-4 px-4 pt-4"
         contentContainerStyle={{ paddingBottom: bottom }}
       >
+        {/* On the page itself: the Duo's tabs lie over the search of the bar. */}
+        <View className="flex-row">
+          <SearchField
+            inputRef={input}
+            autoFocus={false}
+            accessibilityLabel={gt`Search for a tool`}
+            clearAccessibilityLabel={gt`Clear search`}
+            placeholder={gt`Search for a tool`}
+            value={typed}
+            onChangeText={setTyped}
+          />
+        </View>
         {tools.length === 0 ? null : (
           <View>
             {tools.map(({ name, why, on }, index) => (
@@ -167,7 +181,7 @@ export function ProjectSetupToolsRouteScreen({
         {state === "failed" ? (
           <Button tone="primary" label={gt`Search again`} onPress={found.refresh} />
         ) : null}
-      </ScrollView>
+      </ScreenScrollView>
     </SettingsScreen>
   );
 }

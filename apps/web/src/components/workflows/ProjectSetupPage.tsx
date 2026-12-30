@@ -425,9 +425,9 @@ function Choices({
           values={values}
           disabled={locked}
           onEdit={onEdit}
+          notes={notes}
         >
           <Problems problems={problemsOf(choice)} />
-          {notes.length === 0 ? null : <ProjectSetupNotes notes={notes} />}
         </ProjectSetupTools>
       );
     }

@@ -425,7 +425,7 @@ function Choices({
   const row = ({ choice, field, value }: ProjectSetupRow, first: boolean) => {
     const change = (next: Parameters<typeof setupEdit>[2]) =>
       onEdit(setupEdit(proposal, choice, next));
-    const notes = <ProjectSetupNotes notes={setupNotesAt(proposal, choice)} />;
+    const notes = setupNotesAt(proposal, choice);
     if (choice === "packages") {
       const problems = problemsOf(choice);
       return (
@@ -436,6 +436,7 @@ function Choices({
           values={values}
           disabled={locked}
           onEdit={onEdit}
+          notes={notes}
           onAdd={() => navigation.navigate("WorkflowSettingsTools", { environmentId, projectId })}
         >
           {problems.length === 0 ? null : (
@@ -443,7 +444,6 @@ function Choices({
               <Problems problems={problems} />
             </View>
           )}
-          {notes}
         </ProjectSetupTools>
       );
     }
@@ -482,7 +482,7 @@ function Choices({
             />
           )}
         </FieldBlock>
-        {notes}
+        <ProjectSetupNotes notes={notes} />
       </View>
     );
   };
