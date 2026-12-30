@@ -63,6 +63,7 @@ describe("snapshot deadline diagnostics", () => {
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
+        storedLogins: () => [],
       }).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(options.advanceMs);
       return await captured;
@@ -157,6 +158,7 @@ describe("server browser element refs", () => {
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
+      storedLogins: () => [],
     });
   const locators = (tree: unknown) => {
     expect(typeof tree).toBe("string");
@@ -597,6 +599,7 @@ describe("server browser snapshot screenshot", () => {
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
+      storedLogins: () => [],
     };
     const { screenshot, fullScreenshot } = await ServerBrowserPage.snapshot(input);
     // The server has no DOM types, so the decoder runs as page source.

@@ -1634,7 +1634,7 @@ const make = Effect.gen(function* () {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
         url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(request.url())),
-        method: request.method(),
+        method: tab.storedLogins.hide(request.method()),
         status: null,
         failed: true,
         errorText,
@@ -1673,7 +1673,7 @@ const make = Effect.gen(function* () {
     page.on("response", (response) => {
       pushBounded(tab.networkEntries, {
         url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(response.url())),
-        method: response.request().method(),
+        method: tab.storedLogins.hide(response.request().method()),
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
@@ -1814,7 +1814,8 @@ const make = Effect.gen(function* () {
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
     // Clients and asset previews pick a viewer from the path's extension.
-    const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    const suggested = tab.storedLogins.hide(download.suggestedFilename());
+    const extension = NodePath.extname(suggested).toLowerCase();
     const path = NodePath.join(
       downloadDir(tab),
       /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
@@ -1838,7 +1839,7 @@ const make = Effect.gen(function* () {
       }
       const saved: ServerDownload = {
         id,
-        fileName: tab.storedLogins.hide(download.suggestedFilename()).slice(0, 255) || "download",
+        fileName: suggested.slice(0, 255) || "download",
         path,
         sizeBytes: size,
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
@@ -3062,7 +3063,9 @@ const make = Effect.gen(function* () {
       (cause: unknown) => {
         event.status = "failed";
         event.completedAt = new Date().toISOString();
-        event.error = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
+        event.error = tab.storedLogins.hide(
+          (cause instanceof Error ? cause.message : String(cause)).split("\n")[0]!,
+        );
         throw cause;
       },
     );
@@ -3374,7 +3377,7 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs, signal);
+        return executeForAgent(tab, request, deadlineMs, signal);
       });
     }
     const acting = tab.control.agent(
@@ -3390,7 +3393,7 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs, signal);
+          return await executeForAgent(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3405,6 +3408,17 @@ const make = Effect.gen(function* () {
       tab.pendingRecordingStarts -= 1;
     });
   };
+
+  /** `executeTabOperation`, with no login in what a failure says: the page can choose its words. */
+  const executeForAgent: typeof executeTabOperation = (tab, request, deadlineMs, signal) =>
+    executeTabOperation(tab, request, deadlineMs, signal).catch((cause: unknown) => {
+      const { tag, message, detail } = ServerBrowserPage.toOperationError(cause);
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag,
+        message: tab.storedLogins.hide(message),
+        detail,
+      });
+    });
 
   const executeTabOperation = async (
     tab: ServerTab,
@@ -3527,6 +3541,7 @@ const make = Effect.gen(function* () {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
+          storedLogins: () => tab.storedLogins.typedInto(tab),
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
@@ -3546,9 +3561,13 @@ const make = Effect.gen(function* () {
           ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
         );
       case "select":
-        return recordAction(tab, "select", () =>
-          ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
-        );
+        return recordAction(tab, "select", async () => {
+          const { selected } = await ServerBrowserPage.select(
+            tab.page,
+            input as PreviewAutomationSelectInput,
+          );
+          return { selected: selected.map((value) => tab.storedLogins.hide(value)) };
+        });
       case "drag":
         return recordAction(tab, "drag", () =>
           ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
@@ -4700,6 +4719,9 @@ const make = Effect.gen(function* () {
       refuse("A person controls this tab now. Ask again once they have handed it back.");
     }
     if (tab.dialog) refuse("A dialog is open in this tab. Answer it first.");
+    if (tab.recording || tab.pendingRecordingStarts > 0) {
+      refuse("This tab is being recorded. Stop that first with preview_recording_stop.");
+    }
     if (tab.storedLogins.isScripted(tab)) {
       refuse(
         "Your scripts ran in this page, or in one that can reach it, so no stored login goes into it. Load the page again with preview_navigate and run no preview_evaluate there before signing in. If popups are open, or a script of yours ran out of time in this tab, use a new tab.",

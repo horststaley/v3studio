@@ -270,8 +270,8 @@ const CATCH_UP_LIMIT_MS = 2_000;
 export const SNAPSHOT_WORLD = "t3-preview";
 /** That world's global holding the fields a sign-in filled, wherever their frame is. */
 export const SIGNED_IN_FIELDS = "__t3PreviewSignedIn";
-/** Its global holding the passwords and codes of stored logins typed into this document. */
-export const STORED_LOGIN_VALUES = "__t3PreviewStoredLogin";
+/** Its global holding the passwords and codes of stored logins typed into the page. */
+const STORED_LOGIN_VALUES = "__t3PreviewStoredLogin";
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text,
 // and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
@@ -329,7 +329,11 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
 };
 
 /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
-const openReaders = async (page: Page, cdp: CDPSession) => {
+const openReaders = async (
+  page: Page,
+  cdp: CDPSession,
+  storedLogins: SnapshotInput["storedLogins"],
+) => {
   const frames = page.frames();
   const owners = new Map<Frame, CDPSession | null | undefined>(
     await Promise.all(
@@ -355,6 +359,8 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     return parent ? ownerOf(parent) : null;
   };
   const sessionReader = (frame: Frame, session: CDPSession) => {
+    // Only for the frames in the page's own process: another site's gets no login.
+    const stored = () => (session === cdp ? storedLogins() : []);
     const owned = frames.filter((each) => ownerOf(each) === session);
     const open = async () => {
       const { frameTree } = await session.send("Page.getFrameTree");
@@ -381,7 +387,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
           ids.map(async (contextId) => {
             const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
               contextId,
-              expression: DOTTED_SCRIPT,
+              expression: `globalThis.${STORED_LOGIN_VALUES} = ${JSON.stringify(stored())}; ${DOTTED_SCRIPT}`,
               returnByValue: true,
             });
             if (exceptionDetails) throw pageChanged();
@@ -813,6 +819,8 @@ type SnapshotInput = {
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
   readonly fullScreenshot?: boolean | undefined;
+  /** The passwords and codes that were typed into the page for an agent, which may be anywhere in it. */
+  readonly storedLogins: () => ReadonlyArray<string>;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
@@ -864,7 +872,9 @@ const capture = async (
   const state = refsFor(input.page);
   invalidateRefs(input.page);
   const generation = state.generation;
-  const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
+  const { readers, read } = await track("frames", () =>
+    openReaders(input.page, input.cdp, input.storedLogins),
+  );
   const before = await track("frames", () => read());
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   const pageAndScreenshot = Promise.all([

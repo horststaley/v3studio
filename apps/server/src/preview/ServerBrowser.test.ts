@@ -3966,6 +3966,73 @@ it.live("types a stored login for an agent, which then can't read it in any way 
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("keeps a typed login from the agent wherever the page puts it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId, page, open, ask, fill } = yield* agentLoginPage;
+      const password = "made-up-pass1";
+      yield* open(
+        `${SIGN_IN_SITE}/scatters`,
+        `<iframe></iframe><select><option>None</option><option>Mine</option></select>
+          <input name="pass" type="password" onchange="
+            const { value } = this;
+            document.querySelector('iframe').contentDocument.body.textContent = 'Framed ' + value;
+            document.querySelectorAll('option')[1].value = value;
+            fetch('/check', { method: value });
+            const other = window.open('about:blank');
+            other.document.title = 'Other ' + value;
+            other.document.body.textContent = 'Other ' + value;
+            window.scrollBy = () => { throw new Error('No scrolling with ' + value); };
+          ">`,
+      );
+      const popup = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("popup")));
+      yield* fill({ password });
+      const opened = yield* Fiber.join(popup);
+      const snapshot = yield* ask("snapshot");
+      expect(snapshot.accessibilityTree).toContain("Framed ••••••••");
+      // Covered in the picture too, in a frame of the page's own site.
+      expect(
+        yield* Effect.promise(() =>
+          page
+            .frames()[1]!
+            .evaluate("getComputedStyle(document.body).getPropertyValue('-webkit-text-security')"),
+        ),
+      ).toBe("disc");
+      expect(snapshot.networkEntries).toContainEqual(
+        expect.objectContaining({ method: "••••••••" }),
+      );
+      const list = /combobox.*?\[ref=(\S+?)\]/.exec(String(snapshot.accessibilityTree))?.[1];
+      const told: Array<unknown> = [snapshot];
+      expect(
+        told.push(yield* ask("select", { locator: `aria-ref=${list}`, values: ["Mine"] })),
+      ).toBe(2);
+      expect(told[1]).toEqual({ selected: ["••••••••"] });
+      const failed = yield* Effect.flip(ask("scroll", { deltaY: 10 }));
+      expect(failed.message).toContain("No scrolling with ••••••••");
+      expect((yield* Effect.flip(ask("recordingStart"))).message).toContain("Recording doesn't");
+      told.push(failed.message, yield* ask("snapshot"), yield* ask("status"));
+
+      // The tab that the page opened and wrote into waits for as long as the page is there.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const other = status.tabs!.find((each) => each.tabId !== tabId)!.tabId;
+      const inOther = (operation: "snapshot" | "status") =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId: other, operation, input: {} });
+      const waits = yield* Effect.flip(inOther("snapshot"));
+      expect(waits.message).toContain("has to wait");
+      told.push(yield* inOther("status"));
+      expect(JSON.stringify(told)).not.toContain(password);
+      yield* open(`${SIGN_IN_SITE}/home`, "<h1>Welcome</h1>");
+      yield* Effect.promise(() => opened.goto(`${SIGN_IN_SITE}/home`));
+      yield* inOther("snapshot");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("types a stored login over two pages, each checked anew", () =>
   Effect.scoped(
     Effect.gen(function* () {

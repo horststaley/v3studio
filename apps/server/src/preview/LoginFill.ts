@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- CDP calls run outside the Effect runtime.
 import type { CDPSession } from "playwright-core";
 
-import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD, STORED_LOGIN_VALUES } from "./ServerBrowserPage.ts";
+import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
 // Field rule, the owner's choice: Fill types a value only into a field the page clearly marks
 // for it (autocomplete, or a lone email field in the password's form, or the one password
@@ -437,7 +437,6 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     if (typeof value !== "string" || value === "" || !field) continue;
     refusedNow = false;
     covers = stored === true && kind !== "username";
-    if (covers) (globalThis[${JSON.stringify(STORED_LOGIN_VALUES)}] ??= new Set()).add(value);
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (refusedNow) refused.push(kind);
@@ -812,7 +811,7 @@ const runLoginScript = async (
 
 /**
  * `fillLogin` for a login the agent asked for, into `document` alone, the main document by loader id.
- * What it types is drawn as dots and hidden in every snapshot of that document.
+ * What it types is drawn as dots.
  */
 export const fillStoredLogin = async (
   cdp: CDPSession,

@@ -84,6 +84,7 @@ describe("a page with a stored login", () => {
 
   it.each([
     ["drag", { source: "aria-ref=a", target: "aria-ref=b" }],
+    ["recordingStart", {}],
     ["press", { key: "c", modifiers: ["Control"] }],
     ["press", { key: "Control+C" }],
     ["press", { key: "ControlOrMeta+a" }],
@@ -100,9 +101,6 @@ describe("a page with a stored login", () => {
   ] as const)("refuses %s with %j", (operation, input) => {
     const pages = signedIn();
     expect(pages.refusal(opener, operation, input)).toContain("Everything works again");
-    // A tab beside it has no login in it.
-    pages.loaded(popup, "popup");
-    expect(pages.refusal(popup, operation, input)).toBeNull();
     pages.loaded(opener, "next");
     expect(pages.refusal(opener, operation, input)).toBeNull();
   });
@@ -123,6 +121,24 @@ describe("a page with a stored login", () => {
     ["snapshot", undefined],
   ] as const)("still takes %s with %j", (operation, input) => {
     expect(signedIn().refusal(opener, operation, input)).toBeNull();
+  });
+
+  it("has a tab wait that it can write into, until it is closed or gone", () => {
+    for (const goes of [
+      (pages: StoredLoginPages) => pages.closed(opener),
+      (pages: StoredLoginPages) => pages.loaded(opener, "next"),
+    ]) {
+      const pages = signedIn();
+      pages.close(opener, ["secret"]);
+      pages.loaded(popup, "popup");
+      for (const operation of ["snapshot", "waitFor", "press", "click", "recordingStart"] as const)
+        expect(pages.refusal(popup, operation, {}), operation).toContain("has to wait");
+      expect(pages.refusal(popup, "navigate", { url: "https://shop.example" })).toBeNull();
+      expect([pages.typedInto(opener), pages.typedInto(popup)]).toEqual([["secret"], []]);
+      goes(pages);
+      expect(pages.refusal(popup, "snapshot", {})).toBeNull();
+      expect(pages.typedInto(opener)).toEqual([]);
+    }
   });
 
   it("is an ordinary one again when nothing was typed", () => {

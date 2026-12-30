@@ -78,6 +78,11 @@ export class StoredLoginPages {
     return { document, undo: () => void (before || this.typed.delete(document)) };
   }
 
+  /** What a snapshot of the tab must hide, wherever the page shows it. */
+  typedInto(tab: object) {
+    return this.holdsLogin(tab) ? [...this.secrets.keys()] : [];
+  }
+
   /** What a page of the tabs said, with every password and code typed into one of them as dots. */
   hide(text: string) {
     // All are found before one is hidden: one may be a part of another.
@@ -105,17 +110,19 @@ export class StoredLoginPages {
 
   /** Why the agent can't do this now, in words for it; null when it can. */
   refusal(tab: object, operation: PreviewAutomationRequest["operation"], input: unknown) {
-    if (operation === "evaluate") {
-      return this.current.values().some((document) => this.typed.has(document))
-        ? `Scripts don't run now: V3 Studio typed a stored login into ${
-            this.holdsLogin(tab) ? "this page" : "a page this tab can reach"
-          }. ${AGAIN}`
+    if (!this.holdsLogin(tab)) {
+      // That page may write what it holds into this one, or read what is done here.
+      return !SEES_NOTHING.has(operation) &&
+        this.current.values().some((document) => this.typed.has(document))
+        ? "This tab has to wait: V3 Studio typed a stored login into a page that can reach it. It works again once that page's tab is closed or has loaded another page: after the sign-in goes on, or with preview_navigate there."
         : null;
     }
-    if (!this.holdsLogin(tab)) return null;
     const refused = (what: string) =>
       `${what} on this page: V3 Studio typed a stored login into it. ${AGAIN}`;
+    if (operation === "evaluate") return refused("Scripts don't run");
     if (operation === "drag") return refused("Dragging doesn't work");
+    // Only a snapshot has what the page shows of the login covered first.
+    if (operation === "recordingStart") return refused("Recording doesn't work");
     if (operation === "press") {
       const { key, modifiers = [] } = input as PreviewAutomationPressInput;
       const keys = [...modifiers, key].join("+");
@@ -138,6 +145,13 @@ export class StoredLoginPages {
     return null;
   }
 }
+
+/** What a tab that a login's page can reach may still do. */
+const SEES_NOTHING: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
+  "navigate",
+  "resize",
+  "setColorScheme",
+] as const);
 
 const SHORTENED =
   "(Left out: a stored login was typed in this tab, and a shortened line can hold a part of it.)";

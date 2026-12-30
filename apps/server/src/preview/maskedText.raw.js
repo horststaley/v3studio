@@ -33,7 +33,7 @@
   }
   // `STORED_LOGIN_VALUES` in ServerBrowserPage.ts: what a stored login typed, wherever the page puts it.
   const stored = globalThis["__t3PreviewStoredLogin"];
-  if (stored instanceof Set) {
+  if (Array.isArray(stored) && stored.length > 0) {
     for (const value of stored) push(value);
     const cover = (root) => {
       for (const element of root.querySelectorAll("*")) {
@@ -45,7 +45,7 @@
               .filter((node) => node.nodeType === Node.TEXT_NODE)
               .map((node) => node.data)
               .join("");
-        if ([...stored].some((value) => shown.includes(value)))
+        if (stored.some((value) => shown.includes(value)))
           element.style?.setProperty("-webkit-text-security", "disc", "important");
       }
     };
