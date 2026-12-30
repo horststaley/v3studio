@@ -19,6 +19,42 @@ const DEEPSEEK = {
 };
 const picked = (value, why, by = "rules") => ({ value, why, by });
 
+const own = (scope, isNew, labels, why) => ({
+  tracker: "v3studio",
+  scope,
+  isNew,
+  labels,
+  states: ["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"],
+  picks: {
+    labels: picked(["loop"], why),
+    started: picked("In Progress", "The tracker's state for work that started."),
+    done: picked("Done", "The tracker's state for finished work."),
+  },
+});
+const LOOP = "Only tickets with this label are worked on.";
+/** A prefix there is, new ones from the project's name, and GitHub, each with its own labels. */
+const ticketLists = (name) => [
+  own("DEMO", false, ["bug", "loop"], LOOP),
+  own(name.slice(0, 4).toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
+  own(name.toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
+  own(name.slice(0, 3).toUpperCase(), true, ["loop"], `${LOOP} The setup makes it.`),
+  {
+    tracker: "github",
+    scope: `demo/${name.toLowerCase()}`,
+    isNew: false,
+    labels: ["enhancement", "help wanted", "loop"],
+    states: ["open", "closed"],
+    picks: {
+      labels: picked(["loop"], LOOP),
+      started: picked(
+        null,
+        "No state of the tracker is clearly the one for work that started, so a ticket stays where it is.",
+      ),
+      done: picked("closed", "The tracker's state for finished work."),
+    },
+  },
+];
+
 const proposalFor = (project, name) => ({
   project,
   name: name.toLowerCase(),
@@ -48,6 +84,10 @@ const proposalFor = (project, name) => ({
       "Its files need these, and the workspace Standard doesn't have them.",
       "model",
     ),
+    tickets: picked(
+      { tracker: "v3studio", scope: "DEMO" },
+      "V3 Studio's own list. The project had none of its own yet.",
+    ),
   },
   lists: {
     repos: [`demo/${name.toLowerCase()}`],
@@ -74,6 +114,7 @@ const proposalFor = (project, name) => ({
       { name: "graphviz", why: "Draws the plan of the beds.", by: "model" },
       { name: "libcairo2-dev", why: "Installed in .github/workflows/test.yml.", by: "rules" },
     ],
+    tickets: ticketLists(name),
   },
   blocked: [],
   notYet: [
@@ -163,6 +204,12 @@ const PARTS = [
     text: "Folders and instructions are in place.",
   },
   {
+    id: "tickets",
+    step: "Choosing where its tickets live",
+    title: "Where its tickets live",
+    text: "Its tickets live in V3 Studio's own list, with numbers that start with DEMO.",
+  },
+  {
     id: "settings",
     step: "Adding it to the settings, turned off",
     title: "The workflows' settings",
@@ -185,6 +232,10 @@ const modelWords = ({ model, options = [] }) =>
   [model.split("/").at(-1), ...options.map(({ id, value }) => `${id} ${value}`)].join(", ");
 const modelExactly = ({ instanceId, model, options = [] }) =>
   [`${model} on ${instanceId}`, ...options.map(({ id, value }) => `${id}=${value}`)].join(", ");
+const listWords = ({ tracker, scope }) =>
+  tracker === "github"
+    ? `GitHub's issues of ${scope}`
+    : `V3 Studio's own list, with numbers that start with ${scope}`;
 const block = (text) => ["```text", text, "```"];
 const modelLines = (choices, words) => [
   `- Planner: ${words(choices.planner)}`,
@@ -207,6 +258,7 @@ const cardFor = (project, name, choices) =>
     `- Workspace: ${choices.workspace}`,
     `- Ubuntu packages added to it: ${choices.packages.toSorted().join(", ") || "none"}`,
     `- Sites its agents may reach: ${choices.sites}`,
+    `- Its tickets live in: ${listWords(choices.tickets)}`,
     ...choices.labels.map((label) => `- Its tickets have the label: ${label}`),
     choices.started === null
       ? "- A ticket stays in its state when work starts"
@@ -229,6 +281,12 @@ const cardFor = (project, name, choices) =>
       : [
           "",
           "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive.",
+        ]),
+    ...(choices.tickets.tracker === "github"
+      ? []
+      : [
+          "",
+          "V3 Studio makes that start of the numbers and those labels on its own list, unless they are there.",
         ]),
     "",
     "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",

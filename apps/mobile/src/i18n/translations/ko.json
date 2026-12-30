@@ -2916,6 +2916,9 @@
   "f48963baf9866116": "서버가 응답하지 않아 이미 시작되었을 수 있습니다. 다시 시도하세요. 두 번 시작되는 일은 없습니다.",
   "d90343e006c2e141": "아직 비어 있는 항목을 먼저 선택하세요.",
   "65b578a13154fdf0": "먼저 검토자마다 서로 다른 모델을 선택하세요.",
+  "7fbc2e5eaea20d5f": ["GitHub 티켓, ", ["repository"]],
+  "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (신규)"],
+  "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
   "a4656c0da1840e7b": [["names"], "을(를) 사용하려면 ", ["providerName"], " ", ["version"], " 이상이 필요하지만 Homebrew claude-code cask에는 ", ["latestVersion"], "까지만 있습니다. claude-code@latest cask로 전환하세요: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -5425,6 +5428,8 @@
   "d743243ad5ff03ca": "저장소 선택",
   "c62e5f445bd8ead6": "브랜치",
   "31fb163ca58b5f8b": "브랜치 선택",
+  "9b73ee51cf3e448d": "티켓이 있는 곳",
+  "ed1e3b3962f4a5d6": "목록 선택",
   "7c8105edc2547022": "통과해야 하는 검사",
   "2d7d1b0c9cbc05bf": "일부 변경 사항",
   "fc09b2c29743bc12": "줄 선택 해제",

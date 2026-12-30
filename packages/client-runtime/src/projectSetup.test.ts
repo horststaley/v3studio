@@ -603,6 +603,86 @@ it("names who builds and who reviews once every model is picked", () => {
   expect(said({ reviewers: [model("a"), model("")] })).toBeNull();
 });
 
+describe("where a project's tickets live", () => {
+  const list = (tracker: string, scope: string, label: string, state: string, isNew = false) => ({
+    tracker,
+    scope,
+    isNew,
+    labels: [label, "more"],
+    states: [state, "Ended"],
+    picks: { labels: picked([label]), started: picked(null), done: picked(state) },
+  });
+  const GEN = { tracker: "v3studio", scope: "GEN" };
+  const GITHUB = { tracker: "github", scope: "sam/garden" };
+  const offered = [
+    list("v3studio", "GEN", "loop", "Done"),
+    list("v3studio", "GARD", "loop", "Done", true),
+    list("github", "sam/garden", "bug", "closed"),
+    list("linear", "TEAM", "Build", "Shipped"),
+  ];
+  const withLists: ProjectProposal = {
+    ...proposal,
+    choices: { ...proposal.choices, tickets: picked(GEN) },
+    lists: { ...proposal.lists, tickets: offered },
+  };
+  const rows = (values: ReturnType<typeof setupValues>) => {
+    const { first, models, more } = projectSetupForm(withLists, values, mSource);
+    return new Map([...first, ...models, ...more].map((row) => [row.choice, row]));
+  };
+  const optionsOf = (values: ReturnType<typeof setupValues>, choice: "labels" | "done") =>
+    rows(values)
+      .get(choice)
+      ?.field.options?.map(({ value }) => value);
+
+  it("is a list to pick from, unless the server can't choose it", () => {
+    const values = setupValues(withLists, { edits: {} });
+    expect(rows(values).get("tickets")?.field.options).toEqual([
+      { value: "v3studio/GEN", label: "V3 Studio, GEN" },
+      { value: "v3studio/GARD", label: "V3 Studio, GARD (new)" },
+      { value: "github/sam/garden", label: "GitHub issues, sam/garden" },
+      { value: "linear/TEAM", label: "Linear, TEAM" },
+    ]);
+    for (const [choice, { value }] of rows(values)) {
+      expect({ ...values, ...setupEdit(withLists, choice, value) }).toEqual(values);
+    }
+    const old = setupValues(proposal, { edits: { tickets: GEN, base: "next" } });
+    expect(old).toMatchObject({ base: "next", labels: ["Build"], done: "Done" });
+    expect(old).not.toHaveProperty("tickets");
+  });
+
+  it("brings the labels and states of the list picked, and keeps every other change", () => {
+    const first = { base: "next", labels: ["more"] };
+    const before = setupValues(withLists, { edits: first });
+    expect(before).toMatchObject({ ...first, tickets: GEN, done: "Done" });
+    const picks = setupEdit(withLists, "tickets", "github/sam/garden");
+    const values = setupValues(withLists, { edits: { ...first, ...picks } });
+    expect(values).toMatchObject({
+      tickets: GITHUB,
+      base: "next",
+      labels: ["bug"],
+      started: null,
+      done: "closed",
+    });
+    expect(optionsOf(values, "labels")).toEqual(["bug", "more"]);
+    expect(optionsOf(values, "done")).toEqual(["closed", "Ended"]);
+    expect(completeSetupChoices(withLists, values)?.tickets).toEqual(GITHUB);
+  });
+
+  it("goes back to what is proposed once a new proposal hasn't the list picked", () => {
+    const edits = {
+      ...setupEdit(withLists, "tickets", "linear/TEAM"),
+      base: "next",
+    };
+    const later = { ...withLists, lists: { ...withLists.lists, tickets: offered.slice(0, 3) } };
+    expect(setupValues(later, { edits })).toMatchObject({
+      tickets: GEN,
+      base: "next",
+      labels: ["loop"],
+      done: "Done",
+    });
+  });
+});
+
 describe("a project's tools", () => {
   const withTools: ProjectProposal = {
     ...proposal,
