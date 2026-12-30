@@ -2535,7 +2535,8 @@ const make = Effect.gen(function* () {
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
         : tab.page.viewportSize(),
-      statusUrl === null || tab.dialog
+      // A page can put what it holds in its title. A snapshot has the title with the login hidden.
+      statusUrl === null || tab.dialog || tab.storedLogins.holdsLogin(tab)
         ? null
         : withinStatusDeadline(
             tab.page.title().catch(() => ""),
@@ -4699,7 +4700,7 @@ const make = Effect.gen(function* () {
     if (tab.dialog) refuse("A dialog is open in this tab. Answer it first.");
     if (tab.storedLogins.isScripted(tab)) {
       refuse(
-        "Your scripts ran in this page, or in one that can reach it, so no stored login goes into it. Load the page again with preview_navigate and run no preview_evaluate there before signing in. If popups are open, use a new tab.",
+        "Your scripts ran in this page, or in one that can reach it, so no stored login goes into it. Load the page again with preview_navigate and run no preview_evaluate there before signing in. If popups are open, or a script of yours ran out of time in this tab, use a new tab.",
       );
     }
     return tab;

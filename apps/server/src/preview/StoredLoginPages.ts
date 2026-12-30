@@ -88,7 +88,13 @@ export class StoredLoginPages {
     if (operation === "click" && (input as PreviewAutomationClickInput).button === "middle") {
       return refused("The middle button, which can paste, doesn't work");
     }
-    const { locator, selector } = (input ?? {}) as { locator?: string; selector?: string };
+    const { locator, selector, text } = (input ?? {}) as Partial<
+      Record<"locator" | "selector" | "text", string>
+    >;
+    // Its answers would tell a text the page shows sign by sign.
+    if (operation === "waitFor" && text !== undefined) {
+      return refused("Waiting for a text, unlike for `urlIncludes`, doesn't work");
+    }
     const named = locator ?? selector;
     if (named !== undefined && !/^\s*aria-ref\s*=\s*\S+\s*$/.test(named)) {
       return refused("Only a ref from a fresh snapshot, as in aria-ref=t3-1-e2, names an element");

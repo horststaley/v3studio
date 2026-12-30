@@ -92,6 +92,8 @@ describe("a page with a stored login", () => {
     ["click", { locator: "input[value^=a]" }],
     ["type", { selector: "input[value^=a]", text: "x" }],
     ["waitFor", { locator: "input[value^=a]" }],
+    ["waitFor", { text: "Wint" }],
+    ["waitFor", { urlIncludes: "/", text: "" }],
     ["scroll", { locator: "aria-ref=e1 >> css=input[value^=a]", deltaY: 1 }],
   ] as const)("refuses %s with %j", (operation, input) => {
     const pages = signedIn();
@@ -109,7 +111,7 @@ describe("a page with a stored login", () => {
     ["click", { locator: "aria-ref=t3-1-e2" }],
     ["click", { x: 1, y: 2 }],
     ["type", { locator: "aria-ref=t3-1-e2", text: "x" }],
-    ["waitFor", { text: "Welcome" }],
+    ["waitFor", { urlIncludes: "/orders" }],
     ["navigate", { url: "https://shop.example" }],
     ["snapshot", {}],
     ["snapshot", undefined],

@@ -3828,6 +3828,7 @@ it.live("types a stored login for an agent, which then can't read it in any way 
             pass.type = 'text';
             document.querySelector('[name=copy]').value = pass.value;
             document.querySelector('p').textContent = 'You typed ' + pass.value;
+            document.title = 'Typed ' + pass.value;
           ">Show password</button><input name="copy"><p></p></form>`,
       );
       expect(yield* browser.loginPage(agentTab(tabId))).toBe(SIGN_IN_SITE);
@@ -3847,6 +3848,7 @@ it.live("types a stored login for an agent, which then can't read it in any way 
       yield* ask("click", { locator: `aria-ref=${button}` });
       expect(yield* value("[name=copy]")).toBe(SIGN_IN.password);
       const told = [first, yield* ask("snapshot"), yield* ask("status")];
+      expect(told[1]!.title).toMatch(/^Typed \S+$/);
       // What the page shows of it is dots, in a picture too.
       const dots = (selector: string) =>
         Effect.promise(() =>
@@ -3867,6 +3869,7 @@ it.live("types a stored login for an agent, which then can't read it in any way 
         ["press", { key: "Control+C" }],
         ["click", { locator: "input[name=pass]" }],
         ["waitFor", { locator: `input[name=copy]`, timeoutMs: 500 }],
+        ["waitFor", { text: SIGN_IN.password.slice(0, 3), timeoutMs: 500 }],
       ] as const) {
         const refused = yield* Effect.flip(ask(operation, input));
         expect(refused.message, operation).toContain("typed a stored login");
