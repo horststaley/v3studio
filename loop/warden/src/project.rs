@@ -22,7 +22,7 @@ const ASKED: Asked = Asked {
     workflow: WORKFLOW,
     question: QUESTION,
     kind: KIND,
-    yes: SET_UP,
+    yes: &[SET_UP],
 };
 
 const LINE: usize = 100;

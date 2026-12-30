@@ -129,8 +129,47 @@ pub fn check(step: &Step, run: &str, choice: &str, by: Signers<'_>) -> Result<()
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use ring::rand::SystemRandom;
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
     use serde_json::json;
+
+    use super::*;
+    use crate::runs::StepRead;
+
+    /// A phone made for a test.
+    pub(crate) struct Phone(EcdsaKeyPair);
+
+    impl Phone {
+        pub(crate) fn new() -> Self {
+            let (kind, random) = (&ECDSA_P256_SHA256_ASN1_SIGNING, SystemRandom::new());
+            let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+            Phone(EcdsaKeyPair::from_pkcs8(kind, key.as_ref(), &random).unwrap())
+        }
+
+        pub(crate) fn key(&self) -> PhoneKey {
+            PhoneKey::parse(&hex(self.0.public_key().as_ref())).unwrap()
+        }
+
+        /// The question as this phone signs its answer at `at`, for `run` on `server`.
+        pub(crate) fn signs(
+            &self,
+            mut read: StepRead,
+            server: &str,
+            run: &str,
+            at: &str,
+        ) -> StepRead {
+            let choice = read.step.result["choice"].as_str().unwrap();
+            let bytes = message(server, run, &read.step, choice, at).unwrap_or_default();
+            let signature = self.0.sign(&SystemRandom::new(), &bytes).unwrap();
+            read.step.result["signature"] = hex(signature.as_ref()).into();
+            read.step.result["signedAt"] = at.into();
+            read
+        }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
 
     pub(crate) fn shared() -> Value {
         serde_json::from_str(include_str!("../tests/signed-yes.json")).unwrap()
