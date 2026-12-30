@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::github::parse_utc;
 use crate::phones::PhoneKey;
 use crate::project::{all, line};
+use crate::root::whole_seconds;
 use crate::runs::{Asked, Runs, owner_yes};
 use crate::signed::Signers;
 
@@ -101,7 +102,9 @@ pub enum Lasts {
     Thread,
 }
 
-/// A Yes that counts: what it is for, how long it was given for, and when a phone signed it.
+/// A Yes that counts: what it is for, how long it was given for, and when a phone signed it. A phone's
+/// clock may be ahead, so that is never later than V3 Studio took the answer: the store ends every Yes
+/// signed until the owner says so, by this server's clock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Yes {
     #[serde(rename = "use")]
@@ -216,6 +219,10 @@ pub fn agreed(
         .as_str()
         .and_then(parse_utc)
         .ok_or("the Yes doesn't say when it was signed")?;
+    let answered = step.result["answeredAt"]
+        .as_str()
+        .and_then(whole_seconds)
+        .ok_or("the Yes doesn't say when it was given")?;
     let data = step.request["data"]
         .as_object()
         .filter(|data| data.len() == 2)
@@ -241,7 +248,7 @@ pub fn agreed(
     Ok(Yes {
         what,
         lasts,
-        signed_at,
+        signed_at: signed_at.min(answered),
     })
 }
 
@@ -328,7 +335,8 @@ mod tests {
                 name: ASKED.question.into(),
                 kind: "ask".into(),
                 status: "completed".into(),
-                result: json!({"choice": choice, "asking": "a1", "answeredBySession": "phone"}),
+                result: json!({"choice": choice, "asking": "a1", "answeredBySession": "phone",
+                    "answeredAt": "2026-12-29T15:46:01.999Z"}),
                 request: json!({"title": "Sign in?", "choices": [ONCE, THREAD, "No"],
                     "kind": ASKED.kind, "data": {"use": what, "body": what.body()}}),
                 asking: Some("a1".into()),
@@ -356,6 +364,13 @@ mod tests {
             assert_eq!(yes.what, changed(&cards, &cards["cards"][card]["change"]));
             assert_eq!((yes.lasts, yes.signed_at), (lasts, THEN));
         }
+        // The phone's clock is 2 minutes ahead: the Yes is as old as V3 Studio's own clock has it.
+        let ahead = "2026-12-29T15:48:01Z";
+        let mut step = phone.signs(asked(0, ONCE), SERVER, "r1", ahead);
+        assert_eq!(read(step.clone(), &[&phone], THEN).unwrap().signed_at, THEN);
+        step.step.result["answeredAt"] = Value::Null;
+        let why = read(step, &[&phone], THEN).unwrap_err();
+        assert!(why.contains("when it was given"), "{why}");
         // A key is for one save, however the question was put.
         let step = phone.signs(asked(1, THREAD), SERVER, "r1", AT);
         let why = read(step, &[&phone], THEN).unwrap_err();

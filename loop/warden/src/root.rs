@@ -196,7 +196,7 @@ pub fn agreed(
 }
 
 /// V3 Studio's time, `2026-12-29T15:46:01.123Z`, as Unix seconds, its fraction dropped.
-fn whole_seconds(text: &str) -> Option<u64> {
+pub(crate) fn whole_seconds(text: &str) -> Option<u64> {
     let whole = text.strip_suffix('Z')?;
     let whole = match whole.split_once('.') {
         Some((whole, fraction)) if all(fraction, |b| b.is_ascii_digit()) => whole,

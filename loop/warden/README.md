@@ -309,6 +309,9 @@ switch for that, and with no phone added there is no Yes. Besides, all of these 
    is the workflow's too, in `loop/workflows/lib/loginCard.ts`, and both sides' tests read
    `tests/login-cards.json`.
 
+`signed_at` is the phone's time, or V3 Studio's as it took the answer if that is earlier: a phone whose clock is
+ahead doesn't make its Yes newer than it is.
+
 `use` asks V3 Studio's `GET /api/logins/uses/<use>`, which names the run while V3 Studio itself is asking the
 store. It is allowed only if V3 Studio names exactly this use and this run. So a program that reaches the
 store's socket but isn't V3 Studio gets nothing with the id of a run whose Yes holds.

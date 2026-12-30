@@ -48,7 +48,12 @@ def step(run):
         "choices": ["Yes, once", "No"],
         "data": card(),
     }
-    result = {"choice": choice, "asking": "asking-1", "answeredBySession": "phone"}
+    result = {
+        "choice": choice,
+        "asking": "asking-1",
+        "answeredBySession": "phone",
+        "answeredAt": now.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+    }
     if key is not None:
         signed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         texts = [socket.gethostname(), run, "login", "asking-1", choice, signed_at]
