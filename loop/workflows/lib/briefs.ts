@@ -262,7 +262,7 @@ export type Spec =
       readonly ended: string;
       /** What it asked and got no answer to. */
       readonly left: ReadonlyArray<string>;
-      /** Why it may have checked older files; absent when it surely didn't. */
+      /** Why it may have checked other files; absent when it surely didn't. */
       readonly uncounted?: string | undefined;
     }
   | {
@@ -289,7 +289,7 @@ const specTerms = (spec: Spec & { readonly kind: "found" }) =>
     ...(spec.uncounted === undefined
       ? []
       : [
-          `It may have checked older versions of some files: ${inline(spec.uncounted)}. Check each result against the code before you rely on it.`,
+          `It may have checked other versions of some files: ${inline(spec.uncounted)}. Check each result against the code before you rely on it.`,
         ]),
     ...(spec.ended === "COMPLETE"
       ? []

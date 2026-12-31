@@ -251,11 +251,13 @@ of the run's own. With none named, nothing changes.
 - **Which files.** Before the owner is asked, the run downloads what the project holds and compares it
   with the head. A code or build file that reads otherwise is sent again, by the same rules and in the
   same limits as the rest, and the card names it. The card also names code the head no longer has,
-  which Aristotle never deletes, and other files that are older there; neither is sent.
+  which Aristotle never deletes, and files of other kinds that read
+  otherwise there; neither is sent.
 - **When it can't tell** what the project holds, or GitHub lists only part of the head's files, the
-  card says so, and so do the merge question and the pull request. They say it too of code there that
-  reads otherwise but never goes, as its name looks like a credential's. That proof never counts as the
-  head's, and nothing it refutes goes back to the builder by itself.
+  card says so. It also does where the project holds another version of code that never goes, as its name
+  looks like a credential's. The pull request says why too, and the merge question that it's no proof of
+  this version. That proof never counts as the head's, and nothing it refutes goes back to the builder by
+  itself.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
@@ -281,7 +283,7 @@ on the owner's card and in the app.
 
 Known limits:
 
-- At most 100 files and 5 MB go to Aristotle at once, older files included. With more, nothing goes and
+- At most 100 files and 5 MB go to Aristotle at once, those sent again included. With more, nothing goes and
   the run says so: prove it by hand on Aristotle, or pick a new project.
 - The setting's lists are kept for a minute. They show 50 at a time, and a search finds the rest.
 - A check before the build and a proof are two runs, each with its own yes.
@@ -1124,8 +1126,9 @@ over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the
 
 The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the
 real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
-for: a second ticket that goes on in the project, an older file sent again or named, two tickets taking
-turns, a restart that sends nothing twice, a check before the build, and a pull request with only documents.
+for: a second ticket that goes on in the project, a file that differs there sent again or named,
+two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
+with only documents.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,

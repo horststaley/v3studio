@@ -166,7 +166,7 @@ const namesNothing = (world: World) => {
 };
 
 describe("a proof of files in a folder whose Aristotle project the settings name", () => {
-  it("continues that project for a ticket new to it, sending again the file that is older there", async () => {
+  it("continues that project for a ticket new to it, sending again the file that differs there", async () => {
     const ended = await runTicket(
       scenario({
         aristotle: {
@@ -198,12 +198,12 @@ describe("a proof of files in a folder whose Aristotle project the settings name
     expect(task!.files["src/ring.c"]).toBe(RING);
     expect(task!.files["src/parse.c"]).toBe(PARSE);
     expect(task!.prompt).toContain(
-      "The project held older versions of these files, which are sent again as they are at that commit: src/parse.c.",
+      "The project held other versions of these files, which are sent again as they are at that commit: src/parse.c.",
     );
     expect(task!.prompt).toContain("leave them out of what you check: src/gone.c.");
     const { data, links } = card(ended.world, "proof/1/ask");
     expect(data.body).toContain("It continues the Aristotle project “Ring proofs”");
-    expect(data.body).toContain("Also sent, as the project holds older versions of them:");
+    expect(data.body).toContain("Also sent, as the project holds other versions of them:");
     expect(data.body).toContain("src/parse.c");
     expect(data.body).toContain("src/gone.c");
     expect(data.body).toContain("docs/ring.md");
@@ -242,9 +242,11 @@ describe("a proof of files in a folder whose Aristotle project the settings name
       "The project's other files may not all be as they are at this version: ",
     );
     expect(comments(ended.world)[0]).toContain(`This is no proof of ${H1}.`);
-    // Its refutation may be of older files, so it sends nothing back.
+    // Its refutation may be of other files, so it sends nothing back.
     expect(steps(ended)).not.toContain("fix/1");
-    expect(card(ended.world, `merge/${H1}`).title).toContain("No proof of this version");
+    expect(card(ended.world, `merge/${H1}`).title).toContain(
+      "No proof of this version, as its Aristotle project may hold other versions of some files.",
+    );
   });
 
   it.each([
@@ -516,6 +518,28 @@ describe("taking turns in one Aristotle project", () => {
     expect(ended.run.status).toBe("completed");
     expect(steps(ended)).toContain("proof/1/start/2");
     expect(ended.world.answered.map(({ name }) => name)).toEqual(["proof/1/ask", `merge/${H1}`]);
+    expect(sends(ended.world)).toHaveLength(1);
+  });
+
+  it("asks again when why its result won't count changed since the owner's yes", async () => {
+    const ended = await runTicket(
+      scenario({
+        aristotle: {
+          script: [],
+          projects: [ringProject({ files: { "src/id_rsa.c": PARSE_BEFORE }, changesAtLook: 2 })],
+        },
+        github: (state) => {
+          state.files.set("src/id_rsa.c", PARSE);
+        },
+        answer: (name, world) => {
+          if (name === "proof/1/ask") world.github.cutTree = true;
+          return undefined;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world, "proof/1/ask").data.body).toContain("src/id_rsa.c");
+    expect(card(ended.world, "proof/1/ask/2").data.body).toContain("more files than GitHub lists");
     expect(sends(ended.world)).toHaveLength(1);
   });
 

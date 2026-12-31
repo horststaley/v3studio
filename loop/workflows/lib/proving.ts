@@ -256,7 +256,7 @@ type Plan =
 interface Named extends proof.Differs {
   readonly name: string;
   readonly seen: string;
-  /** Why the run can't tell which of its files are older; null when it can. */
+  /** Why others may differ too, so that the result won't count; null when all are told. */
   readonly unsure: string | null;
 }
 
@@ -620,7 +620,7 @@ const ready = Effect.fn("ready")(function* (
     unsure,
   } satisfies ProofReady;
   if (differs.older.length === 0) return found;
-  // The older files go along, so they pass the same checks before the owner is asked.
+  // Those that read otherwise go along, so they pass the same checks before the owner is asked.
   const gathered = yield* gather(
     ctx,
     job,
@@ -1008,7 +1008,7 @@ const through = Effect.fn("through")(function* (
 
 /** What the owner's card shows of how a project's files differ from the head's. */
 const asShown = ({ older, absent, stale, unsure }: Named) =>
-  [older, absent, stale, unsure === null ? [] : ["unsure"]]
+  [older, absent, stale, unsure === null ? [] : [unsure]]
     .map((paths) => paths.join("\n"))
     .join("\n\n");
 
@@ -1724,7 +1724,7 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
   if (!moved) proofs.proved.add(head);
   if (proven.kind === "skipped") proofs.skipped = true;
-  // One that may be of older files is no finding on this head.
+  // One that may be of other files is no finding on this head.
   const uncounted = proven.kind === "ended" && proven.result.uncounted !== undefined;
   keepLast(proofs, proven, moved || uncounted);
   if (moved) return { kind: "moved" } as const;

@@ -225,7 +225,7 @@ export const proofPrompt = (
       : `These files come with them${at.pr === undefined ? "" : " unchanged"}, for what the code needs: ${context.join(", ")}.`,
     differs.older.length === 0
       ? ""
-      : `The project held older versions of these files, which are sent again as they are at that commit: ${differs.older.join(", ")}.`,
+      : `The project held other versions of these files, which are sent again as they are at that commit: ${differs.older.join(", ")}.`,
     differs.absent.length === 0
       ? ""
       : `The project also holds these, which aren't in the repository at that commit. Unless you wrote them yourself, leave them out of what you check: ${differs.absent.join(", ")}.`,
@@ -426,7 +426,7 @@ export const mergeLine = (result: View) => {
       : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
   return result.uncounted === undefined
     ? `Aristotle: ${ended}${countedResult(result)}.${unanswered(result)}`
-    : `No proof of this version, as its Aristotle project may hold older files. Aristotle found there: ${ended}${countedResult(result)}.${unanswered(result)}`;
+    : `No proof of this version, as its Aristotle project may hold other versions of some files. Aristotle found there: ${ended}${countedResult(result)}.${unanswered(result)}`;
 };
 
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */

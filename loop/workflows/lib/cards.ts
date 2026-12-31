@@ -378,7 +378,7 @@ const differs = (project: Differs & { readonly unsure: string | null }) => [
       ]),
   ...(project.older.length === 0
     ? []
-    : [`Also sent, as the project holds older versions of them: ${some(project.older)}.`]),
+    : [`Also sent, as the project holds other versions of them: ${some(project.older)}.`]),
   ...(project.absent.length === 0
     ? []
     : [
@@ -387,7 +387,7 @@ const differs = (project: Differs & { readonly unsure: string | null }) => [
   ...(project.stale.length === 0
     ? []
     : [
-        `The project's versions of these stay older, as they aren't code Aristotle takes: ${some(project.stale)}.`,
+        `The project keeps its own versions of these, as they aren't code Aristotle takes: ${some(project.stale)}.`,
       ]),
 ];
 

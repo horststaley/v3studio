@@ -1,8 +1,9 @@
 [
   {
     "name": "proof-ask",
-    "press": ["control:Workflows", "Use Aristotle credits to prove"],
-    "shows": "Pump timing"
+    "press": ["control:Needs you", "Use Aristotle credits to prove"],
+    "shows": "Pump timing",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
   },
   {
     "name": "spec-ask",
