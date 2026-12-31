@@ -194,11 +194,11 @@ export interface Offered {
 export type Purpose = "proof" | "spec";
 
 const CONTINUED = {
-  /** The run's own project, whose every file goes again. */
-  own: "This continues the project's earlier proof, with the files changed since. Check every property the project already holds against these files again: update or withdraw each one that no longer holds as stated.",
+  /** The ticket's own project, whose every file goes again. */
+  own: "This continues the project's earlier run, with the files changed since. Check every property the project already holds against these files again: update or withdraw each one that no longer holds as stated.",
   /** One the settings name, which holds other tickets' proofs of other files too. */
   named:
-    "This continues a project that holds earlier proofs of the same code. Where one of its properties is about a file sent now, check it again: update or withdraw each one that no longer holds as stated. Leave its other properties as they are.",
+    "This continues a project that holds what earlier runs found of the same code. Where one of its properties is about a file sent now, check it again: update or withdraw each one that no longer holds as stated. Leave its other properties as they are.",
 };
 
 /** The prompt Aristotle gets: the properties to prove, of which files, at which commit, and why. */
@@ -507,13 +507,13 @@ export const olderOutcome = (on: RanOn) =>
       ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
       : "Aristotle ran on its project's older files, which may have used credits";
 
-/** Whether a proof the run stopped following still worked when it last looked. */
+/** Whether a run on Aristotle no longer followed still worked when it last looked. */
 export const standsLine = (stands: Stands) =>
   stands === "working"
-    ? "That proof was still working at the last look."
+    ? "That run was still working at the last look."
     : stands === "ended"
-      ? "That proof had ended by the last look."
-      : "Aristotle didn't say whether that proof is still working.";
+      ? "That run had ended by the last look."
+      : "Aristotle didn't say whether that run is still working.";
 
 /** What the check of a head's files on Aristotle came to. */
 export const confirmedOutcome = (missing: typeof ProofMissing.Type) =>
@@ -752,14 +752,14 @@ export const waitingTask = (
     text,
     points: [
       total === 0
-        ? `At ${clock(at, at)}, Aristotle listed no property of this proof yet.`
+        ? `At ${clock(at, at)}, Aristotle listed no property of this run yet.`
         : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`,
       ...(ran >= 0 ? [`By then the run had taken ${lasting(ran)}.`] : []),
       ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
       ...(earlier === 0
         ? []
         : [
-            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier proof left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
+            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier run left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
           ]),
     ],
   };
@@ -882,7 +882,7 @@ export const replyOutcome = (question: string) => (sent: string) => {
     case "unsent":
       return `Aristotle couldn't be sent the answer to ${about}`;
     case "ended":
-      return `Not sent, as the proof had ended: the answer to ${about}`;
+      return `Not sent, as the run had ended: the answer to ${about}`;
     default:
       return `Not sent, as it held text shaped like a secret: the answer to ${about}`;
   }

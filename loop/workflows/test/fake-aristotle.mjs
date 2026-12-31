@@ -76,6 +76,7 @@ const underWay = (task) => task.script.underWay ?? "IN_PROGRESS";
 const taskJson = (task, status) => ({
   agent_task_id: task.id,
   project_id: task.project,
+  description: task.prompt,
   status,
   last_updated_at: task.updated,
   // One an answer set going again keeps its last closing reply for a while.
@@ -313,6 +314,13 @@ if (command === "continue") {
   // project with tasks one for good: its one task then has the project's id.
   if (state.conversation !== undefined) project.conversation = true;
   const task = newTask(state, project, option("--prompt-file"));
+  if (state.loseContinue === "theirs") {
+    // It never arrived, and its owner started one there meanwhile.
+    task.prompt = "Go over the ring buffer once more.";
+    write(state);
+    print({ outcome: "unknown", error: "the reply was lost" });
+    process.exit(7);
+  }
   if (state.loseContinue === true) {
     state.loseContinue = false;
     write(state);

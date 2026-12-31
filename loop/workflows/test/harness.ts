@@ -280,7 +280,7 @@ export interface Scenario {
     /** The first submit makes its project, then its reply is lost (exit 7). */
     readonly loseSubmit?: boolean;
     /** The first continue goes in, then its reply is lost (exit 7). */
-    readonly loseContinue?: boolean;
+    readonly loseContinue?: boolean | "theirs";
     /**
      * An account whose new projects are conversation projects: `new` makes one at each submit,
      * and `move` makes an older project with tasks one at its next continue.

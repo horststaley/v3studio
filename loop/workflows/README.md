@@ -265,8 +265,10 @@ of the run's own. With none named, nothing changes.
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing
   goes, and it looks again; the owner is asked again only if what the card showed changed.
-- If a send can't be found on Aristotle and the owner says to send it again, that one starts a new
-  project, as the run can't tell what the named one holds.
+- After a send whose reply was lost, a new run there is taken for the loop's only if what Aristotle
+  lists of it names the commit, as the owner may have started one meanwhile. Else the owner is asked, as
+  always for a conversation project, which lists no new task when it goes on. If they say to send it
+  again, that one starts a new project, as the run can't tell what the named one holds.
 
 ### Runs a ticket asks for
 

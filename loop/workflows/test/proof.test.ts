@@ -416,7 +416,7 @@ describe("proving a PR with Aristotle", () => {
       // The run says so once, and writes no answer to the other question.
       const reply = ended.steps.find((step) => step.name === "proof/1/reply/1")!;
       expect(reply.outcome).toBe(
-        "Not sent, as the proof had ended: the answer to “May I fix ring_push?”",
+        "Not sent, as the run had ended: the answer to “May I fix ring_push?”",
       );
       expect(reply.bookkeeping).not.toBe(true);
       expect(steps(ended)).not.toContain("proof/1/answer/2");
@@ -699,7 +699,7 @@ describe("proving a PR with Aristotle", () => {
       const owner = ended.steps.find((step) => step.name === "proof/1/owner/1")!;
       expect(owner.points).toContain("You, the owner, answered: Fix it");
       expect(ended.steps.find((step) => step.name === "proof/1/reply/1")!.outcome).toMatch(
-        /^Not sent, as the proof had ended: /,
+        /^Not sent, as the run had ended: /,
       );
       // No step that was done ran again.
       expect(ended.world.agentStarts.filter((step) => step.startsWith("proof/"))).toEqual([
@@ -1524,7 +1524,7 @@ describe("proving a PR with Aristotle", () => {
     const told = prComments(ended.world).find((body) => body.includes("proof didn't reach"))!;
     expect(told).toContain("Aristotle may have run on what reached its new project instead");
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits. That proof was still working at the last look.",
+      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits. That run was still working at the last look.",
     );
   });
 
@@ -1610,16 +1610,16 @@ describe("proving a PR with Aristotle", () => {
     });
 
     it.each([
-      ["still works", {}, "That proof was still working at the last look."],
+      ["still works", {}, "That run was still working at the last look."],
       [
         "ended meanwhile",
         { second: { ...proved(), endsAsking: 0 } },
-        "That proof had ended by the last look.",
+        "That run had ended by the last look.",
       ],
       [
         "ended with no property",
         { second: { result: { ...proved().result!, properties: [] }, endsAsking: 0 } },
-        "That proof had ended by the last look.",
+        "That run had ended by the last look.",
       ],
       [
         // It reads COMPLETE, over the first proof's settled properties.
@@ -1631,12 +1631,12 @@ describe("proving a PR with Aristotle", () => {
             questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
           },
         },
-        "Aristotle didn't say whether that proof is still working.",
+        "Aristotle didn't say whether that run is still working.",
       ],
       [
         "Aristotle says nothing of",
         { looks: "limited" },
-        "Aristotle didn't say whether that proof is still working.",
+        "Aristotle didn't say whether that run is still working.",
       ],
     ] as const)("gives up one that %s once the time runs out", async (_, how, stands) => {
       const ended = await twice({ downloads: ["before"], prove: { wait: "2 seconds" }, ...how });
@@ -2318,7 +2318,7 @@ describe("what the Workflows tab shows of a proof", () => {
     // The proof of init_zeroes is the first run's, which this one hasn't checked again.
     expect(wait.title).toBe("Aristotle: 1 still open, 1 not checked again");
     expect(wait.taskPoints).toContain(
-      "Not counted: 1 other property of the project, as an earlier proof left it.",
+      "Not counted: 1 other property of the project, as an earlier run left it.",
     );
     expect(named(ended, "proof/2/result").outcome).toBe("Aristotle: 1 proved, 1 not checked again");
     expect(named(ended, "proof/2/result").points).toEqual([

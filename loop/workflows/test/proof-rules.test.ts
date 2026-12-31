@@ -445,7 +445,7 @@ describe("how a proof reads in the Workflows tab", () => {
     const alone = progressOf([listed[1]!], [{ id: "1", mark: "refuted" }], AT);
     expect(waitingTitle(alone)).toBe("Aristotle: 1 refuted earlier");
     expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
-      "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
+      "Not counted: 1 other property of the project, as an earlier run left it, 1 refuted.",
     );
     // One an earlier proof refuted and never sent back counts, but its time isn't this proof's.
     const unsent = progressOf([listed[1]!], [], AT, [{ id: "1", mark: "refuted" }]);
@@ -453,7 +453,7 @@ describe("how a proof reads in the Workflows tab", () => {
     // Before Aristotle lists anything, no number is made up.
     expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
-      "At 14:10 UTC, Aristotle listed no property of this proof yet.",
+      "At 14:10 UTC, Aristotle listed no property of this run yet.",
     ]);
   });
 
@@ -500,7 +500,7 @@ describe("how a proof reads in the Workflows tab", () => {
       "Aristotle had stopped waiting for the answer to “Why?”",
       "Aristotle may not have got the answer to “Why?”",
       "Aristotle couldn't be sent the answer to “Why?”",
-      "Not sent, as the proof had ended: the answer to “Why?”",
+      "Not sent, as the run had ended: the answer to “Why?”",
       "Not sent, as it held text shaped like a secret: the answer to “Why?”",
     ]);
   });
