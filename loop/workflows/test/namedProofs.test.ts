@@ -611,14 +611,39 @@ describe("a run the ticket asks for before the build", () => {
       expect(build).toContain("States: For every head, ring_push writes only inside data.");
       expect(build).toContain("Why: head = 8 writes data[8]");
       expect(build).toContain("fix the bug in this pull request");
-      // An earlier ticket's property isn't among them.
+      // An earlier ticket's property isn't among them, only counted.
       expect(build).not.toContain("ring_pop_in_bounds");
+      expect(build.includes("also holds 1 property that reads as it did before this run")).toBe(
+        command === "continue",
+      );
       expect(prompt(ended, "review/1/reviewer-1")).toContain("ring_push_in_bounds: refuted");
       // There was no pull request yet to say it on.
       expect(comments(ended.world)).toEqual([]);
       namesNothing(ended.world);
     },
   );
+
+  it("tells the builder of a property the project held already and that reads as before", async () => {
+    const again = { name: "ring_pop_in_bounds", outcome: "refuted" };
+    const LEFT = { status: 2, evidence: 1, evidence_message: "" };
+    const ended = await runTicket(
+      scenario({
+        script: [{ result: { status: "COMPLETE", summary: "", properties: [again] } }],
+        aristotle: {
+          script: [],
+          // As a run that refuted it left it, so this one's check changes nothing of it.
+          projects: [ringProject({ properties: [{ declaration_id: "d-old", ...again, ...LEFT }] })],
+        },
+        agent: nothingWorth,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const build = prompt(ended, "build");
+    expect(build).toContain("It stated no properties that are new or read otherwise than before.");
+    expect(build).toContain(
+      "also holds 1 property that reads as it did before this run, so it may not have been checked again. Refuted: ring_pop_in_bounds.",
+    );
+  });
 
   it("tells the builder of a file that can't go without what its name gives away", async () => {
     const secret = `ghp_${"a1B2".repeat(9)}`;

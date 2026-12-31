@@ -60,10 +60,10 @@ export const GATE_APP = "loop-gate[bot]";
 /** A commit id made from a word, so a test can name its heads. */
 export const sha = (word: string) => NodeCrypto.createHash("sha1").update(word).digest("hex");
 
-/** One agent turn the run asked for, as the stub saw it. */
 /** Where the repo's `main` is. */
 export const BASE = sha("main");
 
+/** One agent turn the run asked for, as the stub saw it. */
 export interface Turn {
   readonly key: string;
   readonly step: string;

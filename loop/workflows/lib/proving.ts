@@ -1684,6 +1684,16 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
         head,
         files,
         results,
+        ...(result.earlier === undefined
+          ? {}
+          : {
+              before: {
+                refuted: result.earlier
+                  .filter(({ outcome }) => outcome === "refuted")
+                  .map((property) => proof.nameless(property.name)),
+                others: result.earlier.filter(({ outcome }) => outcome !== "refuted").length,
+              },
+            }),
         ended: result.status,
         left: (result.left ?? []).map(proof.nameless),
         ...(result.uncounted === undefined ? {} : { uncounted: proof.nameless(result.uncounted) }),

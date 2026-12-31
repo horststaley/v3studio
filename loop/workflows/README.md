@@ -189,7 +189,9 @@ like a secret taken out first.
 A project that turns it on gets proof steps, under `proof/<round>/` (never `review/`, which the
 warden counts as reviews), each time every reviewer approves a head whose PR changes C, C++, Rust
 or Verilog: the builder's model, read-only, says whether part of it is worth proving, and the
-owner says "Prove it" or "Skip" before anything is sent. `lib/proving.ts` has the steps,
+owner says "Prove it" or "Skip" before anything is sent. A ticket can also ask for a proof itself,
+whatever its PR changes, and for a check before the build, under `spec/` ("Runs a ticket asks for",
+below). `lib/proving.ts` has the steps,
 `lib/proof.ts` what may be sent and how results read, and `lib/aristotle.ts` the CLI calls. What a
 maintainer could get wrong:
 
@@ -289,6 +291,8 @@ Known limits:
 - A check before the build and a proof are two runs, each with its own yes.
 - The builder gets the first 50,000 characters of what a check found: what it refuted first, its summary
   last.
+- A property the project held already, and that reads as before a check, may or may not have been checked
+  again: Aristotle doesn't say. The builder gets how many there are, and the names of those refuted.
 - The loop renames and deletes no Aristotle project, and makes one only where a run starts a new one.
 
 To set it up for a project:
