@@ -120,12 +120,12 @@ it.effect("ends them once the store is back, though the thread was opened again 
   Effect.gen(function* () {
     const { seen, say, failing } = yield* bench();
     yield* pass(5);
-    failing(200);
+    failing(3);
     yield* say("thread.archived", "mine");
     yield* say("thread.unarchived", "mine");
-    yield* pass(15 * 60);
+    yield* pass(9 * 60);
     expect(seen.ended).toEqual([]);
-    yield* pass(3 * 60);
+    yield* pass(6 * 60);
     expect(seen.ended[0]).toBe("mine");
   }).pipe(Effect.scoped),
 );

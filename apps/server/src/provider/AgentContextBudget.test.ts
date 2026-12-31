@@ -312,7 +312,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(PullRequestSyncReactor.layer),
+  Layer.provide(Layer.merge(PullRequestSyncReactor.layer, RuntimeLayer.layerEventSink)),
   Layer.provide(layerPeersAndHandoff),
 );
 

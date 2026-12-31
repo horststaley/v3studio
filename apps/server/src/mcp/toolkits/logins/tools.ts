@@ -8,6 +8,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as LoginStore from "../../../logins/LoginStore.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -47,6 +48,7 @@ const LoginsTool = Tool.make("t3_logins", {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
+    EventSink.EventSinkV2,
     LoginStore.LoginStore,
     McpInvocationContext.McpInvocationContext,
     McpSignIn.McpSignIn,

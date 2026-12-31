@@ -4,7 +4,10 @@ import { type LoginList, LoginStoreError } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -20,6 +23,7 @@ import * as LoginStore from "../../../logins/LoginStore.ts";
 import { recorded } from "../../../logins/testStore.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import type { LoginFillResult, LoginValues } from "../../../preview/LoginFill.ts";
+import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -77,6 +81,8 @@ const bench = (
     readonly cantSave?: boolean;
     /** What the thread is from this many uses of the store on. */
     readonly ends?: readonly [number, Partial<OrchestrationV2ThreadShell>];
+    /** When the thread was archived, in seconds since 1970; it is open again. */
+    readonly archived?: number;
     /** What the thread is from the start. */
     readonly ended?: Partial<OrchestrationV2ThreadShell>;
   } = {},
@@ -144,6 +150,15 @@ const bench = (
             }),
           ),
         ),
+        Layer.succeed(EventSink.EventSinkV2, {
+          latestSequence: () => Effect.succeed(1),
+          stream: (input) =>
+            options.archived === undefined || input?.eventType !== "thread.archived"
+              ? Stream.empty
+              : Stream.succeed({
+                  event: { occurredAt: DateTime.makeUnsafe(options.archived * 1000) },
+                } as OrchestrationV2StoredEvent),
+        } as Partial<EventSink.EventSinkV2["Service"]> as never),
         Layer.succeed(ServerBrowser.ServerBrowser, {
           threadTabs: () => Effect.succeed([{ tabId: TAB, url: "https://shop.example/login" }]),
           loginPage: () => Effect.succeed(options.origin ?? "https://shop.example"),
@@ -386,6 +401,20 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
       const result = yield* use().pipe(Effect.provide(layer));
       expect(result.message).toContain("no login is used in it");
       expect([seen.started, seen.uses]).toEqual([[], []]);
+    }),
+  );
+
+  it.effect("asks again in a thread that ended since its Yes and was opened again", () =>
+    Effect.gen(function* () {
+      const given = UNTIL - 24 * 60 * 60;
+      for (const [archived, runs] of [
+        [given + 60, ["run-1"]],
+        [given - 60, [YES.run]],
+      ] as const) {
+        const { seen, layer } = bench({ answer: "yes", held: [YES], archived });
+        expect(yield* use().pipe(Effect.provide(layer))).toMatchObject({ done: true });
+        expect(seen.uses.map(({ run }) => run)).toEqual(runs);
+      }
     }),
   );
 

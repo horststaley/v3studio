@@ -12,7 +12,7 @@ import * as Redacted from "effect/Redacted";
 
 import { loginShown, showsAsWritten } from "../../../logins/loginShown.ts";
 import * as LoginStore from "../../../logins/LoginStore.ts";
-import { threadEnded } from "../../../logins/LoginYeses.ts";
+import { endedSince, threadEnded } from "../../../logins/LoginYeses.ts";
 import type { LoginFieldKind } from "../../../preview/LoginFill.ts";
 import * as LoginFill from "../../../preview/LoginFill.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
@@ -415,6 +415,8 @@ const signIn = Effect.fn("logins.signIn")(function* (
   for (const yes of held) {
     if (yes.thread !== threadId || yes.login !== login.id || yes.site !== site) continue;
     if (yes.tab !== undefined && yes.tab !== tab) continue;
+    // The store may not have heard yet that the thread ended. One that can't be looked up is no Yes.
+    if (yield* endedSince(yes).pipe(Effect.orElseSucceed(() => true))) continue;
     const outcome = yield* type(yes.run).pipe(
       Effect.asSome,
       Effect.catchTags({
