@@ -124,7 +124,7 @@ begin() {
   trap 'tidy || true' EXIT
   podman image exists "$1" || podman pull --quiet "$1" >/dev/null || die "the standard image can't be had"
   free=$(room)
-  ((free >= $2)) || die "the disk is full: a build needs $2 GiB, and $free are left"
+  ((free >= $2)) || die "the disk has too little room: this build needs $2 GiB free, and $free GiB are free"
   work=$HOME/.$BUILDING
   mkdir -m 0700 "$work" "$work/tmp"
   # Under this name, so what a build that is killed leaves carries it.

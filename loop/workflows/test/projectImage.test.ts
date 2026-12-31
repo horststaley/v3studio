@@ -285,10 +285,10 @@ describe("setting up a project with an image file of its own", () => {
       },
     ],
     [
-      "the disk is full: a build needs 25 GiB, and 2 are left",
+      "the disk has too little room: this build needs 25 GiB free, and 2 GiB are free",
       {
         choice: undefined,
-        text: "It couldn't be built. The server says: the disk is full: a build needs 25 GiB, and 2 are left.",
+        text: "It couldn't be built. The server says: the disk has too little room: this build needs 25 GiB free, and 2 GiB are free.",
       },
     ],
   ])(

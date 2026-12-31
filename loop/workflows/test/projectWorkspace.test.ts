@@ -186,10 +186,10 @@ describe("setting up a project with a workspace of its own", () => {
     ],
     ["xvfb: its own setup failed", { text: "xvfb: its own setup failed.", choice: "packages" }],
     [
-      "the disk is full: a build needs 6 GiB, and 2 are left",
+      "the disk has too little room: this build needs 6 GiB free, and 2 GiB are free",
       {
         choice: undefined,
-        text: "It couldn't be built. The server says: the disk is full: a build needs 6 GiB, and 2 are left.",
+        text: "It couldn't be built. The server says: the disk has too little room: this build needs 6 GiB free, and 2 GiB are free.",
       },
     ],
   ])(

@@ -144,7 +144,7 @@ refuses "the new workspace doesn't start"
 
 test_ "a full disk stops it before it starts"
 commit < <(good)
-ROOM=2 refuses "the disk is full: a build needs 25 GiB, and 2 are left"
+ROOM=2 refuses "the disk has too little room: this build needs 25 GiB free, and 2 GiB are free"
 
 test_ "it takes no other files for the commit's, and no other text than was agreed to"
 sum=$(good | sha256sum | cut -d ' ' -f 1)
