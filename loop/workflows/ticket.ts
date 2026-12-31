@@ -743,7 +743,7 @@ export const ticket = workflow(
         );
         if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
         yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll), {
-          label: { title: "Waiting for CI", group: words.round(round), ...kept },
+          label: { title: words.ciWait(ci), group: words.round(round), ...kept },
         });
       }
     });
@@ -1092,7 +1092,12 @@ export const ticket = workflow(
       }
       const ci = yield* ciOf(`ci/${round}`, round);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
-      if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
+      if (ci.state === "pending") {
+        return yield* stopWith(
+          ["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "),
+          `ci/${round}`,
+        );
+      }
       if (ci.state === "failing") {
         last = `CI failed: ${ci.failing.join("; ")}`;
         yield* sendBack(
