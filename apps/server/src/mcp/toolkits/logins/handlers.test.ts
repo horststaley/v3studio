@@ -52,6 +52,7 @@ const YES: LoginStore.HeldYes = {
   login: 3,
   site: "shop.example",
   thread: THREAD,
+  until: UNTIL,
 };
 
 type Answer = "yes" | "no" | "paused";

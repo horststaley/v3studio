@@ -849,7 +849,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
-  LoginYeses.layer.pipe(Layer.provide(LoginStore.layer)),
+  LoginYeses.layer.pipe(Layer.provide(Layer.merge(LoginStore.layer, RuntimeLayer.layerEventSink))),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;

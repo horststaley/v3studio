@@ -110,6 +110,8 @@ export interface LoginUseRequest {
 export interface HeldYes extends Omit<LoginUseRequest, "target"> {
   /** The one tab it is for; absent when it covers every tab of its thread. */
   readonly tab?: string | undefined;
+  /** Its end, in seconds since 1970. */
+  readonly until: number;
 }
 
 const USE_REFUSALS = {

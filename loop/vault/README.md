@@ -112,7 +112,8 @@ naming the run. The store:
 - The use is on the disk before a value goes out. If the disk refuses, nothing goes out.
 
 The records are in `/var/lib/loop-vault/uses.json`, for the service alone, with the last use of each login. It holds
-no password, key or code. If it's damaged, no login can be used until every Yes is ended, which writes it anew:
+no password, key or code. If it's damaged, no login can be used until every Yes is ended, which writes it anew.
+The Logins page then has no Yes to list, and so no button to end them. Run this instead:
 
 ```bash
 sudo python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/loop-vault/sock"); s.sendall(b"{\"op\":\"end\"}\n"); print(s.recv(200))'
