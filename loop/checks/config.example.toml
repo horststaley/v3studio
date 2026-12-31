@@ -1,0 +1,23 @@
+# Copy this to ~/.config/loop-checks.toml of the account the service runs as. README.md tells what each setting means.
+
+# What a waiting ticket calls this machine. It is public where the repository is, so not the host's name.
+machine = "the test machine"
+
+# More words to take out of a run's files, beside the account's name, its home folder and the host's name.
+hide = []
+
+[[check]]
+name = "x86Sim"
+repo = "horststaley/corncob-redux"
+branch = "master"
+command = ["ports/ios/x86sim/x86sim.sh", "run", "{commit}", "--out", "{out}", "--wait", "5"]
+minutes = 140
+wait_hours = 4
+finished = "status.txt"
+# The graphics card's own id, and what else the machine does, second by second.
+private = ["logs/*-boot.log", "logs/flights-machine.csv", "logs/flights-machine.err"]
+lock = "~/.local/share/corncob-simulators/lock"
+
+[check.later]
+3 = "GitHub has no app built from this very commit (yet)"
+4 = "too little memory, disk or processors are free"

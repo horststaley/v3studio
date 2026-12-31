@@ -91,6 +91,7 @@ export interface PullState {
   /** Its description. */
   body?: string;
   draft?: boolean;
+  labels?: ReadonlyArray<string>;
 }
 
 interface StatusState {
@@ -656,6 +657,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
         mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
         body: pull.body ?? null,
+        labels: (pull.labels ?? []).map((name) => ({ name })),
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },

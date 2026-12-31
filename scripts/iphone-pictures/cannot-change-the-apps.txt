@@ -24,6 +24,7 @@ evals/**
 infra/**
 loop/*.md
 loop/boxes/**
+loop/checks/**
 loop/vault/**
 loop/warden/**
 native/hyprland-snap-shot/**

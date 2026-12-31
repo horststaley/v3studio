@@ -1,0 +1,23 @@
+# Runs the checks pull requests ask this machine for. A unit of the account's own systemd: see README.md here.
+[Unit]
+Description=Loop checks: runs the checks pull requests ask this machine for
+
+[Service]
+Type=simple
+ExecStart=%h/.local/lib/loop-checks/loop_checks.py serve
+Restart=always
+RestartSec=30s
+# The program alone is told to stop: it gives the run 2 minutes to put its container away.
+KillMode=mixed
+TimeoutStopSec=180s
+UMask=0077
+# With sbin, for ldconfig, by which a run finds the graphics card's libraries.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+
+# The machine's other work goes first. A podman container isn't in this unit: the check's own
+# command has to hold that back, as Corncob's does.
+CPUWeight=20
+IOWeight=20
+
+[Install]
+WantedBy=default.target
