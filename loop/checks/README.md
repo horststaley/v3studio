@@ -49,9 +49,12 @@ place, and it is deleted at the first run after the pull request closed. Whoever
 such a ref too: what counts is the status and the commit it links to.
 
 **They are public where the repository is.** The account's name, its home folder, the host's name and the words in `hide`
-are taken out of every text, and packed logs (`.gz`) are unpacked for that. Only texts and pictures go: a picture with one
-of those words of five letters or more in its bytes (shorter ones turn up there by chance), a hidden file, a link, or anything else is left out, and `result.txt` says how many were. It
-reads nothing but the folder it gave the command, so no play session of the owner's.
+are taken out of every text and of the status's words, and packed logs (`.gz`) are unpacked for that. So are ids of the
+form a graphics card has, which hides a simulator's own id too, and the IPv4 addresses of private networks and tailnets.
+Only texts and pictures go. The files that the check's `private` names are left out, and so is a picture with one of those
+words of five letters or more in its bytes (shorter ones turn up there by chance), a hidden file, a link, or anything else.
+`result.txt` says how many were. The service reads nothing but the folder it gave the command, so no play session of the
+owner's.
 
 ## What is trusted
 
@@ -100,17 +103,18 @@ pull request has to carry the label.
 `~/.config/loop-checks.toml`, as in `config.example.toml`. `machine` is what a waiting ticket calls the machine, and
 `hide` are more words to take out of files. Each `[[check]]` has:
 
-| Setting      | What it is                                                                                                            |
-| ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `name`       | The status's name, and the label's after `loop-check:`                                                                |
-| `repo`       | The repository, as `OWNER/NAME`                                                                                       |
-| `branch`     | The branch the command is taken from                                                                                  |
-| `command`    | The program and its words. `{commit}` becomes the commit, `{out}` an empty folder for its files                       |
-| `minutes`    | The time limit. Then it is told to stop, with 2 minutes to clean up                                                   |
-| `later`      | The exit statuses that mean "not now", each with its reason. It is tried again every 5 minutes                        |
-| `wait_hours` | How long that goes on, from the first try, before it couldn't run                                                     |
-| `finished`   | A file that a run leaves in `{out}` only when it came to its end. When it's missing, the check couldn't run. Optional |
-| `lock`       | The file the tool locks while it runs, so that a run started by hand or by loopd isn't taken for a slow one. Optional |
+| Setting      | What it is                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`       | The status's name, and the label's after `loop-check:`                                                                 |
+| `repo`       | The repository, as `OWNER/NAME`                                                                                        |
+| `branch`     | The branch the command is taken from                                                                                   |
+| `command`    | The program and its words. `{commit}` becomes the commit, `{out}` an empty folder for its files                        |
+| `minutes`    | The time limit. Then it is told to stop, with 2 minutes to clean up                                                    |
+| `later`      | The exit statuses that mean "not now", each with its reason. It is tried again every 5 minutes                         |
+| `wait_hours` | How long that goes on, from the first try, before it couldn't run                                                      |
+| `finished`   | A file that a run leaves in `{out}` only when it came to its end. When it's missing, the check couldn't run. Optional  |
+| `private`    | The files in `{out}` that never leave the machine, as patterns in which `*` stands for anything, folders too. Optional |
+| `lock`       | The file the tool locks while it runs, so that a run started by hand or by loopd isn't taken for a slow one. Optional  |
 
 The checks run one at a time, those of all repositories together, the longest waiting first. Whether the machine has room
 is the command's to say, by an exit status in `later`, as `x86sim.sh` does with 4. A second check, such as one for frame

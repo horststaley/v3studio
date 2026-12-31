@@ -39,6 +39,7 @@ command = ["tools/check.sh", "run", "{commit}", "--out", "{out}"]
 minutes = 5
 wait_hours = 1
 finished = "status.txt"
+private = ["logs/*-boot.log", "load.csv"]
 lock = "LOCK"
 [check.later]
 3 = "GitHub has no app of this commit yet"
@@ -431,6 +432,51 @@ class LoopChecksTests(unittest.TestCase):
         )
         self.assertEqual(git(self.remote, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/trusted")
 
+    def test_files_the_settings_call_private_stay_on_the_machine(self):
+        files = self.world / "files"
+        (files / "logs").mkdir()
+        for name in "load.csv", "logs/duo-boot.log", "logs/duo.log", "loads.csv":
+            (files / name).write_text("text")
+        self.ran()
+        sent = self.files()
+        self.assertEqual(
+            set(sent), {"files/loads.csv", "files/logs/duo.log", "files/status.txt", "log.txt", "result.txt"}
+        )
+        self.assertIn("too large: 2", sent["result.txt"])
+
+    def test_masks_hardware_ids_and_private_addresses(self):
+        card = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+        cleaner = checks.Cleaner()
+        for private in (
+            f"GPU-{card}",
+            card.upper(),
+            "10.0.0.168",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.20",
+            "100.64.0.1",
+            "100.127.255.254",
+        ):
+            with self.subTest(private):
+                self.assertEqual(cleaner.text(f"at {private}, port {private}:80."), "at (hidden), port (hidden):80.")
+        for public in "1.10.0.0.1", "172.15.0.1", "172.32.0.1", "192.169.1.1", "100.63.0.1", "100.128.0.1", "8.8.8.8", "1b9d6bcd":
+            with self.subTest(public):
+                self.assertEqual(cleaner.text(f"at {public}."), f"at {public}.")
+
+    def test_log_and_status_are_masked_too(self):
+        settings = self.settings.read_text()
+        self.settings.write_text(settings.replace("too little memory is free", "10.0.0.168 is busy"))
+        self.does("no-room")
+        with (self.root / "work/tools/check.sh").open() as command:
+            told = command.read().replace("No room", "No room on GPU-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+        (self.root / "work/tools/check.sh").write_text(told)
+        git(self.root / "work", "commit", "--quiet", "--all", "--message=Says more")
+        git(self.root / "work", "push", "--quiet", self.remote, "trusted")
+        self.ran()
+        self.assertEqual(self.posted()[-1], (A, "pending", "Waiting for Newton: (hidden) is busy"))
+        self.assertIn("No room on (hidden)", self.files()["log.txt"])
+        self.assertIn("Waiting for Newton: (hidden) is busy", self.files()["result.txt"])
+
     def test_files_of_closed_pull_requests_are_deleted(self):
         service = self.ran()
         self.pulls(pull(8, B))
@@ -510,8 +556,13 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(set(settings.checks[0].later), {3, 4})
 
     def test_refuses_settings_it_does_not_understand(self):
-        for odd in 'limit = 3\n[[check]]', '[[check]]\ncolour = "red"':
-            self.settings.write_text(SETTINGS.replace("[[check]]", odd))
+        for right, wrong in (
+            ("[[check]]", "limit = 3\n[[check]]"),
+            ("[[check]]", '[[check]]\ncolour = "red"'),
+            ('["secret-place"]', '"secret-place"'),
+            ('["logs/*-boot.log", "load.csv"]', '"load.csv"'),
+        ):
+            self.settings.write_text(SETTINGS.replace(right, wrong))
             with self.assertRaises(SystemExit):
                 checks.read_settings(self.settings)
 

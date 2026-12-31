@@ -9,6 +9,7 @@ README.md, beside this, says how to set it up and what the settings mean.
 
 import argparse
 import fcntl
+import fnmatch
 import gzip
 import json
 import os
@@ -39,6 +40,12 @@ MAX_FILES = 5000
 MAX_ALL = 300 * 1024 * 1024
 PICTURES = {".png", ".jpg", ".jpeg", ".mp4", ".mov"}
 COMMIT = re.compile(r"[0-9a-f]{40}")
+# A graphics card's id, as nvidia-smi writes it or bare, and the addresses of private networks and of a tailnet.
+HARDWARE = re.compile(r"(?<![0-9a-z])(?:GPU-)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z])", re.IGNORECASE)
+ADDRESS = re.compile(
+    r"(?<![\d.])(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))"
+    r"\.\d{1,3}\.\d{1,3}(?!\d|\.\d)"
+)
 CREDENTIALS = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
 
 
@@ -59,6 +66,7 @@ class Check:
     minutes: float
     wait_hours: float
     later: dict = field(default_factory=dict)
+    private: tuple = ()
     finished: str | None = None
     lock: str | None = None
 
@@ -85,6 +93,13 @@ def read_settings(path):
             sys.exit(f"{path}: {key} is missing or isn't what it should be")
         return value
 
+    def words_of(table, key):
+        words = table.pop(key, [])
+        # A plain string would count as a list of its letters.
+        if not isinstance(words, list) or not all(isinstance(word, str) for word in words):
+            sys.exit(f"{path}: {key} has to be a list of words")
+        return tuple(words)
+
     try:
         read = tomllib.loads(Path(path).read_text())
     except (OSError, ValueError) as error:
@@ -100,6 +115,7 @@ def read_settings(path):
             minutes=of(table, "minutes", (int, float)),
             wait_hours=of(table, "wait_hours", (int, float)),
             later={int(code): why for code, why in table.pop("later", {}).items()},
+            private=words_of(table, "private"),
             finished=table.pop("finished", None),
             lock=lock and os.path.expanduser(lock),
         )
@@ -114,7 +130,7 @@ def read_settings(path):
         if any((check.repo, check.slug) == (other.repo, other.slug) for other in checks):
             sys.exit(f"{path}: two checks of {check.repo} are called {check.name}")
         checks.append(check)
-    settings = Settings(of(read, "machine", str), tuple(read.pop("hide", [])), tuple(checks))
+    settings = Settings(of(read, "machine", str), words_of(read, "hide"), tuple(checks))
     if read:
         sys.exit(f"{path}: there is no setting {', '.join(read)}")
     return settings
@@ -207,15 +223,19 @@ class Cleaner:
             text = text.replace(str(folder), ".")
         for home in self.homes:
             text = text.replace(home, "~")
-        return self.words.sub("(hidden)", re.sub(r"/home/[^/\s\"':]+", "~", text))
+        text = re.sub(r"/home/[^/\s\"':]+", "~", text)
+        for private in HARDWARE, ADDRESS, self.words:
+            text = private.sub("(hidden)", text)
+        return text
 
     def picture(self, data):
         """Whether a picture's bytes, its notes among them, name nothing of the machine."""
         return not any(word in data.lower() for word in self.telling)
 
 
-def clean_copy(source, to, cleaner):
-    """Copies a run's logs and pictures into the folder TO, cleaned. Says how many files it left out."""
+def clean_copy(source, to, cleaner, private=()):
+    """Copies a run's logs and pictures into the folder TO, cleaned, but none that a pattern in PRIVATE names. Says how
+    many files it left out."""
     copied = total = left = 0
     for folder, folders, names in os.walk(source):
         folders.sort()
@@ -226,6 +246,7 @@ def clean_copy(source, to, cleaner):
             plain = all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9 _.,+=@-]*", part) for part in relative.parts)
             if (
                 not plain
+                or any(fnmatch.fnmatchcase(str(relative), pattern) for pattern in private)
                 or cleaner.text(str(relative)) != str(relative)
                 or path.is_symlink()
                 or not path.is_file()
@@ -267,15 +288,15 @@ def gather(check, pull, head, words, folder, cleaner):
     if public.exists():
         shutil.rmtree(public)
     public.mkdir()
-    left = clean_copy(folder / "out", public / "files", cleaner)
+    left = clean_copy(folder / "out", public / "files", cleaner, check.private)
     log_file = folder / "log.txt"
     with log_file.open("rb") as lines:
         lines.seek(max(0, log_file.stat().st_size - MAX_FILE // 4))
         text = lines.read().decode(errors="replace")
     (public / "log.txt").write_text(cleaner.text(text, folder))
     (public / "result.txt").write_text(
-        f"{check.name}: {words}\nPull request {pull} of {check.repo}, commit {head}\n"
-        + (f"Files left out, as no plain log or picture or too large: {left}\n" if left else "")
+        f"{check.name}: {cleaner.text(words)}\nPull request {pull} of {check.repo}, commit {head}\n"
+        + (f"Files left out, as private, no plain log or picture, or too large: {left}\n" if left else "")
     )
     return public
 
@@ -369,7 +390,7 @@ class Service:
         new.replace(self.state / "asked.json")
 
     def post(self, key, head, state, words, link=None):
-        check = self.check_of(key)
+        check, words = self.check_of(key), self.cleaner.text(words)
         fields = {"state": state, "context": check.name, "description": words[:140], **({"target_url": link} if link else {})}
         gh(f"repos/{check.repo}/statuses/{head}", *(part for item in fields.items() for part in ("-f", "=".join(item))))
         log(f"{key}, {head[:10]}: {state}, {words}")
