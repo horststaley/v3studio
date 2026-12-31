@@ -69,9 +69,20 @@ const fields = {
  * at most 100. Left out, a new project has none, and one that is set up keeps those it has.
  */
 const packages = Schema.Array(Schema.String);
+/**
+ * One list of tickets: a prefix of V3 Studio's own (`v3studio`), the issues of a repository on
+ * `github`, or what a project uses of another tracker, such as a team on `linear`.
+ */
+export const ProjectSetupTickets = Schema.Struct({
+  tracker: Schema.String,
+  scope: Schema.String,
+});
+export type ProjectSetupTickets = typeof ProjectSetupTickets.Type;
 /** All that the owner may choose. */
 export const ProjectSetupChoices = Schema.Struct({
   ...fields,
+  /** Where its tickets live, out of `lists.tickets`. Left out, they stay where they are. */
+  tickets: Schema.optional(ProjectSetupTickets),
   packages: Schema.optional(packages),
 });
 export type ProjectSetupChoices = typeof ProjectSetupChoices.Type;
@@ -128,6 +139,8 @@ export const ProjectProposal = Schema.Struct({
     firstTicket: proposed(fields.firstTicket),
     /** Left out when this server can't build a project a workspace of its own. */
     packages: Schema.optionalKey(proposed(packages)),
+    /** Left out when this server can't choose where a project's tickets live. */
+    tickets: Schema.optionalKey(proposed(ProjectSetupTickets)),
   }),
   /** What the choices may be. The setup refuses others. */
   lists: Schema.Struct({
@@ -142,8 +155,28 @@ export const ProjectProposal = Schema.Struct({
       Schema.Struct({ name: Schema.String, roles: Schema.Array(Schema.String) }),
     ),
     sites: Schema.Array(Schema.Struct({ name: Schema.String, opens: Schema.Array(Schema.String) })),
+    /** Of the list its tickets live in now, as are the choices made from them. */
     labels: Schema.Array(Schema.String),
     states: Schema.Array(Schema.String),
+    /** Where its tickets can live. A setup's labels and states are those of the one it picks. */
+    tickets: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          ...ProjectSetupTickets.fields,
+          /** A prefix that nothing uses yet, which the setup makes. */
+          isNew: Schema.Boolean,
+          labels: Schema.Array(Schema.String),
+          states: Schema.Array(Schema.String),
+          /** What is proposed with this list, in place of the choices of these names. */
+          picks: Schema.Struct({
+            tickets: proposed(ProjectSetupTickets),
+            labels: proposed(fields.labels),
+            started: proposed(fields.started),
+            done: proposed(fields.done),
+          }),
+        }),
+      ),
+    ),
     /** Why each package is there: those picked, and others the project seems to need. */
     packages: Schema.optional(
       Schema.Array(

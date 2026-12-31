@@ -951,6 +951,11 @@ its folder.
   doesn't (`v3studio-project packages`). What the CI gets from elsewhere is named as left out.
 - A repository without checks is proposed one named `Test`, builders that may change the checks, and a
   first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
+- **Where its tickets live** is a pick from a list: V3 Studio's own list with each start of a number it has,
+  up to three new ones made from the project's name, GitHub's issues of the repository, and the list the
+  project is bound to already, which is what it proposes. For a project bound to none it proposes V3 Studio's
+  own list. The labels and states offered are the picked list's. Two projects may share a list; their labels
+  tell the tickets apart.
 - After a setup that ended with something missing, it proposes what you chose then.
 
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
@@ -967,11 +972,15 @@ its folder.
 4. **The first commit,** for an empty repository: a README with its name.
 5. **Folders and instructions:** the worktrees' folder, and the project's briefs, which are
    `briefs.example/` with the instructions at the end, beside the other projects' briefs.
-6. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
+6. **Where its tickets live:** the project is bound to the list you picked, as the settings page does it, and
+   the labels it needs are made if the list is V3 Studio's own. It stops there, and says so, if the project is
+   bound to another list than the card names by then, or if a run works on one of its tickets. Tickets filed
+   before stay where they are.
+7. **The workflows' settings:** an entry in `projects.json` and in the app, both off. Turning it on, and a
    project dispatcher, stays with you.
-7. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
+8. **GitHub's branch rules:** the two rulesets of `loop/warden/README.md`, "The rules the owner sets on
    GitHub", for the project's base.
-8. **The first ticket,** if there is one.
+9. **The first ticket,** if there is one.
 
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
@@ -990,7 +999,14 @@ Known limits:
 - It works with github.com only, not with a GitHub of your own.
 - A project whose briefs no setup wrote keeps them, so what it still lacks is set by hand, packages for its
   workspace too.
-- A label the tracker doesn't have, and a standard workspace, are not made.
+- A label is made on V3 Studio's own list alone, not on GitHub or another tracker. A standard workspace is
+  not made.
+- A project on several lists at once, as one with tickets brought over from Linear can be, keeps them all.
+  Change them in the project's settings.
+- Tickets can move to V3 Studio's own list or GitHub's issues only. Another tracker is offered when the
+  project is bound to it already; connecting one is in the project's settings.
+- The page offers the choice once the warden is as new as V3 Studio, which an ordinary update of the server
+  sees to. Until then, and for an app that doesn't know the choice, a project keeps the list it has.
 - Packages come from Ubuntu's `main` and `universe` alone.
 - A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
   are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the

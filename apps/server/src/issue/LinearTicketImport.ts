@@ -35,7 +35,6 @@ import {
   type TicketImportSource,
   type TicketImportSources,
 } from "@t3tools/contracts/ticketImport";
-import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import type {
   LinearFileError,
   LinearImport,
@@ -49,6 +48,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ticketRunsGoing } from "../workflows/runTrackers.ts";
 import { type BackupTicket, stateIn, type UnreadFile, writeTicket } from "./BuiltInIssueBackup.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import { trackerDetail } from "./IssueService.ts";
@@ -577,34 +577,6 @@ const make = Effect.gen(function* () {
     yield* sql`UPDATE ticket_imports SET step = 'brought' WHERE project_id = ${job.project_id}`;
   });
 
-  /**
-   * Runs going that finish with Linear: about one of the project's tickets there, or invoked by a
-   * run that was, ended or not. What a counted run invoked is part of it.
-   */
-  const goingRuns = Effect.fn("LinearTicketImport.goingRuns")(function* (projectId: ProjectId) {
-    const [row] = yield* sql<{ readonly going: number }>`
-      WITH RECURSIVE above (going, run_id, parent_run_id) AS (
-        SELECT run_id, run_id, parent_run_id FROM workflow_runs WHERE ended_at IS NULL
-        UNION
-        SELECT a.going, r.run_id, r.parent_run_id
-        FROM above a JOIN workflow_runs r ON r.run_id = a.parent_run_id
-      ), held AS (
-        SELECT DISTINCT a.going FROM above a
-        JOIN workflow_runs r ON r.run_id = a.run_id
-        LEFT JOIN workflow_run_references ref ON ref.run_id = r.run_id
-          AND ref.origin = 'trigger' AND ref.kind = ${WorkflowReferenceKind.issue}
-        WHERE (r.subject_kind = ${WorkflowReferenceKind.issue}
-            AND json_extract(r.subject_json, '$.address.projectId') = ${projectId}
-            AND json_extract(r.subject_json, '$.address.tracker') = ${LINEAR})
-          OR (json_extract(ref.address_json, '$.projectId') = ${projectId}
-            AND json_extract(ref.address_json, '$.tracker') = ${LINEAR})
-      )
-      SELECT COUNT(*) AS going FROM held h JOIN workflow_runs r ON r.run_id = h.going
-      WHERE r.parent_run_id IS NULL OR r.parent_run_id NOT IN (SELECT going FROM held)
-    `;
-    return row?.going ?? 0;
-  });
-
   const bindingOf = (projectId: ProjectId) =>
     bindings.list(projectId).pipe(Effect.map((bound) => bound.get(projectId)));
 
@@ -712,7 +684,7 @@ const make = Effect.gen(function* () {
                 )
                 .map(named),
             },
-      runsGoing: yield* goingRuns(projectId),
+      runsGoing: yield* ticketRunsGoing(sql, projectId, LINEAR),
       moved,
       goBackTo:
         moved && job.moved_from !== null ? trackerName(yield* decodeBinding(job.moved_from)) : null,

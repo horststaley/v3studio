@@ -11,6 +11,7 @@ import { folderIsTaken, inList, instructionsIn, othersBriefs } from "./projectFi
 import * as programs from "./projectPrograms.ts";
 import type { Choices, Facts, Held, Model, Note, Repository, Server } from "./projectSchemas.ts";
 import { loadMachine, type Loop, type Machine, settingsPath } from "./projects.ts";
+import { settings as wardenSettings } from "./warden.ts";
 
 /** The gate's own status, which can't wait for itself. */
 const GATE = "loop/gate";
@@ -374,6 +375,16 @@ export const asked = <A>(call: () => Promise<A>) =>
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
+/** Whether the warden can read on a card where a project's tickets live. One from before can't. */
+const wardenKnowsTickets = asked(async () => loadMachine()).pipe(
+  Effect.flatMap((machine) =>
+    machine === undefined
+      ? Effect.succeed(false)
+      : Effect.map(wardenSettings(machine.warden), (known) => known?.project_tickets === true),
+  ),
+  Effect.orElseSucceed(() => false),
+);
+
 /** All of it, inside a step; null when V3 Studio has no such project. */
 export const readFacts = Effect.fn("readFacts")(function* (
   loop: Loop,
@@ -383,8 +394,13 @@ export const readFacts = Effect.fn("readFacts")(function* (
   const project = yield* T3.project(id);
   if (project === null) return null;
   const repos = listOf(project.repos);
-  const outside = yield* asked(() =>
-    readOutside(loop, { id, root: project.root, repos: repos.values }, wanted),
+  const { tickets } = project;
+  const [outside, shown] = yield* Effect.all(
+    [
+      asked(() => readOutside(loop, { id, root: project.root, repos: repos.values }, wanted)),
+      tickets === null ? Effect.succeed(false) : wardenKnowsTickets,
+    ],
+    { concurrency: "unbounded" },
   );
   const filed = yield* T3.store.entry(projectFirstTicket(id), Schema.Json).get;
   return {
@@ -395,7 +411,26 @@ export const readFacts = Effect.fn("readFacts")(function* (
     repos,
     labels: listOf(project.labels),
     states: listOf(project.states),
+    ...(tickets === null
+      ? {}
+      : {
+          tickets: {
+            now: tickets.now,
+            bound: tickets.bound,
+            lists: tickets.lists.map(({ labels, states, ...list }) => ({
+              ...list,
+              labels: listOf(labels),
+              states: listOf(states),
+            })),
+            shown,
+          },
+        }),
     ...outside,
+    // A project that is set up keeps its list: its labels and states are in the settings.
+    held:
+      outside.already && tickets?.now != null
+        ? { ...outside.held, tickets: tickets.now }
+        : outside.held,
     filed: Option.isSome(filed),
   } satisfies Facts;
 });

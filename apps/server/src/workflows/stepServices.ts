@@ -19,7 +19,13 @@ import type { ExperimentReading, WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
 import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
-import { type GenerateRequest, WorkflowProjects } from "./WorkflowProjects.ts";
+import type { TicketsMoved } from "./ticketLists.ts";
+import { approvedMove } from "./setupTickets.ts";
+import {
+  type GenerateRequest,
+  WorkflowProjects,
+  type WorkflowProjectsError,
+} from "./WorkflowProjects.ts";
 import {
   prefixUpperBound,
   type ReferenceInput,
@@ -163,6 +169,12 @@ export class RunPictures extends Context.Service<
   { readonly seen: Effect.Effect<PicturesSeen> }
 >()("t3/workflows/stepServices/RunPictures") {}
 
+/** The list of tickets a setup's owner said Yes to, from the step that is running. */
+export class SetupTickets extends Context.Service<
+  SetupTickets,
+  { readonly bind: Effect.Effect<TicketsMoved, WorkflowProjectsError> }
+>()("t3/workflows/stepServices/SetupTickets") {}
+
 export type InStep =
   | KeyValues
   | Signals
@@ -170,7 +182,8 @@ export type InStep =
   | WorkflowForge
   | WorkflowProjects
   | StepReferences
-  | RunPictures;
+  | RunPictures
+  | SetupTickets;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -270,6 +283,8 @@ const plainProjects = (
   return {
     read: (project) =>
       projects.read(project).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+    moveTickets: (move) =>
+      projects.moveTickets(move).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
     generate: (request) =>
       projects.generate(request).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
   };
@@ -313,9 +328,22 @@ export const forStep = (
           const { projects } = yield* engineOf(link);
           return yield* plainProjects(projects).read(project);
         }),
+        moveTickets: Effect.fn("WorkflowProjects.moveTickets")(function* (move) {
+          const { projects } = yield* engineOf(link);
+          return yield* plainProjects(projects).moveTickets(move);
+        }),
         generate: Effect.fn("WorkflowProjects.generate")(function* (request) {
           const { projects } = yield* engineOf(link);
           return yield* plainProjects(projects).generate(request);
+        }),
+      }),
+    ),
+    Context.add(
+      SetupTickets,
+      SetupTickets.of({
+        bind: Effect.gen(function* () {
+          const { projects } = yield* engineOf(link);
+          return yield* plainProjects(projects).moveTickets(yield* approvedMove(store, runId));
         }),
       }),
     ),
@@ -699,6 +727,14 @@ export const experiment = (workflow: string, input: Schema.Json) =>
  * answer changes.
  */
 export const project = (id: string) => Effect.flatMap(WorkflowProjects, (all) => all.read(id));
+
+/**
+ * Moves the project this run sets up to the list of tickets on its card, once its owner said Yes,
+ * and makes that list and its labels on V3 Studio's own tracker unless they are there. `elsewhere`
+ * and `busy` change nothing. Every other run is refused. Inside `step` only.
+ */
+export const bindTickets = (): Effect.Effect<TicketsMoved, WorkflowProjectsError, SetupTickets> =>
+  Effect.flatMap(SetupTickets, (setup) => setup.bind);
 
 /**
  * One answer that fits `returns` from a model with no tools: for text nobody vouches for, which

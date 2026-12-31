@@ -25,6 +25,10 @@ const ASKED: Asked = Asked {
     yes: SET_UP,
 };
 
+/// V3 Studio's own list of tickets, and GitHub's issues, by their trackers' names.
+const OWN_LIST: &str = "v3studio";
+const GITHUB: &str = "github";
+
 const LINE: usize = 100;
 const TITLE: usize = 200;
 const INSTRUCTIONS: usize = 6000;
@@ -53,11 +57,25 @@ pub struct Settings {
     /// project keeps what it has, and the card says nothing of them.
     #[serde(
         default,
-        deserialize_with = "listed",
+        deserialize_with = "given",
         skip_serializing_if = "Option::is_none"
     )]
     pub packages: Option<Vec<String>>,
     pub sites: String,
+    /// The list its tickets live on. An app from before the choice leaves it out.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tickets: Option<TicketList>,
+    /// The list it leaves for that one; left out for a project nobody had put on one.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from: Option<TicketList>,
     pub labels: Vec<String>,
     #[serde(deserialize_with = "named")]
     pub started: Option<String>,
@@ -91,6 +109,14 @@ pub enum OptionValue {
     Word(String),
 }
 
+/// One list of tickets: a tracker, and the prefix, repository or team on it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketList {
+    pub tracker: String,
+    pub scope: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ticket {
@@ -107,12 +133,17 @@ where
     Option::<T>::deserialize(d)
 }
 
-/// A list that may be left out but not null.
-fn listed<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+/// A field that may be left out but not null.
+fn given<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
 {
-    Vec::deserialize(d).map(Some)
+    T::deserialize(d).map(Some)
+}
+
+fn small(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
 }
 
 pub(crate) fn all(text: &str, allowed: fn(u8) -> bool) -> bool {
@@ -256,11 +287,51 @@ impl Model {
     }
 }
 
+impl TicketList {
+    /// Whether a card can say where it is, and nothing else reads the same.
+    fn shows(&self) -> bool {
+        let starts =
+            |text: &str, first: fn(&u8) -> bool| text.as_bytes().first().is_some_and(first);
+        match self.tracker.as_str() {
+            OWN_LIST => {
+                self.scope.len() <= 20
+                    && starts(&self.scope, u8::is_ascii_uppercase)
+                    && all(&self.scope, |b| {
+                        b.is_ascii_uppercase() || b.is_ascii_digit()
+                    })
+            }
+            GITHUB => repo(&self.scope),
+            tracker => {
+                tracker.len() <= 40
+                    && starts(tracker, u8::is_ascii_lowercase)
+                    && all(tracker, small)
+                    && line(&self.scope, LINE)
+            }
+        }
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        self.tracker == other.tracker && self.scope.eq_ignore_ascii_case(&other.scope)
+    }
+
+    /// In plain words, for a list that `shows`.
+    fn words(&self) -> String {
+        let Self { tracker, scope } = self;
+        match tracker.as_str() {
+            OWN_LIST => format!("V3 Studio's own list, with numbers that start with {scope}"),
+            GITHUB => format!("GitHub's issues of {scope}"),
+            _ => {
+                let (first, rest) = tracker.split_at(1);
+                format!("{scope} in {}{rest}", first.to_ascii_uppercase())
+            }
+        }
+    }
+}
+
 impl Settings {
     /// The first setting a card can't show as written, or that isn't one, by its name.
     pub fn problem(&self) -> Option<&'static str> {
         let id = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
-        let small = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
         let models: BTreeSet<&str> = self.reviewers.iter().map(|m| m.model.as_str()).collect();
         [
             (
@@ -306,6 +377,21 @@ impl Settings {
             (
                 some_unlike(&self.labels, 10) && self.labels.iter().all(|l| line(l, LINE)),
                 "labels",
+            ),
+            (
+                [&self.tickets, &self.from]
+                    .into_iter()
+                    .flatten()
+                    .all(TicketList::shows),
+                "tickets",
+            ),
+            (
+                self.from.as_ref().is_none_or(|from| {
+                    self.tickets
+                        .as_ref()
+                        .is_some_and(|tickets| !tickets.is(from))
+                }),
+                "tickets",
             ),
             (
                 self.started.as_ref().is_none_or(|state| line(state, LINE)),
@@ -370,6 +456,15 @@ impl Settings {
             lines.push(format!("- Ubuntu packages added to it: {names}"));
         }
         lines.push(format!("- Sites its agents may reach: {}", self.sites));
+        if let Some(tickets) = &self.tickets {
+            lines.push(format!("- Its tickets live in: {}", tickets.words()));
+        }
+        if let Some(from) = &self.from {
+            lines.push(format!(
+                "- It leaves this list, whose tickets stay there: {}",
+                from.words()
+            ));
+        }
         lines.extend(each("Its tickets have the label", &self.labels));
         lines.push(match &self.started {
             None => "- A ticket stays in its state when work starts".into(),
@@ -394,6 +489,12 @@ impl Settings {
         }
         if names.is_some_and(|names| !names.is_empty()) {
             lines.extend(["", "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive."].map(String::from));
+        }
+        if let Some(TicketList { tracker, scope }) = &self.tickets
+            && tracker == OWN_LIST
+        {
+            lines.push(String::new());
+            lines.push(format!("If V3 Studio's own list has no numbers that start with {scope} yet, or lacks one of those labels, the setup adds them."));
         }
         lines.push(String::new());
         lines.push("GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.".into());
@@ -420,7 +521,7 @@ impl Settings {
     }
 }
 
-/// Whether the settings and each model, option and ticket in them is an object: serde would also take a
+/// Whether the settings and each model, option, list of tickets and ticket in them is an object: serde would also take a
 /// list of its fields in their order.
 fn names_its_fields(settings: &Value) -> bool {
     fn each(list: &Value) -> impl Iterator<Item = &Value> {
@@ -432,6 +533,9 @@ fn names_its_fields(settings: &Value) -> bool {
             .into_iter()
             .chain(each(&settings["reviewers"]))
             .all(|model| model.is_object() && each(&model["options"]).all(Value::is_object))
+        && ["tickets", "from"]
+            .into_iter()
+            .all(|list| settings.get(list).is_none_or(Value::is_object))
         && (ticket.is_null() || ticket.is_object())
 }
 
@@ -583,6 +687,53 @@ mod tests {
     }
 
     #[test]
+    fn every_list_of_tickets_has_a_card_of_its_own() {
+        let cards = cards();
+        let list = |(tracker, scope): (&str, &str)| json!({"tracker": tracker, "scope": scope});
+        let old = parse(&cards["settings"]).unwrap();
+        let shown = serde_json::to_value(&old).unwrap();
+        assert!(shown.get("tickets").is_none() && shown.get("from").is_none());
+        let longest = ("G".repeat(20), "a".repeat(40), "a".repeat(100));
+        let lists = [
+            ("v3studio", "G"),
+            ("v3studio", "GEN2"),
+            ("v3studio", &longest.0),
+            ("github", "example/engine"),
+            ("linear", "GEN"),
+            ("linear", "Gen"),
+            ("linear", "GEN in Jira"),
+            ("jira", "GEN"),
+            ("jira", "GitHub's issues of example/engine"),
+            (&longest.1, &longest.2),
+        ];
+        let mut bodies = BTreeSet::from([old.body()]);
+        for tickets in lists {
+            for from in std::iter::once(None).chain(lists.map(Some)) {
+                let mut change = json!({"tickets": list(tickets)});
+                if let Some(from) = from {
+                    change["from"] = list(from);
+                }
+                let read = parse(&changed(&cards, &change));
+                if from.is_some_and(|(tracker, scope)| {
+                    tracker == tickets.0 && scope.eq_ignore_ascii_case(tickets.1)
+                }) {
+                    assert!(read.is_err(), "{change}");
+                    continue;
+                }
+                let settings = read.unwrap();
+                assert_eq!(
+                    parse(&serde_json::to_value(&settings).unwrap()).unwrap(),
+                    settings
+                );
+                assert!(
+                    bodies.insert(settings.body()),
+                    "{change} has another's body"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn settings_of_another_shape_are_none() {
         let cards = cards();
         let none = |value: &Value| {
@@ -617,6 +768,14 @@ mod tests {
             json!({"builder": {"instanceId": "a", "model": "b", "options": [["x", true]]}}),
             json!({"reviewers": [{"instanceId": "a", "model": "b", "options": [["x", "y"]]}]}),
             json!({"firstTicket": ["t", "b"]}),
+            json!({"tickets": null}),
+            json!({"tickets": "GEN"}),
+            json!({"tickets": ["v3studio", "GEN"]}),
+            json!({"tickets": {"tracker": "v3studio"}}),
+            json!({"tickets": {"tracker": "v3studio", "scope": null}}),
+            json!({"tickets": {"tracker": "v3studio", "scope": "GEN", "host": "x"}}),
+            json!({"tickets": {"tracker": "v3studio", "scope": "GEN"}, "from": null}),
+            json!({"tickets": {"tracker": "v3studio", "scope": "GEN"}, "from": ["linear", "A"]}),
         ] {
             assert!(none(&changed(&cards, &change)), "{change}");
         }
@@ -626,7 +785,15 @@ mod tests {
             assert!(none(&settings), "{field} left out");
         }
         // All of them as a list, in the order of the fields.
-        let named = parse(&changed(&cards, &json!({"packages": ["g++"]}))).unwrap();
+        let named = parse(&changed(
+            &cards,
+            &json!({
+                "packages": ["g++"],
+                "tickets": {"tracker": "v3studio", "scope": "GEN"},
+                "from": {"tracker": "linear", "scope": "A"},
+            }),
+        ))
+        .unwrap();
         let listed = json!([
             named.project,
             named.name,
@@ -643,6 +810,8 @@ mod tests {
             named.workspace,
             named.packages,
             named.sites,
+            named.tickets,
+            named.from,
             named.labels,
             named.started,
             named.done,
