@@ -270,8 +270,8 @@ const CATCH_UP_LIMIT_MS = 2_000;
 export const SNAPSHOT_WORLD = "t3-preview";
 /** That world's global holding the fields a sign-in filled, wherever their frame is. */
 export const SIGNED_IN_FIELDS = "__t3PreviewSignedIn";
-/** Its global holding the passwords and codes of stored logins typed into the page. */
-const STORED_LOGIN_VALUES = "__t3PreviewStoredLogin";
+/** Its global holding the passwords and codes of stored logins typed into the page, and whether its picture is taken. */
+const STORED_LOGIN = "__t3PreviewStoredLogin";
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text,
 // and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
@@ -382,12 +382,13 @@ const openReaders = async (
     };
     let contexts: ReturnType<typeof open> | undefined;
     const read = async () => {
+      const login = { typed: stored(), pictured: contexts !== undefined };
       const values = (contexts ??= open()).then((ids) =>
         Promise.all(
           ids.map(async (contextId) => {
             const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
               contextId,
-              expression: `globalThis.${STORED_LOGIN_VALUES} = ${JSON.stringify(stored())}; ${DOTTED_SCRIPT}`,
+              expression: `globalThis.${STORED_LOGIN} = ${JSON.stringify(login)}; ${DOTTED_SCRIPT}`,
               returnByValue: true,
             });
             if (exceptionDetails) throw pageChanged();
@@ -911,6 +912,8 @@ const capture = async (
       timeout: Math.max(1, deadline - Date.now() - 2_000),
     }),
   );
+  // The second read tells whether all that shows a login was covered in the picture.
+  if (input.storedLogins().length > 0) await pageAndScreenshot;
   const [after, viewportTree] = await Promise.all([
     track("frames", () => read(before)),
     track("frames", () => withViewportBoxes(input.page, tree)),

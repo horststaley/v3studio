@@ -150,7 +150,7 @@ describe("server browser element refs", () => {
     await context.close();
   });
 
-  const takeSnapshot = () =>
+  const takeSnapshot = (typed: ReadonlyArray<string> = []) =>
     ServerBrowserPage.snapshot({
       page,
       cdp,
@@ -158,7 +158,7 @@ describe("server browser element refs", () => {
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
-      storedLogins: () => [],
+      storedLogins: () => typed,
     });
   const locators = (tree: unknown) => {
     expect(typeof tree).toBe("string");
@@ -429,6 +429,56 @@ describe("server browser element refs", () => {
     expect(line).toMatch(/: •+$/);
     await ServerBrowserPage.type(page, { locator: locators(line)[0]!, text: "next", clear: true });
     expect(await page.locator("#pw").inputValue()).toBe("next");
+  });
+
+  it.each([
+    ["spans", (sign: string) => `<span>${sign}</span>`, ""],
+    ["boxes", (sign: string) => `<div>${sign}</div>`, ""],
+    ["boxes with a dash", (sign: string) => `<div>${sign}</div>`, "<div>-</div>"],
+    ["labelled boxes", (sign: string) => `<div><small>Digit</small> <b>${sign}</b></div>`, "or"],
+    ["fields", (sign: string) => `<input size="1" value="${sign}">`, "<hr>"],
+    ["one text with a gap", (sign: string) => sign, " "],
+    [
+      "spans that ask for no dots",
+      (sign: string) => `<span style="-webkit-text-security: none !important">${sign}</span>`,
+      "",
+    ],
+  ])("covers a typed code that the page shows sign by sign, in %s", async (_, box, middle) => {
+    const shown = async (code: string) => {
+      const boxes = Array.from(code, box);
+      await page.setContent(
+        `<style>* { font-family: monospace }</style><p>Order 7</p>
+          <input style="opacity: 0" value="${code}"><section>${boxes.slice(0, 3).join("")}${middle}${boxes.slice(3).join("")}</section>`,
+      );
+      return takeSnapshot([code]);
+    };
+    const [one, other] = [await shown("424242"), await shown("918593")];
+    for (const { visibleText, accessibilityTree } of [one, other]) {
+      expect(visibleText).toContain("Order 7");
+      expect(visibleText.replace("Order 7", "")).not.toMatch(/[0-9]/);
+      // Without its refs and boxes.
+      expect(String(accessibilityTree).replace(/\[[^\]]*\]|Order 7/g, "")).not.toMatch(/[0-9]/);
+    }
+    // The same picture whatever the code is.
+    expect(one.screenshot.data).toBe(other.screenshot.data);
+  });
+
+  it("gives out no picture in which a typed login came up uncovered", async () => {
+    await page.setContent(`<p>Signing in</p>`);
+    let pictures = 0;
+    const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<unknown>;
+    using _sent = vi.spyOn(cdp, "send").mockImplementation((async (
+      method: string,
+      params?: object,
+    ) => {
+      if (method === "Page.captureScreenshot" && ++pictures === 1)
+        await page.evaluate(`document.body.append("made-up-pass1")`);
+      return send(method, params);
+    }) as typeof cdp.send);
+    const { screenshot, visibleText } = await takeSnapshot(["made-up-pass1"]);
+    expect(pictures).toBe(2);
+    expect(visibleText).not.toContain("made-up");
+    expect(screenshot.data).toBe((await takeSnapshot(["made-up-pass1"])).screenshot.data);
   });
 
   it("shows a data: link or blocked data: navigation by media type only", async () => {

@@ -152,19 +152,20 @@ password, key or code out, for a use the owner's phone signed a Yes to.
 
 - **Trusted:** the owner's phone, the warden, the store, V3 Studio's server and its browser, and the site.
 - **Not trusted:** the agent that asks, its words, the page, and any program that only reaches the store's socket.
-- **Kept from the agent:** the values. They go from the store through the server into a page of a site saved with
-  the login, checked in the same call that types. What was typed is hidden in what the agent reads, and until the next
-  page its scripts, recordings, drags, right clicks and keys pressed together, as for copying, are refused there, and
-  tabs that can reach that page wait. Nothing is typed while an agent still does something in one of these tabs, such
-  as a snapshot, or records one. The browser pastes nothing on a middle click, since on Linux that would be
-  whatever text was last selected on any page.
-- **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place, to get
-  one login while a Yes to it holds. A script it ran on the same site earlier may have left something a later
-  sign-in page uses. A site can write a password into its address or its storage, copy it to the clipboard from a
-  button of its own, show it on a page after the sign-in, or log it in another form, such as base64. Whether a thread
-  ended since a Yes goes by the server's clock: if that is set back while the store is down, and the thread ends and is
-  opened again before the store is back, the Yes still holds until its own time is over. Once signed in, the agent can
-  do what the account can.
+- **Kept from the agent:** the values. They go from the store through the server into a page of a site saved
+  with the login, checked in the same call that types. What was typed is hidden in what the agent reads, also
+  where the page shows it sign by sign, and until the next page its scripts, recordings, drags, right clicks and
+  keys pressed together, as for copying, are refused there, and tabs that can reach that page wait. Nothing is
+  typed while an agent still does something in one of these tabs, such as a snapshot, or records one. The
+  browser pastes nothing on a middle click, since on Linux that would be whatever text was last selected on any
+  page.
+- **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place,
+  to get one login while a Yes to it holds. A script it ran on the same site earlier may have left something a
+  later sign-in page uses. A site can write a password into its address or its storage, copy it to the clipboard
+  from a button of its own, show it on a page after the sign-in, log it in another form, such as base64, or draw
+  it other than as text, such as on a canvas. Whether a thread ended since a Yes goes by the server's clock: if
+  that is set back while the store is down, and the thread ends and is opened again before the store is back,
+  the Yes still holds until its own time is over. Once signed in, the agent can do what the account can.
 - **With the owner's OK:** a key saved in an MCP server's settings can be read by a chat agent from then on, and the
   card says so. It goes only to an `https` address on a site saved with that login.
 
