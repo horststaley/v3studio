@@ -30,6 +30,7 @@ import {
   since,
   waitingTask,
   waitingTitle,
+  turnTaken,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -699,5 +700,16 @@ describe("the Aristotle project of a code folder", () => {
     expect(nameless("Ask your admin to allow aristotle.harmonic.fun.")).toBe(
       "Ask your admin to allow [removed]",
     );
+  });
+});
+
+describe("turnTaken", () => {
+  const [a, b, c] = ["A", "B", "C"].map((name) => ({ run: `run-${name}`, ticket: `GEN-${name}` }));
+
+  it("puts the run first, and keeps one paused in its turn, which takes it back", () => {
+    expect(turnTaken([], a!)).toEqual([a]);
+    expect(turnTaken([a!, b!, c!], a!)).toEqual([a, b, c]);
+    // A paused in its turn, so B got it.
+    expect(turnTaken([a!, b!, c!], b!)).toEqual([b, a, c]);
   });
 });

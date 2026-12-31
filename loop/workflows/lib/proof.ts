@@ -507,6 +507,20 @@ export const olderOutcome = (on: RanOn) =>
       ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
       : "Aristotle ran on its project's older files, which may have used credits";
 
+interface Turn {
+  readonly run: string;
+  readonly ticket: string;
+}
+
+/**
+ * Who came for a turn in an Aristotle project, once `self` has it: first in the list. A run paused
+ * in its turn stays in it, as it takes the turn back when it goes on.
+ */
+export const turnTaken = (there: ReadonlyArray<Turn>, self: Turn): ReadonlyArray<Turn> => [
+  self,
+  ...there.filter(({ run }) => run !== self.run),
+];
+
 /** Whether a run on Aristotle no longer followed still worked when it last looked. */
 export const standsLine = (stands: Stands) =>
   stands === "working"

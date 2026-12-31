@@ -529,13 +529,14 @@ const comeForTurn = Effect.fn("comeForTurn")(function* (ctx: Proving, project: s
   return first === undefined || first.run === ctx.runId ? null : first.ticket;
 });
 
-/** Notes that the run has the turn, so whoever is noted before it is gone. */
+/** Notes that the run has the turn. */
 const takeTurn = (ctx: Proving, project: string) =>
-  turnIn(project).update((all) => {
-    const there = Option.getOrElse(all, () => []);
-    const at = there.findIndex(({ run }) => run === ctx.runId);
-    return [{ run: ctx.runId, ticket: ctx.ticket().displayKey }, ...there.slice(at + 1)];
-  });
+  turnIn(project).update((all) =>
+    proof.turnTaken(
+      Option.getOrElse(all, () => []),
+      { run: ctx.runId, ticket: ctx.ticket().displayKey },
+    ),
+  );
 
 const leaveTurn = (runId: string, project: string) =>
   turnIn(project).update((all) => {
