@@ -1,6 +1,7 @@
 // A stand-in for Aristotle's CLI, as much of it as the proof steps use, with the JSON and exit
 // codes its CLI reference gives. It keeps its state in `fake.json` in its login folder
 // (XDG_CONFIG_HOME), and reads the key `aristotle login` would have stored there.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -32,6 +33,26 @@ const filesOf = (dir) => {
   return found;
 };
 
+// Two tickets may call at once: one reads and writes the state at a time, until it ends or holds.
+const lock = `${statePath}.lock`;
+let locked = false;
+const release = () => {
+  if (locked) NodeFS.rmdirSync(lock);
+  locked = false;
+};
+for (let tries = 0; !locked; tries++) {
+  try {
+    NodeFS.mkdirSync(lock);
+    locked = true;
+  } catch (error) {
+    // One killed while it held the lock left it behind.
+    if (error.code !== "EEXIST") throw error;
+    if (tries === 1000) NodeFS.rmSync(lock, { recursive: true, force: true });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+}
+process.on("exit", release);
+
 const state = read();
 let key = null;
 try {
@@ -44,10 +65,12 @@ state.envs.push(Object.keys(process.env).toSorted());
 state.authed.push(key === state.key);
 write(state);
 
-// Each change to the fake's state is one second later, so `last_updated_at` orders them.
+// Each change to the fake's state is one second later, so `last_updated_at` orders them. They are
+// just now, as a real run's are, unless a test has them `longAgo`.
 const now = () => {
   state.clock = (state.clock ?? 0) + 1;
-  return new Date(Date.UTC(2026, 11, 24, 0, 0, state.clock)).toISOString().replace("Z", "+00:00");
+  state.began ??= state.longAgo === true ? Date.UTC(2026, 0, 1) : Date.now();
+  return new Date(state.began + state.clock * 1000).toISOString().replace("Z", "+00:00");
 };
 const underWay = (task) => task.script.underWay ?? "IN_PROGRESS";
 const taskJson = (task, status) => ({
@@ -79,17 +102,19 @@ const endedAsking = (task) =>
 const waitingJson = (task) => ({ ...taskJson(task, "COMPLETE"), output_summary: null });
 const waits = (task) => task.script.stopsToWait === true && openOf(task).length > 0;
 const allTasks = (s) => s.projects.flatMap((project) => project.tasks);
+/** Those the run under test started: a scenario's own projects may come with tasks. */
+const ownTasks = (s) => allTasks(s).filter((task) => task.before !== true);
 // A conversation project's one task has the project's id, and later prompts keep it: the newest
 // with an id is the one it names.
 const taskById = (s, id) => allTasks(s).findLast((each) => each.id === id);
 /** A task of `project` on its files as they stand, taking `prompt`. */
 const newTask = (s, project, prompt) => {
   const task = {
-    id: project.conversation ? project.id : `t-${allTasks(s).length + 1}`,
+    id: project.conversation ? project.id : `t-${ownTasks(s).length + 1}`,
     project: project.id,
     files: { ...project.files },
     prompt: NodeFS.readFileSync(prompt, "utf8"),
-    script: s.script[allTasks(s).length] ?? {
+    script: s.script[ownTasks(s).length] ?? {
       result: { status: "COMPLETE", summary: "", properties: [] },
     },
     answers: {},
@@ -104,6 +129,10 @@ const newTask = (s, project, prompt) => {
   return task;
 };
 const page = (project) => `https://aristotle.test/${project}`;
+const changedLast = (project) =>
+  [project.touched ?? "2026-12-01T00:00:00+00:00", ...project.tasks.map((task) => task.updated)]
+    .toSorted()
+    .at(-1);
 const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6 };
 /**
  * Sets `properties` in the task's project, which holds every run's, as Aristotle's does: by name,
@@ -118,6 +147,9 @@ const setProperties = (s, task, properties) => {
       held = {
         declaration_id: `d-${(s.declared = (s.declared ?? 0) + 1)}`,
         name: set.name,
+        description: set.states ?? "",
+        source_file: set.at ?? null,
+        source_line: set.at === undefined ? null : 12,
         last_updated: now(),
       };
       project.properties.push(held);
@@ -166,6 +198,80 @@ if (command === "submit" && args.includes("--dry-run")) {
   print({ paths: Object.keys(filesOf(option("--project-dir"))) });
   process.exit(0);
 }
+if (command === "list") {
+  if (state.looks === "limited") process.exit(6);
+  // Newest first, a page at a time, the next page's key on stderr.
+  const from = Number(option("--pagination-key") ?? 0);
+  const size = state.pageSize ?? Number(option("--limit"));
+  print(
+    state.projects.slice(from, from + size).map((project) => ({
+      project_id: project.id,
+      name: project.name,
+      last_updated: changedLast(project),
+      read_only: project.readOnly === true,
+      has_files: Object.keys(project.files).length > 0,
+    })),
+  );
+  if (from + size < state.projects.length) {
+    process.stderr.write(`Pagination key for next page: ${from + size}\n`);
+  }
+  process.exit(0);
+}
+if (command === "show" && args[1] !== "--json" && option("--task") === undefined) {
+  // A project as it stands: whatever runs there, whoever started it.
+  if (state.looks === "limited") process.exit(6);
+  const project = state.projects.find((each) => each.id === args[1]);
+  if (project === undefined) {
+    process.stderr.write(`Project ${args[1]} not found\n`);
+    process.exit(4);
+  }
+  const looks = (project.looks = (project.looks ?? 0) + 1);
+  // Someone else's run, under way for its first looks, then ended with a change to the project.
+  const other = project.otherRun;
+  const going = other !== undefined && looks <= other.looks;
+  if (other !== undefined && looks === other.looks + 1) {
+    Object.assign(project.files, other.files ?? {});
+    project.touched = now();
+  }
+  if (project.changesAtLook === looks) project.touched = now();
+  const task = project.tasks.at(-1);
+  if (task?.script.endsUnwatched === true) end(state, task);
+  write(state);
+  const last = going
+    ? (other.status ?? "IN_PROGRESS")
+    : task === undefined
+      ? null
+      : task.ended
+        ? task.script.result.status
+        : waits(task)
+          ? "COMPLETE"
+          : "IN_PROGRESS";
+  print({
+    project_id: project.id,
+    project: {
+      project_id: project.id,
+      name: project.name,
+      status: last === "IN_PROGRESS" ? 1 : 2,
+      latest_run_status: last,
+      last_updated: changedLast(project),
+      read_only: project.readOnly === true,
+      has_files: Object.keys(project.files).length > 0,
+    },
+    task: task === undefined ? null : taskJson(task, last),
+    web_url: page(project.id),
+    properties: project.properties ?? [],
+  });
+  process.exit(0);
+}
+if (
+  ["submit", "continue"].includes(command) &&
+  state.refusesSends !== undefined &&
+  ownTasks(state).length >= (state.refusesAfter ?? 0)
+) {
+  // Refused before anything ran, as without the credits for it: said on stdout.
+  print({ outcome: "not_processed", error: state.refusesSends });
+  process.exit(6);
+}
 if (command === "submit") {
   const project = {
     id: `p-${state.projects.length + 1}`,
@@ -212,6 +318,13 @@ if (command === "continue") {
   // project with tasks one for good: its one task then has the project's id.
   if (state.conversation !== undefined) project.conversation = true;
   const task = newTask(state, project, option("--prompt-file"));
+  if (state.loseContinue === "theirs") {
+    // It never arrived, and its owner started one there meanwhile.
+    task.prompt = "Go over the ring buffer once more.";
+    write(state);
+    print({ outcome: "unknown", error: "the reply was lost" });
+    process.exit(7);
+  }
   if (state.loseContinue === true) {
     state.loseContinue = false;
     write(state);
@@ -339,11 +452,17 @@ if (command === "show") {
   // It asks only as the first watch's time runs out.
   const late = task.script.asksLate === true && task.watches === 1;
   if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
+  if (task.watches === task.script.signedOutAt) {
+    // The login is gone.
+    process.stderr.write("Not signed in\n");
+    process.exit(5);
+  }
   const holding =
     late ||
     ((task.script.hold === true || task.again === true) &&
       (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
+    release();
     // Runs until the wait's time ends it, as the CLI's --non-interactive wait does.
     process.on("SIGTERM", () => {
       if (late) ask();
@@ -394,8 +513,15 @@ if (command === "show") {
 if (command === "questions" && !args.includes("--answer")) {
   if (state.looks === "limited") process.exit(6);
   const project = state.projects.find((each) => each.id === args[1]);
-  const task = taskById(state, option("--task"));
-  // A conversation project lists every prompt's, and says PENDING of each without an answer.
+  const task =
+    option("--task") === undefined ? project.tasks.at(-1) : taskById(state, option("--task"));
+  // A project nothing ran in yet has no task, and nothing asked.
+  if (task === undefined) {
+    print({ project_id: project.id, task: null, questions: [] });
+    process.exit(0);
+  }
+  // A conversation project lists every prompt's, and says PENDING of each without an answer, or
+  // UNANSWERED where the script has its end `closes` them.
   const asking = project.conversation ? project.tasks : [task];
   print({
     project_id: project.id,
@@ -409,7 +535,7 @@ if (command === "questions" && !args.includes("--answer")) {
             ? "ANSWERED"
             : !openOf(each).includes(question)
               ? "IGNORED"
-              : task.ended && !project.conversation
+              : task.ended && (!project.conversation || task.script.closes === true)
                 ? "UNANSWERED"
                 : "PENDING",
       })),
@@ -458,9 +584,30 @@ if (command === "questions") {
   print({ project_id: task.project, task: taskJson(task, "IN_PROGRESS"), questions: [] });
   process.exit(0);
 }
+if (command === "download" && !args.some((arg) => arg.startsWith("--artifact="))) {
+  // The whole project, as one archive whose paths start at its root.
+  if (state.archives === "refused") {
+    process.stderr.write("Error: the archive is too large for Acme Orchard\n");
+    process.exit(1);
+  }
+  const project = state.projects.find((each) => each.id === args[1]);
+  const from = NodeFS.mkdtempSync(NodePath.join(folder, "archive-"));
+  for (const [path, content] of Object.entries(project.files)) {
+    const to = NodePath.join(from, path);
+    NodeFS.mkdirSync(NodePath.dirname(to), { recursive: true });
+    NodeFS.writeFileSync(to, content);
+  }
+  const names = NodeFS.readdirSync(from);
+  NodeChildProcess.execFileSync("tar", ["-czf", option("--destination"), "-C", from, ...names]);
+  NodeFS.rmSync(from, { recursive: true, force: true });
+  print({ project_id: project.id, result_path: option("--destination") });
+  process.exit(0);
+}
 if (command === "download") {
   // How this download goes: the last way given is every later one's too.
-  const nth = state.calls.filter(([name]) => name === command).length;
+  const nth = state.calls.filter(
+    ([name, ...rest]) => name === command && rest.some((arg) => arg.startsWith("--artifact=")),
+  ).length;
   const how = state.downloads?.[Math.min(nth, state.downloads.length) - 1] ?? "sent";
   // None of these prints anything on stdout.
   if (how === "refused") {

@@ -4,7 +4,7 @@
 // counts only with the asking it answers, which the server stamps on it.
 
 import { spelled, written } from "./briefs.ts";
-import { startOf } from "./proof.ts";
+import { type Differs, type Purpose, startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
 export const ASKS = {
@@ -98,7 +98,11 @@ const cut = (text: string, max: number) =>
  * A file's name on a card. `pathProblems` lets through no name with a backtick or an unseen
  * character, but a run under way may hold one it checked before that rule.
  */
-export const named = (path: string) => spelled(path).replaceAll("`", "<U+0060>");
+export const named = (path: string) =>
+  spelled(path).replace(
+    /[`\t\n\r]/g,
+    (found) => `<U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
 
 /** Paths in a sentence of a card's body, as inline code. */
 export const paths = (names: ReadonlyArray<string>) =>
@@ -356,62 +360,177 @@ export const refused = (
     (answer) => chosen(answer) === "Gate again",
   );
 
+/** What a ticket's run goes on to after a proof, and after a check before the build. */
+const NEXT: Readonly<Record<Purpose, string>> = { proof: "merge", spec: "build" };
+const NOUN: Readonly<Record<Purpose, string>> = { proof: "proof", spec: "check before the build" };
+
 const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
 
-/** Whether to have Aristotle prove what the builder offered: true for `Prove it`. */
+// A project's files that differ can be many: a card names this many of a kind.
+const NAMED = 20;
+export const some = (names: ReadonlyArray<string>, list = paths) =>
+  names.length <= NAMED
+    ? list(names)
+    : `${list(names.slice(0, NAMED))} and ${names.length - NAMED} more`;
+
+/** How a project's files differ, why others may too, and what Aristotle's CLI `said` of that. */
+type Unsure = Differs & {
+  readonly unsure: string | null;
+  readonly said?: string | undefined;
+};
+
+/** What of the project a proof continues isn't as at the version asked about, a line each. */
+const differs = (project: Unsure) => [
+  ...(project.unsure === null
+    ? []
+    : [
+        `The project's other files may not all be as they are at this version: ${spelled(project.unsure)}${project.said === undefined ? "" : ` (${spelled(project.said)})`}. You can still run it, but its result won't count for this version.`,
+      ]),
+  ...(project.older.length === 0
+    ? []
+    : [`Also sent, as the project holds other versions of them: ${some(project.older)}.`]),
+  ...(project.absent.length === 0
+    ? []
+    : [
+        `The project also holds code that isn't in the repository at this version, Aristotle's own or deleted since: ${some(project.absent)}. Aristotle is told to leave out what it didn't write itself.`,
+      ]),
+  ...(project.stale.length === 0
+    ? []
+    : [
+        `The project keeps its own versions of these, as they aren't code Aristotle takes: ${some(project.stale)}.`,
+      ]),
+];
+
+/**
+ * Whether to have Aristotle prove what the builder offered or the ticket asks for, or check code
+ * before the build (`spec`): true for its first choice.
+ */
 export const prove = (
   name: string,
   asked: {
+    readonly purpose: Purpose;
     readonly ticket: string;
-    readonly pr: string;
+    /** Absent before there is one. */
+    readonly pr?: string | undefined;
     readonly head: string;
     readonly files: ReadonlyArray<string>;
     readonly context: ReadonlyArray<string>;
     readonly properties: ReadonlyArray<string>;
+    /** Empty where the ticket asks for it. */
     readonly why: string;
     /** Whether it continues the last proof's project or starts a new one, and why. */
     readonly project: string;
+    /** For a project the settings name: what it holds that differs, and its page. */
+    readonly differs?: Unsure | undefined;
+    readonly url?: string | null | undefined;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
-) =>
-  Effect.map(
+) => {
+  const spec = asked.purpose === "spec";
+  const yes = spec ? "Check it" : "Prove it";
+  return Effect.map(
     T3.ask(name, {
       kind: "prove",
       ...(label === undefined ? {} : { label }),
       // Credits first: the title is cut at 200 characters, and the body names every file.
       title: cut(
-        `Use Aristotle credits to prove ${asked.files.length === 1 ? named(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}?`,
+        `Use Aristotle credits to ${spec ? "check" : "prove"} ${asked.files.length === 1 ? named(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}${spec ? " before the build" : ""}?`,
         200,
       ),
       choices: [
         {
-          value: "Prove it",
-          description: `Send these files at ${asked.head.slice(0, 7)} to Aristotle, which uses its credits, and wait for the proof.`,
+          value: yes,
+          description: `Send these files, as they are at commit ${asked.head.slice(0, 7)}, to Aristotle, which uses its credits, and wait for ${spec ? "what it finds. The builder gets that" : "the proof"}.`,
         },
-        { value: "Skip", description: "Send nothing, and ask no more for this run." },
+        {
+          value: "Skip",
+          description: spec
+            ? "Send nothing, and build without it."
+            : "Send nothing, and ask no more for this run.",
+        },
       ],
       data: {
         ticket: asked.ticket,
-        pr: asked.pr,
+        ...(asked.pr === undefined ? {} : { pr: asked.pr }),
         head: asked.head,
         body: [
-          `To prove, in ${paths(asked.files)}:`,
+          `To ${spec ? "check" : "prove"}, in ${paths(asked.files)}:`,
           written(bullets(asked.properties)),
           ...(asked.context.length === 0
             ? []
-            : ["", `Sent with them, unchanged: ${paths(asked.context)}.`]),
+            : ["", `Sent with them${spec ? "" : ", unchanged"}: ${paths(asked.context)}.`]),
           "",
-          "Why:",
-          written(asked.why),
+          ...(asked.why === "" ? [`${asked.ticket} asks for this.`] : ["Why:", written(asked.why)]),
           "",
           asked.project,
+          ...(asked.differs === undefined ? [] : differs(asked.differs)).flatMap((line) => [
+            "",
+            line,
+          ]),
         ].join("\n"),
       },
+      ...(typeof asked.url === "string"
+        ? { links: [{ label: "The project on Aristotle", url: asked.url }] }
+        : {}),
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "Prove it",
+    (answer) => chosen(answer) === yes,
   );
+};
+
+/** Another run still goes in the project a proof is to continue: true to wait on for it. */
+export const proofBusy = (
+  name: string,
+  asked: {
+    readonly purpose: Purpose;
+    readonly ticket: string;
+    /** The project's name on Aristotle. */
+    readonly project: string;
+    /** It waits there for its owner. */
+    readonly paused: boolean;
+    readonly url: string | null;
+    readonly waited: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
+  const project = spelled(asked.project).replaceAll("`", "'");
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofLate",
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Wait on"
+            ? `Waiting up to ${asked.waited} more for the other run`
+            : "Went on without sending anything",
+      },
+      title: cut(
+        `Another run still ${asked.paused ? "waits for you" : "goes"} in the Aristotle project “${cut(project, 60)}”. Wait on, for ${asked.ticket}?`,
+        200,
+      ),
+      choices: [
+        { value: "Wait on", description: `Wait up to ${asked.waited} more for it to end.` },
+        {
+          value: "Go on without it",
+          description: `Send nothing for ${asked.ticket}, and go on to the ${NEXT[asked.purpose]}.`,
+        },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: asked.paused
+          ? "That run is paused on Aristotle, where only you can continue or stop it."
+          : "One run goes in an Aristotle project at a time, whoever started it.",
+      },
+      ...(asked.url === null
+        ? {}
+        : { links: [{ label: "The project on Aristotle", url: asked.url }] }),
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Wait on",
+  );
+};
 
 /**
  * A design decision Aristotle asked about that the ticket leaves open: the text the owner chose,
@@ -484,6 +603,7 @@ export const proofQuestion = (
 export const proofLate = (
   name: string,
   asked: {
+    readonly purpose: Purpose;
     readonly ticket: string;
     readonly waited: string;
     readonly timeout: Duration.Input;
@@ -497,19 +617,18 @@ export const proofLate = (
         ...label,
         outcome: (answer) =>
           chosen(answer) === "Wait on"
-            ? `Waiting up to ${asked.waited} more for the proof`
-            : "Went on without the proof, which keeps running and may use more credits",
+            ? `Waiting up to ${asked.waited} more for the ${NOUN[asked.purpose]}`
+            : `Went on without the ${NOUN[asked.purpose]}, which keeps running and may use more credits`,
       },
       title: cut(
-        `Aristotle hasn't finished ${asked.ticket}'s proof in ${asked.waited}. Wait on?`,
+        `Aristotle hasn't finished ${asked.ticket}'s ${NOUN[asked.purpose]} in ${asked.waited}. Wait on?`,
         200,
       ),
       choices: [
         { value: "Wait on", description: `Wait up to ${asked.waited} more.` },
         {
           value: "Go on without it",
-          description:
-            "Go on to the merge without the result. The proof keeps running on Aristotle.",
+          description: `Go on to the ${NEXT[asked.purpose]} without the result. The run keeps going on Aristotle.`,
         },
       ],
       data: { ticket: asked.ticket, body: "" },
@@ -522,6 +641,7 @@ export const proofLate = (
 export const proofLost = (
   name: string,
   asked: {
+    readonly purpose: Purpose;
     readonly ticket: string;
     /** Where on Aristotle to look for it. */
     readonly look: string;
@@ -537,10 +657,10 @@ export const proofLost = (
         outcome: (answer) =>
           chosen(answer) === "Send again"
             ? "Sending it once more"
-            : "Went on without the proof, which may have started and used credits",
+            : `Went on without the ${NOUN[asked.purpose]}, which may have started and used credits`,
       },
       title: cut(
-        `${asked.ticket}'s proof may have started, but Aristotle doesn't show it. Send it again?`,
+        `${asked.ticket}'s ${NOUN[asked.purpose]} may have started, but Aristotle doesn't show it. Send it again?`,
         200,
       ),
       choices: [
@@ -549,7 +669,10 @@ export const proofLost = (
           description:
             "Send it once more, to a new project, which may start a second run and use its credits too.",
         },
-        { value: "Go on without it", description: "Send nothing more and go on to the merge." },
+        {
+          value: "Go on without it",
+          description: `Send nothing more and go on to the ${NEXT[asked.purpose]}.`,
+        },
       ],
       data: {
         ticket: asked.ticket,

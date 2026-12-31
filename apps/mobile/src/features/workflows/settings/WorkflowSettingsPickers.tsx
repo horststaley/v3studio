@@ -2,8 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { projectSetupForm, setupEdit } from "@t3tools/client-runtime/project-setup";
 import {
   branchNames,
+  folderName,
   modelSlots,
+  savedFirst,
+  savedFolders,
   withEntry,
+  withFolder,
+  withoutFolder,
   withSlot,
   withValue,
   type WorkflowSettingsJson as Json,
@@ -13,9 +18,10 @@ import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowSettingsGroup } from "@t3tools/contracts/workflowSettings";
 import { refSearchMatches } from "@t3tools/shared/git";
 import { createModelSelection } from "@t3tools/shared/model";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -51,6 +57,8 @@ type FieldHandle = {
   readonly project: ProjectId | null;
   /** Set while the form saves, or when the app may not change the field. */
   readonly locked: boolean;
+  /** For a field of folders: the title of a changed field to save before one is picked, if any. */
+  readonly first: string | null;
   readonly set: (value: Json | undefined) => void;
 };
 
@@ -97,6 +105,7 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
         value,
         project: typeof projectValue === "string" ? (projectValue as ProjectId) : null,
         locked,
+        first: target.entry === null ? null : savedFirst(group, target.entry, field, draft.values),
         set,
       };
 }
@@ -126,6 +135,7 @@ function useSetupHandle(target: FieldTarget): FieldHandle | null {
     value: target.slot === undefined ? row.value : slot?.model,
     project,
     locked,
+    first: null,
     set: (next) => {
       if (!locked) edit(setupEdit(proposal, row.choice, write(next)));
     },
@@ -297,6 +307,147 @@ function BranchPicker({ handle }: { readonly handle: FieldHandle }) {
         navigation.goBack();
       }}
     />
+  );
+}
+
+export function WorkflowSettingsFolderRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
+  return (
+    <WithField params={route.params}>{(handle) => <FolderPicker handle={handle} />}</WithField>
+  );
+}
+
+/** Picks a folder first, where the target names none, and then what goes with it. */
+function FolderPicker({ handle }: { readonly handle: FieldHandle }) {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const { target, field, value } = handle;
+  const saved = savedFolders(value);
+  const [picked, setPicked] = useState<string | null>(null);
+  const folder = target.folder ?? picked;
+  const current = saved.find((each) => each.folder === folder);
+  const [query, setQuery] = useState("");
+  const settled = useDebouncedValue(query, 250);
+  const unsaved = folder === null ? handle.first : null;
+  const listed = useEnvironmentQuery(
+    target.entry === null || unsaved !== null
+      ? null
+      : serverEnvironment.workflowSettingsChoices({
+          environmentId: target.environmentId,
+          input: {
+            from: folder === null ? "folders" : "linked",
+            settings: target.name,
+            entry: target.entry,
+            field: field.key,
+            search: settled,
+          },
+        }),
+  );
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: gt`Search`,
+    accessibilityLabel: gt`Search`,
+    clearAccessibilityLabel: gt`Clear search`,
+    mode: "inline" as const,
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
+  const choices = (listed.data?.choices ?? []).filter(
+    (choice) => folder !== null || !saved.some((each) => each.folder === choice.value),
+  );
+  const problem =
+    unsaved === null
+      ? (listed.error ?? listed.data?.problem ?? null)
+      : gt`Save the change to “${{ field: unsaved }}” first, then pick a folder.`;
+  return (
+    <SettingsScreen
+      title={folder === null ? gt`Pick a folder` : (field.folders ?? field.title)}
+      search={search}
+    >
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: searchToolbarInset
+            ? searchToolbarInset + 16
+            : Math.max(insets.bottom, 16) + 16,
+        }}
+      >
+        {folder === null ? null : (
+          <Text className="px-2 pb-3 text-sm text-foreground-muted">
+            <T>
+              For <Var>{folderName(folder, m)}</Var>
+            </T>
+          </Text>
+        )}
+        {problem === null ? null : (
+          <Text className="px-2 pb-3 text-sm text-foreground-muted">{problem}</Text>
+        )}
+        {current === undefined ? null : (
+          <View className="pb-4">
+            <SelectionRow
+              title={gt`Remove this folder`}
+              selected={false}
+              disabled={handle.locked}
+              isFirst
+              isLast
+              onPress={() => {
+                void Haptics.selectionAsync();
+                handle.set(withoutFolder(value, current.folder));
+                navigation.goBack();
+              }}
+            />
+          </View>
+        )}
+        {choices.length === 0 ? (
+          problem === null ? (
+            <Text className="p-5 text-center text-sm text-foreground-muted">
+              {listed.data === null || settled !== query ? <T>Loading…</T> : <T>No matches</T>}
+            </Text>
+          ) : null
+        ) : (
+          <View>
+            {choices.map((choice, index) => (
+              <SelectionRow
+                key={choice.value}
+                title={folder === null ? folderName(choice.value, m) : choice.label}
+                {...(choice.usedAt === undefined
+                  ? {}
+                  : {
+                      subtitle: gt`Last used ${{ ago: formatRelativeTimeLabel(choice.usedAt, m) }}`,
+                    })}
+                selected={choice.value === current?.id}
+                disabled={handle.locked}
+                isFirst={index === 0}
+                isLast={index === choices.length - 1}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  if (folder === null) {
+                    setPicked(choice.value);
+                    setQuery("");
+                    return;
+                  }
+                  handle.set(withFolder(value, { folder, id: choice.value, name: choice.label }));
+                  navigation.goBack();
+                }}
+              />
+            ))}
+          </View>
+        )}
+        {listed.data?.more === true ? (
+          <Text className="px-2 pt-3 text-sm text-foreground-muted">
+            <T>There are more. Search to find them.</T>
+          </Text>
+        ) : null}
+      </ScrollView>
+    </SettingsScreen>
   );
 }
 

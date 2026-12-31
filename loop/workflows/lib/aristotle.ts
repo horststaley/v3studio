@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { scrub, sendable, startOf } from "./proof.ts";
 
@@ -132,6 +133,8 @@ interface Exit {
   readonly stderr: string;
 }
 
+/** A refusal that isn't Aristotle's, as the CLI words a proxy's or an unknown source's. */
+const PROXY = /request (blocked by a proxy|refused) \(/;
 /** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
 const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
 
@@ -209,8 +212,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** The most of an answer sent: 4 bytes a character at most keeps it well within one argument. */
 const ANSWER_MAX = 20_000;
 
-/** The last line the CLI wrote to stderr, where it says what went wrong, scrubbed and cut. */
-const said = (exit: Exit) => cut(scrub(exit.stderr.trim().split("\n").at(-1) ?? ""), 300);
+/** What the CLI says went wrong: its `Error:` line, which a hint may follow, else its last one. */
+const said = (exit: Exit) => {
+  const lines = exit.stderr.trim().split("\n");
+  return cut(scrub(lines.findLast((line) => line.startsWith("Error:")) ?? lines.at(-1) ?? ""), 300);
+};
 
 const failure = (what: string, exit: Exit) => {
   const last = said(exit);
@@ -556,6 +562,9 @@ export type Held =
   | { readonly state: "held" }
   | { readonly state: "other" | "unread"; readonly why: string };
 
+/** Why files couldn't be read back; what the CLI said of it follows, in brackets, for the owner. */
+export const UNREAD = "Aristotle's CLI couldn't read them back";
+
 /** Whether `project` holds each of `files` as it is here, read back with `download --artifact`. */
 export const holds = (
   config: AristotleConfig,
@@ -590,7 +599,7 @@ export const holds = (
       if (exit.code !== 0) {
         return {
           state: "unread",
-          why: `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`,
+          why: `${UNREAD} (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`,
         };
       }
       for (const file of files) {
@@ -606,6 +615,253 @@ export const holds = (
       await NodeFSP.rm(into, { recursive: true, force: true });
     }
   });
+
+/** A project of the login's own, as the settings offer it. */
+export interface Listed {
+  readonly id: string;
+  readonly name: string;
+  /** When it last changed, as an ISO time. */
+  readonly updated: string | null;
+}
+
+// 100 a page, the most `list --limit` takes: past this many pages, `cut` says more are left out.
+const LIST_PAGES = 20;
+
+/**
+ * The login's own projects, newest first; null when the CLI doesn't list them. One that is only
+ * readable takes no proof. Depending on its version, the CLI prints the list alone, with the next
+ * page's key on stderr, or an object with both.
+ */
+export const listProjects = (config: AristotleConfig) =>
+  attempt(
+    async (
+      signal,
+    ): Promise<{ readonly projects: ReadonlyArray<Listed>; readonly cut: boolean } | null> => {
+      const projects: Array<Listed> = [];
+      let page: string | null = null;
+      for (let read = 0; read < LIST_PAGES; read++) {
+        const exit: Exit = await exec(
+          config,
+          [
+            "list",
+            "--json",
+            "--limit",
+            "100",
+            ...(page === null ? [] : ["--pagination-key", page]),
+          ],
+          LOOK_MS,
+          signal,
+        );
+        let reply: unknown;
+        try {
+          reply = JSON.parse(exit.stdout);
+        } catch {
+          return null;
+        }
+        const listed = Array.isArray(reply) ? reply : field(reply, "projects");
+        if (exit.code !== 0 || !Array.isArray(listed)) return null;
+        for (const each of listed) {
+          const id = text(field(each, "project_id"));
+          if (id === "" || field(each, "read_only") === true) continue;
+          projects.push({
+            id,
+            name:
+              cut(
+                scrub(text(field(each, "name")))
+                  .replace(/\s+/g, " ")
+                  .trim(),
+                200,
+              ) || id,
+            updated: text(field(each, "last_updated")) || null,
+          });
+        }
+        page =
+          text(field(reply, "pagination_key")) ||
+          (/^pagination key[^:\n]*:\s*(\S+)\s*$/im.exec(exit.stderr)?.[1] ?? null);
+        if (page === null) return { projects, cut: false };
+      }
+      return { projects, cut: true };
+    },
+  );
+
+/** How a project stands before a proof goes to it, whoever ran something there last. */
+export type ProjectNow =
+  /** `seen` changes with the project; `task` is its latest, last changed at `updated`. */
+  | {
+      readonly state: "idle";
+      readonly seen: string;
+      readonly task: string | null;
+      readonly updated: string | null;
+      readonly url: string | null;
+      readonly hasFiles: boolean;
+    }
+  /** Something runs in it, or waits there `paused` for its owner. */
+  | { readonly state: "busy"; readonly paused: boolean; readonly url: string | null }
+  /** The CLI gave no answer that tells. */
+  | { readonly state: "unread"; readonly why: string }
+  /** The login can't see it, or can't change it. */
+  | { readonly state: "gone"; readonly why: string };
+
+// Aristotle goes on 15 minutes after a question nobody answers, and is given a while to show it.
+const GOES_ON_MS = 20 * 60_000;
+
+export const projectNow = (config: AristotleConfig, project: string) =>
+  attempt(async (signal): Promise<ProjectNow> => {
+    const exit = await exec(config, ["show", project, "--json", "--limit", "0"], LOOK_MS, signal);
+    const reply = json(exit);
+    const about = field(reply, "project");
+    if (reply === undefined || typeof about !== "object" || about === null) {
+      return exit.code === 4 && !PROXY.test(exit.stderr)
+        ? { state: "gone", why: "Aristotle doesn't show that project to the loop's login" }
+        : { state: "unread", why: said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}` };
+    }
+    if (field(about, "read_only") === true) {
+      return { state: "gone", why: "the loop's login can only read that project" };
+    }
+    const task = field(reply, "task") ?? null;
+    const url = pageOf(reply);
+    // The latest run's, which the task shown is; a project without one has neither.
+    const statuses = [text(field(task, "status")), text(field(about, "latest_run_status"))].filter(
+      (status) => status !== "",
+    );
+    if (Number(field(about, "status")) === 1 || statuses.some((status) => WORKING.has(status))) {
+      return { state: "busy", paused: false, url };
+    }
+    if (statuses.includes("PAUSED")) return { state: "busy", paused: true, url };
+    if (Number(field(about, "status")) !== 2 || !statuses.every((status) => ENDED.has(status))) {
+      return {
+        state: "unread",
+        why: "Aristotle didn't say whether something runs in that project",
+      };
+    }
+    const latest = text(field(task, "agent_task_id")) || null;
+    const updated = text(field(task, "last_updated_at")) || null;
+    // A conversation project's run that stopped for an answer reads COMPLETE, and goes on by itself
+    // without one: until then, a question it still waits on says it may. Once a run ended, its
+    // questions read UNANSWERED, and any other project's has ended.
+    const stopped =
+      latest === text(field(reply, "project_id")) &&
+      statuses.some((status) => ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status));
+    if (stopped && updated !== null && Date.now() - Date.parse(updated) < GOES_ON_MS) {
+      const open = await openQuestions(config, project, latest, signal);
+      if (open === null) {
+        return { state: "unread", why: "Aristotle didn't list the questions open in that project" };
+      }
+      if (open.some(({ pending }) => pending)) return { state: "busy", paused: false, url };
+    }
+    return {
+      state: "idle",
+      seen: `${text(field(about, "last_updated"))} ${updated ?? ""}`,
+      task: latest,
+      updated,
+      url,
+      hasFiles: field(about, "has_files") !== false,
+    };
+  });
+
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/** Each regular file under `folder`, by its path there, as git names its content. */
+const blobsIn = async (folder: string) => {
+  const blobs: Record<string, string> = {};
+  for (const entry of await NodeFSP.readdir(folder, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = NodePath.join(entry.parentPath, entry.name);
+    const content = await NodeFSP.readFile(path);
+    blobs[NodePath.relative(folder, path)] = NodeCrypto.createHash("sha1")
+      .update(`blob ${content.length}\0`)
+      .update(content)
+      .digest("hex");
+  }
+  return blobs;
+};
+
+/**
+ * Every file `project` holds, by its path, as git names its content, so a commit's list of files
+ * tells which differ; or why it can't be told. `download` saves them all as one archive, whose
+ * paths start at the project's root.
+ */
+export const filesHeld = (config: AristotleConfig, project: string) =>
+  attempt(
+    async (
+      signal,
+    ): Promise<
+      { readonly files: Readonly<Record<string, string>> } | { readonly unread: string }
+    > => {
+      const top = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loop-project-"));
+      try {
+        const archive = NodePath.join(top, "project.tar.gz");
+        const into = NodePath.join(top, "files");
+        const exit = await exec(
+          config,
+          ["download", project, "--destination", archive, "--json"],
+          HOLDS_MS,
+          signal,
+        );
+        if (exit.code !== 0) {
+          return { unread: said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}` };
+        }
+        try {
+          await NodeFSP.mkdir(into);
+          await execFile(
+            "tar",
+            ["-xzf", archive, "-C", into, "--no-same-owner", "--no-same-permissions"],
+            { signal, timeout: HOLDS_MS, env: { PATH: "/usr/local/bin:/usr/bin:/bin" } },
+          );
+          return { files: await blobsIn(into) };
+        } catch {
+          return { unread: "the archive of the project's files couldn't be opened" };
+        }
+      } finally {
+        await NodeFSP.rm(top, { recursive: true, force: true });
+      }
+    },
+  );
+
+/** One property as a run left it, whole: what it states, and why it came out so. */
+export interface Stated {
+  readonly id: string;
+  readonly states: string;
+  readonly why: string;
+  /** Where in the code it is, as `src/a.c:12`, if Aristotle says. */
+  readonly at: string | null;
+}
+
+/**
+ * What a run says in full, which a result cuts short: its summary, and each of the project's
+ * properties; null when the CLI doesn't give both.
+ */
+export const inFull = (config: AristotleConfig, project: string, task: string | null) =>
+  attempt(
+    async (
+      signal,
+    ): Promise<{
+      readonly summary: string;
+      readonly properties: ReadonlyArray<Stated>;
+    } | null> => {
+      const listed = await declarationsOf(config, project, CALL_MS, signal);
+      const reply = await look(config, project, task, signal);
+      const summary = field(field(reply, "task"), "output_summary");
+      if (listed === null || reply === undefined) return null;
+      return {
+        summary: scrub(text(summary)),
+        properties: listed.map((each) => {
+          const file = text(field(each, "source_file"));
+          const line = field(each, "source_line");
+          return {
+            id: marked(each).id,
+            states: scrub(text(field(each, "description"))),
+            why: scrub(
+              text(field(each, "evidence_message")) ||
+                text(field(each, "failure_message")) ||
+                text(field(each, "failure_reason_name")),
+            ),
+            at: file === "" ? null : scrub(`${file}${typeof line === "number" ? `:${line}` : ""}`),
+          };
+        }),
+      };
+    },
+  );
 
 /** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
 export const newer = (updated: string | null, than: string | null) =>
@@ -733,6 +989,8 @@ const openQuestions = async (
     .map((question) => ({
       id: text(field(question, "question_id")),
       content: questionText(question),
+      /** Whether an answer can still reach Aristotle. */
+      pending: field(question, "state") === "PENDING",
     }));
 };
 
@@ -877,7 +1135,7 @@ export const answer = (config: AristotleConfig, project: string, question: strin
     if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
     // A refusal that isn't Aristotle's, as the CLI words a proxy's or an unknown source's: nothing
     // reached Aristotle, so it can go again. Any other exit 4 is Aristotle's: the question closed.
-    if (exit.code === 4 && /request (blocked by a proxy|refused) \(/.test(exit.stderr)) {
+    if (exit.code === 4 && PROXY.test(exit.stderr)) {
       return "unsent" as const;
     }
     if (exit.code === 4) return "closed" as const;

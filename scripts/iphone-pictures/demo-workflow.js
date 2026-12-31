@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, dispatcherSteps, experimentBody */
+/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -68,7 +68,12 @@ export const demo = workflow(
     version: 1,
     title: "Work on a ticket",
     payload: Demo,
-    asks: { merge: "Merge this?", design: "Is the design right?", naming: "Naming" },
+    asks: {
+      merge: "Merge this?",
+      design: "Is the design right?",
+      naming: "Naming",
+      prove: "Prove part of a pull request",
+    },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
     if (kind === "merge") {
@@ -147,6 +152,44 @@ export const demo = workflow(
         data: {
           body: "What it does, in the agent's words: Restarts the garden's service.\n\nOnce, exactly this:\n\n```text\nsystemctl restart garden.service\n```\n\nThis has all of the server's rights.",
         },
+      });
+    } else if (kind === "prove") {
+      yield* ticket(project, "DEMO-28", "Stop the pump when the tank is empty");
+      yield* loopCards.prove("prove", {
+        purpose: "proof",
+        ticket: "DEMO-28",
+        pr: "demo/garden#28",
+        head: "28".repeat(20),
+        files: ["firmware/pump/pump.c"],
+        context: ["firmware/pump/pump.h"],
+        properties: [
+          "The pump never runs while the tank reads empty.",
+          "It stops within one second of the first empty reading.",
+        ],
+        why: "A pump that runs dry breaks, and the check has four edge cases.",
+        project:
+          "It continues the Aristotle project “Pump timing”, which your settings name for this code folder. The project keeps its earlier properties: the result says which may be from an earlier version of the code.",
+        differs: {
+          older: ["firmware/pump/clock.c"],
+          absent: ["firmware/pump/timer.c"],
+          stale: [],
+          unsure: null,
+        },
+        url: "https://example.com/pump-timing",
+        timeout: "7 days",
+      });
+    } else if (kind === "spec") {
+      yield* ticket(project, "DEMO-29", "Plan two seasons ahead");
+      yield* loopCards.prove("spec", {
+        purpose: "spec",
+        ticket: "DEMO-29",
+        head: "29".repeat(20),
+        files: ["planner/src/season.rs"],
+        context: [],
+        properties: ["Every season ends before the next one starts."],
+        why: "",
+        project: "It starts a new Aristotle project of its own.",
+        timeout: "7 days",
       });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");

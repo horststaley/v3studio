@@ -60,6 +60,9 @@ export const GATE_APP = "loop-gate[bot]";
 /** A commit id made from a word, so a test can name its heads. */
 export const sha = (word: string) => NodeCrypto.createHash("sha1").update(word).digest("hex");
 
+/** Where the repo's `main` is. */
+export const BASE = sha("main");
+
 /** One agent turn the run asked for, as the stub saw it. */
 export interface Turn {
   readonly key: string;
@@ -71,6 +74,8 @@ export interface Turn {
   readonly model: string | undefined;
   readonly workspace: unknown;
   readonly prompt: string;
+  /** Only for the second ticket's. */
+  readonly ticket?: string;
 }
 
 export interface PullState {
@@ -138,10 +143,16 @@ export class GitHubState {
   moved = false;
   /** The paths the PR changes. */
   changed: Array<string> = ["a.ts"];
+  /** Whether GitHub leaves files out of a commit's list of them, as of a very large repository. */
+  cutTree = false;
+  /** The branches at the base commit. */
+  bases: Array<string> = ["main"];
   /** Each file's text, the same at every commit. */
   readonly files = new Map<string, string>();
   /** The commit each read of a file's text asked for, so a test can check it read the right one. */
   readonly refs: Array<string> = [];
+  /** Whether GitHub fails (502) a read of a file's text at a commit. */
+  failsFile: ((ref: string) => boolean) | undefined;
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -197,6 +208,7 @@ export interface Scenario {
   readonly answer: (
     name: string,
     world: World,
+    ticket: string,
   ) =>
     | string
     | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
@@ -253,12 +265,18 @@ export interface Scenario {
   /**
    * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
    * run is doing. It's checked each time the fake's state changes. With `from`, it ran that
-   * workflow file until then, as before an update.
+   * workflow file until then, as before an update. The run of `beside` goes on over it too.
    */
   readonly restart?: {
-    readonly when: (fake: FakeAristotle) => boolean;
+    readonly when: (fake: FakeAristotle, world: World) => boolean;
     readonly from?: string;
   };
+  /**
+   * Another ticket of the project, whose run starts with the first's. Its agents' turns and its
+   * questions come with its key as `ticket`; `World.second` is how its run ended. One of the two that
+   * pauses is resumed once the other's ended.
+   */
+  readonly beside?: Issue;
   /** Sets GitHub up before the run starts. */
   readonly github?: (state: GitHubState) => void;
   /** What the fake Aristotle does with each task, in the order they're made. */
@@ -267,7 +285,7 @@ export interface Scenario {
     /** The first submit makes its project, then its reply is lost (exit 7). */
     readonly loseSubmit?: boolean;
     /** The first continue goes in, then its reply is lost (exit 7). */
-    readonly loseContinue?: boolean;
+    readonly loseContinue?: boolean | "theirs";
     /**
      * An account whose new projects are conversation projects: `new` makes one at each submit,
      * and `move` makes an older project with tasks one at its next continue.
@@ -288,15 +306,45 @@ export interface Scenario {
     readonly downloads?: ReadonlyArray<"sent" | "before" | "refused" | "limited" | "cut">;
     /** The CLI's dry run finds nothing it would send (exit 2). */
     readonly dryRunRefused?: boolean;
+    /** Every send is refused before anything runs, for this reason (exit 6). */
+    readonly refusesSends?: string;
+    /** ...once this many went in. */
+    readonly refusesAfter?: number;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
     /** ...or shows its last run at every watch, its time never moving. */
     readonly staleAlways?: boolean;
     /** `properties` is rate limited from this call of it on (exit 6). */
     readonly propertiesLimitedFrom?: number;
+    /** The projects its login has before the run, as other tickets and the owner left them. */
+    readonly projects?: ReadonlyArray<FakeProject>;
+    /** All of it happened months before the run, not just now. */
+    readonly longAgo?: boolean;
+    /** How many projects `list` gives a page; as many as it is asked for by default. */
+    readonly pageSize?: number;
+    /** The archive of a whole project isn't given (exit 1). */
+    readonly archives?: "refused";
     /** Every look at a task that waits for nothing is rate limited, or can't read its properties. */
     readonly looks?: "limited" | "unread";
   };
+}
+
+/** A project the fake Aristotle has from the start. */
+export interface FakeProject {
+  readonly id: string;
+  readonly name: string;
+  readonly files: Readonly<Record<string, string>>;
+  readonly conversation?: boolean;
+  readonly readOnly?: boolean;
+  readonly properties?: ReadonlyArray<FakeProperty & { readonly declaration_id: string }>;
+  /** A run of someone else's, under way for its first looks at the project, which then leaves `files`. */
+  readonly otherRun?: {
+    readonly looks: number;
+    readonly status?: string;
+    readonly files?: Readonly<Record<string, string>>;
+  };
+  /** At this look at it, something in it has changed since the last one. */
+  readonly changesAtLook?: number;
 }
 
 /** One task the fake Aristotle runs. */
@@ -310,6 +358,8 @@ export interface FakeTask {
   readonly goesOnAfter?: number;
   /** Once watched this many times it ends, with `result`, whatever it still asks. */
   readonly endsAsking?: number;
+  /** Its end closes its questions, in a conversation project too. */
+  readonly closes?: boolean;
   /** Its first watch gives its questions only as the watch's time runs out. */
   readonly asksLate?: boolean;
   /** Its first this many watches each find one more question, after a moment. */
@@ -338,6 +388,10 @@ export interface FakeTask {
   readonly unlistedFor?: number;
   /** How those watches exit: 130 is a wait cut off that printed its last state. */
   readonly unlistedExit?: number;
+  /** The watch that finds the CLI signed out, which pauses the loop's run. */
+  readonly signedOutAt?: number;
+  /** It has ended by the next look at its project, watched or not. */
+  readonly endsUnwatched?: boolean;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
@@ -354,6 +408,9 @@ interface FakeProperty {
   readonly name: string;
   readonly outcome: string;
   readonly evidence_message?: string;
+  /** What it states, and the file it is about, which only its declaration says. */
+  readonly states?: string;
+  readonly at?: string;
 }
 
 /** The fake Aristotle's state: what was sent to it, and every call. */
@@ -414,6 +471,8 @@ export interface World {
     readonly name: string;
     readonly choice: string;
     readonly request: unknown;
+    /** Only for the second ticket's. */
+    readonly ticket?: string;
   }>;
   /** What came of each message of `Scenario.tells`, by where the run was. */
   readonly told: Array<readonly [at: string, came: string]>;
@@ -423,7 +482,9 @@ export interface World {
   readonly aristotle: () => FakeAristotle | undefined;
   /** Changes the ticket, as a scenario's `rewrites` has it, once the gate allowed this head. */
   gated?: (head: string) => Promise<void>;
-  /** The run as it paused at `upgrade.at`, before the restart. */
+  /** How the run of `Scenario.beside` ended. */
+  second?: Ended;
+  /** The run as it paused: at `upgrade.at`, before the restart, or beside another ticket's. */
   paused?: Ended;
 }
 
@@ -664,10 +725,34 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
           .map((filename) => ({ filename, status: "modified" })),
       );
     }
+    const branch = state.bases.find((name) => path === `/git/ref/heads/${name}`);
+    if (branch !== undefined) {
+      return send(200, { ref: `refs/heads/${branch}`, object: { type: "commit", sha: BASE } });
+    }
+    match = /^\/git\/trees\/([^/]+)$/.exec(path);
+    if (match !== null) {
+      const blob = (text: string) =>
+        NodeCrypto.createHash("sha1")
+          .update(`blob ${Buffer.byteLength(text)}\0`)
+          .update(text)
+          .digest("hex");
+      return send(200, {
+        truncated: state.cutTree,
+        tree: [...state.files].map(([name, text]) => ({
+          path: name,
+          mode: "100644",
+          type: "blob",
+          sha: blob(text),
+        })),
+      });
+    }
     match = /^\/contents\/(.+)$/.exec(path);
     if (match !== null) {
       const file = state.files.get(decodeURIComponent(match[1]!));
       state.refs.push(url.searchParams.get("ref") ?? "");
+      if (state.failsFile?.(url.searchParams.get("ref") ?? "") === true) {
+        return send(502, { message: "Server Error" });
+      }
       if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
         return send(404, { message: "Not Found" });
       }
@@ -844,7 +929,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -900,7 +985,7 @@ export const installAristotle = (folder: string, aristotle: NonNullable<Scenario
     JSON.stringify({
       key: ARISTOTLE_KEY,
       ...aristotle,
-      projects: [],
+      projects: (aristotle.projects ?? []).map((project) => ({ tasks: [], ...project })),
       calls: [],
       envs: [],
       authed: [],
@@ -1015,6 +1100,8 @@ export const runTicket = async (scenario: Scenario) => {
   NodeFS.writeFileSync(NodePath.join(folder, "projects.json"), JSON.stringify(settings));
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
 
+  /** The second ticket's key, by its run. */
+  const runOf = new Map<string, string>();
   const outputs = new Map<string, unknown>();
   const worktrees = new Map<string, string>();
   const deaths = new Map<string, string>();
@@ -1024,6 +1111,7 @@ export const runTicket = async (scenario: Scenario) => {
       world.agentStarts.push(input.origin.step);
       yield* tell(input.origin.runId, input.origin.step);
       if (!outputs.has(input.key)) {
+        const beside = runOf.get(input.origin.runId);
         const turn: Turn = {
           key: input.key,
           step: input.origin.step,
@@ -1034,6 +1122,7 @@ export const runTicket = async (scenario: Scenario) => {
           model: input.model?.model,
           workspace: input.launch?.workspace,
           prompt: input.prompt,
+          ...(beside === undefined ? {} : { ticket: beside }),
         };
         world.turns.push(turn);
         const death = scenario.dies?.(turn);
@@ -1109,10 +1198,14 @@ export const runTicket = async (scenario: Scenario) => {
     issues: {
       ...unavailable.issues,
       list: () => Effect.succeed(scenario.listed ?? []),
-      read: () =>
+      read: (of) =>
         Effect.gen(function* () {
           if (driven !== undefined) yield* tell(driven, "reading");
-          return ticketDetail(world);
+          const { beside: second } = scenario;
+          const detail = ticketDetail(world);
+          return second === undefined || !("key" in of) || of.key !== second.key
+            ? detail
+            : { ...detail, ...second };
         }),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
       setState: (_, name) =>
@@ -1161,7 +1254,7 @@ export const runTicket = async (scenario: Scenario) => {
           Layer.orDie,
         ),
       );
-    const asked = new Set<string>();
+    const askedOf = new Map<string, Set<string>>();
     /** Answers the run's questions until it ends, or, with `until`, until it waits there. */
     const drive = Effect.fn("test.drive")(function* (
       workflows: Workflows.Workflows["Service"],
@@ -1169,7 +1262,10 @@ export const runTicket = async (scenario: Scenario) => {
       until?: string,
     ) {
       server = workflows;
-      driven = runId;
+      const ticket = runOf.get(runId);
+      driven = ticket === undefined ? runId : driven;
+      const asked = askedOf.get(runId) ?? new Set<string>();
+      askedOf.set(runId, asked);
       // A short sleep leaves the run running, so its step is looked for at each change.
       if (scenario.tells !== undefined) {
         yield* workflows.watch.pipe(
@@ -1217,7 +1313,7 @@ export const runTicket = async (scenario: Scenario) => {
         if (!QUESTION.test(name)) continue;
         asked.add(name);
         const question = read.questions.find((open) => open.name === name);
-        const given = scenario.answer(name, world);
+        const given = scenario.answer(name, world, ticket ?? issue.displayKey);
         if (question === undefined || given === undefined) {
           return yield* Effect.die(
             new Error(`The run asked ${name}, which the test didn't expect.`),
@@ -1225,7 +1321,12 @@ export const runTicket = async (scenario: Scenario) => {
         }
         if (given === null) continue;
         const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
-        world.answered.push({ name, choice: answer.choice, request: question.request });
+        world.answered.push({
+          name,
+          choice: answer.choice,
+          request: question.request,
+          ...(ticket === undefined ? {} : { ticket }),
+        });
         yield* workflows.answer(
           runId,
           name,
@@ -1276,11 +1377,11 @@ export const runTicket = async (scenario: Scenario) => {
     const upgrade = scenario.upgrade;
     const restart = scenario.restart;
     /** Waits until `when` holds of the fake's state, woken by each change to its folder. */
-    const until = (when: (fake: FakeAristotle) => boolean) =>
+    const until = (when: (fake: FakeAristotle, world: World) => boolean) =>
       Effect.callback<void>((resume) => {
         const check = () => {
           const fake = world.aristotle();
-          if (fake !== undefined && when(fake)) {
+          if (fake !== undefined && when(fake, world)) {
             watcher.close();
             resume(Effect.void);
           }
@@ -1289,14 +1390,32 @@ export const runTicket = async (scenario: Scenario) => {
         check();
         return Effect.sync(() => watcher.close());
       });
+    /** Starts the run of `beside`, or finds it where it started before a restart. */
+    const startBeside = Effect.fn("test.startBeside")(function* (
+      workflows: Workflows.Workflows["Service"],
+      second: Issue,
+    ) {
+      const { runId: other } = yield* workflows.start(
+        "loop-ticket",
+        { project: "example", issue: second },
+        { idempotencyKey: "second-ticket" },
+      );
+      runOf.set(other, second.displayKey);
+      return other;
+    });
     const runId =
       restart !== undefined
         ? yield* Effect.scoped(
             Effect.provide(
               Effect.gen(function* () {
+                const workflows = yield* Workflows.Workflows;
                 const started = yield* startRun;
+                if (scenario.beside !== undefined) {
+                  const other = yield* startBeside(workflows, scenario.beside);
+                  yield* Effect.forkScoped(drive(workflows, other));
+                }
                 const first = yield* Effect.raceFirst(
-                  Effect.map(drive(yield* Workflows.Workflows, started), (ended) => ended ?? null),
+                  Effect.map(drive(workflows, started), (ended) => ended ?? null),
                   Effect.as(until(restart.when), undefined),
                 );
                 if (first !== undefined) {
@@ -1341,8 +1460,24 @@ export const runTicket = async (scenario: Scenario) => {
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
           if (world.paused !== undefined) yield* workflows.resume(world.paused.run.runId);
-          const ended = yield* drive(workflows, runId ?? (yield* startRun));
-          return ended!;
+          const { beside: second } = scenario;
+          if (second === undefined) {
+            return (yield* drive(workflows, runId ?? (yield* startRun)))!;
+          }
+          const other = yield* startBeside(workflows, second);
+          const first = runId ?? (yield* startRun);
+          const [ended, also] = yield* Effect.all(
+            [drive(workflows, first), drive(workflows, other)],
+            { concurrency: 2 },
+          );
+          const goOn = Effect.fn("test.goOn")(function* (at: string, came: Ended) {
+            if (came.run.status !== "paused") return came;
+            world.paused = came;
+            yield* workflows.resume(at);
+            return (yield* drive(workflows, at))!;
+          });
+          world.second = yield* goOn(other, also!);
+          return yield* goOn(first, ended!);
         }),
         yield* serve(TICKET),
       ),

@@ -504,6 +504,38 @@ export const filesAt = (
     return { read, problems };
   });
 
+/** The commit `branch` is at. */
+export const branchHead = (config: GitHubConfig, repo: string, branch: string) =>
+  withRepo(config, repo, async (call) => {
+    const route = `/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
+    const ref = (await ok(call, route)) as { readonly object?: { readonly sha?: string } } | null;
+    const sha = ref?.object?.sha ?? "";
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`GitHub names no commit for ${branch}`);
+    return sha;
+  });
+
+/**
+ * Every file of `repo` at `at`, a commit or a branch, by its path, as git names its content; `cut`
+ * when GitHub left some out, as of a repository too large to list. Links and submodules are no files.
+ */
+export const treeAt = (config: GitHubConfig, repo: string, at: string) =>
+  withRepo(config, repo, async (call) => {
+    const listed = (await ok(call, `/git/trees/${encodeURIComponent(at)}?recursive=1`)) as {
+      readonly truncated?: boolean;
+      readonly tree?: ReadonlyArray<{
+        readonly path?: string;
+        readonly mode?: string;
+        readonly sha?: string;
+      }>;
+    } | null;
+    if (!Array.isArray(listed?.tree)) throw new Error("GitHub gave no list of the files");
+    const files: Record<string, string> = {};
+    for (const { path, mode, sha } of listed.tree) {
+      if (path !== undefined && sha !== undefined && /^100/.test(mode ?? "")) files[path] = sha;
+    }
+    return { files, cut: listed.truncated !== false };
+  });
+
 /**
  * Posts `body` on the PR once: a comment carrying `marker` already there is the same step's,
  * run again, and nothing more is posted.

@@ -5,6 +5,16 @@ export const CommitId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 
 const PullNumber = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
 
+/** What a ticket asks Aristotle to check, as its planner read it there. */
+const Asked = Schema.Struct({
+  files: Schema.Array(Schema.String),
+  /** Files the code needs, such as its headers and build files. */
+  context: Schema.Array(Schema.String),
+  /** Each thing to state, check or prove, in plain English. */
+  properties: Schema.Array(Schema.String),
+});
+export type Asked = typeof Asked.Type;
+
 /** The dispatcher's read of a ticket: whether the loop should build it, and how. */
 export const Dispatch = Schema.Struct({
   decision: Schema.Literals(["build", "decline"]),
@@ -12,6 +22,9 @@ export const Dispatch = Schema.Struct({
   plan: Schema.String,
   /** Why, in a sentence. */
   reason: Schema.String,
+  /** Only for a ticket that asks for them: a run before the build, and a proof of the finished PR. */
+  spec: Schema.optional(Asked),
+  proof: Schema.optional(Asked),
 });
 export type Dispatch = typeof Dispatch.Type;
 
@@ -209,6 +222,59 @@ export const ProofBefore = Schema.NullOr(
   }),
 );
 
+/**
+ * An Aristotle project the settings name, as it stood when the run looked: `ready` for a proof, or
+ * why none can go there now.
+ */
+export const ProofReady = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    /** Changes whenever the project does. */
+    seen: Schema.String,
+    task: Schema.NullOr(Schema.String),
+    updated: Schema.NullOr(Schema.String),
+    url: Schema.NullOr(Schema.String),
+    before: Schema.Struct({
+      tasks: Schema.Array(Schema.String),
+      properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+      questions: Schema.optional(Schema.Array(Schema.String)),
+    }),
+    /** Its files that aren't as at the head (`Differs` in `proof.ts`). */
+    older: Schema.Array(Schema.String),
+    absent: Schema.Array(Schema.String),
+    stale: Schema.Array(Schema.String),
+    /** Why others may not be either, so that the result won't count; null when all are told. */
+    unsure: Schema.NullOr(Schema.String),
+    /** What Aristotle's CLI said of it: only for the owner, as it can name an account. */
+    said: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("busy"),
+    paused: Schema.Boolean,
+    url: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({ state: Schema.Literals(["unread", "gone"]), why: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
+]);
+export type ProofReady = typeof ProofReady.Type;
+
+/** What a run before the build found, whole, as the builder gets it. */
+export const SpecResults = Schema.Struct({
+  summary: Schema.String,
+  /** Whether each property's own words were read, or only its name and what a result keeps. */
+  whole: Schema.Boolean,
+  properties: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      outcome: Schema.String,
+      states: Schema.String,
+      why: Schema.String,
+      at: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type SpecResults = typeof SpecResults.Type;
+
 /** A proof's start: its project and task, or why it didn't start, or that the CLI can't say. */
 export const ProofStarted = Schema.Union([
   Schema.Struct({
@@ -224,6 +290,8 @@ export const ProofStarted = Schema.Union([
     ]),
   }),
   Schema.Struct({ state: Schema.Literal("unknown") }),
+  /** Nothing sent: the project the settings name changed since the run looked at it. */
+  Schema.Struct({ state: Schema.Literal("changed") }),
   Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
 ]);
 
@@ -288,6 +356,8 @@ export const ProofWatched = Schema.Union([
     progress,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
+  /** Not looked at: another ticket's run went into the project while this one was paused. */
+  Schema.Struct({ state: Schema.Literal("overtaken") }),
   Schema.Struct({
     state: Schema.Literal("running"),
     url: Schema.optional(Schema.String),
