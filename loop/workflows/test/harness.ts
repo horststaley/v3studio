@@ -269,7 +269,8 @@ export interface Scenario {
   };
   /**
    * Another ticket of the project, whose run starts with the first's. Its agents' turns and its
-   * questions come with its key as `ticket`; `World.second` is how its run ended.
+   * questions come with its key as `ticket`; `World.second` is how its run ended. One of the two that
+   * pauses is resumed once the other's ended.
    */
   readonly beside?: Issue;
   /** Sets GitHub up before the run starts. */
@@ -381,6 +382,8 @@ export interface FakeTask {
   readonly unlistedFor?: number;
   /** How those watches exit: 130 is a wait cut off that printed its last state. */
   readonly unlistedExit?: number;
+  /** The watch that finds the CLI signed out, which pauses the loop's run; Aristotle's ends then. */
+  readonly signedOutAt?: number;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
@@ -473,7 +476,7 @@ export interface World {
   gated?: (head: string) => Promise<void>;
   /** How the run of `Scenario.beside` ended. */
   second?: Ended;
-  /** The run as it paused at `upgrade.at`, before the restart. */
+  /** The run as it paused: at `upgrade.at`, before the restart, or beside another ticket's. */
   paused?: Ended;
 }
 
@@ -1450,12 +1453,19 @@ export const runTicket = async (scenario: Scenario) => {
             return (yield* drive(workflows, runId ?? (yield* startRun)))!;
           }
           const other = yield* startBeside(workflows, second);
+          const first = runId ?? (yield* startRun);
           const [ended, also] = yield* Effect.all(
-            [drive(workflows, runId ?? (yield* startRun)), drive(workflows, other)],
+            [drive(workflows, first), drive(workflows, other)],
             { concurrency: 2 },
           );
-          world.second = also!;
-          return ended!;
+          const goOn = Effect.fn("test.goOn")(function* (at: string, came: Ended) {
+            if (came.run.status !== "paused") return came;
+            world.paused = came;
+            yield* workflows.resume(at);
+            return (yield* drive(workflows, at))!;
+          });
+          world.second = yield* goOn(other, also!);
+          return yield* goOn(first, ended!);
         }),
         yield* serve(TICKET),
       ),

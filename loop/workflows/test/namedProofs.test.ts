@@ -447,6 +447,26 @@ describe("taking turns in one Aristotle project", () => {
     url: "https://linear.app/team/issue/GEN-90",
   } as typeof issue;
 
+  /** The second ticket's own pull request and head. */
+  const ofSecond: Agent = (turn, world) => {
+    if (turn.ticket !== "GEN-90") return undefined;
+    if (turn.step === "build") {
+      world.github.pulls.set(8, {
+        number: 8,
+        state: "open",
+        merged: false,
+        head: OTHER,
+        headRef: branchOf(second),
+        headRepo: REPO,
+        base: "main",
+      });
+      return { pr: 8, head: OTHER };
+    }
+    return turn.step.startsWith("review/")
+      ? { verdict: "approve", head: OTHER, findings: [] }
+      : undefined;
+  };
+
   /** Holds from the first run's second watch after both tickets' proofs were offered. */
   const whileBothCame = () => {
     let since: number | undefined;
@@ -474,24 +494,7 @@ describe("taking turns in one Aristotle project", () => {
             { ...proved("first_in_bounds"), hold: true, endOnWatch: watched },
             { ...proved("second_in_bounds"), hold: true, endOnWatch: 2 },
           ],
-          agent: (turn, world) => {
-            if (turn.ticket !== "GEN-90") return undefined;
-            if (turn.step === "build") {
-              world.github.pulls.set(8, {
-                number: 8,
-                state: "open",
-                merged: false,
-                head: OTHER,
-                headRef: branchOf(second),
-                headRepo: REPO,
-                base: "main",
-              });
-              return { pr: 8, head: OTHER };
-            }
-            return turn.step.startsWith("review/")
-              ? { verdict: "approve", head: OTHER, findings: [] }
-              : undefined;
-          },
+          agent: ofSecond,
         }),
       );
       expect(ended.run.status).toBe("completed");
@@ -520,6 +523,32 @@ describe("taking turns in one Aristotle project", () => {
       expect(comments(ended.world, 8)).toHaveLength(1);
     },
   );
+
+  it("never takes for its own what another ticket's run left there while it was paused", async () => {
+    const ended = await runTicket(
+      scenario({
+        beside: second,
+        script: [{ ...proved("first_in_bounds"), signedOutAt: 1 }, proved("second_in_bounds")],
+        agent: ofSecond,
+      }),
+    );
+    expect(ended.world.paused?.run.detail).toContain("proof/1/watch/1");
+    expect(project(ended.world).tasks).toHaveLength(2);
+    const paused = ended.run.runId === ended.world.paused!.run.runId ? ended : ended.world.second!;
+    const other = paused === ended ? ended.world.second! : ended;
+    expect([paused.run.status, other.run.status]).toEqual(["completed", "completed"]);
+    // Whichever came first was paused: it says so, and gives its pull request no result.
+    const [its, others] = paused === ended ? [7, 8] : [8, 7];
+    expect(comments(ended.world, its)).toEqual([]);
+    expect(comments(ended.world, others)).toHaveLength(1);
+    const merges = ended.world.answered
+      .filter(({ name }) => name.startsWith("merge/"))
+      .map(({ name, ticket }) => card(ended.world, name, ticket).title);
+    expect(merges.filter((title) => title.includes("another ticket's run"))).toHaveLength(1);
+    expect(merges.filter((title) => title.includes("1 proved"))).toHaveLength(1);
+    const watch = paused.steps.findLast(({ name }) => name.startsWith("proof/1/watch/"));
+    expect(watch?.outcome).toContain("Another ticket's run went into its Aristotle project");
+  });
 
   it("waits for a run someone else has going there, then looks at the files as that left them", async () => {
     const ended = await runTicket(

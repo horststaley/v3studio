@@ -77,6 +77,7 @@ const QUIET = "1 minute";
 /** How often, and how far apart, the run looks for a proof Aristotle didn't show it started. */
 const LOOKS = 3;
 const LOST = "Aristotle didn't show the run it may have started";
+const OVERTAKEN = "another ticket's run went into its Aristotle project while this one was paused";
 const LOOK_WAIT = "2 minutes";
 /** How long Aristotle has to show a proof's files, and how far apart the run looks for them. */
 const CONFIRM = "10 minutes";
@@ -506,7 +507,13 @@ const planFor = Effect.fn("planFor")(function* (
 const turnIn = (project: string) =>
   store.entry(
     keys.proofTurn(project),
-    Schema.Array(Schema.Struct({ run: Schema.String, ticket: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        run: Schema.String,
+        ticket: Schema.String,
+        overtaken: Schema.optional(Schema.Boolean),
+      }),
+    ),
   );
 const turnsOf = (runId: string) =>
   store.entry(keys.proofTurnsOf(runId), Schema.Array(Schema.String));
@@ -537,6 +544,16 @@ const takeTurn = (ctx: Proving, project: string) =>
       { run: ctx.runId, ticket: ctx.ticket().displayKey },
     ),
   );
+
+/** Whether another run sent its own into the project since this one did, which was paused then. */
+const overtaken = (ctx: Proving, plan: Plan) =>
+  plan.kind === "continue" && plan.named !== undefined
+    ? Effect.map(turnIn(plan.earlier.project).get, (all) =>
+        Option.getOrElse(all, () => []).some(
+          (turn) => turn.run === ctx.runId && turn.overtaken === true,
+        ),
+      )
+    : Effect.succeed(false);
 
 const leaveTurn = (runId: string, project: string) =>
   turnIn(project).update((all) => {
@@ -693,6 +710,12 @@ const send = Effect.fn("send")(function* (
         if (now.state !== "idle" || now.seen !== plan.named.seen) {
           return { state: "changed" as const };
         }
+        yield* turnIn(plan.earlier.project).update((all) =>
+          proof.turnSent(
+            Option.getOrElse(all, () => []),
+            ctx.runId,
+          ),
+        );
       }
       yield* noted.update((names) => [...Option.getOrElse(names, () => []), name]);
       const sent =
@@ -1259,11 +1282,15 @@ const runs = Effect.fn("runs")(function* (
           ...inProof,
           outcome: proof.watchOutcome,
           // The question or the result has its own entry, so a watch shows only while it runs.
-          bookkeeping: SHOWS ? { onceDone: true } : true,
+          bookkeeping: SHOWS ? { onceDone: ({ state }) => state !== "overtaken" } : true,
         },
       },
-      timed(ctx, sent, reported, before, most(watchMs)),
+      Effect.gen(function* () {
+        if (yield* overtaken(ctx, to)) return { state: "overtaken" as const };
+        return yield* timed(ctx, sent, reported, before, most(watchMs));
+      }),
     );
+    if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
     if (watched.state !== "ended") progress = watched.progress ?? progress;
@@ -1326,7 +1353,9 @@ const runs = Effect.fn("runs")(function* (
                 returns: SpecResults,
                 label: { title: "Reading all that Aristotle found", ...inProof, ...kept },
               },
-              resultsOf(ctx, final, view),
+              Effect.gen(function* () {
+                return yield* resultsOf(ctx, final, view, yield* overtaken(ctx, to));
+              }),
             )
           : undefined;
       const done = yield* ended(ctx, name("result"), job, offer, final, view, results, inProof);
@@ -1540,14 +1569,22 @@ const older = Effect.fn("older")(function* (
 });
 
 /** All a check before the build found, or what its result keeps where Aristotle won't say more. */
-const resultsOf = Effect.fn("resultsOf")(function* (ctx: Proving, sent: Sent, view: proof.View) {
-  const whole = yield* aristotle.inFull(ctx.config, sent.project, sent.task).pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced(RESEND),
-      times: 2,
-      until: (read) => read !== null,
-    }),
-  );
+const resultsOf = Effect.fn("resultsOf")(function* (
+  ctx: Proving,
+  sent: Sent,
+  view: proof.View,
+  gone: boolean,
+) {
+  // Another ticket's run may have changed what the project says of them since.
+  const whole = gone
+    ? null
+    : yield* aristotle.inFull(ctx.config, sent.project, sent.task).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced(RESEND),
+          times: 2,
+          until: (read) => read !== null,
+        }),
+      );
   const stated = new Map(whole?.properties.map((property) => [property.id, property]));
   return {
     summary: proof.nameless(whole?.summary ?? view.summary),

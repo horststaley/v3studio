@@ -263,6 +263,9 @@ of the run's own. With none named, nothing changes.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
+- **A run that pauses in its turn**, as after an error, gives its place up, and goes on once it gets it
+  back. If another ticket's run went into the project meanwhile, the paused one doesn't read its own
+  result any more, as the project holds both: the merge question says there is no proof and why.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing
   goes, and it looks again; the owner is asked again only if what the card showed changed.
 - After a send whose reply was lost, a new run there is taken for the loop's only if what Aristotle

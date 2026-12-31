@@ -448,6 +448,13 @@ if (command === "show") {
   // It asks only as the first watch's time runs out.
   const late = task.script.asksLate === true && task.watches === 1;
   if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
+  if (task.watches === task.script.signedOutAt) {
+    // The login is gone, and the run ends on Aristotle all the same.
+    end(state, task);
+    write(state);
+    process.stderr.write("Not signed in\n");
+    process.exit(5);
+  }
   const holding =
     late ||
     ((task.script.hold === true || task.again === true) &&

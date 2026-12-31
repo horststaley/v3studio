@@ -30,6 +30,7 @@ import {
   since,
   waitingTask,
   waitingTitle,
+  turnSent,
   turnTaken,
 } from "../lib/proof.ts";
 
@@ -703,7 +704,7 @@ describe("the Aristotle project of a code folder", () => {
   });
 });
 
-describe("turnTaken", () => {
+describe("the turns in an Aristotle project", () => {
   const [a, b, c] = ["A", "B", "C"].map((name) => ({ run: `run-${name}`, ticket: `GEN-${name}` }));
 
   it("puts the run first, and keeps one paused in its turn, which takes it back", () => {
@@ -711,5 +712,12 @@ describe("turnTaken", () => {
     expect(turnTaken([a!, b!, c!], a!)).toEqual([a, b, c]);
     // A paused in its turn, so B got it.
     expect(turnTaken([a!, b!, c!], b!)).toEqual([b, a, c]);
+  });
+
+  it("marks the others once the run sends, until each takes a turn of its own", () => {
+    const sent = turnSent([b!, a!], b!.run);
+    expect(sent).toEqual([b, { ...a, overtaken: true }]);
+    expect(turnTaken(sent, a!)).toEqual([a, b]);
+    expect(turnSent(sent, a!.run)).toEqual([{ ...b, overtaken: true }, a]);
   });
 });

@@ -510,6 +510,8 @@ export const olderOutcome = (on: RanOn) =>
 interface Turn {
   readonly run: string;
   readonly ticket: string;
+  /** Another run sent its own into the project since this one's turn began. */
+  readonly overtaken?: boolean | undefined;
 }
 
 /**
@@ -520,6 +522,12 @@ export const turnTaken = (there: ReadonlyArray<Turn>, self: Turn): ReadonlyArray
   self,
   ...there.filter(({ run }) => run !== self.run),
 ];
+
+/** ...and once the run `sender` sends into it: what another left there is no longer all there is. */
+export const turnSent = (there: ReadonlyArray<Turn>, sender: string): ReadonlyArray<Turn> =>
+  there.map(({ run, ticket }) =>
+    run === sender ? { run, ticket } : { run, ticket, overtaken: true },
+  );
 
 /** Whether a run on Aristotle no longer followed still worked when it last looked. */
 export const standsLine = (stands: Stands) =>
@@ -784,7 +792,9 @@ export const watchOutcome = (watched: { readonly state: string }) =>
     ? "Aristotle asked something"
     : watched.state === "ended"
       ? "Aristotle's run ended"
-      : "Aristotle is still working";
+      : watched.state === "overtaken"
+        ? "Another ticket's run went into its Aristotle project while this one was paused, so what this one found can't be told apart"
+        : "Aristotle is still working";
 
 /**
  * `text` as at most `most` points, since the server cuts one that is longer: each but the first

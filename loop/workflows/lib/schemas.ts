@@ -356,6 +356,8 @@ export const ProofWatched = Schema.Union([
     progress,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
+  /** Not looked at: another ticket's run went into the project while this one was paused. */
+  Schema.Struct({ state: Schema.Literal("overtaken") }),
   Schema.Struct({
     state: Schema.Literal("running"),
     url: Schema.optional(Schema.String),
