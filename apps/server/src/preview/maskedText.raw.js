@@ -58,16 +58,23 @@
         for (let part = first; starts[part] < end; part++)
           if (split || !shown[part].text.includes(login)) hidePart(shown[part]);
       }
-      // Sign by sign, whatever the order and the labels: all texts go in which a sign stands alone.
+      // Sign by sign, whatever the order and the labels: a text counts for each sign alone in it.
       const alone = ({ text, sign }) => {
         const words = [...sign].length === 1 ? [sign] : text.split(/[^\p{L}\p{N}]+/u);
         return words.filter((word) => [...word].length === 1);
       };
-      const single = shown.filter((part) => alone(part).length > 0);
       const left = [...value];
-      for (const sign of single.flatMap(alone))
+      for (const sign of shown.flatMap(alone))
         if (left.includes(sign)) left.splice(left.indexOf(sign), 1);
-      if (left.length === 0) single.forEach(hidePart);
+      if (left.length > 0) continue;
+      const digits = /\d/.test(value);
+      // All digits go, wherever they are: those left would tell which ones the login has.
+      if (digits) parts.push(..."0123456789");
+      for (const part of shown) {
+        const signs = alone(part);
+        if (digits && signs.some((sign) => /\d/.test(sign))) covered.add(part.holder);
+        if (signs.some((sign) => !/\d/.test(sign) && value.includes(sign))) hidePart(part);
+      }
     }
     for (const { style } of covered) {
       const dots = "-webkit-text-security";

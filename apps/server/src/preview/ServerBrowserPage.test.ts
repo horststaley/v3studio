@@ -460,15 +460,16 @@ describe("server browser element refs", () => {
     const shown = async (code: string) => {
       const boxes = Array.from(code, box);
       await page.setContent(
-        `<style>* { font-family: monospace }</style><p>Order 77</p>
+        `<style>* { font-family: monospace }</style><p>Order 77</p><button>Send a new code</button>
           <input style="opacity: 0" value="${code}"><section>${boxes.slice(0, 3).join("")}${middle}${boxes.slice(3).join("")}</section>`,
       );
       return takeSnapshot([code]);
     };
     const [one, other] = [await shown("424242"), await shown("918593")];
     for (const { visibleText, accessibilityTree } of [one, other]) {
-      expect(visibleText).toContain("Order 77");
+      expect(visibleText).toContain("Order");
       expect(visibleText.replace("Order 77", "")).not.toMatch(/[0-9]/);
+      expect(accessibilityTree).toContain('button "Send a new code"');
       // Without its refs and boxes.
       expect(String(accessibilityTree).replace(/\[[^\]]*\]|Order 77/g, "")).not.toMatch(/[0-9]/);
     }
@@ -476,20 +477,30 @@ describe("server browser element refs", () => {
     expect(one.screenshot.data).toBe(other.screenshot.data);
   });
 
-  it("takes one picture of a page that shows a typed code in fields", async () => {
+  it("takes one picture of a page that shows a typed code in fields, beside a clock", async () => {
     await page.setContent(
       `<input maxlength="1" value="0">`.repeat(6) +
-        `<input value="424-242"><p contenteditable>424 242</p>`,
+        `<input value="424-242"><p contenteditable>424 242</p>
+          <p>Send another in 0:<span id="left">29</span></p><p id="clock">0:29</p>`,
     );
     await page.evaluate(
       `document.querySelectorAll("[maxlength]").forEach((box, at) => (box.value = "424242"[at]))`,
     );
-    const sent = vi.spyOn(cdp, "send");
-    await takeSnapshot(["424242"]);
-    expect(sent.mock.calls.filter(([method]) => method === "Page.captureScreenshot")).toHaveLength(
-      1,
-    );
-    sent.mockRestore();
+    let pictures = 0;
+    const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<unknown>;
+    using _sent = vi.spyOn(cdp, "send").mockImplementation((async (
+      method: string,
+      params?: object,
+    ) => {
+      if (method === "Page.captureScreenshot") {
+        pictures += 1;
+        await page.evaluate(`clock.textContent = "0:28"; left.textContent = "28"`);
+      }
+      return send(method, params);
+    }) as typeof cdp.send);
+    const { accessibilityTree } = await takeSnapshot(["424242"]);
+    expect(pictures).toBe(1);
+    expect(accessibilityTree).toContain("Send another in");
   });
 
   it("gives out no picture in which a typed login came up uncovered", async () => {
