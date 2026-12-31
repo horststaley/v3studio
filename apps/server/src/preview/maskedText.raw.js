@@ -1,13 +1,78 @@
 (() => {
   const values = [];
-  const push = (value) =>
-    values.push(
+  const parts = [];
+  const push = (value, to = values) =>
+    to.push(
       value,
       value
         .replace(/[\u200b\u00ad]/g, "")
         .trim()
         .replace(/\s+/g, " "),
     );
+  // `STORED_LOGIN` in ServerBrowserPage.ts: what a stored login typed, wherever the page puts it.
+  // Covered first, so that a field this covers is read alike each time.
+  const { typed = [], pictured = false } = globalThis["__t3PreviewStoredLogin"] ?? {};
+  if (typed.length > 0) {
+    /** Each text of the page in its order, with the element whose style draws it. */
+    const texts = [];
+    const collect = (node, holder) => {
+      if (node.nodeType === Node.TEXT_NODE) texts.push({ holder, text: node.data });
+      if (node.localName === "script" || node.localName === "style") return;
+      if (node.localName === "input" || node.localName === "textarea")
+        return void texts.push({ holder: node, text: node.value });
+      const inside = node.nodeType === Node.ELEMENT_NODE ? node : holder;
+      if (node.shadowRoot) collect(node.shadowRoot, inside);
+      for (const child of node.childNodes) collect(child, inside);
+    };
+    collect(document, document.documentElement);
+    const covered = new Set();
+    for (const login of typed) {
+      push(login);
+      // As it is: nothing may be left of it below.
+      for (const { holder, text } of texts) if (text.includes(login)) covered.add(holder);
+      // Many pages show a code in parts, each in a box of its own, with something between them.
+      const bare = (text) =>
+        text.replace(/[\s\p{P}\p{S}\u200b\u00ad]/gu, (sign) =>
+          /[\p{P}\p{S}]/u.test(sign) && !/\p{Pd}/u.test(sign) && login.includes(sign) ? sign : "",
+        );
+      const value = bare(login);
+      if (value === "") continue;
+      const hidePart = ({ holder, text }) => {
+        covered.add(holder);
+        push(text, parts);
+      };
+      const shown = texts
+        .map(({ holder, text }) => ({ holder, text, sign: bare(text) }))
+        .filter(({ sign }) => sign !== "");
+      const starts = [];
+      let whole = "";
+      for (const { sign } of shown) {
+        starts.push(whole.length);
+        whole += sign;
+      }
+      let first = 0;
+      for (let at = whole.indexOf(value); at !== -1; at = whole.indexOf(value, at + 1)) {
+        while (starts[first + 1] <= at) first++;
+        const end = at + value.length;
+        const split = starts[first + 1] < end;
+        for (let part = first; starts[part] < end; part++)
+          if (split || !shown[part].text.includes(login)) hidePart(shown[part]);
+      }
+      // In boxes of one sign each, whatever their order and the labels between: all such texts go.
+      const single = shown.filter(({ sign }) => [...sign].length === 1);
+      const left = [...value];
+      for (const { sign } of single) if (left.includes(sign)) left.splice(left.indexOf(sign), 1);
+      if (left.length === 0) single.forEach(hidePart);
+    }
+    for (const { style } of covered) {
+      const dots = "-webkit-text-security";
+      if (!style) continue;
+      if (style.getPropertyValue(dots) === "disc" && style.getPropertyPriority(dots)) continue;
+      // The picture was taken without this one covered.
+      if (pictured) throw new Error("The page changed");
+      style.setProperty(dots, "disc", "important");
+    }
+  }
   const visit = (root) => {
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) visit(element.shadowRoot);
@@ -31,68 +96,6 @@
       if (field && typeof field.value === "string") push(field.value);
     }
   }
-  // `STORED_LOGIN` in ServerBrowserPage.ts: what a stored login typed, wherever the page puts it.
-  const { typed = [], pictured = false } = globalThis["__t3PreviewStoredLogin"] ?? {};
-  if (typed.length > 0) {
-    for (const value of typed) push(value);
-    /** Each text of the page in its order, with the element whose style draws it. */
-    const texts = [];
-    const collect = (node, holder) => {
-      if (node.nodeType === Node.TEXT_NODE) texts.push({ holder, text: node.data });
-      if (node.localName === "script" || node.localName === "style") return;
-      if (node.localName === "input" || node.localName === "textarea")
-        return void texts.push({ holder: node, text: node.value });
-      const inside = node.nodeType === Node.ELEMENT_NODE ? node : holder;
-      if (node.shadowRoot) collect(node.shadowRoot, inside);
-      for (const child of node.childNodes) collect(child, inside);
-    };
-    collect(document, document.documentElement);
-    const covered = new Set();
-    // Many pages show a code sign by sign, each in a box of its own, with a gap or a dash between.
-    const bare = (text) => text.replace(/[\s\p{Pd}\u200b\u00ad]/gu, "");
-    const find = (parts) => {
-      const whole = parts.map(({ sign }) => sign).join("");
-      const starts = [];
-      let length = 0;
-      for (const { sign } of parts) {
-        starts.push(length);
-        length += sign.length;
-      }
-      for (const login of typed) {
-        const value = bare(login);
-        if (value === "") continue;
-        let first = 0;
-        for (let at = whole.indexOf(value); at !== -1; at = whole.indexOf(value, at + 1)) {
-          while (first + 1 < parts.length && starts[first + 1] <= at) first++;
-          const end = at + value.length;
-          const several = starts[first + 1] < end;
-          for (let part = first; part < parts.length && starts[part] < end; part++) {
-            const { holder, text } = parts[part];
-            covered.add(holder);
-            // As the page's text and the tree have it, where the login itself isn't found.
-            if (several || !text.includes(login)) push(text);
-          }
-        }
-      }
-    };
-    const parts = texts
-      .map(({ holder, text }) => ({ holder, text, sign: bare(text) }))
-      .filter(({ sign }) => sign !== "");
-    find(parts);
-    // Without what stands between the boxes, such as a label for each.
-    find(parts.filter(({ sign }) => [...sign].length === 1));
-    // As it is too: nothing is left of one that is only dashes.
-    for (const { holder, text } of texts)
-      if (typed.some((value) => text.includes(value))) covered.add(holder);
-    for (const element of covered) {
-      const { style } = element;
-      const dots = "-webkit-text-security";
-      if (!style) continue;
-      if (style.getPropertyValue(dots) === "disc" && style.getPropertyPriority(dots)) continue;
-      // The picture was taken without this one covered.
-      if (pictured) throw new Error("The page changed");
-      style.setProperty(dots, "disc", "important");
-    }
-  }
-  return [...new Set(values.filter((value) => value.trim()))];
+  const seen = (texts) => [...new Set(texts.filter((text) => text.trim()))];
+  return { values: seen(values), parts: seen(parts) };
 })();

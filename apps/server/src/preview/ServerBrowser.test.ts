@@ -135,7 +135,7 @@ function makeSession(viewport: { width: number; height: number }) {
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 11)
         return { result: { type: "undefined" } };
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
-        return { result: { value: [] } };
+        return { result: { value: { values: [], parts: [] } } };
       }
       // The recorder drops its last copy on every copy or cut key it sees.
       if (

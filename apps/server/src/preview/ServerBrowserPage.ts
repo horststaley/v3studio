@@ -277,6 +277,8 @@ const STORED_LOGIN = "__t3PreviewStoredLogin";
 // and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
 // own text anyway.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
+/** What the script finds in one frame: texts to hide, and parts of a stored login, to hide inside a word too. */
+type Dotted = { readonly values: ReadonlyArray<string>; readonly parts: ReadonlyArray<string> };
 
 const pageChanged = () =>
   new ServerBrowserOperationError({
@@ -392,12 +394,12 @@ const openReaders = async (
               returnByValue: true,
             });
             if (exceptionDetails) throw pageChanged();
-            return result.value as Array<string>;
+            return result.value as Dotted;
           }),
         ),
       );
       try {
-        return (await values).flat();
+        return await values;
       } catch (cause) {
         // The frame may have moved to another process; the next snapshot opens a new session.
         if (session !== cdp) {
@@ -414,7 +416,7 @@ const openReaders = async (
     ...frames.flatMap((frame) => {
       const owner = owners.get(frame);
       if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
-      const own = () => frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>;
+      const own = async () => [(await frame.evaluate(DOTTED_SCRIPT)) as Dotted];
       return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
     }),
   ];
@@ -435,9 +437,10 @@ const openReaders = async (
   };
 };
 
-/** Short values need word boundaries to avoid masking unrelated text. */
-export const dottedPattern = (values: ReadonlyArray<string>) => {
-  const sources = values
+/** Short values need word boundaries to avoid masking unrelated text; parts of a stored login go without. */
+export const dottedPattern = (values: ReadonlyArray<string>, parts: ReadonlyArray<string> = []) => {
+  const within = new Set(parts);
+  const sources = [...values, ...parts]
     .flatMap((value) => {
       const json = JSON.stringify(value).slice(1, -1);
       // Playwright writes control characters like JSON does, with \xNN for the unnamed ones.
@@ -447,7 +450,10 @@ export const dottedPattern = (values: ReadonlyArray<string>) => {
           : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
       );
       const forms = [value, json, quoted].flatMap((form) => [form, form.replaceAll("'", "''")]);
-      return [...new Set(forms)].map((form) => ({ form, word: value.length < 4 }));
+      return [...new Set(forms)].map((form) => ({
+        form,
+        word: value.length < 4 && !within.has(value),
+      }));
     })
     // Longest first, so a form inside another never leaves the rest showing.
     .toSorted((a, b) => b.form.length - a.form.length)
@@ -921,7 +927,11 @@ const capture = async (
   // A value that changed meanwhile may be in the tree under neither reading.
   if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
     throw pageChanged();
-  const dotted = dottedPattern(after.flatMap((values) => values ?? []));
+  const found = after.flatMap((dotted) => dotted ?? []);
+  const dotted = dottedPattern(
+    found.flatMap(({ values }) => values),
+    found.flatMap(({ parts }) => parts),
+  );
   // Unread frames can expose values only if their content appears in the tree.
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
   const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;

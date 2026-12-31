@@ -52,7 +52,8 @@ describe("snapshot deadline diagnostics", () => {
           if (method === "Page.captureScreenshot") return { data: "" };
           if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
           if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
-          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          if (method === "Runtime.evaluate")
+            return { result: { value: { values: [], parts: [] } } };
           throw new Error(`Unexpected command: ${method}`);
         },
       } as unknown as CDPSession;
@@ -438,6 +439,12 @@ describe("server browser element refs", () => {
     ["labelled boxes", (sign: string) => `<div><small>Digit</small> <b>${sign}</b></div>`, "or"],
     ["fields", (sign: string) => `<input size="1" value="${sign}">`, "<hr>"],
     ["one text with a gap", (sign: string) => sign, " "],
+    ["spans with a sign between", (sign: string) => `<span>${sign}</span><i>_</i>`, "·"],
+    [
+      "numbered boxes",
+      (sign: string, at: number) => `<div><small>${at + 1}</small><b>${sign}</b></div>`,
+      "/",
+    ],
     [
       "spans that ask for no dots",
       (sign: string) => `<span style="-webkit-text-security: none !important">${sign}</span>`,
@@ -461,6 +468,22 @@ describe("server browser element refs", () => {
     }
     // The same picture whatever the code is.
     expect(one.screenshot.data).toBe(other.screenshot.data);
+  });
+
+  it("takes one picture of a page that shows a typed code in fields", async () => {
+    await page.setContent(
+      `<input maxlength="1" value="0">`.repeat(6) +
+        `<input value="424-242"><p contenteditable>424 242</p>`,
+    );
+    await page.evaluate(
+      `document.querySelectorAll("[maxlength]").forEach((box, at) => (box.value = "424242"[at]))`,
+    );
+    const sent = vi.spyOn(cdp, "send");
+    await takeSnapshot(["424242"]);
+    expect(sent.mock.calls.filter(([method]) => method === "Page.captureScreenshot")).toHaveLength(
+      1,
+    );
+    sent.mockRestore();
   });
 
   it("gives out no picture in which a typed login came up uncovered", async () => {
