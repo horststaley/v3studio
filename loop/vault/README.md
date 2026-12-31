@@ -102,7 +102,7 @@ naming the run. The store:
 | Yes, for this thread | This login, on this site, for this thread, in any tab of it. Never an MCP server | 24 hours after you signed it, or when the thread ends |
 
 - The end is set as the Yes is taken and only ever moves nearer. A restart keeps it.
-- A run gives one Yes. It is kept for 2 hours after you signed it even once it's over, so it can't be taken again.
+- A run gives one Yes. It is kept for 2 hours after its first use even once it's over, so it can't be taken again.
 - "End them all" on the Logins page ends every Yes, with any signed until then that no use has taken yet.
   It goes by the signed time, which only the phone could make later. So a phone whose clock is some minutes behind
   has its Yeses refused for those minutes after "End them all", and the agent has to ask again.

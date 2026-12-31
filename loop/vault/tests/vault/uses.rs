@@ -344,6 +344,19 @@ fn a_run_gives_one_yes_and_never_again() {
 }
 
 #[test]
+fn a_run_gives_no_second_yes_however_old_v3_studio_says_the_answer_is() {
+    let old = yes("once", NOW - DAY);
+    let machine = Machine::told(&old);
+    machine.ask(&use_of("r1"));
+    // For as long as the warden takes the signature.
+    for now in [NOW + 300, NOW + 3900] {
+        machine.at(now);
+        assert_eq!(machine.ask(&use_of(&format!("r-{now}")))["ok"], true);
+        machine.not_used(&use_of("r1"), "ended");
+    }
+}
+
+#[test]
 fn a_key_goes_into_an_mcp_server_s_settings_once() {
     let machine = Machine::told(&yes_to(&json!({ "target": orders() })));
     assert_eq!(

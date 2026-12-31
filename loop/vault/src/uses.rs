@@ -15,8 +15,8 @@ pub const VERSION: u64 = 1;
 pub const ONCE: u64 = 5 * 60;
 /// How long a Yes for a whole thread holds at most.
 pub const THREAD: u64 = 24 * 60 * 60;
-/// How long an ended Yes is kept, so that its run can't give another. The warden takes a signature
-/// for an hour.
+/// How long a Yes is kept after it was taken, so that its run can't give another. The warden takes a
+/// signature for an hour, from a phone whose clock is at most 5 minutes ahead.
 const KEPT: u64 = 2 * 60 * 60;
 const MAX_HOLDS: usize = 1000;
 /// Longest name a card shows, in characters.
@@ -239,9 +239,9 @@ impl Uses {
     /// Forgets what counts for nothing any more: a Yes that is over and too old to be given again, and
     /// the last use of a login that is gone.
     pub fn prune(&mut self, logins: &[Login], now: u64) {
-        self.holds.retain(|hold| {
-            now < hold.taken || now < hold.until || now <= hold.yes.signed_at.saturating_add(KEPT)
-        });
+        // Not from `signed_at`, which V3 Studio could make as old as it likes.
+        self.holds
+            .retain(|hold| now < hold.until || now <= hold.taken.saturating_add(KEPT));
         self.last
             .retain(|last| logins.iter().any(|login| login.id == last.login));
     }
