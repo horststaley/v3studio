@@ -194,6 +194,8 @@ unpack() {
     die "the image file $path has another text in the commit $commit than you said Yes to"
   mkdir "$work/source"
   git --work-tree="$work/source" checkout --quiet "$commit" -- . >&2 || die "the commit $commit can't be unpacked"
+  # `.gitattributes` can have git write another text than the commit has. This is the one you said Yes to.
+  git cat-file blob "$commit:$path" >"$work/source/$path"
   # The layers of one role's image count for the next one's only while their files are as old.
   find "$work/source" -exec touch --no-dereference --date="@$(git show --no-patch --format=%ct "$commit")" {} +
 }

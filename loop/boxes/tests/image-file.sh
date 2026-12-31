@@ -76,7 +76,8 @@ git init --quiet "$project"
 # shellcheck disable=SC2016 # The script's own shell expands it.
 printf '#!/bin/sh\necho "engine $(cat /opt/engine/built)"\n' >"$project/engine/engine"
 chmod +x "$project/engine/engine"
-printf 'engine export-ignore\n' >"$project/.gitattributes"
+# git would write the text of `$Id$` anew in each checkout.
+printf 'engine export-ignore\nloop/Containerfile ident\n' >"$project/.gitattributes"
 tools=$(sed -n 's/^ARG BASE=//p' "$here/../image/Containerfile")
 good() {
   cat <<END_OF_FILE
@@ -88,6 +89,7 @@ RUN curl --proto '=https' -fsSL --retry 3 -o /dev/null https://github.com/ && da
 FROM \${BASE}
 COPY engine/ /opt/engine/bin/
 COPY --from=tools /built /opt/engine/built
+RUN echo '\$Id\$' >/opt/engine/id
 ENV ENGINE=/opt/engine PATH=/opt/engine/bin:\$PATH
 END_OF_FILE
 }
@@ -103,12 +105,14 @@ for standard in "$@"; do
   leaves_nothing
   podman run --rm --init --pull=never --network=none --userns=keep-id --user "$(id -u):$(id -g)" --cap-drop=all \
     --security-opt=no-new-privileges --read-only --timeout=120 "$image" \
-    /bin/sh -c 'engine; echo "$ENGINE"; cat /etc/loop-box-role' >"$work/said" 2>&1 || fail "it doesn't run"
+    /bin/sh -c 'engine; echo "$ENGINE"; cat /etc/loop-box-role /opt/engine/id' >"$work/said" 2>&1 || fail "it doesn't run"
   mapfile -t said <"$work/said"
   [[ ${said[0]} =~ ^engine\ [0-9]+$ && ${said[1]} == /opt/engine ]] || fail "it isn't the project's"
   [[ ${said[0]} == "${first:=${said[0]}}" ]] || fail "its tools were built again for another role"
   [[ ${said[2]} == "$(podman run --rm --network=none --entrypoint=/bin/cat "$standard" /etc/loop-box-role)" ]] ||
     fail "it has another role"
+  # shellcheck disable=SC2016 # Those are the file's own signs.
+  [[ ${said[3]} == '$Id$' ]] || fail "it was built from another text: ${said[3]}"
 done
 [[ $(printf '%s\n' "${made[@]}" | sort -u | wc -l) == "$#" ]] || fail "two roles have one image"
 

@@ -87,9 +87,9 @@ const start = () => ({
       ".github/workflows/ci.yml": "jobs:\n  test:\n    name: Test",
       "src/index.ts": "export const nothing = 1;",
     }) as Record<string, ReturnType<typeof file>>,
-    /** The files other commits have, and how `main` compares to them. */
+    /** The files other commits have, and how `main` compares to them, or that GitHub can't say. */
     older: {} as Record<string, Record<string, ReturnType<typeof file>>>,
-    compared: {} as Record<string, "ahead" | "behind" | "diverged">,
+    compared: {} as Record<string, "ahead" | "behind" | "diverged" | "fails">,
     /** The name GitHub still answers to, once the repository has another. */
     was: null as string | null,
     rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,

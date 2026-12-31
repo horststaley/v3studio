@@ -867,17 +867,19 @@ const imageText = async (
 ): Promise<{ readonly text?: string; readonly problems: ReadonlyArray<Problem> }> => {
   const { repo, base, image } = choices;
   if (image == null) return { problems: [] };
-  const text = await readImage(repo, base, image);
-  return text === undefined
-    ? {
-        problems: [
-          {
-            choice: "image",
-            text: "The branch doesn't have that file at that commit any more. Look at the project again and pick it anew.",
-          },
-        ],
-      }
-    : { text, problems: cardProblems(settingsOf(facts, choices, text)) };
+  const problem = (text: string) => ({ problems: [{ choice: "image", text }] });
+  try {
+    const text = await readImage(repo, base, image);
+    return text === undefined
+      ? problem(
+          "The branch doesn't have that file at that commit any more. Look at the project again and pick it anew.",
+        )
+      : { text, problems: cardProblems(settingsOf(facts, choices, text)) };
+  } catch (error) {
+    return problem(
+      `${error instanceof Error ? error.message : String(error)}. Try again in a moment.`,
+    );
+  }
 };
 
 export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: string = ARCHIVE) =>

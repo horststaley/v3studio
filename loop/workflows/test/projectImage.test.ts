@@ -73,14 +73,17 @@ const heldBy = (s: Setup) =>
     );
 const proposed = async (...given: Parameters<typeof setup>) => {
   const s = await setup(...given);
-  return s.run(s.serve((workflows) => s.propose(workflows)));
+  const proposal = await s.run(s.serve((workflows) => s.propose(workflows)));
+  return { ...proposal, prompt: s.prompts[0] };
 };
+const FOR_IMAGE = "The repository has an image file";
 
 describe("proposing a project's own image file", () => {
   it(
     "picks the one that is made for this, and offers the others",
     async () => {
-      const { choices, lists } = await proposed(own, { warden });
+      const { choices, lists, prompt } = await proposed(own, { warden });
+      expect(prompt).toContain(FOR_IMAGE);
       expect(choices.image).toEqual({
         value: { path: PATH, commit: sha("a") },
         why: "The repository has this file for its workspace.",
@@ -130,7 +133,8 @@ describe("proposing a project's own image file", () => {
   ])(
     "says nothing of them when %s",
     async (_, change, options) => {
-      const { choices, lists } = await proposed(change, options);
+      const { choices, lists, prompt } = await proposed(change, options);
+      expect(prompt).not.toContain(FOR_IMAGE);
       expect("image" in choices || "images" in lists).toBe(false);
     },
     TIMEOUT,
@@ -244,13 +248,14 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
-    "refuses, before it asks, a commit that isn't on the branch, no such file, and one no card can show",
+    "refuses, before it asks, a commit that isn't on the branch or can't be looked up, no such file, and one no card can show",
     async () => {
       const s = await setup(
         having({ [PATH]: TEXT, "x/Containerfile": "RUN echo ok\nRUN echo `id`" }, (world) => {
           for (const [digit, status] of [
             ["b", "diverged"],
             ["c", "behind"],
+            ["d", "fails"],
           ] as const) {
             world.github.compared[sha(digit)] = status;
             world.github.older[sha(digit)] = world.github.files;
@@ -264,6 +269,7 @@ describe("setting up a project with an image file of its own", () => {
             for (const [path, commit, says] of [
               [PATH, sha("b"), "The branch doesn't have that file"],
               [PATH, sha("c"), "The branch doesn't have that file"],
+              [PATH, sha("d"), "Try again in a moment."],
               [PATH, sha("f"), "The branch doesn't have that file"],
               [PATH, "main", "The branch doesn't have that file"],
               ["loop/Other", sha("a"), "The branch doesn't have that file"],

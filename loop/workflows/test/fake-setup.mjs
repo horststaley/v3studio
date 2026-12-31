@@ -178,6 +178,7 @@ if (checks !== null) {
 const compared = /^compare\/([0-9a-f]{40})\.\.\.main$/.exec(rest);
 if (compared !== null) {
   const status = compared[1] === github.head ? "identical" : github.compared[compared[1]];
+  if (status === "fails") refuse(502, "Bad Gateway");
   if (status !== undefined) answer({ status });
 }
 const tree = /^git\/trees\/([0-9a-f]{40})$/.exec(rest);
