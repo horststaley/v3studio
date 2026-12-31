@@ -367,8 +367,8 @@ no two the same, and the text names every one.
 
 `image` is the project's own image file, which its workspace is built from in place of packages, so the two
 are never both there. It holds the `path` in the repository, the `commit`, all 40 digits of it, and the
-`text` of the file, at most 16000 characters, which the card shows whole. It is held to the same characters as
-the instructions.
+`text` of the file, at most 16000 characters, which the card shows whole. It has only plain English letters
+and signs, tabs and line ends, and no backtick, `**` or `__`, so the card shows it as it is.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.

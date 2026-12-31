@@ -571,6 +571,8 @@ boxes, never as root, once for each image the project's roles have:
 
 ```sh
 ./packages.sh build STANDARD NAME <list   # STANDARD with the listed packages, as localhost/NAME
+./packages.sh file STANDARD NAME COMMIT SHA256 PATH <pack
+                                          # the same from a project's own image file (below)
 ./packages.sh installed IMAGE             # the packages an image has
 ./packages.sh starts IMAGE                # whether an image starts as a box does
 ./packages.sh images                      # the images built here
@@ -650,8 +652,8 @@ ENV PATH=/opt/tools/bin:$PATH
 - **Three roles aren't three full builds.** Layers are kept from one role's image to the next, so a stage that
   doesn't start from `BASE` runs once, and what it made is copied into each. Only the steps in a stage on
   `BASE` run for each role, since each has its own standard image. So put what takes long in a stage of its
-  own. When the command is over, the layers no image is made of go. An image that such a stage starts from stays in podman's store
-  until you remove it.
+  own. When the command is over, the layers no image is made of go. An image that such a stage starts from
+  stays in podman's store until you remove it.
 
 A box runs nothing as root and can't download at will, so what the file puts in is all there is.
 
@@ -975,7 +977,8 @@ config in a test folder:
 - `tests/image-file.sh`, on the images `image` builds: a small project's own image file, for a builder, a
   reviewer and a dispatcher, started as a box is. Files that change each part that has to stay, one that
   doesn't end on the workspace, one that fails, one whose image doesn't start, a full disk (a stand-in `df`),
-  another commit's files and another text than agreed to. None leaves an image.
+  another commit's files and another text than agreed to. None of these leaves an image. One without a tool
+  of Ubuntu's still starts.
 - `tests/archive.sh`, by itself: the dispatcher's image and a workspace, built with rootless podman while a
   stand-in for Ubuntu's archive (`tests/archive.py`) answers 503 or drops each connection for a minute, once
   for the index and once for the packages, and then passes on what the real one says. With one that never
