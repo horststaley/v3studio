@@ -835,8 +835,8 @@ v3studio signed yes 1
 ```
 
 and so on. The length comes first, so no text can pass for two, or for the next one. A question whose title
-or body isn't text, whose choices aren't a list of texts, or whose choices don't hold the answer has no such
-bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
+or body isn't text, whose choices aren't a list of at most 10 texts, or whose choices don't hold the answer has
+no such bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
 a signed Yes must hold that data to the body, to the letter, as `root` does.
 
 The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is
