@@ -7,6 +7,7 @@ import {
   type PackageSearchResult,
   type ProjectSetupModel,
   type ProjectSetupNote,
+  type ProjectSetupTickets,
 } from "@t3tools/contracts/projectSetup";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -525,13 +526,35 @@ function stillRefused(
   return problems.length === 0 ? null : { ...result, problems };
 }
 
+type TicketsPicked = ProjectSetupTickets | null | undefined;
+const ticketList = ({ lists }: ProjectProposal, picked: TicketsPicked) =>
+  lists.tickets?.find(
+    ({ tracker, scope }) => tracker === picked?.tracker && scope === picked.scope,
+  );
+/** The proposal for a project whose tickets live there: labels and states are each list's own. */
+const proposalAt = (proposal: ProjectProposal, tickets: TicketsPicked): ProjectProposal => {
+  const list = ticketList(proposal, tickets);
+  return list === undefined
+    ? proposal
+    : {
+        ...proposal,
+        choices: { ...proposal.choices, ...list.picks },
+        lists: { ...proposal.lists, labels: list.labels, states: list.states },
+      };
+};
+
 /** The proposal's values with what the owner changed on top. */
 export function setupValues(
   proposal: ProjectProposal,
-  { edits }: Pick<ProjectSetupDraft, "edits">,
+  { edits: all }: Pick<ProjectSetupDraft, "edits">,
 ): ProjectSetupValues {
+  const { tickets, labels: _labels, started: _started, done: _done, ...others } = all;
+  // Labels and states picked for a list that this proposal doesn't have are of no other one.
+  const edits: ProjectSetupDraft["edits"] =
+    tickets && !ticketList(proposal, tickets) ? others : all;
+  const at = proposalAt(proposal, edits.tickets ?? proposal.choices.tickets?.value);
   const proposed = Object.fromEntries(
-    Object.entries(proposal.choices).map(([key, { value }]) => [key, value]),
+    Object.entries(at.choices).map(([key, { value }]) => [key, value]),
   ) as ProjectSetupValues;
   // A choice that this proposal doesn't have can't be sent, though an earlier one had it.
   const kept = Object.fromEntries(
@@ -700,12 +723,28 @@ const withFewest = (reviewers: ReadonlyArray<ProjectSetupModel>, fewest: number)
   ...Array.from({ length: Math.max(0, fewest - reviewers.length) }, () => NO_MODEL),
 ];
 
+const ticketsKey = ({ tracker, scope }: ProjectSetupTickets) => `${tracker}/${scope}`;
+/** A list of tickets by its tracker's name and its own. */
+const ticketsText = (
+  { tracker, scope, isNew }: ProjectSetupTickets & { readonly isNew: boolean },
+  resolve: M,
+): string => {
+  if (tracker === "github") return resolve(msg`GitHub issues, ${{ repository: scope }}`);
+  if (tracker !== "v3studio") {
+    return `${tracker.charAt(0).toUpperCase()}${tracker.slice(1)}, ${scope}`;
+  }
+  return isNew
+    ? resolve(msg`V3 Studio, ${{ prefix: scope }} (new)`)
+    : resolve(msg`V3 Studio, ${{ prefix: scope }}`);
+};
+
 /** The choices as rows, but for the project and what it may spend, which have controls of their own. */
 export function projectSetupForm(
-  { choices, lists }: ProjectProposal,
+  proposal: ProjectProposal,
   values: ProjectSetupValues,
   resolve: M,
 ): ProjectSetupForm {
+  const { choices, lists } = proposalAt(proposal, values.tickets);
   const row = (
     choice: ProjectSetupChoice,
     title: string,
@@ -743,6 +782,23 @@ export function projectSetupForm(
         options: options(lists.branches, choices.base.value, values.base),
         empty: resolve(msg("Choose a branch")),
       }),
+      ...(choices.tickets === undefined || lists.tickets === undefined
+        ? []
+        : [
+            row(
+              "tickets",
+              resolve(msg("Where its tickets live")),
+              {
+                kind: "choice",
+                options: lists.tickets.map((list) => ({
+                  value: ticketsKey(list),
+                  label: ticketsText(list, resolve),
+                })),
+                empty: resolve(msg("Choose a list")),
+              },
+              values.tickets ? ticketsKey(values.tickets) : undefined,
+            ),
+          ]),
       row("checks", resolve(msg("Checks that must pass")), {
         kind: "choices",
         options: options(lists.checks, ...(choices.checks.value ?? []), ...(values.checks ?? [])),
@@ -847,7 +903,7 @@ export function setupModelsText(
 
 /** What a row's control was set to, as the choice it is. */
 export function setupEdit(
-  { choices }: ProjectProposal,
+  { choices, lists }: ProjectProposal,
   choice: ProjectSetupChoice,
   value: WorkflowSettingsJson | undefined,
 ): Partial<ProjectSetupValues> {
@@ -860,6 +916,17 @@ export function setupEdit(
           ({ model }) => (model as unknown as ProjectSetupModel | undefined) ?? NO_MODEL,
         ),
       };
+    case "tickets": {
+      const list = lists.tickets?.find((one) => ticketsKey(one) === value);
+      if (list === undefined) return { tickets: null };
+      const { tracker, scope, picks } = list;
+      return {
+        tickets: { tracker, scope },
+        labels: picks.labels.value,
+        started: picks.started.value,
+        done: picks.done.value,
+      };
+    }
     default:
       return { [choice]: value ?? null };
   }

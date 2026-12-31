@@ -2950,6 +2950,9 @@
   "f48963baf9866116": "Der Server hat nicht geantwortet, vielleicht läuft es also schon. Versuche es erneut: Es startet nie doppelt.",
   "d90343e006c2e141": "Wähle zuerst aus, was noch leer ist.",
   "65b578a13154fdf0": "Wähle zuerst für jeden Reviewer ein anderes Modell.",
+  "7fbc2e5eaea20d5f": ["GitHub-Tickets, ", ["repository"]],
+  "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (neu)"],
+  "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6283,6 +6286,8 @@
   "d743243ad5ff03ca": "Repository auswählen",
   "c62e5f445bd8ead6": "Branch",
   "31fb163ca58b5f8b": "Branch auswählen",
+  "9b73ee51cf3e448d": "Wo die Tickets liegen",
+  "ed1e3b3962f4a5d6": "Liste auswählen",
   "7c8105edc2547022": "Prüfungen, die bestehen müssen",
   "2d7d1b0c9cbc05bf": "Unvollständiger Diff",
   "fc09b2c29743bc12": "Zeilenauswahl aufheben",

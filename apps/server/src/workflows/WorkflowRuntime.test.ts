@@ -770,6 +770,63 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const saving = `const tuned = T3.settings("tuned", {
+  title: "Tuned",
+  shared: { word: { kind: "text", title: "Word", default: "hello" } },
+});
+const { step, within, wait } = T3;
+T3.workflow("saving", { version: 1, payload: Schema.Struct({ word: Schema.String }), returns: Schema.Array(Schema.String) }, ({ word }) =>
+  within("tuning", { limit: 1 }, Effect.gen(function* () {
+    yield* step("save", { returns: Schema.Void }, Effect.asVoid(tuned.save(
+      () => ({ shared: { word }, entries: {} }), { answeredBySession: "phone" }, "Set " + word,
+    )));
+    yield* wait("go", { returns: Schema.Null });
+    return [word, yield* step("last", { returns: Schema.String }, Effect.sync(() => String(tuned.now().shared.word)))];
+  })),
+);
+`;
+
+it.effect("a run that saves its own settings goes on after the reload, in the pool it holds", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup({
+      wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.never }),
+    });
+    yield* fileSystem.writeFileString(at("saving.ts"), saving);
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const revision = Workflows.wholeLists(workflows.watch).pipe(
+        Stream.map((snapshot) => snapshot.definition?.revision ?? 0),
+      );
+      const before = Option.getOrThrow(yield* Stream.runHead(revision));
+      const first = yield* workflows.start("saving", { word: "one" }, { idempotencyKey: "1" });
+      yield* revision.pipe(
+        Stream.filter((at) => at > before),
+        Stream.runHead,
+      );
+      const second = yield* workflows.start("saving", { word: "two" }, { idempotencyKey: "2" });
+      for (const [run, result] of [
+        [first, ["one", "one"]],
+        [second, ["two", "two"]],
+      ] as const) {
+        yield* workflows.signal({ runId: run.runId, wait: "go" }, null, { id: run.runId });
+        const {
+          status,
+          detail,
+          result: said,
+        } = yield* workflows.waitFor(
+          run.runId,
+          (one) => one.status === "completed" || one.status === "paused",
+        );
+        assert.deepStrictEqual([status, detail, said], ["completed", null, result]);
+      }
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a touched file loads again, so its settings read the files they come from again", () =>
   Effect.gen(function* () {
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();

@@ -460,7 +460,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     imported = true;
     const built = yield* Effect.suspend(() =>
       Layer.buildWithScope(layerEngine(definitions), scope),
-    ).pipe(Effect.provideContext(services), Effect.exit);
+    ).pipe(
+      // Its own context in place of the caller's, not over it: a step that saves settings reloads
+      // from inside its run, and every run would start holding what that run holds.
+      Effect.setContext(services),
+      Effect.exit,
+    );
     if (Exit.isFailure(built)) yield* Scope.close(scope, Exit.void);
     else engineScope = scope;
     return built;

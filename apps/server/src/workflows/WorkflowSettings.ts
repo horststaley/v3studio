@@ -2,6 +2,7 @@
 // declarations the loaded files made, and the service a client saves through. A save is checked
 // whole before it is kept, so a failed one leaves the last good version in force.
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { IssueScopeRef } from "@t3tools/contracts/issue";
 import type { VcsRemote } from "@t3tools/contracts/vcs";
 import {
   WorkflowSettingsChoices,
@@ -852,14 +853,17 @@ export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(funct
   input: WorkflowSettingsProjectChoicesInput & {
     readonly from: "tracker-labels" | "tracker-states";
   },
+  /** One of the lists the project can use; else the one it does. */
+  at?: IssueScopeRef & { readonly host: string },
 ): Effect.fn.Return<WorkflowSettingsChoices> {
   const projectId = ProjectId.make(input.project);
+  const scope = at === undefined ? issues.projectScope(projectId) : Effect.succeed(at);
   const why = (error: unknown) => ({
     choices: [],
     problem: `The project's tracker could not be read: ${error instanceof Error ? error.message : String(error)}`,
   });
   if (input.from === "tracker-labels") {
-    return yield* issues.projectScope(projectId).pipe(
+    return yield* scope.pipe(
       Effect.flatMap((scope) => issues.candidates(scope)),
       Effect.map((candidates) => ({
         choices: candidates.labels.map((label) => ({ value: label.name, label: label.name })),
@@ -875,7 +879,7 @@ export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(funct
     problem: states.length === 0 ? "The tracker gives no states for this project." : null,
   });
   return yield* Effect.gen(function* () {
-    const own = yield* issues.projectScope(projectId);
+    const own = yield* scope;
     // A project bound to a tracker also lists its git host's issues, whose states are not the
     // ones the loop moves its tickets through; read them from the project's own tracker.
     const listed = yield* issues.list({ state: "all", projectId, host: own.host, limit: 1 });

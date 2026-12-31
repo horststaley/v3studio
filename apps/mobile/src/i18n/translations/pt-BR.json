@@ -2922,6 +2922,9 @@
   "f48963baf9866116": "O servidor não respondeu, então pode ser que já tenha começado. Tente novamente: nunca começa duas vezes.",
   "d90343e006c2e141": "Escolha primeiro o que ainda está vazio.",
   "65b578a13154fdf0": "Primeiro escolha um modelo diferente para cada revisor.",
+  "7fbc2e5eaea20d5f": ["Tickets do GitHub, ", ["repository"]],
+  "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (novo)"],
+  "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6095,6 +6098,8 @@
   "d743243ad5ff03ca": "Escolha um repositório",
   "c62e5f445bd8ead6": "Branch",
   "31fb163ca58b5f8b": "Escolha uma branch",
+  "9b73ee51cf3e448d": "Onde ficam os tickets",
+  "ed1e3b3962f4a5d6": "Escolha uma lista",
   "7c8105edc2547022": "Verificações que precisam passar",
   "2d7d1b0c9cbc05bf": "Diff parcial",
   "fc09b2c29743bc12": "Limpar seleção de linhas",

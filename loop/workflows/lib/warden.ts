@@ -30,6 +30,8 @@ export interface WardenSettings {
     Record<string, ReadonlyArray<{ readonly day: number; readonly usd_micros: number }>>
   > | null;
   readonly builders_change_ci: ReadonlyArray<string> | null;
+  /** It knows where a project's tickets live on a setup's card. An older warden doesn't say. */
+  readonly project_tickets?: boolean;
   readonly gate: {
     /**
      * The fewest reviewers a run may merge with. A warden from before runs named their own answers

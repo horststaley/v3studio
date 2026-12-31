@@ -1,0 +1,53 @@
+[
+  {
+    "name": "tickets-choice",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse"
+    ],
+    "shows": "control:Where its tickets live, V3 Studio, DEMO"
+  },
+  {
+    "name": "tickets-lists",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:Where its tickets live, V3 Studio, DEMO"
+    ],
+    "shows": "control:V3 Studio, GREE (new)"
+  },
+  {
+    "name": "tickets-new",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:Where its tickets live, V3 Studio, DEMO",
+      "control:V3 Studio, GREE (new)"
+    ],
+    "shows": "control:Where its tickets live, V3 Studio, GREE (new)"
+  },
+  {
+    "name": "tickets-github",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:Where its tickets live, V3 Studio, DEMO",
+      "control:GitHub issues, demo/greenhouse",
+      "control:More settings"
+    ],
+    "shows": "control:Ticket state once merged, closed"
+  },
+  {
+    "name": "tickets-card",
+    "press": ["control:Workflows", "Set up demo/linux"],
+    "shows": "Its tickets live in: V3 Studio's own list, with numbers that start with DEMO"
+  }
+]
