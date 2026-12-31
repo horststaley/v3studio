@@ -27,8 +27,8 @@ A box's builder can do that with its own token. The status has the check's name,
 | error   | Couldn't run: … and the reason      | It never began, or stopped before its end; log.txt may say more. Never counts as passed |
 
 - Only the newest commit counts. A newer one takes the place of one that waits, and stops a run of an older one.
-- To have the same commit checked again, take the label off, wait two minutes and put it on again. Or push an empty
-  commit.
+- To have a commit checked again, push an empty commit on top. Taking the label off and putting it on again runs the
+  check again too, but until the service has seen that, the old result still counts, and a ticket may go on with it.
 - Bring the branch level with the main branch before you ask. GitHub builds a pull request merged with the main branch, and
   `x86sim.sh` takes only an app built from the very commit, so once the main branch has moved on, waiting doesn't help.
 - Only the repository's own branches. The label does nothing on a pull request from a fork, which is looked at again
@@ -44,9 +44,9 @@ gh api -H 'Accept: application/vnd.github.raw' 'repos/OWNER/REPO/contents/files/
 ```
 
 The commit is kept by the ref `refs/loop-checks/NAME/NUMBER`, one for each check and pull request, with the name in small
-letters and a `-` for anything but letters and digits. The next run takes its
-place, and it is deleted at the first run after the pull request closed. Whoever can push to the repository can push
-such a ref too: what counts is the status and the commit it links to.
+letters and a `-` for anything but letters and digits. The next run takes its place, and it is deleted at the first run
+after the pull request closed. Whoever can push to the repository can push such a ref too: what counts is the status and
+the commit it links to.
 
 **They are public where the repository is.** The account's name, its home folder, the host's name and the words in `hide`
 are taken out of every text and of the status's words, and packed logs (`.gz`) are unpacked for that. So are ids of the

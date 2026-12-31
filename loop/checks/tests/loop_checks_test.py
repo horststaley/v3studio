@@ -375,6 +375,23 @@ class LoopChecksTests(unittest.TestCase):
         service.step()
         self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run: its label was taken off"))
 
+    def test_a_stop_right_after_a_first_status_still_owes_the_last_one(self):
+        service = self.service()
+        post = service.post
+
+        def stopped(*status):
+            post(*status)
+            sys.exit(0)
+
+        with self.lock.open("w") as held, patch.object(service, "post", side_effect=stopped):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertRaises(SystemExit, service.step)
+        self.assertEqual([state for _, state, _ in self.posted()], ["pending"])
+        service.lock.close()
+        self.pulls(pull(labels=()))
+        self.service().step()
+        self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run: its label was taken off"))
+
     def test_a_damaged_log_is_left_out(self):
         packed = bytearray(gzip.compress(b"a log" * 1000))
         packed[12:16] = b"\xff\xff\xff\xff"

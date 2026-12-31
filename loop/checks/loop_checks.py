@@ -542,6 +542,7 @@ class Service:
                 if entry.get("said") != say:
                     # GitHub may have it even when the answer is lost, so from here on a last status is owed.
                     entry["said"] = ""
+                    self.save()
                     self.post(key, entry["head"], "pending", say, entry.get("page"))
                     entry["said"] = say
             except Trouble as trouble:
