@@ -9,6 +9,7 @@
 #                                             # the same with the image file at PATH of a commit, whose
 #                                             # objects are the pack and whose text has that digest
 #   ./packages.sh installed IMAGE             # the packages an image has, a line each
+#   ./packages.sh starts IMAGE                # whether an image starts as a box does
 #   ./packages.sh images                      # each image built here: its digest name and its size
 #   ./packages.sh remove IMAGE...             # removes images built here
 #   ./packages.sh clean                       # removes what a build that was cut off left
@@ -258,11 +259,15 @@ build_file() {
     die "$reason"
   }
   compare
-  # As a box is started, by its own entrypoint and without a network.
-  podman run --rm --name "$BUILDING-try" --pull=never --network=none --userns=keep-id --user "$(id -u):$(id -g)" \
-    --cap-drop=all --security-opt=no-new-privileges --read-only --timeout=600 "localhost/$BUILDING-new" \
-    /bin/true >&2 || die "the new workspace doesn't start"
+  starts "localhost/$BUILDING-new" || die "the image file makes a workspace that doesn't start"
   finish "localhost/$name:$key"
+}
+
+# Whether an image starts as a box does: by its own entrypoint, without a network. It need have nothing else.
+starts() {
+  podman run --rm --replace --name "$BUILDING-try" --pull=missing --quiet --network=none --userns=keep-id \
+    --user "$(id -u):$(id -g)" --cap-drop=all --security-opt=no-new-privileges --read-only --timeout=600 \
+    "$1" /bin/true >&2
 }
 
 installed() {
@@ -297,6 +302,7 @@ case ${1:-}:$# in
   build:3) build "$2" "$3" ;;
   file:6) build_file "${@:2}" ;;
   installed:2) installed "$2" ;;
+  starts:2) pinned "$2" && starts "$2" ;;
   images:1) images ;;
   remove:*) remove "${@:2}" ;;
   clean:1) clean ;;

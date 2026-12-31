@@ -7,7 +7,7 @@
       "control:Project, Choose a project",
       "control:Greenhouse"
     ],
-    "shows": "control:What is added to the workspace, Tools from Ubuntu"
+    "shows": "control:Added to it, From Ubuntu"
   },
   {
     "name": "image-files",
@@ -16,9 +16,9 @@
       "control:Set up a project",
       "control:Project, Choose a project",
       "control:Greenhouse",
-      "control:What is added to the workspace, Tools from Ubuntu"
+      "control:Added to it, From Ubuntu"
     ],
-    "shows": "control:The file tools/Containerfile"
+    "shows": "control:tools/Containerfile"
   },
   {
     "name": "image-picked",
@@ -27,10 +27,10 @@
       "control:Set up a project",
       "control:Project, Choose a project",
       "control:Greenhouse",
-      "control:What is added to the workspace, Tools from Ubuntu",
-      "control:The file tools/Containerfile"
+      "control:Added to it, From Ubuntu",
+      "control:tools/Containerfile"
     ],
-    "shows": "control:What is added to the workspace, The file tools/Containerfile"
+    "shows": "control:Added to it, tools/Containerfile"
   },
   {
     "name": "image-card",

@@ -140,8 +140,14 @@ test_ "one that can't be built, or doesn't start, leaves the image from before"
 commit < <(good && echo "RUN echo made-up words && false")
 refuses "the image file couldn't be built: "
 commit < <(good && echo "RUN rm /usr/bin/true")
-refuses "the new workspace doesn't start"
+refuses "the image file makes a workspace that doesn't start"
 [[ $("$packages" images | cut -d ' ' -f 1 | sort) == "$(printf '%s\n' "${made[@]}" | sort)" ]] || fail "one is gone"
+
+test_ "one without a tool of Ubuntu's starts too, now and when it is gone back to"
+commit < <(good && echo "RUN rm /usr/bin/dpkg-query")
+build "$standard" || fail "it wasn't built"
+made+=("$(<"$work/image")")
+"$packages" starts "${made[-1]}" || fail "it doesn't start"
 
 test_ "a full disk stops it before it starts"
 commit < <(good)

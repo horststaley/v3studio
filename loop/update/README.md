@@ -183,12 +183,13 @@ with that commit's files, which the server's user takes from the project's folde
   `loop-workspace-rebuild` runs `rebuild` each day at 04:30, which builds each project's own workspace on it
   from the saved list, or from the same image file at the same commit. A project whose build fails keeps what
   it has, and the run says why. One you took back to an older workspace stays there until there is a newer
-  standard one. A project without packages of its own isn't touched.
+  standard one. A project with neither packages nor an image file isn't touched.
 - Images you put in a project's settings by hand count as its new standard ones: `rebuild` adds its packages
-  to them.
+  to them, or builds its image file on them.
 - `images` names those no project uses now or can go back to, with their sizes. `--remove` removes them.
 
-`list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
+`list` prints names, and each project's image file by its path in the repository and its commit. It prints no
+path on the server, no image and no key. Its logs are in `/var/log/v3studio-project`, for the
 server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
 
 ## v3studio-root

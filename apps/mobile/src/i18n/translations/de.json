@@ -1511,10 +1511,9 @@
   "9d1b5fc49478c312": "Wird bei der ersten Ausführung gestartet",
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "af9c8e3ea9b92d8c": "Arbeitsbereich auswählen",
-  "a3c4a84ddcc79f2c": "Was zum Arbeitsbereich hinzukommt",
-  "2394c09dcd3beb61": "Werkzeuge aus Ubuntu",
-  "641f991ee6e3169c": [["file"], ", wie sie jetzt verwendet wird"],
-  "863b4b75d9e2c15d": ["Die Datei ", ["file"]],
+  "2a1f08fa7a4662a3": "Dazu kommt",
+  "fbf746da59da508c": "Aus Ubuntu",
+  "147790947998f83e": [["file"], " (in Verwendung)"],
   "60905071ee02f159": "Werkzeuge",
   "02a71092f364ea98": "Planer",
   "1c218380789bcb33": "Builder",
@@ -2957,6 +2956,9 @@
   "7fbc2e5eaea20d5f": ["GitHub-Tickets, ", ["repository"]],
   "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (neu)"],
   "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
+  "106d04f9e8921b46": "Werkzeuge aus Ubuntu, die du unten auswählst.",
+  "372ed0d527de2e10": ["Gebaut aus ", ["file"], ", wie sie jetzt verwendet wird."],
+  "362669c3ebdf67c6": ["Gebaut aus ", ["file"], " mit den Dateien des neuesten Commits im Branch."],
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [

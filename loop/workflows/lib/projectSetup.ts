@@ -317,6 +317,12 @@ const buildIt = Effect.fn("buildIt")(function* (
           });
           continue;
         }
+        if (said.why.includes(programs.NO_ARCHIVE)) {
+          return missing(
+            "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
+            "Start the setup again later with the same choices.",
+          );
+        }
         // What the file does is for the owner to change. The rest is for the server.
         if (said.why.startsWith("the image file ")) {
           return {
@@ -326,12 +332,6 @@ const buildIt = Effect.fn("buildIt")(function* (
             ),
             choice: "image",
           };
-        }
-        if (said.why.includes(programs.NO_ARCHIVE)) {
-          return missing(
-            "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
-            "Start the setup again later with the same choices.",
-          );
         }
         // Which package it was is for the owner to change. The rest is for the server.
         return /^(?:Ubuntu has no package called |the list: |[a-z0-9][a-z0-9+.-]+: )/.test(said.why)

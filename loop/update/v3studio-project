@@ -309,7 +309,7 @@ go_back() {
   read_settings box saved
   images=$(settings back "$WORK" "$repo") || die "nothing changed"
   for image in $images; do
-    packages installed "$image" </dev/null >/dev/null || die "the image from before, $image, doesn't start; nothing changed"
+    packages starts "$image" </dev/null || die "the image from before, $image, doesn't start; nothing changed"
   done
   moves=true
   find_changed

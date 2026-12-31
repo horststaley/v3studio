@@ -572,6 +572,7 @@ boxes, never as root, once for each image the project's roles have:
 ```sh
 ./packages.sh build STANDARD NAME <list   # STANDARD with the listed packages, as localhost/NAME
 ./packages.sh installed IMAGE             # the packages an image has
+./packages.sh starts IMAGE                # whether an image starts as a box does
 ./packages.sh images                      # the images built here
 ./packages.sh remove IMAGE...             # removes images built here
 ```
@@ -634,9 +635,11 @@ ENV PATH=/opt/tools/bin:$PATH
   only after a new Yes. Files that `.gitattributes` leaves out of archives are there. Submodules and the
   contents of Git LFS files are not.
 - **How it is built:** by `packages.sh file`, as the user that owns the boxes, never as root, once for each
-  different image of the workspace's roles. The build has a network. The box's proxy isn't there yet, so a
-  step that downloads in a stage on `BASE` first runs
-  `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy`.
+  different image of the workspace's roles. The build's network is the open one of that user on the server,
+  not the box's sites. So it also reaches what the server itself reaches, such as the cloud's metadata address
+  and the owner's private network. That is taken as trusted, because the commit is on the branch finished
+  changes merge into and its image file has the owner's Yes. The box's proxy isn't there yet, so a step that
+  downloads in a stage on `BASE` first runs `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy`.
 - **Tried before it counts,** as with packages: started as a box is, by its own entrypoint and with no
   network. A build that fails, is refused or is cut off leaves the project on the image it had.
 - **Limits:** 25 GiB of free disk, two hours for each image, one build at a time. The packages' 6 GiB and one

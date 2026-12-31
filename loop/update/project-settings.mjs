@@ -381,7 +381,7 @@ const unused = ({ box, saved }, images) => {
   return images.filter((image) => !kept.has(image.split(" ")[0]));
 };
 
-/** What a project can pick, and what the ones set up already have. No path, key or image. */
+/** What a project can pick, and what the ones set up already have. No key, no image, and no path on this server. */
 const list = ({ warden, box, proxy, saved, snapshot }) => {
   const workspaces = workspacesOf(box, saved);
   const reach = (allowlist) => [

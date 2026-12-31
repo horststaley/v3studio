@@ -1483,10 +1483,9 @@
   "9d1b5fc49478c312": "Startas av den första körningen",
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "af9c8e3ea9b92d8c": "Välj en arbetsyta",
-  "a3c4a84ddcc79f2c": "Vad som läggs till i arbetsytan",
-  "2394c09dcd3beb61": "Verktyg från Ubuntu",
-  "641f991ee6e3169c": [["file"], ", som den används nu"],
-  "863b4b75d9e2c15d": ["Filen ", ["file"]],
+  "2a1f08fa7a4662a3": "Läggs till",
+  "fbf746da59da508c": "Från Ubuntu",
+  "147790947998f83e": [["file"], " (används)"],
   "60905071ee02f159": "Verktyg",
   "02a71092f364ea98": "Planerare",
   "1c218380789bcb33": "Byggare",
@@ -2923,6 +2922,9 @@
   "7fbc2e5eaea20d5f": ["GitHub-ärenden, ", ["repository"]],
   "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (ny)"],
   "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
+  "106d04f9e8921b46": "Verktyg från Ubuntu, som du väljer nedan.",
+  "372ed0d527de2e10": ["Byggs från ", ["file"], ", som den används nu."],
+  "362669c3ebdf67c6": ["Byggs från ", ["file"], ", med filerna från grenens senaste commit."],
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [

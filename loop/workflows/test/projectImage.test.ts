@@ -313,6 +313,20 @@ describe("setting up a project with an image file of its own", () => {
       },
     ],
     [
+      "the image file makes a workspace that doesn't start",
+      {
+        choice: "image",
+        text: "It couldn't be built. The image file makes a workspace that doesn't start.",
+      },
+    ],
+    [
+      "the image file couldn't be built: it took longer than 120 minutes: Ubuntu's archive couldn't be read",
+      {
+        choice: undefined,
+        text: "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
+      },
+    ],
+    [
       "the disk has too little room: this build needs 25 GiB free, and 2 GiB are free",
       {
         choice: undefined,

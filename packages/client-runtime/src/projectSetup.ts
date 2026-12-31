@@ -750,6 +750,26 @@ const ticketsText = (
     : resolve(msg`V3 Studio, ${{ prefix: scope }}`);
 };
 
+/** What the image file picked means, with its whole path, which a phone's row may cut. */
+const imageHelp = (
+  proposal: ProjectProposal,
+  picked: ProjectSetupImage | null | undefined,
+  resolve: M,
+): string => {
+  const proposed = proposal.choices.image;
+  const why =
+    (picked ? imageKey(picked) : null) === (proposed?.value ? imageKey(proposed.value) : null)
+      ? (proposed?.why ?? "")
+      : "";
+  if (!picked) return why === "" ? resolve(msg("Tools from Ubuntu, picked below.")) : why;
+  const built = imageIn(proposal, picked)?.inUse
+    ? resolve(msg`Built from ${{ file: picked.path }}, as it is in use now.`)
+    : resolve(
+        msg`Built from ${{ file: picked.path }}, with the files of the branch's newest commit.`,
+      );
+  return `${built} ${why}`.trim();
+};
+
 /** The choices as rows, but for the project and what it may spend, which have controls of their own. */
 export function projectSetupForm(
   proposal: ProjectProposal,
@@ -829,16 +849,15 @@ export function projectSetupForm(
         : [
             row(
               "image",
-              resolve(msg("What is added to the workspace")),
+              resolve(msg("Added to it")),
               {
                 kind: "choice",
+                help: imageHelp(proposal, values.image, resolve),
                 options: [
-                  { value: TOOLS, label: resolve(msg("Tools from Ubuntu")) },
+                  { value: TOOLS, label: resolve(msg("From Ubuntu")) },
                   ...lists.images.map(({ inUse, ...image }) => ({
                     value: imageKey(image),
-                    label: inUse
-                      ? resolve(msg`${{ file: image.path }}, as it is in use now`)
-                      : resolve(msg`The file ${{ file: image.path }}`),
+                    label: inUse ? resolve(msg`${{ file: image.path }} (in use)`) : image.path,
                   })),
                 ],
               },

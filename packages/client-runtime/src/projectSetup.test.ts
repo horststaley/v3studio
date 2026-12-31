@@ -753,15 +753,29 @@ describe("a project's tools", () => {
     const values = setupValues(offered, { edits: {} });
     const row = projectSetupForm(offered, values, mSource).first.at(-1);
     expect(row?.field.options?.map(({ label }) => label)).toEqual([
-      "Tools from Ubuntu",
-      "loop/Containerfile, as it is in use now",
-      "The file loop/Containerfile",
+      "From Ubuntu",
+      "loop/Containerfile (in use)",
+      "loop/Containerfile",
     ]);
     const [tools, now, newest] = row?.field.options?.map(({ value }) => value) ?? [];
     expect(row?.value).toBe(newest);
     expect(setupEdit(offered, "image", newest ?? null)).toEqual({ image: FILE });
     expect(setupEdit(offered, "image", now ?? null)).toEqual({ image: NOW });
     expect(completeSetupChoices(offered, values)?.image).toEqual(FILE);
+
+    // The line below says what the pick means, and the proposal's reason only for what it proposed.
+    const helpOf = (from: ProjectProposal, image: typeof FILE | null) =>
+      projectSetupForm(from, { ...values, image }, mSource).first.find(
+        ({ choice }) => choice === "image",
+      )?.field.help;
+    const why = offered.choices.image?.why;
+    expect(helpOf(offered, FILE)).toBe(
+      `Built from loop/Containerfile, with the files of the branch's newest commit. ${why}`,
+    );
+    expect(helpOf(offered, NOW)).toBe("Built from loop/Containerfile, as it is in use now.");
+    expect(helpOf(offered, null)).toBe("Tools from Ubuntu, picked below.");
+    expect(helpOf(withFile(null), null)).toBe(why);
+    expect(helpOf(withFile(null), FILE)).not.toContain(why);
 
     const none = setupEdit(offered, "image", tools ?? null);
     expect(none).toEqual({ image: null });
