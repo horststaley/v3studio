@@ -19,7 +19,7 @@ A box's builder can do that with its own token. The status has the check's name,
 
 | Status  | Its words                           | What it means                                                                           |
 | ------- | ----------------------------------- | --------------------------------------------------------------------------------------- |
-| pending | Waiting for the test machine: …     | Another run is going, GitHub hasn't built the app yet, or the machine has no room       |
+| pending | Waiting for the test machine: …     | Another run is going, GitHub has no app of the commit, or the machine has no room       |
 | pending | Running on the test machine since … |                                                                                         |
 | success | Passed in 31 min                    | The command ended with 0 and left the file that says it came to its end                 |
 | failure | Failed in 31 min                    | The same, with 1                                                                        |
@@ -29,12 +29,14 @@ A box's builder can do that with its own token. The status has the check's name,
 - Only the newest commit counts. A newer one takes the place of one that waits, and stops a run of an older one.
 - To have the same commit checked again, take the label off, wait two minutes and put it on again. Or push an empty
   commit.
+- Bring the branch level with the main branch before you ask. GitHub builds a pull request merged with the main branch, and
+  `x86sim.sh` takes only an app built from the very commit, so once the main branch has moved on, waiting doesn't help.
 - Only the repository's own branches. The label does nothing on a pull request from a fork, which is looked at again
   right before the run.
 
-**Its files.** The status links to a page on GitHub with `result.txt`, the command's output in `log.txt`, and the run's
-logs and pictures in `files/`. They are one commit in the repository, which no branch has. The link ends with its id, so
-in a box, whose git and `gh` reach GitHub:
+**Its files.** Once the command has run, the status links to a page on GitHub, also while it waits to be run again. The page
+has `result.txt`, the command's output in `log.txt`, and the run's logs and pictures in `files/`. They are one commit in
+the repository, which no branch has. The link ends with its id, so in a box, whose git and `gh` reach GitHub:
 
 ```sh
 git fetch origin COMMIT && git show --stat COMMIT && git show COMMIT:files/results.txt
@@ -79,15 +81,16 @@ When the machine has no room, or the app is never built, one of the two gives up
   on the pull request say "CI didn't finish in time. x86Sim: Waiting for the test machine: too little memory, disk or
   processors are free". The service goes on, and a result it posts later stays on the pull request for whoever starts the
   ticket again.
-- **The service, with 180 looks,** which are 6 hours. After its 4 it posts "Couldn't run in 4 hours: too little memory, disk
+- **The service, with 180 looks,** which are 6 hours. After its 4 it posts "Couldn't run in 4 h: too little memory, disk
   or processors are free", which goes back to the builder like any failed check.
 
 Set 180 looks where the machine is often busy.
 
 Tell the project's builder in its brief when to ask, for example:
 
-> When you change the iPhone app, put the label `loop-check:x86Sim` on your pull request once it is open. If that check
-> says "Couldn't run", read its log.txt: if your change isn't the reason, push an empty commit to have it tried again.
+> When you change the iPhone app, merge the main branch into yours, push, and put the label `loop-check:x86Sim` on your
+> pull request. If that check says "Couldn't run", read its log.txt: if your change isn't the reason, push an empty commit
+> to have it tried again.
 
 To have a merge need the check always, name it in the repository's rules or in the warden's `required_checks`. Then every
 pull request has to carry the label.

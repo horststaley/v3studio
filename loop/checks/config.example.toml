@@ -17,5 +17,5 @@ finished = "status.txt"
 lock = "~/.local/share/corncob-simulators/lock"
 
 [check.later]
-3 = "GitHub has no app of this commit yet"
+3 = "GitHub has no app built from this very commit (yet)"
 4 = "too little memory, disk or processors are free"

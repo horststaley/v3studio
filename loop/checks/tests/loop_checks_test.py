@@ -190,6 +190,9 @@ class LoopChecksTests(unittest.TestCase):
         self.does("no-app")
         service = self.ran()
         self.assertEqual(self.posted()[-1], (A, "pending", "Waiting for Newton: GitHub has no app of this commit yet"))
+        self.assertIn("Merge the main branch", self.files()["log.txt"])
+        commit = git(self.remote, "rev-parse", "refs/loop-checks/phones/7")
+        self.assertEqual(self.link(), f"https://github.com/{REPO}/tree/{commit}")
         service.step()
         self.assertEqual(len(self.lines("started")), 1)
         self.does("no-room")
@@ -198,7 +201,11 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.posted()[-1], (A, "pending", "Waiting for Newton: too little memory is free"))
         service.asked[KEY].update(next=0, trying=time.time() - 3700)
         self.ran(service)
-        self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run in 1 hours: too little memory is free"))
+        self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run in 1 h: too little memory is free"))
+        self.assertIn("No room", self.files()["log.txt"])
+        commit = git(self.remote, "rev-parse", "refs/loop-checks/phones/7")
+        self.assertEqual(self.link(), f"https://github.com/{REPO}/tree/{commit}")
+        self.assertEqual(list((self.state / "loop-checks/runs").iterdir()), [])
 
     def test_waits_for_the_tools_own_lock(self):
         with self.lock.open("w") as held:
@@ -332,6 +339,18 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run: its label was taken off"))
         service.step()
         self.assertEqual(len(self.posted()), 2)
+
+    def test_a_commit_asked_for_again_while_github_takes_no_status_gets_its_last_one(self):
+        self.does("hang")
+        service = self.service()
+        service.step()
+        self.until_started()
+        with patch.object(service, "post", side_effect=checks.Trouble("down")):
+            for asked in pull(labels=()), pull(), pull(labels=()):
+                self.pulls(asked)
+                service.step()
+        service.step()
+        self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run: its label was taken off"))
 
     def test_a_damaged_log_is_left_out(self):
         packed = bytearray(gzip.compress(b"a log" * 1000))

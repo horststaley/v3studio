@@ -137,6 +137,8 @@ describe("ciOf", () => {
       waiting: ["Phones: Asked for, and not taken up yet"],
     });
     expect(ciOf(A, lint, [{ context: "Phones", state: "success" }], labels).state).toBe("passing");
+    // Anyone who may label can write anything: only a check's name is one.
+    expect(ciOf(A, lint, [], ["loop-check:@someone", "loop-check:[a](b)"]).state).toBe("passing");
     expect(ciOf(A, lint, [{ context: "Phones", state: "error" }], labels).state).toBe("failing");
   });
   it("leaves the warden's loop/gate out of CI", () => {

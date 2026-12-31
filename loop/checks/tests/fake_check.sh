@@ -10,7 +10,7 @@ case $(cat "$WORLD/does") in
   fail) echo "a step failed" > "$out/results.txt"; echo 1 > "$out/status.txt"; exit 1 ;;
   cut) exit 1 ;;
   half) exit 0 ;;
-  no-app) exit 3 ;;
-  no-room) exit 4 ;;
+  no-app) echo "Merge the main branch"; exit 3 ;;
+  no-room) echo "No room"; exit 4 ;;
   hang) sleep 600 & wait ;;
 esac

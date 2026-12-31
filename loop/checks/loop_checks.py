@@ -411,7 +411,7 @@ class Service:
             self.run.stop()
             shutil.rmtree(self.run.folder, ignore_errors=True)
             self.run = None
-        if "said" in entry and not entry.get("done"):
+        if ("said" in entry or "result" in entry) and not entry.get("done"):
             state, words = entry.get("result", ("error", f"Couldn't run: {why}"))
             owed = {"key": key, "head": entry["head"], "state": state, "words": words, "link": entry.get("link")}
             self.owed.append({**owed, "since": time.time()})
@@ -420,7 +420,7 @@ class Service:
     def later(self, key, why, seconds):
         entry, check = self.asked[key], self.check_of(key)
         if time.time() - entry["trying"] > check.wait_hours * 3600:
-            entry["result"] = ["error", f"Couldn't run in {check.wait_hours:g} hours: {why}"]
+            entry["result"] = ["error", f"Couldn't run in {check.wait_hours:g} h: {why}"]
         else:
             entry["next"] = time.time() + seconds
             entry["say"] = f"Waiting for {self.settings.machine}: {why}"
@@ -436,6 +436,7 @@ class Service:
         entry, check = self.asked[key], self.check_of(key)
         number = int(key.rpartition(" ")[2])
         entry.setdefault("trying", time.time())
+        entry.pop("page", None)
         if entry["tries"] >= TRIES:
             entry["result"] = ["error", f"Couldn't run: it was cut short {TRIES} times"]
             return
@@ -484,8 +485,13 @@ class Service:
         self.run = None
         if state is None:
             entry["tries"] = 0
-            shutil.rmtree(run.folder, ignore_errors=True)
             self.later(run.key, words, AGAIN)
+            if "result" not in entry:
+                # Its own words may tell what the exit status can't, such as that waiting won't help.
+                try:
+                    entry["page"] = self.send(run.key, entry["head"], entry["say"], run.folder)
+                except Exception as trouble:
+                    log(f"{run.key}: its files could not be sent: {trouble}")
         else:
             entry["result"] = [state, words]
         self.save()
@@ -511,7 +517,9 @@ class Service:
                     entry["say"] = f"Waiting for {self.settings.machine}: another check is running there"
                 say = entry.get("say", f"Waiting for {self.settings.machine}")
                 if entry.get("said") != say:
-                    self.post(key, entry["head"], "pending", say)
+                    # GitHub may have it even when the answer is lost, so from here on a last status is owed.
+                    entry["said"] = ""
+                    self.post(key, entry["head"], "pending", say, entry.get("page"))
                     entry["said"] = say
             except Trouble as trouble:
                 log(f"{key}: {trouble}")

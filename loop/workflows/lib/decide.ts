@@ -98,7 +98,7 @@ export interface CommitStatus {
 }
 
 /** A PR's label that asks one of the owner's machines for the check it names: see `loop/checks`. */
-const ASKS_CHECK = "loop-check:";
+const ASKS_CHECK = /^loop-check:([A-Za-z0-9][A-Za-z0-9 ._-]{0,37})$/;
 
 // Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
 const PASSED = new Set(["success", "neutral", "skipped"]);
@@ -137,8 +137,7 @@ export const ciOf = (
       .filter((status) => status.state === "pending")
       .map(({ context, description }) => (description ? `${context}: ${description}` : context)),
     ...labels
-      .filter((label) => label.startsWith(ASKS_CHECK))
-      .map((label) => label.slice(ASKS_CHECK.length))
+      .flatMap((label) => ASKS_CHECK.exec(label)?.[1] ?? [])
       .filter((name) => !counted.some((status) => status.context === name))
       .map((name) => `${name}: Asked for, and not taken up yet`),
   ];
