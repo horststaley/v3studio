@@ -414,29 +414,23 @@ const projectName = (ctx: Proving, name: string) => `loop ${ctx.runId} ${name}`;
 /**
  * Finds on Aristotle the proof the step `name` may have started, sending nothing: a new project
  * by its name, or a continued one's task that wasn't there before, which `aristotle tasks` lists
- * once Aristotle has taken the prompt. Where neither shows, it can't tell. In a project the
- * settings name, the owner may start one meanwhile: only one that names the commit is the run's.
+ * once Aristotle has taken the prompt. Where neither shows, it can't tell. Nor can it in a project
+ * the settings name, where the owner may start one meanwhile, and nothing says whose a task is.
  */
-const lookFor = Effect.fn("lookFor")(function* (
-  ctx: Proving,
-  name: string,
-  plan: Plan,
-  head: string,
-) {
+const lookFor = Effect.fn("lookFor")(function* (ctx: Proving, name: string, plan: Plan) {
   if (plan.kind === "fresh") {
     return yield* aristotle.findByName(ctx.config, projectName(ctx, name));
   }
-  const tasks = yield* aristotle.tasksOf(ctx.config, plan.earlier.project);
-  const [task, ...others] = (tasks ?? []).filter(({ id }) => !plan.before.tasks.includes(id));
+  if (plan.named !== undefined) return { state: "unknown" } as const;
+  const ids = yield* aristotle.taskIds(ctx.config, plan.earlier.project);
+  const [task, ...others] = (ids ?? []).filter((id) => !plan.before.tasks.includes(id));
   // With more than one new, the owner sent something there too: the run can't tell which is its own.
-  return task === undefined ||
-    others.length > 0 ||
-    (plan.named !== undefined && !task.about.includes(head))
+  return task === undefined || others.length > 0
     ? ({ state: "unknown" } as const)
     : ({
         state: "started",
         project: plan.earlier.project,
-        task: task.id,
+        task,
         files: { kind: "unsure" },
         url: plan.earlier.url,
       } as const);
@@ -696,7 +690,7 @@ const send = Effect.fn("send")(function* (
   plan: Plan,
 ) {
   const noted = store.entry(keys.proofStarts(ctx.runId), Schema.Array(Schema.String));
-  const found = () => lookFor(ctx, name, plan, job.head);
+  const found = () => lookFor(ctx, name, plan);
   const before = Option.getOrElse(yield* noted.get, (): ReadonlyArray<string> => []);
   if (before.includes(name)) return yield* found();
   const gathered = yield* gather(ctx, job, offer, changed, plan);
@@ -1114,7 +1108,8 @@ const runs = Effect.fn("runs")(function* (
       begun(send(ctx, stepName, job, offer, changed, to)),
     );
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
-    for (let look = 1; look <= LOOKS && started.state === "unknown"; look++) {
+    const looks = to.kind === "continue" && to.named !== undefined ? 0 : LOOKS;
+    for (let look = 1; look <= looks && started.state === "unknown"; look++) {
       yield* sleep(`${stepName}/look/${look}/wait`, pause(LOOK_WAIT), {
         label: { title: "Waiting before looking again", ...inProof, ...kept },
       });
@@ -1124,7 +1119,7 @@ const runs = Effect.fn("runs")(function* (
           returns: ProofStarted,
           label: { title: "Looking for it on Aristotle", ...asks },
         },
-        begun(lookFor(ctx, stepName, to, head)),
+        begun(lookFor(ctx, stepName, to)),
       );
     }
     return started;

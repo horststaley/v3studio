@@ -145,6 +145,8 @@ export class GitHubState {
   changed: Array<string> = ["a.ts"];
   /** Whether GitHub leaves files out of a commit's list of them, as of a very large repository. */
   cutTree = false;
+  /** The branches at the base commit. */
+  bases: Array<string> = ["main"];
   /** Each file's text, the same at every commit. */
   readonly files = new Map<string, string>();
   /** The commit each read of a file's text asked for, so a test can check it read the right one. */
@@ -723,8 +725,9 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
           .map((filename) => ({ filename, status: "modified" })),
       );
     }
-    if (path === "/git/ref/heads/main") {
-      return send(200, { ref: "refs/heads/main", object: { type: "commit", sha: BASE } });
+    const branch = state.bases.find((name) => path === `/git/ref/heads/${name}`);
+    if (branch !== undefined) {
+      return send(200, { ref: `refs/heads/${branch}`, object: { type: "commit", sha: BASE } });
     }
     match = /^\/git\/trees\/([^/]+)$/.exec(path);
     if (match !== null) {

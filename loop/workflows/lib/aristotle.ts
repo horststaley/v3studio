@@ -464,12 +464,12 @@ export const findByName = (config: AristotleConfig, name: string) =>
   });
 
 /**
- * The tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle has taken
- * it, each with what it says of that; null when it doesn't list them, as while it moves a project.
+ * The ids of the tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle
+ * has taken it; null when it doesn't list them, as while Aristotle moves a project.
  */
-export const tasksOf = (config: AristotleConfig, project: string) =>
+export const taskIds = (config: AristotleConfig, project: string) =>
   attempt(async (signal) => {
-    const listed: Array<{ readonly id: string; readonly about: string }> = [];
+    const ids: Array<string> = [];
     let page: string | null = null;
     for (let read = 0; read < TASK_PAGES; read++) {
       const exit = await exec(
@@ -481,24 +481,15 @@ export const tasksOf = (config: AristotleConfig, project: string) =>
       const reply = json(exit);
       const tasks = field(reply, "tasks");
       if (exit.code !== 0 || !Array.isArray(tasks)) return null;
-      listed.push(
-        ...tasks
-          .map((task) => ({
-            id: text(field(task, "agent_task_id")),
-            about: text(field(task, "description")),
-          }))
-          .filter(({ id }) => id !== ""),
+      ids.push(
+        ...tasks.map((task) => text(field(task, "agent_task_id"))).filter((id) => id !== ""),
       );
       page = text(field(reply, "pagination_key")) || null;
-      if (page === null) return listed;
+      if (page === null) return ids;
     }
     // More pages than it reads: it can't tell every task apart.
     return null;
   });
-
-/** ...and their ids alone. */
-export const taskIds = (config: AristotleConfig, project: string) =>
-  Effect.map(tasksOf(config, project), (tasks) => tasks?.map(({ id }) => id) ?? null);
 
 /** What `aristotle properties` lists, every page of it, or null. It only reads. */
 const declarationsOf = async (

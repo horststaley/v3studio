@@ -723,6 +723,9 @@ const folderChoices = async (
     ).catch(() => null);
     if (tree === null) return none(`GitHub didn't list the files of ${repo} just now.`);
     const folders = codeFolders(Object.keys(tree.files));
+    if (folders.length === 0 && tree.cut) {
+      return none("The repository is too large to list whole, and what was listed has no code.");
+    }
     if (folders.length === 0) {
       return none(`${repo} has no C, C++, Rust or Verilog code on ${base}.`);
     }

@@ -76,7 +76,6 @@ const underWay = (task) => task.script.underWay ?? "IN_PROGRESS";
 const taskJson = (task, status) => ({
   agent_task_id: task.id,
   project_id: task.project,
-  description: task.prompt,
   status,
   last_updated_at: task.updated,
   // One an answer set going again keeps its last closing reply for a while.

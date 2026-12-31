@@ -527,6 +527,8 @@ describe("picking a code folder and its Aristotle project", () => {
       state: Awaited<ReturnType<typeof fakeGitHub>>["state"],
     ) => Promise<void>,
     fake: Omit<Parameters<typeof installAristotle>[1], "script"> = {},
+    // Each list is kept for a minute, by its branch.
+    base = "main",
   ) {
     const github = yield* Effect.acquireRelease(Effect.promise(fakeGitHub), (made) =>
       Effect.sync(made.close),
@@ -539,7 +541,7 @@ describe("picking a code folder and its Aristotle project", () => {
     settingsWith({ repo: REPO }, {}, { aristotle: config, github: github.config });
     const values = {
       shared: {},
-      entries: { example: { on: true, values: { repo: REPO, base: "main" } } },
+      entries: { example: { on: true, values: { repo: REPO, base } } },
     };
     yield* Effect.promise(() =>
       use(
@@ -566,6 +568,30 @@ describe("picking a code folder and its Aristotle project", () => {
       expect((await ask("folders", " NET")).choices.map(({ value }) => value)).toEqual(["src/net"]);
       // One list serves every letter typed.
       expect(state.calls.filter((call) => call.includes("/git/trees/"))).toHaveLength(1);
+    }),
+  );
+
+  it.live("says a repository has no code only where GitHub lists all of it", () =>
+    Effect.gen(function* () {
+      const said = (base: string, cut: boolean) =>
+        picking(
+          async (ask, state) => {
+            state.files.set("docs/a.md", "x");
+            state.cutTree = cut;
+            state.bases = [base];
+            const { choices, problem } = await ask("folders");
+            expect(choices).toEqual([]);
+            expect(problem).toBe(
+              cut
+                ? "The repository is too large to list whole, and what was listed has no code."
+                : `${REPO} has no C, C++, Rust or Verilog code on ${base}.`,
+            );
+          },
+          {},
+          base,
+        );
+      yield* said("whole", false);
+      yield* said("part", true);
     }),
   );
 

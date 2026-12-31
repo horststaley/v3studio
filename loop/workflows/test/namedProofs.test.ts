@@ -421,17 +421,14 @@ describe("a send into a named project whose reply was lost", () => {
       }),
     );
 
-  it("is found by the commit its task names", async () => {
-    const ended = await lost(true);
+  it.each([
+    ["though it arrived", true],
+    ["and never counts a run its owner started there meanwhile", "theirs"],
+  ] as const)("asks the owner at once, %s", async (_, whose) => {
+    const ended = await lost(whose);
     expect(ended.run.status).toBe("completed");
     expect(sends(ended.world)).toHaveLength(1);
-    expect(card(ended.world, `merge/${H1}`).title).toContain("1 proved");
-  });
-
-  it("never counts a run its owner started there meanwhile", async () => {
-    const ended = await lost("theirs");
-    expect(ended.run.status).toBe("completed");
-    expect(sends(ended.world)).toHaveLength(1);
+    expect(steps(ended).filter((name) => name.includes("/look/"))).toEqual([]);
     expect(card(ended.world, "proof/1/lost").title).toContain("Send it again?");
     expect(card(ended.world, `merge/${H1}`).title).toContain("No proof: ");
     expect(comments(ended.world)).toEqual([]);

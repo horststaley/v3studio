@@ -268,10 +268,9 @@ of the run's own. With none named, nothing changes.
   result any more, as the project holds both: the merge question says there is no proof and why.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing
   goes, and it looks again; the owner is asked again only if what the card showed changed.
-- After a send whose reply was lost, a new run there is taken for the loop's only if what Aristotle
-  lists of it names the commit, as the owner may have started one meanwhile. Else the owner is asked, as
-  always for a conversation project, which lists no new task when it goes on. If they say to send it
-  again, that one starts a new project, as the run can't tell what the named one holds.
+- After a send whose reply was lost, the owner is asked at once: nothing on Aristotle says whether a new
+  run there is the loop's or one the owner started meanwhile. If they say to send it again, that one
+  starts a new project, as the run can't tell what the named one holds.
 
 ### Runs a ticket asks for
 
