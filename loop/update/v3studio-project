@@ -112,13 +112,24 @@ packages() {
   [[ -n $BOX_USER ]] || die "$CONFIG names no BOX_USER, so there is nobody to build a workspace"
   as_box bash "$LIB/packages.sh" "$@"
 }
+# The files of a commit in a project's clone, as a pack of git's. The clone is the server user's, so that user
+# makes it; packages.sh finds out itself whether it holds that commit.
+pack() {
+  as_server git -C "$1" rev-list --objects --no-walk "$2" </dev/null | as_server git -C "$1" pack-objects --quiet --stdout
+}
 # Builds what `wanted` lists, tries each, and notes it for `plan` or `switch`. One built already isn't
 # built again. It fails if one did, after the others.
 build_wanted() {
-  local image name made failed=0
-  while read -r image name <&3; do
+  local image name commit sum path checkout made failed=0
+  local -a how
+  while read -r image name commit sum path checkout <&3; do
     say "Building the workspace $name"
-    if made=$(packages build "$image" "$name" <"$WORK/packages/$name"); then
+    how=(build "$image" "$name")
+    if [[ -n $commit ]]; then
+      how=(file "$image" "$name" "$commit" "$sum" "$path")
+      pack "$checkout" "$commit" >"$WORK/packages/$name" || say "$checkout gives no files for $commit"
+    fi
+    if made=$(packages "${how[@]}" <"$WORK/packages/$name"); then
       printf '%s %s %s\n' "$image" "$name" "$made" >>"$WORK/built"
     else
       failed=1

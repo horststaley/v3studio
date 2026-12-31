@@ -581,7 +581,8 @@ boxes, never as root, once for each image the project's roles have:
   it is a word of apt's, since apt takes `gcc-` or `xvfb+` for an order to remove or add.
 - **Where they come from:** `main` and `universe` of Ubuntu 24.04, as the archive was at
   `UBUNTU_SNAPSHOT` in `image/browser/pins`. apt checks each package against Ubuntu's signed index. Other
-  archives, npm, pip, downloads and services that run as root are not for this.
+  archives, npm, pip, downloads and services that run as root are not for this. A project that needs those,
+  but for the services, brings an image file.
 - **A short outage of the archive** is waited out: apt tries each failed download again for about five minutes,
   here and in the browser's and the dispatcher's images. After that an image's build ends with apt's own
   error. `packages.sh` says that the archive couldn't be read, and the setup in V3 Studio builds the
@@ -598,6 +599,54 @@ boxes, never as root, once for each image the project's roles have:
 
 The images take `loop-agent`'s disk, so look now and then for those no project uses:
 `sudo v3studio-project images`, and with `--remove` they go.
+
+### A project's own image file
+
+A project that needs more than Ubuntu's packages, such as a newer compiler or sources its build would
+download, can bring an image file in its own repository: `loop/Containerfile`, or one of another name you
+pick in the setup. It is built in place of the packages. A small one:
+
+```dockerfile
+ARG BASE
+
+# Built once for all roles, since it doesn't start from the workspace.
+FROM docker.io/library/ubuntu:24.04 AS tools
+COPY loop/build-tools.sh /src/
+RUN /src/build-tools.sh /opt/tools
+
+FROM ${BASE}
+COPY --from=tools /opt/tools /opt/tools
+ENV PATH=/opt/tools/bin:$PATH
+```
+
+- **It ends on the workspace.** The build passes the standard image in as `BASE`, and the last stage starts
+  from it. `UBUNTU_SNAPSHOT` is passed too, for a file that adds packages of Ubuntu's as the images above do.
+- **What has to stay:** the relay as the entrypoint and all of `/usr/local/libexec/loop-box`, Claude Code's
+  managed settings and instructions in `/etc/claude-code`, `/etc/gitconfig`, `/usr/local/etc/npmrc`, and each
+  variable of the standard image but `PATH`. New variables that git, npm or Claude Code read as settings
+  (`GIT_…`, `NPM_CONFIG_…`, `CLAUDE_…`, `ANTHROPIC_…`) aren't taken either. After the build `packages.sh`
+  compares the two images, with the standard one's own tools. If a part differs, it refuses the new one and
+  names the part. It doesn't put parts back: the file's author should know that a line does nothing.
+- **From the commit you agreed to.** The setup's card shows the file's text and the commit, which is on the
+  branch finished changes merge into. The build gets the files of that commit as git's own objects, which git
+  names by what is in them, and checks the file's text against the one on the card. A later commit is built
+  only after a new Yes. Files that `.gitattributes` leaves out of archives are there. Submodules and the
+  contents of Git LFS files are not.
+- **How it is built:** by `packages.sh file`, as the user that owns the boxes, never as root, once for each
+  different image of the workspace's roles. The build has a network. The box's proxy isn't there yet, so a
+  step that downloads in a stage on `BASE` first runs
+  `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy`.
+- **Tried before it counts,** as with packages: started as a box is, by its own entrypoint and with no
+  network. A build that fails, is refused or is cut off leaves the project on the image it had.
+- **Limits:** 25 GiB of free disk, two hours for each image, one build at a time. The packages' 6 GiB and one
+  hour don't hold for this. Measured in December 2026 with 8 jobs: g++ 16.2 from source took 6 minutes and
+  8 GB, a cross toolchain for the N64 (binutils, gcc, newlib) 3 minutes and 4 GB, and Boost 1.90 a minute and
+  2 GB. That is 11 minutes, or about an hour with one job, and podman writes each layer twice.
+- **Layers** are kept from one role's image to the next, so a stage that doesn't start from `BASE` runs once,
+  and go when the build is over. An image that such a stage starts from stays in podman's store until you
+  remove it.
+
+A box runs nothing as root and can't download at will, so what the file puts in is all there is.
 
 ## The box's checkout
 
@@ -916,6 +965,10 @@ config in a test folder:
   `df`), a build killed midway, the same list again, and removal. Then the workspace of `tests/gtk-app`, a
   small app in C with GTK, whose tests run in it as in a box: no network, an X server and a session bus of
   its own, and the address and leak sanitizers. With an image named by its digest it does so on that one.
+- `tests/image-file.sh`, on the images `image` builds: a small project's own image file, for a builder, a
+  reviewer and a dispatcher, started as a box is. Files that change each part that has to stay, one that
+  doesn't end on the workspace, one that fails, one whose image doesn't start, a full disk (a stand-in `df`),
+  another commit's files and another text than agreed to. None leaves an image.
 - `tests/archive.sh`, by itself: the dispatcher's image and a workspace, built with rootless podman while a
   stand-in for Ubuntu's archive (`tests/archive.py`) answers 503 or drops each connection for a minute, once
   for the index and once for the packages, and then passes on what the real one says. With one that never

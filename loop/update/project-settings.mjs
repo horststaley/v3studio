@@ -1,6 +1,6 @@
 // Changes copies of the loop's settings for v3studio-project (README.md): adds a project, and keeps each
-// project's own workspace: the standard one it was made from, the Ubuntu packages added, and the one it
-// had before. FOLDER holds the copies, and what changes goes to FOLDER/new.
+// project's own workspace: the standard one it was made from, the Ubuntu packages added or the project's
+// own image file, and the one it had before. FOLDER holds the copies, and what changes goes to FOLDER/new.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -86,18 +86,41 @@ const imageName = (repo) => {
 };
 
 const PACKAGE = /^[a-z0-9][a-z0-9+.-]{1,99}$/;
+const PART = "(?!\\.{1,2}(?:/|$)|-)[A-Za-z0-9._-]+";
+const FILE = new RegExp(`^${PART}(?:/${PART})*$`);
+
+/** Whether a workspace is made of more than its standard one. */
+const adds = ({ packages, image }) => packages.length > 0 || image !== undefined;
+
+/** An image file as it is kept: where it is, and its text by its digest. */
+const imageOf = ({ path, commit, text }) => {
+  if (!FILE.test(path) || !/^[0-9a-f]{40}$/.test(commit) || typeof text !== "string")
+    throw new Refusal("The image file isn't one in a commit.");
+  return { path, commit, sha256: NodeCrypto.createHash("sha256").update(text).digest("hex") };
+};
 
 /** What a project's own workspace is to be made of; undefined when it is so already, or needs no build. */
-const wantedFor = ({ box, saved }, { repo, workspace, packages }) => {
-  if (packages === undefined || packages.length === 0) return undefined;
+const wantedFor = ({ box, saved }, { repo, workspace, packages = [], image }) => {
+  if (!adds({ packages, image })) return undefined;
   if (packages.length > 100 || !packages.every((name) => PACKAGE.test(name)))
     throw new Refusal("The packages to add aren't a list of packages' names.");
+  if (packages.length > 0 && image !== undefined)
+    throw new Refusal("A workspace has packages added or an image file of its own, not both.");
   const from = workspacesOf(box, saved).find(({ name }) => name === workspace)?.images;
   if (from === undefined) throw new Refusal(`There is no workspace ${workspace} on the server.`);
   const project = box.projects.find((one) => one.repo.toLowerCase() === repo);
   const made = project && madeOf(saved, project);
-  const now = { repo, workspace, packages: sorted(new Set(packages)), from };
-  return made !== undefined && same(made.packages, now.packages) && same(made.from, from)
+  const now = {
+    repo,
+    workspace,
+    packages: sorted(new Set(packages)),
+    ...(image === undefined ? {} : { image: imageOf(image) }),
+    from,
+  };
+  return made !== undefined &&
+    same(made.packages, now.packages) &&
+    same(made.image, now.image) &&
+    same(made.from, from)
     ? undefined
     : now;
 };
@@ -107,12 +130,21 @@ const outdated = ({ box, saved }) =>
   box.projects.flatMap((project) => {
     const repo = project.repo.toLowerCase();
     const last = own(saved, repo);
-    if (last === undefined || last.packages.length === 0) return [];
+    if (last === undefined || !adds(last)) return [];
     // Other images than the ones made here were put in by hand: they are its standard ones now.
     const { name, images: from } = standardOf(box, saved, project);
     return same(from, last.from) || same(from, last.not)
       ? []
-      : [{ repo, workspace: name, packages: last.packages, from }];
+      : [
+          {
+            repo,
+            workspace: name,
+            packages: last.packages,
+            ...(last.image === undefined ? {} : { image: last.image }),
+            from,
+            checkout: project.checkout,
+          },
+        ];
   });
 
 /** The images built for what was wanted; undefined when one is missing. */
@@ -170,7 +202,13 @@ forbid (
 when { resource == Loop::Branch::"${base}" };
 `;
 
-const wantedAs = ({ workspace, packages, from }, images) => ({ workspace, packages, from, images });
+const wantedAs = ({ workspace, packages, image, from }, images) => ({
+  workspace,
+  packages,
+  ...(image === undefined ? {} : { image }),
+  from,
+  images,
+});
 
 /** Each file of settings that is another than it was. */
 const changedIn = (next, was) =>
@@ -183,7 +221,7 @@ const changedIn = (next, was) =>
 /**
  * The settings with the project in them, each only if it changes, for what the warden says the
  * owner agreed to. It only adds: a value that is there and differs is a refusal. But the packages
- * added to its workspace may be others, for which `built` has the images.
+ * added to its workspace, or its image file, may be others, for which `built` has the images.
  */
 const plan = ({
   agreed: { settings, app },
@@ -273,7 +311,7 @@ const plan = ({
     if (wanted !== undefined) move(next, known, wantedAs(wanted, images));
     // Its images were put in by hand since, and stay. The next rebuild mustn't add the old list to them.
     else if (packages?.length === 0 && made === undefined) delete next.saved[repo];
-    else if (packages?.length === 0 && made.packages.length > 0)
+    else if (packages?.length === 0 && adds(made))
       move(next, known, {
         workspace: workspace.name,
         packages: [],
@@ -374,8 +412,9 @@ const list = ({ warden, box, proxy, saved, snapshot }) => {
     confirmed: (warden.gate?.confirmed_sessions ?? []).length > 0,
     dailyUsdMicros: warden.daily_floors ?? {},
     buildersChangeChecks: warden.builders_change_ci ?? [],
-    // The archive its workspaces' packages come from; without one it can build none.
-    ...(snapshot === undefined ? {} : { packages: { snapshot } }),
+    // The archive its workspaces' packages come from; without one it can build none. `imageFiles`: it can
+    // build one from a project's own image file too.
+    ...(snapshot === undefined ? {} : { packages: { snapshot }, imageFiles: true }),
     // Each that any of the files has: one set up by hand may not be in all of them yet.
     projects: [
       ...new Set(
@@ -387,6 +426,7 @@ const list = ({ warden, box, proxy, saved, snapshot }) => {
       ),
     ].map((repo) => {
       const project = box.projects.find((one) => one.repo.toLowerCase() === repo);
+      const image = project && own(saved, repo)?.image;
       return {
         repo,
         // Without a workspace yet, nobody has chosen its packages either.
@@ -396,6 +436,7 @@ const list = ({ warden, box, proxy, saved, snapshot }) => {
               workspace: nameNow(box, saved, project),
               // Also when its images were put in by hand since: the next rebuild adds these to them.
               packages: own(saved, repo)?.packages ?? [],
+              ...(image && { image: { path: image.path, commit: image.commit } }),
             }),
         sites: own(proxy.projects, keyOf(proxy.projects, repo)) ?? null,
         checks: checksOf(warden, repo),
@@ -456,16 +497,25 @@ const foldersOwn = (folder) => {
 const CHANGES = {
   /**
    * The images to build first, `IMAGE NAME` a line, with the packages in FOLDER/packages/NAME: for the
-   * setup agreed to, or with `all` for every project whose standard workspace changed.
+   * setup agreed to, or with `all` for every project whose standard workspace changed. For an image file
+   * the line goes on with `COMMIT SHA256 PATH CLONE`.
    */
   wanted: ({ at, now }, word) => {
-    const one = word === "all" ? undefined : wantedFor(now, read(at("agreed")).settings);
-    const all = word === "all" ? outdated(now) : one === undefined ? [] : [one];
-    return all.flatMap(({ repo, packages, from }) => {
+    const settings = word === "all" ? undefined : read(at("agreed")).settings;
+    const one = settings && wantedFor(now, settings);
+    const all =
+      settings === undefined
+        ? outdated(now)
+        : one === undefined
+          ? []
+          : [{ ...one, checkout: settings.checkout }];
+    return all.flatMap(({ repo, packages, image: file, from, checkout }) => {
       const name = imageName(repo);
       NodeFS.mkdirSync(NodePath.dirname(at(`packages/${name}`)), { recursive: true });
       NodeFS.writeFileSync(at(`packages/${name}`), `${packages.join("\n")}\n`);
-      return [...new Set(Object.values(from))].map((image) => `${image} ${name}`);
+      const how =
+        file === undefined ? "" : ` ${file.commit} ${file.sha256} ${file.path} ${checkout}`;
+      return [...new Set(Object.values(from))].map((image) => `${image} ${name}${how}`);
     });
   },
   /**

@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Adds Ubuntu packages to a standard box image, for one project (README.md, "A project's own
-# packages"). It runs as the boxes' user, never as root: v3studio-project runs it for each build.
+# Adds Ubuntu packages to a standard box image, for one project, or builds the project's own image
+# file on it (README.md, "A project's own packages" and "A project's own image file"). It runs as the
+# boxes' user, never as root: v3studio-project runs it for each build.
 #
 #   ./packages.sh build STANDARD NAME <list   # STANDARD with the listed packages, as localhost/NAME,
 #                                             # tried in a box without network; prints its digest name
+#   ./packages.sh file STANDARD NAME COMMIT SHA256 PATH <pack
+#                                             # the same with the image file at PATH of a commit, whose
+#                                             # objects are the pack and whose text has that digest
 #   ./packages.sh installed IMAGE             # the packages an image has, a line each
 #   ./packages.sh images                      # each image built here: its digest name and its size
 #   ./packages.sh remove IMAGE...             # removes images built here
 #   ./packages.sh clean                       # removes what a build that was cut off left
 #
 # The list is package names from Ubuntu's archive, a line each, and nothing else. One that is built
-# already, from the same image, list and archive, is not built again.
+# already, from the same image and the same list and archive or file and commit, is not built again.
 set -euo pipefail
 export LC_ALL=C
 
@@ -22,6 +26,12 @@ PREFIX=v3studio-project
 MOST=100
 ROOM_GIB=6
 MINUTES=60
+# An image file may build compilers from source (README.md has what that was measured to take).
+FILE_ROOM_GIB=25
+FILE_MINUTES=120
+# What of the standard image an image file may not change: the relay with git's credential helper, Claude
+# Code's managed settings and instructions, and git's and npm's settings.
+KEPT=(usr/local/libexec/loop-box etc/claude-code etc/gitconfig usr/local/etc/npmrc)
 # The setup's workflow builds again when it reads this (loop/workflows/lib/projectPrograms.ts).
 NO_ARCHIVE="Ubuntu's archive couldn't be read"
 # shellcheck disable=SC2016 # dpkg-query fills these in.
@@ -48,7 +58,8 @@ read_names() {
   done
 }
 
-clean() {
+# What a build leaves, but for the layers of an image file: the next role's image may start with them.
+tidy() {
   local left
   left=$(podman ps --all --external --format '{{.Names}}' | grep "^$BUILDING" || true)
   # shellcheck disable=SC2086 # Names of podman's own, without spaces.
@@ -58,7 +69,12 @@ clean() {
     ! podman image exists "$left" || podman untag "$left" "$left:latest"
   done
   podman image prune --force --filter "label=$PREFIX" >/dev/null
-  rm -rf "${HOME:?}/.$BUILDING"
+  # A file's own cache can hold files of other users of the build's.
+  rm -rf "${HOME:?}/.$BUILDING" 2>/dev/null || podman unshare rm -rf "${HOME:?}/.$BUILDING"
+}
+clean() {
+  tidy
+  podman image prune --force --filter "label=$BUILDING" >/dev/null
 }
 
 digest_name() { printf '%s@%s\n' "${1%:*}" "$(podman image inspect --format '{{.Digest}}' "$1")"; }
@@ -92,51 +108,158 @@ try() {
   [[ -z $missing ]] || die "the workspace doesn't have $(paste -sd ' ' <<<"$missing") after all"
 }
 
+named() { [[ $1 =~ ^$PREFIX/[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "$1 isn't a name for such an image"; }
+
+# Prints the image's digest name if it is built already.
+built() {
+  podman image exists "$1" || return 1
+  say "It is built already"
+  digest_name "$1"
+}
+
+# Makes `work`, an empty folder, once the standard image is there and $2 GiB are free.
+begin() {
+  local free
+  tidy
+  trap 'tidy || true' EXIT
+  podman image exists "$1" || podman pull --quiet "$1" >/dev/null || die "the standard image can't be had"
+  free=$(room)
+  ((free >= $2)) || die "the disk is full: a build needs $2 GiB, and $free are left"
+  work=$HOME/.$BUILDING
+  mkdir -m 0700 "$work" "$work/tmp"
+  # Under this name, so what a build that is killed leaves carries it.
+  podman tag "$1" "localhost/$BUILDING"
+}
+
+# Runs podman's build of `localhost/$BUILDING-new` with these words after its own, for $1 minutes at most.
+# It fails with why in `reason`.
+run_build() {
+  local minutes=$1 ended
+  shift
+  # Podman's caches and downloads go with the folder, so no project's build finds another's.
+  TMPDIR=$work/tmp timeout --kill-after=60 "${minutes}m" podman build --force-rm \
+    --build-arg BASE="localhost/$BUILDING" --build-arg UBUNTU_SNAPSHOT="$UBUNTU_SNAPSHOT" \
+    --tag "localhost/$BUILDING-new" "$@" </dev/null 2>&1 |
+    tee "$work/log" | sed -u 's/^/  | /' >&2 || {
+    ended=${PIPESTATUS[0]}
+    # 137 is a build that had to be killed, at the limit or by the machine before it.
+    if ((ended == 124 || (ended == 137 && SECONDS >= minutes * 60))); then
+      reason="it took longer than $minutes minutes"
+      ! unanswered "$work/log" || reason+=": $NO_ARCHIVE"
+    else
+      reason=$(why "$work/log")
+    fi
+    return 1
+  }
+}
+
+# Only now has it the name it is known by.
+finish() {
+  podman tag "localhost/$BUILDING-new" "$1"
+  digest_name "$1"
+}
+
 build() {
-  local standard=$1 name=$2 key image work free ended
+  local standard=$1 name=$2 key work reason names
   pinned "$standard"
-  [[ $name =~ ^$PREFIX/[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "$name isn't a name for such an image"
+  named "$name"
   read_names
-  # shellcheck source=image/browser/pins source-path=SCRIPTDIR
-  . "$here/image/browser/pins"
   key=$({
     printf '%s\n' "$standard" "$UBUNTU_SNAPSHOT" "${names[@]}"
     cat "$files/Containerfile" "$files/add-packages"
   } | sha256sum | cut -c 1-32)
-  image=localhost/$name:$key
-  if podman image exists "$image"; then
-    say "It is built already"
-    digest_name "$image"
-    return
-  fi
-  clean
-  trap 'clean || true' EXIT
-  podman image exists "$standard" || podman pull --quiet "$standard" >/dev/null || die "the standard image can't be had"
-  free=$(room)
-  ((free >= ROOM_GIB)) || die "the disk is full: a build needs $ROOM_GIB GiB, and $free are left"
-
-  work=$HOME/.$BUILDING
-  mkdir -m 0700 "$work"
+  ! built "localhost/$name:$key" || return 0
+  begin "$standard" "$ROOM_GIB"
   cp "$files/Containerfile" "$files/add-packages" "$work/"
   printf '%s\n' "${names[@]}" >"$work/packages"
-  # Under this name, so what a build that is killed leaves carries it.
-  podman tag "$standard" "localhost/$BUILDING"
-  timeout --kill-after=60 "${MINUTES}m" podman build --pull=never --layers=false --force-rm \
-    --build-arg BASE="localhost/$BUILDING" --build-arg UBUNTU_SNAPSHOT="$UBUNTU_SNAPSHOT" \
-    --label "$PREFIX=$name" --tag "localhost/$BUILDING-new" "$work" </dev/null 2>&1 |
-    tee "$work/log" | sed -u 's/^/  | /' >&2 || {
-    ended=${PIPESTATUS[0]}
-    # 137 is a build that had to be killed, at the limit or by the machine before it.
-    if ((ended == 124 || (ended == 137 && SECONDS >= MINUTES * 60))); then
-      ! unanswered "$work/log" || die "it took longer than $MINUTES minutes: $NO_ARCHIVE"
-      die "it took longer than $MINUTES minutes"
-    fi
-    die "$(why "$work/log")"
-  }
+  run_build "$MINUTES" --pull=never --layers=false --label "$PREFIX=$name" "$work" || die "$reason"
   try "localhost/$BUILDING-new"
-  # Only now has it the name it is known by.
-  podman tag "localhost/$BUILDING-new" "$image"
-  digest_name "$image"
+  finish "localhost/$name:$key"
+}
+
+# The files of the commit in the pack on stdin, in $work/source. Git names each object by what is in it, so
+# these are the commit's whoever made the pack.
+unpack() {
+  local commit=$1 sum=$2 path=$3 entry
+  local -x GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR=$work/git
+  git init --quiet --bare "$work/git"
+  git index-pack --stdin >/dev/null 2>&1 || die "the project's folder on the server doesn't have the commit $commit"
+  # Its parents aren't in the pack.
+  echo "$commit" >"$work/git/shallow"
+  entry=$(git ls-tree "$commit" -- "$path" 2>/dev/null) ||
+    die "the project's folder on the server doesn't have the commit $commit"
+  [[ $entry == 100[67][45][45]\ blob\ * ]] || die "the image file $path isn't a file in the commit $commit"
+  [[ $(git cat-file blob "$commit:$path" | sha256sum) == "$sum  -" ]] ||
+    die "the image file $path has another text in the commit $commit than you said Yes to"
+  mkdir "$work/source"
+  git --work-tree="$work/source" checkout --quiet "$commit" -- . >&2 || die "the commit $commit can't be unpacked"
+  # The layers of one role's image count for the next one's only while their files are as old.
+  find "$work/source" -exec touch --no-dereference --date="@$(git show --no-patch --format=%ct "$commit")" {} +
+}
+
+# A digest of each part in KEPT as an image has it, with its owners and modes. The standard image's own
+# tools look at it, never the image's.
+parts_of() {
+  # shellcheck disable=SC2016 # The container's shell expands these.
+  podman run --rm --name "$BUILDING-look" --pull=never --network=none --cap-drop=all --read-only --timeout=600 \
+    --mount=type=image,source="$1",destination=/looked-at --env=LC_ALL=C --user=0:0 --entrypoint=/bin/bash \
+    "localhost/$BUILDING" -c 'cd /looked-at || exit 1
+      for part in "$@"; do
+        sum=$({
+          # A link on the way there would lead out of the image.
+          up=$part
+          while up=$(dirname "$up"); [[ $up != . ]]; do stat -c %F "$up"; done
+          find "$part" -printf "%y %m %U:%G %p %l\n" | sort
+          find "$part" -type f -exec sha256sum {} + | sort
+        } 2>&1 | sha256sum)
+        echo "/$part ${sum%% *}"
+      done' look "${KEPT[@]}"
+}
+variables_of() { podman image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sort; }
+
+# Whether the new image is the standard one with something added, and has its parts as they were.
+compare() {
+  local old=localhost/$BUILDING new=localhost/$BUILDING-new format changed names
+  format='{{range .RootFS.Layers}}{{println .}}{{end}}'
+  [[ $(podman image inspect --format "$format" "$new") == "$(podman image inspect --format "$format" "$old")"* ]] ||
+    die "the image file doesn't end on the workspace's image: its last stage has to start with FROM \${BASE}, after a line ARG BASE"
+  { parts_of "$old" >"$work/parts" && parts_of "$new" >"$work/parts.new" && variables_of "$old" >"$work/variables" &&
+    variables_of "$new" >"$work/variables.new"; } || die "the new workspace can't be looked at"
+  changed=$(comm -13 <(sort "$work/parts") <(sort "$work/parts.new") | cut -d ' ' -f 1)
+  format='{{json .Config.Entrypoint}}'
+  [[ $(podman image inspect --format "$format" "$new") == "$(podman image inspect --format "$format" "$old")" ]] ||
+    changed+=$'\n'"the entrypoint"
+  # Each variable of the standard image but PATH, and any new one that git, npm or Claude Code would read as
+  # a setting.
+  names=$(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$work/variables" | grep -vx PATH | paste -sd '|' || true)
+  changed+=$'\n'$(comm -3 "$work/variables" "$work/variables.new" | tr -d '\t' | cut -d = -f 1 |
+    grep -xiE "${names:-PATH}|(git|npm_config|claude|anthropic)_.*" | grep -vx PATH | sort -u | sed 's/^/the variable /' || true)
+  changed=$(grep . <<<"$changed" | paste -sd ',' | sed 's/,/, /g') || true
+  [[ -z $changed ]] || die "the image file changes what has to stay as the workspace has it: $changed"
+}
+
+build_file() {
+  local standard=$1 name=$2 commit=$3 sum=$4 path=$5 key work reason
+  pinned "$standard"
+  named "$name"
+  [[ $commit =~ ^[0-9a-f]{40}$ && $sum =~ ^[0-9a-f]{64}$ ]] || die "that names no commit and no file"
+  [[ $path =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ! /$path/ =~ /(\.\.?|-[^/]*)/ ]] || die "that is no path of a file"
+  key=$(printf '%s\n' "$standard" "$UBUNTU_SNAPSHOT" "$commit" "$sum" "$path" | sha256sum | cut -c 1-32)
+  ! built "localhost/$name:$key" || return 0
+  begin "$standard" "$FILE_ROOM_GIB"
+  unpack "$commit" "$sum" "$path"
+  # With its layers kept until `clean`: a stage that doesn't start from the workspace is built once for all roles.
+  run_build "$FILE_MINUTES" --pull=missing --layers --layer-label "$BUILDING=$name" --label "$PREFIX=$name" \
+    --file "$work/source/$path" "$work/source" || {
+    [[ $reason == "$NO_ARCHIVE" || $reason == "the disk is full" ]] || reason="the image file couldn't be built: $reason"
+    die "$reason"
+  }
+  compare
+  # As a box is started, by its own entrypoint and without a network.
+  podman run --rm --name "$BUILDING-try" --pull=never --network=none --userns=keep-id --user "$(id -u):$(id -g)" \
+    --cap-drop=all --security-opt=no-new-privileges --read-only --timeout=600 "localhost/$BUILDING-new" \
+    /bin/true >&2 || die "the new workspace doesn't start"
+  finish "localhost/$name:$key"
 }
 
 installed() {
@@ -165,8 +288,11 @@ remove() {
 
 command -v podman >/dev/null || die "podman isn't installed"
 ((EUID != 0)) || die "run it as the boxes' user, not as root"
+# shellcheck source=image/browser/pins source-path=SCRIPTDIR
+. "$here/image/browser/pins"
 case ${1:-}:$# in
   build:3) build "$2" "$3" ;;
+  file:6) build_file "${@:2}" ;;
   installed:2) installed "$2" ;;
   images:1) images ;;
   remove:*) remove "${@:2}" ;;

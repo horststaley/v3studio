@@ -4,6 +4,7 @@ import {
   ProjectProposal,
   ProjectSetupResult,
   type ProjectSetupChoices,
+  type ProjectSetupImage,
   type PackageSearchResult,
   type ProjectSetupModel,
   type ProjectSetupNote,
@@ -543,6 +544,12 @@ const proposalAt = (proposal: ProjectProposal, tickets: TicketsPicked): ProjectP
       };
 };
 
+const imageKey = ({ path, commit }: ProjectSetupImage) => `${commit}/${path}`;
+const imageIn = ({ lists }: ProjectProposal, picked: ProjectSetupImage) =>
+  lists.images?.find((image) => imageKey(image) === imageKey(picked));
+/** The value of the control that picks tools from Ubuntu, not an image file. */
+const TOOLS = "tools";
+
 /** The proposal's values with what the owner changed on top. */
 export function setupValues(
   proposal: ProjectProposal,
@@ -550,8 +557,13 @@ export function setupValues(
 ): ProjectSetupValues {
   const { tickets, labels: _labels, started: _started, done: _done, ...others } = all;
   // Labels and states picked for a list that this proposal doesn't have are of no other one.
-  const edits: ProjectSetupDraft["edits"] =
+  const { image, ...known }: ProjectSetupDraft["edits"] =
     tickets && !ticketList(proposal, tickets) ? others : all;
+  // An image file picked before is at an older commit now, or gone.
+  const edits =
+    image === undefined || (image !== null && !imageIn(proposal, image))
+      ? known
+      : { ...known, image };
   const at = proposalAt(proposal, edits.tickets ?? proposal.choices.tickets?.value);
   const proposed = Object.fromEntries(
     Object.entries(at.choices).map(([key, { value }]) => [key, value]),
@@ -565,7 +577,7 @@ export function setupValues(
   return values.firstTicket === null ? values : { ...values, firstTicket: proposed.firstTicket };
 }
 
-const MAY_BE_NULL: ReadonlyArray<string> = ["started", "firstTicket"];
+const MAY_BE_NULL: ReadonlyArray<string> = ["started", "firstTicket", "image"];
 
 /** Whether a choice has nothing in it, or less than the server takes. */
 function isEmptyChoice(
@@ -812,8 +824,30 @@ export function projectSetupForm(
         ),
         empty: resolve(msg("Choose a workspace")),
       }),
-      // Its control is its own: each tool has a reason, and others are found by a search.
-      ...(choices.packages === undefined
+      ...(choices.image === undefined || lists.images === undefined
+        ? []
+        : [
+            row(
+              "image",
+              resolve(msg("What is added to the workspace")),
+              {
+                kind: "choice",
+                options: [
+                  { value: TOOLS, label: resolve(msg("Tools from Ubuntu")) },
+                  ...lists.images.map(({ inUse, ...image }) => ({
+                    value: imageKey(image),
+                    label: inUse
+                      ? resolve(msg`${{ file: image.path }}, as it is in use now`)
+                      : resolve(msg`The file ${{ file: image.path }}`),
+                  })),
+                ],
+              },
+              values.image ? imageKey(values.image) : TOOLS,
+            ),
+          ]),
+      // Its control is its own: each tool has a reason, and others are found by a search. An image file
+      // is in place of them.
+      ...(choices.packages === undefined || values.image
         ? []
         : [
             row(
@@ -916,6 +950,10 @@ export function setupEdit(
           ({ model }) => (model as unknown as ProjectSetupModel | undefined) ?? NO_MODEL,
         ),
       };
+    case "image": {
+      const picked = lists.images?.find((image) => imageKey(image) === value);
+      return { image: picked === undefined ? null : { path: picked.path, commit: picked.commit } };
+    }
     case "tickets": {
       const list = lists.tickets?.find((one) => ticketsKey(one) === value);
       if (list === undefined) return { tickets: null };

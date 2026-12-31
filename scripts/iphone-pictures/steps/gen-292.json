@@ -1,0 +1,45 @@
+[
+  {
+    "name": "image-choice",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse"
+    ],
+    "shows": "control:What is added to the workspace, Tools from Ubuntu"
+  },
+  {
+    "name": "image-files",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:What is added to the workspace, Tools from Ubuntu"
+    ],
+    "shows": "control:The file tools/Containerfile"
+  },
+  {
+    "name": "image-picked",
+    "press": [
+      "control:Workflows",
+      "control:Set up a project",
+      "control:Project, Choose a project",
+      "control:Greenhouse",
+      "control:What is added to the workspace, Tools from Ubuntu",
+      "control:The file tools/Containerfile"
+    ],
+    "shows": "control:What is added to the workspace, The file tools/Containerfile"
+  },
+  {
+    "name": "image-card",
+    "press": ["control:Workflows", "Set up demo/linux"],
+    "shows": "Image file it is built from: loop/Containerfile"
+  },
+  {
+    "name": "image-card-text",
+    "press": ["control:Workflows", "Set up demo/linux"],
+    "shows": "What that image file says:"
+  }
+]

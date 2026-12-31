@@ -732,6 +732,49 @@ describe("a project's tools", () => {
     expect(completeSetupChoices(withTools, values)?.packages).toEqual([]);
   });
 
+  it("can be the project's own image file instead, at the commit it was offered at", () => {
+    const FILE = { path: "loop/Containerfile", commit: "b".repeat(40) };
+    const NOW = { ...FILE, commit: "a".repeat(40) };
+    const withFile = (value: typeof FILE | null): ProjectProposal => ({
+      ...withTools,
+      choices: { ...withTools.choices, image: picked(value) },
+      lists: {
+        ...withTools.lists,
+        images: [
+          { ...NOW, inUse: true },
+          { ...FILE, inUse: false },
+        ],
+      },
+    });
+    const offered = withFile(FILE);
+    expect(choicesIn(offered).slice(-2)).toEqual(["workspace", "image"]);
+    expect(choicesIn(withFile(null)).slice(-3)).toEqual(["workspace", "image", "packages"]);
+
+    const values = setupValues(offered, { edits: {} });
+    const row = projectSetupForm(offered, values, mSource).first.at(-1);
+    expect(row?.field.options?.map(({ label }) => label)).toEqual([
+      "Tools from Ubuntu",
+      "loop/Containerfile, as it is in use now",
+      "The file loop/Containerfile",
+    ]);
+    const [tools, now, newest] = row?.field.options?.map(({ value }) => value) ?? [];
+    expect(row?.value).toBe(newest);
+    expect(setupEdit(offered, "image", newest ?? null)).toEqual({ image: FILE });
+    expect(setupEdit(offered, "image", now ?? null)).toEqual({ image: NOW });
+    expect(completeSetupChoices(offered, values)?.image).toEqual(FILE);
+
+    const none = setupEdit(offered, "image", tools ?? null);
+    expect(none).toEqual({ image: null });
+    expect(completeSetupChoices(offered, setupValues(offered, { edits: none }))).toMatchObject({
+      image: null,
+      packages: ["xvfb"],
+    });
+    // The branch went on since it was picked, so it is what is proposed now.
+    const gone = { image: { ...FILE, commit: "c".repeat(40) }, base: "next" };
+    expect(setupValues(offered, { edits: gone })).toMatchObject({ image: FILE, base: "next" });
+    expect(setupValues(withTools, { edits: none })).not.toHaveProperty("image");
+  });
+
   it("aren't sent once a new proposal has none to choose", () => {
     const values = setupValues(proposal, { edits: { packages: ["jq"], base: "next" } });
     expect(values).not.toHaveProperty("packages");

@@ -71,7 +71,9 @@ if (program === "sudo") {
         `  | packages.sh: Ubuntu has no package called fake\npackages.sh: ${says}\nIt is built already\nv3studio-project: the workspace of ${asked.repo} couldn't be built; nothing changed`,
       );
     }
-    change((now) => void now.server.built.push(asked.packages));
+    const { image } = asked;
+    const built = image === undefined ? asked.packages : { path: image.path, commit: image.commit };
+    change((now) => void now.server.built.push(built));
     end(0, `Done: the workspace of ${asked.repo} is ready`);
   }
   const app = { id: 77, slug: "gate-app", installation: 9, lacks: server.lacks ?? [] };
@@ -107,6 +109,14 @@ if (program === "sudo") {
     if (asked.buildersChangeChecks && !list.buildersChangeChecks.includes(asked.project)) {
       list.buildersChangeChecks.push(asked.project);
     }
+    const was = list.projects.find(({ repo }) => repo === asked.repo);
+    const { image, packages } = asked;
+    const made =
+      image !== undefined
+        ? { packages: [], image: { path: image.path, commit: image.commit } }
+        : packages !== undefined
+          ? { packages }
+          : { packages: was?.packages ?? [], ...(was?.image && { image: was.image }) };
     list.projects = [
       ...list.projects.filter(({ repo }) => repo !== asked.repo),
       {
@@ -114,8 +124,7 @@ if (program === "sudo") {
         workspace: asked.workspace,
         sites: asked.sites,
         checks: asked.checks,
-        packages:
-          asked.packages ?? list.projects.find(({ repo }) => repo === asked.repo)?.packages ?? [],
+        ...made,
       },
     ];
   });
@@ -161,9 +170,15 @@ if (checks !== null) {
         },
   );
 }
-if (/^git\/trees\/[0-9a-f]{40}$/.test(rest) && query === "recursive=1") {
+const compared = /^compare\/([0-9a-f]{40})\.\.\.main$/.exec(rest);
+if (compared !== null) {
+  const status = compared[1] === github.head ? "identical" : github.compared[compared[1]];
+  if (status !== undefined) answer({ status });
+}
+const tree = /^git\/trees\/([0-9a-f]{40})$/.exec(rest);
+if (tree !== null && query === "recursive=1") {
   answer({
-    tree: Object.entries(github.files).map(([name, { sha, mode }]) => ({
+    tree: Object.entries(github.older[tree[1]] ?? github.files).map(([name, { sha, mode }]) => ({
       path: name,
       mode: mode ?? "100644",
       type: "blob",
@@ -173,7 +188,9 @@ if (/^git\/trees\/[0-9a-f]{40}$/.test(rest) && query === "recursive=1") {
 }
 const blob = /^git\/blobs\/([0-9a-f]{40})$/.exec(rest);
 if (blob !== null) {
-  const { text } = Object.values(github.files).find(({ sha }) => sha === blob[1]);
+  const { text } = [github.files, ...Object.values(github.older)]
+    .flatMap((files) => Object.values(files))
+    .find(({ sha }) => sha === blob[1]);
   answer({ content: Buffer.from(text).toString("base64") });
 }
 if (method === "PUT" && rest === "contents/README.md") {

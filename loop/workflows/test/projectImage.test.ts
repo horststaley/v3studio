@@ -1,0 +1,330 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import type { Workflows } from "../../../apps/server/src/workflows/Workflows.ts";
+import { filesOf, keep, setup, sha } from "./setup-harness.ts";
+
+const TIMEOUT = 60_000;
+type Service = Workflows["Service"];
+type Setup = Awaited<ReturnType<typeof setup>>;
+type World = ReturnType<Setup["world"]>;
+
+const PATH = "loop/Containerfile";
+const TEXT = "ARG BASE\nFROM $BASE\nCOPY tools/ /opt/tools/\n";
+const warden = { project_image: true };
+/** A repository with these files beside its README, on a server that builds image files. */
+const having =
+  (files: Record<string, string>, next: (world: World) => void = () => {}) =>
+  (world: World) => {
+    world.github.files = filesOf({ "README.md": "# Engine", ...files });
+    world.server.list!["imageFiles"] = true;
+    next(world);
+  };
+const own = having({ [PATH]: TEXT, "tools/Dockerfile": "FROM $BASE" });
+
+/** The branch goes on to the commit `to`, with these files. */
+const goOn = (s: Setup, to: string, files: Record<string, string>) =>
+  s.say(({ github }) => {
+    github.older[github.head] = github.files;
+    github.compared[github.head] = "ahead";
+    github.head = to;
+    // Other files have other hashes.
+    github.files = Object.fromEntries(
+      Object.entries(filesOf(files)).map(([path, file]) => {
+        const same = Object.values(github.older)
+          .flatMap((older) => Object.values(older))
+          .find(({ text }) => text === file.text);
+        return [path, { ...file, sha: same?.sha ?? `${to.slice(0, 38)}${file.sha.slice(-2)}` }];
+      }),
+    );
+  });
+
+/** What is proposed, with these changed. */
+const picked = (s: Setup, workflows: Service, change?: Parameters<typeof keep>[1]) =>
+  Effect.map(s.propose(workflows), (proposal) => keep(proposal, change));
+/** The same from an app that knows of no image files. */
+const pickedOnOldApp = (s: Setup, workflows: Service, packages: ReadonlyArray<string>) =>
+  Effect.map(picked(s, workflows, { packages }), ({ image: _, ...others }) => others);
+
+const start = Effect.fn("test.start")(function* (
+  s: Setup,
+  workflows: Service,
+  choices: ReturnType<typeof keep>,
+) {
+  const run = yield* s.begin(workflows, choices);
+  yield* s.answer(workflows, run, "Set up");
+  return (yield* s.result(workflows, run)).result;
+});
+const refusedOver = Effect.fn("test.refusedOver")(function* (
+  s: Setup,
+  workflows: Service,
+  choices: ReturnType<typeof keep>,
+) {
+  const run = yield* s.begin(workflows, choices);
+  const { result } = yield* s.result(workflows, run);
+  if (result.state !== "refused") throw new Error(`It is ${result.state}`);
+  return result.problems;
+});
+const heldBy = (s: Setup) =>
+  s
+    .world()
+    .server.list!["projects"].find(
+      ({ repo }: { readonly repo: string }) => repo === "owner/engine",
+    );
+const proposed = async (...given: Parameters<typeof setup>) => {
+  const s = await setup(...given);
+  return s.run(s.serve((workflows) => s.propose(workflows)));
+};
+
+describe("proposing a project's own image file", () => {
+  it(
+    "picks the one that is made for this, and offers the others",
+    async () => {
+      const { choices, lists } = await proposed(own, { warden });
+      expect(choices.image).toEqual({
+        value: { path: PATH, commit: sha("a") },
+        why: "The repository has this file for its workspace.",
+        by: "rules",
+      });
+      expect(lists.images).toEqual([
+        { path: PATH, commit: sha("a"), inUse: false },
+        { path: "tools/Dockerfile", commit: sha("a"), inUse: false },
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "picks none of other names, and no link",
+    async () => {
+      const { choices, lists } = await proposed(
+        having(
+          {
+            "web/site.Dockerfile": "FROM a",
+            "docs/Containerfile.md": "x",
+            "a/Dockerfile.dev": "FROM b",
+          },
+          (world) => {
+            world.github.files[PATH] = { text: "../x", sha: sha("9"), mode: "120000" } as never;
+          },
+        ),
+        { warden },
+      );
+      expect(choices.image).toMatchObject({ value: null, by: "rules" });
+      expect(lists.images?.map(({ path }) => path)).toEqual([
+        "a/Dockerfile.dev",
+        "web/site.Dockerfile",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each<[string, (world: World) => void, object]>([
+    ["the repository has none", having({}), { warden }],
+    [
+      "the server can't build one",
+      (world) => (own(world), delete world.server.list!["imageFiles"]),
+      { warden },
+    ],
+    ["the warden can't show one on a card", own, { warden: { project_tickets: true } }],
+  ])(
+    "says nothing of them when %s",
+    async (_, change, options) => {
+      const { choices, lists } = await proposed(change, options);
+      expect("image" in choices || "images" in lists).toBe(false);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("setting up a project with an image file of its own", () => {
+  it(
+    "shows its text and commit, builds it on the Yes, and a later one only after a new Yes",
+    async () => {
+      const s = await setup(own, { warden });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const run = yield* s.begin(workflows, keep(yield* s.propose(workflows)));
+            const [question] = (yield* workflows.get(run)).questions;
+            const { data } = question!.request as unknown as {
+              readonly data: { readonly body: string; readonly settings: object };
+            };
+            expect(data.body).toContain(
+              `\n- Image file it is built from: ${PATH}\n- With the files of this commit: ${sha("a")}\n`,
+            );
+            expect(data.body).toContain(`\`\`\`text\n${TEXT}\n\`\`\``);
+            expect(data.body).not.toContain("Ubuntu packages");
+            const first = { path: PATH, commit: sha("a") };
+            expect(data.settings).toMatchObject({ image: { ...first, text: TEXT } });
+            expect(data.settings).not.toHaveProperty("packages");
+            expect(s.writes()).toEqual([]);
+            yield* s.answer(workflows, run, "Set up");
+            expect((yield* s.result(workflows, run)).result).toMatchObject({
+              state: "ready",
+              parts: expect.arrayContaining([
+                { title: "Its workspace", state: "done", text: `It is built from ${PATH}.` },
+              ]),
+            });
+            expect(s.world().server.built).toEqual([first]);
+            expect(heldBy(s)).toMatchObject({ image: first, packages: [] });
+
+            // The branch goes on, but not that file: it stays as it is.
+            goOn(s, sha("d"), { "README.md": "# New", [PATH]: TEXT });
+            const same = yield* s.propose(workflows);
+            expect(same.choices.image).toMatchObject({ value: first });
+            expect(same.lists.images?.map(({ commit, inUse }) => [commit, inUse])).toEqual([
+              [sha("a"), true],
+              [sha("d"), false],
+            ]);
+
+            // Now the file does. It is proposed, and nothing builds it before the Yes.
+            const next = { path: PATH, commit: sha("e") };
+            goOn(s, next.commit, { "README.md": "# New", [PATH]: `${TEXT}RUN true\n` });
+            const changed = yield* s.propose(workflows);
+            expect(changed.choices.image).toMatchObject({
+              value: next,
+              why: expect.stringContaining("The file changed"),
+            });
+            const second = yield* s.begin(workflows, keep(changed));
+            expect(s.world().server.built).toEqual([first]);
+            expect(heldBy(s)).toMatchObject({ image: first });
+            yield* s.answer(workflows, second, "Set up");
+            expect((yield* s.result(workflows, second)).result.state).toBe("ready");
+            expect(s.world().server.built).toEqual([first, next]);
+
+            // An older app says nothing of it.
+            const older = yield* pickedOnOldApp(s, workflows, []);
+            expect((yield* start(s, workflows, older)).state).toBe("ready");
+            expect(heldBy(s)).toMatchObject({ image: next });
+            const more = yield* pickedOnOldApp(s, workflows, ["xvfb"]);
+            expect(yield* refusedOver(s, workflows, more)).toEqual([
+              { choice: "packages", text: expect.stringContaining("Update the app") },
+            ]);
+
+            // Back to tools from Ubuntu, of which it gets none.
+            const none = yield* picked(s, workflows, { image: null, packages: [] });
+            expect((yield* start(s, workflows, none)).state).toBe("ready");
+            expect(heldBy(s)).not.toHaveProperty("image");
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({ value: next });
+            expect(s.world().server.built).toHaveLength(2);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "refuses, before it asks, a commit that isn't on the branch, no such file, and one no card can show",
+    async () => {
+      const s = await setup(
+        having({ [PATH]: TEXT, "x/Containerfile": "RUN echo ok\nRUN echo `id`" }, (world) => {
+          for (const [digit, status] of [
+            ["b", "diverged"],
+            ["c", "behind"],
+          ] as const) {
+            world.github.compared[sha(digit)] = status;
+            world.github.older[sha(digit)] = world.github.files;
+          }
+        }),
+        { warden },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            for (const [path, commit, says] of [
+              [PATH, sha("b"), "The branch doesn't have that file"],
+              [PATH, sha("c"), "The branch doesn't have that file"],
+              [PATH, sha("f"), "The branch doesn't have that file"],
+              [PATH, "main", "The branch doesn't have that file"],
+              ["loop/Other", sha("a"), "The branch doesn't have that file"],
+              ["x/Containerfile", sha("a"), "Look at its line 2."],
+            ] as const) {
+              const choices = yield* picked(s, workflows, { image: { path, commit } });
+              expect(yield* refusedOver(s, workflows, choices)).toEqual([
+                { choice: "image", text: expect.stringContaining(says) },
+              ]);
+            }
+            expect(s.writes()).toEqual([]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "refuses one on a server that can't build it",
+    async () => {
+      const s = await setup(own);
+      const problems = await s.run(
+        s.serve((workflows) =>
+          Effect.flatMap(
+            picked(s, workflows, { image: { path: PATH, commit: sha("a") } }),
+            (choices) => refusedOver(s, workflows, choices),
+          ),
+        ),
+      );
+      expect(problems).toEqual([
+        {
+          choice: "image",
+          text: expect.stringContaining("can't build a workspace from an image file"),
+        },
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    [
+      "the image file changes what has to stay as the workspace has it: /etc/gitconfig",
+      {
+        choice: "image",
+        text: "It couldn't be built. The image file changes what has to stay as the workspace has it: /etc/gitconfig.",
+      },
+    ],
+    [
+      "the disk is full: a build needs 25 GiB, and 2 are left",
+      {
+        choice: undefined,
+        text: "It couldn't be built. The server says: the disk is full: a build needs 25 GiB, and 2 are left.",
+      },
+    ],
+  ])(
+    "changes nothing when the build says: %s",
+    async (says, part) => {
+      const s = await setup(
+        (world) => {
+          own(world);
+          world.server.build = [says];
+        },
+        { warden },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const result = yield* start(s, workflows, yield* picked(s, workflows));
+            if (!("parts" in result)) throw new Error(`It is ${result.state}`);
+            const [first, ...others] = result.parts;
+            expect(first).toMatchObject({
+              title: "Its workspace",
+              state: "missing",
+              text: part.text,
+            });
+            expect(first?.choice).toBe(part.choice);
+            expect(others.every(({ state }) => state === "missing")).toBe(true);
+            expect(s.writes()).toHaveLength(1);
+            expect(heldBy(s)).toBeUndefined();
+            // The file is put right on the branch, and the next look takes that one.
+            goOn(s, sha("e"), { [PATH]: `${TEXT}RUN true\n` });
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({
+              value: { path: PATH, commit: sha("e") },
+            });
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+});

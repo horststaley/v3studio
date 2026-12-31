@@ -16,8 +16,8 @@ interface Ran {
 const CALL_MS = 60_000;
 /** It waits 15 minutes for its moment, services restart in it, and it may make a disk of 20 GiB. */
 const ADD_MS = 40 * 60_000;
-/** Four images, for each of which `packages.sh` takes an hour at most. */
-const BUILD_MS = 4 * 60 * 60_000;
+/** Four images, for each of which `packages.sh` takes two hours at most, for an image file. */
+const BUILD_MS = 8 * 60 * 60_000;
 
 const run = (
   program: string,

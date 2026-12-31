@@ -6,10 +6,19 @@ import * as NodePath from "node:path";
 
 import { appOn } from "./github.ts";
 import { projectFirstTicket } from "./keys.ts";
-import { showsAsWritten, isBranch, isRepo } from "./projectCard.ts";
+import { showsAsWritten, isBranch, isFile, isRepo } from "./projectCard.ts";
 import { folderIsTaken, inList, instructionsIn, othersBriefs } from "./projectFiles.ts";
 import * as programs from "./projectPrograms.ts";
-import type { Choices, Facts, Held, Model, Note, Repository, Server } from "./projectSchemas.ts";
+import type {
+  Choices,
+  Facts,
+  Held,
+  Image,
+  Model,
+  Note,
+  Repository,
+  Server,
+} from "./projectSchemas.ts";
 import { loadMachine, type Loop, type Machine, settingsPath } from "./projects.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
@@ -269,6 +278,7 @@ const heldIn = (
     workspace: at?.workspace ?? undefined,
     sites: at?.sites ?? undefined,
     packages: at?.packages,
+    image: at?.image,
   });
 };
 
@@ -375,14 +385,16 @@ export const asked = <A>(call: () => Promise<A>) =>
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
-/** Whether the warden can read on a card where a project's tickets live. One from before can't. */
-const wardenKnowsTickets = asked(async () => loadMachine()).pipe(
+/** What the warden can read on a card besides the first choices there were. One from before can't. */
+const wardenKnows = asked(async () => loadMachine()).pipe(
   Effect.flatMap((machine) =>
-    machine === undefined
-      ? Effect.succeed(false)
-      : Effect.map(wardenSettings(machine.warden), (known) => known?.project_tickets === true),
+    machine === undefined ? Effect.undefined : wardenSettings(machine.warden),
   ),
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => undefined),
+  Effect.map((known) => ({
+    tickets: known?.project_tickets === true,
+    image: known?.project_image === true,
+  })),
 );
 
 /** All of it, inside a step; null when V3 Studio has no such project. */
@@ -398,10 +410,20 @@ export const readFacts = Effect.fn("readFacts")(function* (
   const [outside, shown] = yield* Effect.all(
     [
       asked(() => readOutside(loop, { id, root: project.root, repos: repos.values }, wanted)),
-      tickets === null ? Effect.succeed(false) : wardenKnowsTickets,
+      wardenKnows,
     ],
     { concurrency: "unbounded" },
   );
+  const { github, held, repo, server } = outside;
+  const buildsFiles = shown.image && "found" in server && server.found.imageFiles === true;
+  const head = "found" in github ? github.found.head : null;
+  const images =
+    !buildsFiles || repo === null
+      ? undefined
+      : yield* asked(() => readImages(repo, head, held.image)).pipe(
+          // Then it has what it has, and none is proposed.
+          Effect.orElseSucceed(() => ({ commit: null, paths: [], changed: false })),
+        );
   const filed = yield* T3.store.entry(projectFirstTicket(id), Schema.Json).get;
   return {
     project: id,
@@ -422,9 +444,10 @@ export const readFacts = Effect.fn("readFacts")(function* (
               labels: listOf(labels),
               states: listOf(states),
             })),
-            shown,
+            shown: shown.tickets,
           },
         }),
+    ...(images === undefined ? {} : { images }),
     ...outside,
     // A project that is set up keeps its list: its labels and states are in the settings.
     held:
@@ -447,15 +470,9 @@ export interface QuotedFile {
   readonly path: string;
   readonly text: string;
 }
-/**
- * The README, build files and CI files of a commit, by kind. A file is asked for by the hash GitHub
- * gave it, so no name in the repository is in a path.
- */
-const readKinds = async (
-  repo: string,
-  head: string,
-): Promise<ReadonlyArray<ReadonlyArray<QuotedFile>>> => {
-  const tree = await programs.read<{
+/** The files of a commit, but for links, whose text is a path, and very large ones. */
+const readTree = async (repo: string, commit: string) => {
+  const { tree } = await programs.read<{
     readonly tree: ReadonlyArray<{
       readonly path: string;
       readonly mode: string;
@@ -463,28 +480,85 @@ const readKinds = async (
       readonly sha: string;
       readonly size?: number;
     }>;
-  }>(`repos/${repo}/git/trees/${head}?recursive=1`);
-  const depth = (path: string) => path.split("/").length;
-  const read = async (kind: RegExp) => {
-    const found = tree.tree
-      // No link: its text is a path.
-      .filter(
-        (one) =>
-          one.type === "blob" &&
-          one.mode !== "120000" &&
-          isSha(one.sha) &&
-          (one.size ?? 0) <= FILES.blob &&
-          kind.test(one.path),
+  }>(`repos/${repo}/git/trees/${commit}?recursive=1`);
+  return tree.filter(
+    (one) =>
+      one.type === "blob" &&
+      one.mode !== "120000" &&
+      isSha(one.sha) &&
+      (one.size ?? 0) <= FILES.blob,
+  );
+};
+/** A file by the hash GitHub gave it, so no name in the repository is in a path. */
+const readBlob = async (repo: string, sha: string) => {
+  const blob = await programs.read<{ readonly content: string }>(`repos/${repo}/git/blobs/${sha}`);
+  return Buffer.from(blob.content, "base64").toString("utf8");
+};
+const depth = (path: string) => path.split("/").length;
+
+/** The image file a setup proposes by itself, and the names of others that can be picked. */
+export const IMAGE_FILE = "loop/Containerfile";
+const IMAGE_FILES =
+  /(?:^|\/)(?:[^/]+\.)?(?:Containerfile|Dockerfile)(?:\.(?!md$|[a-z]*ignore$)[^/]+)?$/;
+const IMAGES = 20;
+
+/** The image files at the branch's newest commit, and whether the one in use is another there. */
+const readImages = async (repo: string, head: string | null, held: Image | undefined) => {
+  if (head === null) return { commit: null, paths: [], changed: false };
+  const files = (await readTree(repo, head)).filter(
+    ({ path }) => IMAGE_FILES.test(path) && isFile(path),
+  );
+  const shaIn = (all: typeof files) => all.find(({ path }) => path === held?.path)?.sha;
+  const now = shaIn(files);
+  return {
+    commit: head,
+    paths: files
+      .map(({ path }) => path)
+      .toSorted(
+        (a, b) =>
+          Number(b === IMAGE_FILE) - Number(a === IMAGE_FILE) ||
+          depth(a) - depth(b) ||
+          (a < b ? -1 : 1),
       )
+      .slice(0, IMAGES),
+    changed:
+      held !== undefined &&
+      now !== undefined &&
+      now !== shaIn(await readTree(repo, held.commit).catch(() => [])),
+  };
+};
+
+/** An image file's text at its commit; undefined when that isn't on the branch, or hasn't the file. */
+export const readImage = async (repo: string, base: string, { path, commit }: Image) => {
+  if (!isSha(commit)) return undefined;
+  // `ahead`: the branch has that commit and newer ones.
+  const compared = await programs.gh(
+    "GET",
+    `repos/${repo}/compare/${commit}...${encodeURIComponent(base)}`,
+  );
+  if (compared.status !== 200) {
+    if (programs.refused(compared)) return undefined;
+    throw programs.failed(compared);
+  }
+  const { status } = compared.json as { readonly status: string };
+  if (status !== "ahead" && status !== "identical") return undefined;
+  const file = (await readTree(repo, commit)).find((one) => one.path === path);
+  return file && readBlob(repo, file.sha);
+};
+
+/** The README, build files and CI files of a commit, by kind. */
+const readKinds = async (
+  repo: string,
+  head: string,
+): Promise<ReadonlyArray<ReadonlyArray<QuotedFile>>> => {
+  const tree = await readTree(repo, head);
+  const read = async (kind: RegExp) => {
+    const found = tree
+      .filter((one) => kind.test(one.path))
       .toSorted((a, b) => depth(a.path) - depth(b.path))
       .slice(0, FILES.most);
     const texts = await Promise.all(
-      found.map(async ({ path, sha }) => {
-        const blob = await programs.read<{ readonly content: string }>(
-          `repos/${repo}/git/blobs/${sha}`,
-        );
-        return { path, text: Buffer.from(blob.content, "base64").toString("utf8") };
-      }),
+      found.map(async ({ path, sha }) => ({ path, text: await readBlob(repo, sha) })),
     );
     return texts.filter(({ text }) => !text.includes("\0"));
   };
