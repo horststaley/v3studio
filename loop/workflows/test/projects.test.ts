@@ -9,6 +9,7 @@ import { afterEach } from "vite-plus/test";
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
+import { fakeGitHub, installAristotle, REPO } from "./harness.ts";
 import {
   dispatchersOf,
   LOOP,
@@ -425,7 +426,8 @@ describe("readProject", () => {
 describe("proving in the app", () => {
   it.effect("importing, saving and undoing keep a project's proving", () =>
     Effect.gen(function* () {
-      settingsWith({ prove: { wait: "6 hours", watch: "20 minutes" } }, {}, { aristotle });
+      const folders = [{ folder: "src", id: "ring", name: "Ring proofs" }];
+      settingsWith({ prove: { wait: "6 hours", watch: "20 minutes", folders } }, {}, { aristotle });
       const registry = yield* WorkflowSettings.makeRegistry(WorkflowSettings.memoryStore());
       yield* registry.accept("ticket.ts", [declare("loop", LOOP, registry.source)]);
       const service = registry.service({
@@ -446,10 +448,15 @@ describe("proving in the app", () => {
       const example = (group: { readonly values: WorkflowSettingsValues }) =>
         group.values.entries["example"]!;
       const proving = (group: { readonly values: WorkflowSettingsValues }) => {
-        const { prove, prove_wait, prove_watch } = example(group).values;
-        return { prove, prove_wait, prove_watch };
+        const { prove, prove_wait, prove_watch, prove_folders } = example(group).values;
+        return { prove, prove_wait, prove_watch, prove_folders };
       };
-      const kept = { prove: true, prove_wait: "6 hours", prove_watch: "20 minutes" };
+      const kept = {
+        prove: true,
+        prove_wait: "6 hours",
+        prove_watch: "20 minutes",
+        prove_folders: folders,
+      };
       const change = (
         group: { readonly version: number; readonly values: WorkflowSettingsValues },
         values: WorkflowSettingsValues["shared"],
@@ -483,8 +490,143 @@ describe("proving in the app", () => {
       expect(proving(back)).toEqual(kept);
       expect(example(back).values["rounds"]).toBe(5);
       const project = yield* readProject(declare("loop", LOOP, registry.source).handle, "example");
-      expect(project.prove).toEqual({ wait: "6 hours", watch: "20 minutes" });
+      expect(project.prove).toEqual({ wait: "6 hours", watch: "20 minutes", folders });
     }),
+  );
+
+  it.effect("settings saved before a folder could name a project read as they did", () =>
+    Effect.gen(function* () {
+      settingsWith({ prove: { wait: "6 hours" } }, {}, { aristotle });
+      const project = yield* readProject(declared(), "example");
+      expect(project.prove).toEqual({ wait: "6 hours" });
+      const none = savedAs((values) => ({ ...values, prove_folders: [] }));
+      expect((yield* readProject(none, "example")).prove).toEqual({ wait: "6 hours" });
+    }),
+  );
+
+  it("refuses a folder named twice, one outside the repository and one with no project", () => {
+    const refuses = (folders: unknown, says: string) => {
+      settingsWith({ prove: { wait: "6 hours", folders } }, {}, { aristotle });
+      expect(() => declared()).toThrow(says);
+    };
+    const ring = { folder: "src", id: "ring", name: "Ring proofs" };
+    refuses([ring, { ...ring, id: "other" }], "names the folder src twice");
+    const wrong = "pick a folder and its Aristotle project for each";
+    refuses([{ ...ring, folder: "../src" }], wrong);
+    refuses([{ ...ring, folder: "/src" }], wrong);
+    refuses([{ ...ring, folder: "src/" }], wrong);
+    refuses([{ ...ring, id: "" }], wrong);
+    refuses(["src"], wrong);
+  });
+});
+
+describe("picking a code folder and its Aristotle project", () => {
+  const picking = Effect.fn("picking")(function* (
+    use: (
+      ask: (from: "folders" | "linked", search?: string) => ReturnType<typeof LOOP.choices>,
+      state: Awaited<ReturnType<typeof fakeGitHub>>["state"],
+    ) => Promise<void>,
+    fake: Omit<Parameters<typeof installAristotle>[1], "script"> = {},
+    // Each list is kept for a minute, by its branch.
+    base = "main",
+  ) {
+    const github = yield* Effect.acquireRelease(Effect.promise(fakeGitHub), (made) =>
+      Effect.sync(made.close),
+    );
+    const home = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-picking-"))),
+      (made) => Effect.sync(() => NodeFS.rmSync(made, { recursive: true, force: true })),
+    );
+    const { config } = installAristotle(home, { script: [], ...fake });
+    settingsWith({ repo: REPO }, {}, { aristotle: config, github: github.config });
+    const values = {
+      shared: {},
+      entries: { example: { on: true, values: { repo: REPO, base } } },
+    };
+    yield* Effect.promise(() =>
+      use(
+        (from, search = "") =>
+          LOOP.choices({ from, search, entry: "example", field: "prove_folders" }, values),
+        github.state,
+      ),
+    );
+  });
+
+  it.live("offers the folders that hold code at the base, found by their names", () =>
+    picking(async (ask, state) => {
+      for (const path of ["src/net/tcp.c", "src/ring.h", "docs/a.md", "tools/x.py"]) {
+        state.files.set(path, "x");
+      }
+      expect(await ask("folders")).toEqual({
+        choices: [
+          { value: ".", label: "The whole repository" },
+          { value: "src", label: "src" },
+          { value: "src/net", label: "src/net" },
+        ],
+        problem: null,
+      });
+      expect((await ask("folders", " NET")).choices.map(({ value }) => value)).toEqual(["src/net"]);
+      // One list serves every letter typed.
+      expect(state.calls.filter((call) => call.includes("/git/trees/"))).toHaveLength(1);
+    }),
+  );
+
+  it.live("says a repository has no code only where GitHub lists all of it", () =>
+    Effect.gen(function* () {
+      const said = (base: string, cut: boolean) =>
+        picking(
+          async (ask, state) => {
+            state.files.set("docs/a.md", "x");
+            state.cutTree = cut;
+            state.bases = [base];
+            const { choices, problem } = await ask("folders");
+            expect(choices).toEqual([]);
+            expect(problem).toBe(
+              cut
+                ? "The repository is too large to list whole, and what was listed has no code."
+                : `${REPO} has no C, C++, Rust or Verilog code on ${base}.`,
+            );
+          },
+          {},
+          base,
+        );
+      yield* said("whole", false);
+      yield* said("part", true);
+    }),
+  );
+
+  it.live("offers the login's projects by name, 50 at a time, and says there are more", () =>
+    picking(
+      async (ask) => {
+        const all = await ask("linked");
+        expect(all.choices).toHaveLength(50);
+        expect(all.more).toBe(true);
+        const found = await ask("linked", "proofs 59");
+        expect(found.choices.map(({ value, label }) => [value, label])).toEqual([
+          ["p59", "Proofs 59"],
+        ]);
+        expect(found.more).toBeUndefined();
+      },
+      {
+        projects: Array.from({ length: 60 }, (_, at) => ({
+          id: `p${at}`,
+          name: `Proofs ${at}`,
+          files: {},
+        })),
+      },
+    ),
+  );
+
+  it.live("says in plain words when Aristotle doesn't list them", () =>
+    picking(
+      async (ask) => {
+        expect(await ask("linked")).toEqual({
+          choices: [],
+          problem: "Aristotle didn't list its projects just now.",
+        });
+      },
+      { looks: "limited" },
+    ),
   );
 });
 

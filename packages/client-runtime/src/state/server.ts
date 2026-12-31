@@ -1806,9 +1806,14 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    // Some are listed by the saved settings, such as a repository's folders.
     workflowSettingsChoices: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:settings-choices",
       tag: WS_METHODS.workflowSettingsChoices,
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) => snapshot(get)?.definition?.revision);
+      },
     }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",

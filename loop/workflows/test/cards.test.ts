@@ -95,6 +95,7 @@ describe("an agent's words on a card", () => {
     );
     // The title gives a proof's only file the same way.
     expect(named("src/`b\u202e.c")).toBe("src/<U+0060>b<U+202E>.c");
+    expect(paths(["src/a\n\tb.c"])).toBe("`src/a<U+000A><U+0009>b.c`");
   });
   it("keep tabs, line ends, emoji and the joiners and selectors writing needs", () => {
     const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";

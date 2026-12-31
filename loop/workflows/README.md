@@ -76,7 +76,8 @@ head the warden gated.
    approval may name small points: it stays an approval, and they go to the round's page, the
    merge question's Merge choice and the PR description's own "Known limits from review" section.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
-   prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
+   prove part of it first, and a ticket can ask for a check before the build ("Proving with
+   Aristotle", below). Then the run asks the warden to
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
@@ -190,7 +191,9 @@ like a secret taken out first.
 A project that turns it on gets proof steps, under `proof/<round>/` (never `review/`, which the
 warden counts as reviews), each time every reviewer approves a head whose PR changes C, C++, Rust
 or Verilog: the builder's model, read-only, says whether part of it is worth proving, and the
-owner says "Prove it" or "Skip" before anything is sent. `lib/proving.ts` has the steps,
+owner says "Prove it" or "Skip" before anything is sent. A ticket can also ask for a proof itself,
+whatever its PR changes, and for a check before the build, under `spec/` ("Runs a ticket asks for",
+below). `lib/proving.ts` has the steps,
 `lib/proof.ts` what may be sent and how results read, and `lib/aristotle.ts` the CLI calls. What a
 maintainer could get wrong:
 
@@ -206,7 +209,8 @@ maintainer could get wrong:
   out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
   owner's yes; going on past the wait leaves the run going.
-- A later proof continues the last proof's project, as the owner chose, only when that proof
+- For files whose folder names no Aristotle project (below), a later proof of the run continues the
+  last one's project, as the owner chose, only when that proof
   ended with its files confirmed and this one sends every path again: Aristotle never deletes a
   project's file. A project's properties are the whole project's, earlier proofs' included, with
   nothing that ties one to a run, so the run stores them before it sends and splits the result:
@@ -239,6 +243,68 @@ maintainer could get wrong:
 - A run proves only if its project proved when the run started, as the run keeps its project's
   entry from its first step: runs in flight when proving lands or is turned on go on without it.
 
+### A project of Aristotle's for a code folder
+
+"Aristotle projects", in the project's settings, names an Aristotle project for each code folder you
+pick, both from lists: the folders come from the base branch, the projects from `aristotle list` with
+the loop's own login. A proof of files in that folder goes on in that project, for any ticket, in place
+of the run's own. With none named, nothing changes.
+
+- **Which project.** The innermost named folder that holds each of the files to prove decides. Files
+  of folders with different projects, or partly in none, start a new project as before.
+- **Which files.** Before the owner is asked, the run downloads what the project holds and compares it
+  with the head. A code or build file that reads otherwise is sent again, by the same rules and in the
+  same limits as the rest, and the card names it. The card also names code the head no longer has,
+  which Aristotle never deletes, and files of other kinds that read
+  otherwise there; neither is sent.
+- **When it can't tell** what the project holds, or GitHub lists only part of the head's files, the
+  card says so. It also does where the project holds another version of code that never goes, as its name
+  looks like a credential's. The pull request says why too, and the merge question that it's no proof of
+  this version. That proof never counts as the head's, and nothing it refutes goes back to the builder by
+  itself.
+- **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
+  one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
+  waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
+- **A run that pauses in its turn**, as after an error, gives its place up, and goes on once it gets it
+  back. If another ticket's run went into the project meanwhile, the paused one doesn't read its own
+  result any more, as the project holds both: the merge question says there is no proof and why.
+- **Right before the send** the run looks once more. If the project changed since the look, nothing
+  goes, and it looks again; the owner is asked again only if what the card showed changed.
+- After a send whose reply was lost, the owner is asked at once: nothing on Aristotle says whether a new
+  run there is the loop's or one the owner started meanwhile. If they say to send it again, that one
+  starts a new project, as the run can't tell what the named one holds.
+
+### Runs a ticket asks for
+
+The planner passes on what the ticket itself asks for, never more. The ticket names the files and what
+to check, and the owner's card shows both. Each still takes the owner's yes.
+
+- **A check before the build** (`spec/…`). Aristotle states and checks properties of the files as they
+  are on the base branch. The builder gets the result in full, records it where the ticket says, and fixes
+  what was refuted; the reviewers get what was refuted too. A no, a refused file or a run that is still
+  going lets the build begin without it, and the builder is told why.
+- **A proof of the finished pull request**, in place of the builder's offer, also when the pull request
+  changes only documents.
+
+The pull request's comment holds no link, id or account of Aristotle's: the link to the run's page is
+on the owner's card and in the app. What Aristotle's CLI says when it refuses something can name an
+account, so only the owner reads it, there too: the pull request and the briefs give the reason in the
+run's own words.
+
+Known limits:
+
+- At most 100 files and 5 MB go to Aristotle at once, those sent again included. With more, nothing goes and
+  the run says so: prove it by hand on Aristotle, or pick a new project.
+- The folders are those of the saved repository and branch: after a change to either, save first.
+- The setting's lists are kept for a minute. They show 50 at a time, and a search finds the rest.
+- A check before the build and a proof are two runs, each with its own yes.
+- The builder gets the first 50,000 characters of what a check found: what it refuted first, its summary
+  last.
+- A property the project held already, and that reads as before a check, may or may not have been checked
+  again: Aristotle doesn't say. The builder gets how many there are, and the names of at
+  most 20 of those refuted.
+- The loop renames and deletes no Aristotle project, and makes one only where a run starts a new one.
+
 To set it up for a project:
 
 1. Install Aristotle's CLI on the server's machine, outside every box:
@@ -257,7 +323,7 @@ To set it up for a project:
 
 3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
    turn on "Prove with Aristotle" for the project in the app, with "Wait for a proof"
-   and, if you like, "Look at a proof every" (5 minutes unless set). The app refuses to turn it on while `projects.json` names no `aristotle`. Before
+   and, if you like, "Look at a proof every" (5 minutes unless set) and "Aristotle projects". The app refuses to turn it on while `projects.json` names no `aristotle`. Before
    the first import, a project's `prove` entry in `projects.json` (as below) does the same.
 
    ```json
@@ -1106,7 +1172,10 @@ and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
 
 The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the
-real one.
+real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
+for: a second ticket that goes on in the project, a file that differs there sent again or named,
+two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
+with only documents.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,

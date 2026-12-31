@@ -1,0 +1,49 @@
+[
+  {
+    "name": "proof-ask",
+    "press": ["control:Needs you", "Use Aristotle credits to prove"],
+    "shows": "Pump timing",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
+  },
+  {
+    "name": "spec-ask",
+    "press": ["control:Workflows", "Use Aristotle credits to check"],
+    "shows": "Every season ends before"
+  },
+  {
+    "name": "proof-folders",
+    "press": ["control:Workflows", "control:Workflow settings", "control:More settings"],
+    "shows": "firmware/pump"
+  },
+  {
+    "name": "proof-project",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "firmware/pump, Pump timing"
+    ],
+    "shows": "Season planner"
+  },
+  {
+    "name": "proof-add-folder",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "Add a folder"
+    ],
+    "shows": "planner/src"
+  },
+  {
+    "name": "proof-add-project",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "Add a folder",
+      "planner/src"
+    ],
+    "shows": "Season planner"
+  }
+]

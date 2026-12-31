@@ -38,6 +38,9 @@ import {
   versionText,
   waitingEntries,
   withEntry,
+  savedFirst,
+  withFolder,
+  withoutFolder,
   withField,
   withMovedSlot,
   withNewSlot,
@@ -157,6 +160,56 @@ describe("valueText", () => {
     ).toBe("Squash");
     expect(valueText(field("merge", "choice"), "rebase")).toBe("rebase");
     expect(valueText(field("rounds", "number"), undefined)).toBeNull();
+  });
+});
+
+describe("folders and what is picked for each", () => {
+  const folders = field("folders", "choices", { folders: "Aristotle project" });
+  const net = { folder: "src/net", id: "p2", name: "Net proofs" };
+  const ring = { folder: "src", id: "p1", name: "Ring proofs" };
+
+  it("reads as the folders and names, never an id", () => {
+    expect(valueText(folders, [ring, net])).toBe("src: Ring proofs, src/net: Net proofs");
+  });
+
+  it("sets one a folder, in the folders' order, and is unset once the last is taken out", () => {
+    expect(withFolder(undefined, net)).toEqual([net]);
+    expect(withFolder([net], ring)).toEqual([ring, net]);
+    expect(withFolder([ring, net], { ...ring, id: "p3", name: "New" })).toEqual([
+      { ...ring, id: "p3", name: "New" },
+      net,
+    ]);
+    expect(withoutFolder([ring, net], "src")).toEqual([net]);
+    expect(withoutFolder([ring], "src")).toBeUndefined();
+  });
+
+  it("names a changed field that the folders are listed by, to save first", () => {
+    const by = { ...folders, foldersBy: ["repo", "base"] };
+    const fields = [
+      field("repo", "choice", { title: "Repository" }),
+      field("base", "choice", { title: "Branch" }),
+      field("wait", "span"),
+      by,
+    ];
+    const values = (more: object) => ({
+      shared: {},
+      entries: { app: { on: true, values: { repo: "demo/a", base: "main", ...more } } },
+    });
+    const group = {
+      declaration: { name: "loop", title: "Loop", shared: [], fields },
+      values: values({}),
+    };
+    const first = (more: object, of: typeof folders = by) =>
+      savedFirst(group, "app", of, values(more));
+    expect(first({})).toBeNull();
+    expect(first({ wait: "1 hour", folders: [ring] })).toBeNull();
+    expect(first({ base: "next" })).toBe("Branch");
+    expect(first({ repo: "demo/b" })).toBe("Repository");
+    expect(first({ repo: "demo/b" }, folders)).toBeNull();
+    // One never saved is the server's to answer for.
+    expect(
+      savedFirst({ ...group, values: { shared: {}, entries: {} } }, "app", by, values({})),
+    ).toBe(null);
   });
 });
 

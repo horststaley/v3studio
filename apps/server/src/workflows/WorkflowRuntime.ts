@@ -1060,6 +1060,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     undo: Effect.fn("WorkflowSettings.undo")(function* () {
       return yield* new WorkflowSettingsError({ message: Workflows.OFF, problems: [] });
     }),
+    folderChoices: Effect.fn("WorkflowSettings.folderChoices")(function* () {
+      return yield* Effect.succeed({ choices: [], problem: Workflows.OFF });
+    }),
   });
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
@@ -1202,6 +1205,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
           }),
           undo: Effect.fn("WorkflowSettings.undo")(function* (...input) {
             return yield* (yield* settingsNow).undo(...input);
+          }),
+          folderChoices: Effect.fn("WorkflowSettings.folderChoices")(function* (input) {
+            return yield* (yield* settingsNow).folderChoices(input);
           }),
         }),
       ),

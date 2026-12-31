@@ -2,7 +2,7 @@
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
 import type { Property, Result, Standing, Stands } from "./aristotle.ts";
 import { quoted, spelled } from "./briefs.ts";
-import type { ProofMissing, ProofProgress, ProofReply } from "./schemas.ts";
+import type { ProofMissing, ProofProgress, ProofReady, ProofReply } from "./schemas.ts";
 import { count, REFUTED_LISTED } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
@@ -59,22 +59,90 @@ export const scrub = (text: string) =>
   SECRETS.reduce((left, [, pattern]) => left.replace(pattern, "[removed]"), sendable(text));
 
 /** The most a proof sends. */
-export const LIMITS = { files: 50, bytes: 5 * 1024 * 1024 } as const;
+export const LIMITS = { files: 100, bytes: 5 * 1024 * 1024 } as const;
 
 /** Whether a PR that changes `changed` has any code Aristotle verifies. */
-export const provable = (changed: ReadonlyArray<string>) =>
-  changed.some((path) => SOURCES.test(path) || HEADERS.test(path));
+export const provable = (changed: ReadonlyArray<string>) => changed.some(isCode);
+
+/** Whether `path` is code Aristotle verifies, or a header of it. */
+export const isCode = (path: string) => SOURCES.test(path) || HEADERS.test(path);
+
+/** A code folder and the Aristotle project its proofs go on in, as the project's settings name them. */
+export interface FolderProject {
+  /** From the repository's root; "." is all of it. */
+  readonly folder: string;
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The one of `named` whose folder holds each of `files`: the innermost, where folders nest. */
+export const folderOf = (named: ReadonlyArray<FolderProject>, files: ReadonlyArray<string>) => {
+  const depth = ({ folder }: FolderProject) => (folder === "." ? 0 : folder.length);
+  const of = (path: string) =>
+    named
+      .filter(({ folder }) => folder === "." || path.startsWith(`${folder}/`))
+      .toSorted((one, other) => depth(other) - depth(one))[0];
+  const [first, ...others] = files.map(of);
+  return others.every((one) => one?.id === first?.id) ? first : undefined;
+};
+
+/** What a project holds that isn't as at the head it is asked about, less what is `sent` anyway. */
+export interface Differs {
+  /** Its code and build files that read otherwise at the head: they are sent again. */
+  readonly older: ReadonlyArray<string>;
+  /** Its code and build files that the head doesn't have: Aristotle's own, or deleted since. */
+  readonly absent: ReadonlyArray<string>;
+  /** Files of the repository that aren't code, and read otherwise at the head. */
+  readonly stale: ReadonlyArray<string>;
+}
+
+/**
+ * Compares the files a project holds with the head's, both by path, as git names their content.
+ * `barred` is code that reads otherwise at the head too, but is never sent, for its name.
+ */
+export const differing = (
+  held: Readonly<Record<string, string>>,
+  head: Readonly<Record<string, string>>,
+  sent: ReadonlyArray<string>,
+): Differs & { readonly barred: ReadonlyArray<string> } => {
+  const paths = Object.keys(held)
+    .filter((path) => !sent.includes(path))
+    .toSorted();
+  const builds = (path: string) => isCode(path) || BUILD.test(path);
+  const barred = (path: string) => builds(path) && CREDENTIAL_NAMES.test(path);
+  const changed = paths.filter((path) => Object.hasOwn(head, path) && head[path] !== held[path]);
+  return {
+    older: changed.filter((path) => builds(path) && !barred(path)),
+    absent: paths.filter((path) => builds(path) && !Object.hasOwn(head, path)),
+    stale: changed.filter((path) => !builds(path)),
+    barred: changed.filter(barred),
+  };
+};
+
+const HOST = /(?:https?:\/\/)?[\w.-]*(?:aristotle|harmonic)[\w-]*\.[\w.-]+(?:\/[^\s)>\]"'`]*)?/gi;
+/** A name that ends as a site's does, unlike a file such as `aristotle.toml`. */
+const SITE = /\.(?:ai|app|com|dev|fun|io|net|org)\.?$/i;
+const UUID = /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi;
+/** `text` for a public page: without Aristotle's links, or an id of its projects, tasks and the like. */
+export const nameless = (text: string) =>
+  text
+    .replace(HOST, (found) =>
+      /^https?:/i.test(found) || found.includes("/") || SITE.test(found) ? "[removed]" : found,
+    )
+    .replace(UUID, "[removed]");
 
 /**
  * Why each path can't be sent, by name: one outside the repo, of a kind Aristotle doesn't take, or
  * named like a credential. Also, none of `files` the PR changes, no source at all, or too many.
+ * `changed` is null where the ticket names the files, whatever the PR changes.
  */
 export const pathProblems = (
   files: ReadonlyArray<string>,
   context: ReadonlyArray<string>,
-  changed: ReadonlyArray<string>,
+  changed: ReadonlyArray<string> | null,
+  older: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => {
-  const all = [...files, ...context];
+  const all = [...files, ...context, ...older];
   const problems = all.flatMap((path) => {
     const parts = path.split("/");
     if (
@@ -100,7 +168,7 @@ export const pathProblems = (
   return [
     ...problems,
     ...[...new Set(twice)].map((path) => `${path}: named twice`),
-    ...(files.some((path) => changed.includes(path))
+    ...(changed === null || files.some((path) => changed.includes(path))
       ? []
       : ["none of the files to prove is one this pull request changes"]),
     ...(all.some((path) => SOURCES.test(path))
@@ -122,37 +190,54 @@ export interface Offered {
   readonly why: string;
 }
 
+/** What a run on Aristotle is for: the `proof` of a PR's head, or the `spec` run before the build. */
+export type Purpose = "proof" | "spec";
+
+const CONTINUED = {
+  /** The ticket's own project, whose every file goes again. */
+  own: "This continues the project's earlier run, with the files changed since. Check every property the project already holds against these files again: update or withdraw each one that no longer holds as stated.",
+  /** One the settings name, which holds other tickets' proofs of other files too. */
+  named:
+    "This continues a project that holds what earlier runs found of the same code. Where one of its properties is about a file sent now, check it again: update or withdraw each one that no longer holds as stated. Leave its other properties as they are.",
+};
+
 /** The prompt Aristotle gets: the properties to prove, of which files, at which commit, and why. */
 export const proofPrompt = (
   at: {
     readonly repo: string;
-    readonly pr: number;
+    /** Absent before there is one. */
+    readonly pr?: number | undefined;
     readonly head: string;
     readonly ticket: string;
   },
   offered: Offered,
-  continued = false,
-) =>
-  [
-    ...(continued
-      ? [
-          "This continues the project's earlier proof, with the files changed since. Check every property the project already holds against these files again: update or withdraw each one that no longer holds as stated.",
-          "",
-        ]
-      : []),
-    `Prove these properties of ${offered.files.join(", ")}, as they are at commit ${at.head} of ${at.repo} (pull request #${at.pr}, for ${at.ticket}).`,
-    offered.context.length === 0
+  continued: false | "own" | "named" = false,
+  differs: Differs = { older: [], absent: [], stale: [] },
+) => {
+  const { files, context, properties, why } = offered;
+  return [
+    ...(continued === false ? [] : [CONTINUED[continued], ""]),
+    at.pr === undefined
+      ? `State these properties of ${files.join(", ")} formally, as they are at commit ${at.head} of ${at.repo}, before the change for ${at.ticket} is built, and prove or refute each. Leave the code as it is: where it breaks a property, refute the property with a case that shows it.`
+      : `Prove these properties of ${files.join(", ")}, as they are at commit ${at.head} of ${at.repo} (pull request #${at.pr}, for ${at.ticket}).`,
+    context.length === 0
       ? ""
-      : `These files come with them unchanged, for what the code needs: ${offered.context.join(", ")}.`,
+      : `These files come with them${at.pr === undefined ? "" : " unchanged"}, for what the code needs: ${context.join(", ")}.`,
+    differs.older.length === 0
+      ? ""
+      : `The project held other versions of these files, which are sent again as they are at that commit: ${differs.older.join(", ")}.`,
+    differs.absent.length === 0
+      ? ""
+      : `The project also holds these, which aren't in the repository at that commit. Unless you wrote them yourself, leave them out of what you check: ${differs.absent.join(", ")}.`,
     "",
-    ...offered.properties.map((property, index) => `${index + 1}. ${property}`),
+    ...properties.map((property, index) => `${index + 1}. ${property}`),
     "",
-    `Why: ${offered.why}`,
-    "",
+    ...(why === "" ? [] : [`Why: ${why}`, ""]),
     "State the assumptions each result depends on. Where a property's wording is unclear, ask rather than guess.",
   ]
     .filter((line, index, lines) => !(line === "" && lines[index - 1] === ""))
     .join("\n");
+};
 
 const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
   result.properties.filter((property) => property.outcome === outcome);
@@ -203,14 +288,14 @@ const countedResult = (result: View, left = 0) => {
 /**
  * The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the
  * comment lists. `carried` are those first refuted at a head the PR moved past, which this proof
- * may not have checked again.
+ * may not have checked again. The builder may quote them on the pull request, so they are `nameless`.
  */
 export const refutedPoints = (result: Result, carried: ReadonlySet<string> = new Set()) => {
   const refuted = ofOutcome(result, "refuted");
   const more = refuted.length - LISTED.properties;
   return [
     ...refuted.slice(0, LISTED.properties).map((property) => ({
-      summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}${carried.has(property.id) ? ". Aristotle first refuted it at an earlier head the pull request moved past, so this may come from that head" : ""}`,
+      summary: `${nameless(`The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`)}${carried.has(property.id) ? ". Aristotle first refuted it at an earlier head the pull request moved past, so this may come from that head" : ""}`,
     })),
     ...(more > 0
       ? [
@@ -229,6 +314,10 @@ export const refutedPoints = (result: Result, carried: ReadonlySet<string> = new
  */
 export interface View extends Result {
   readonly earlier?: ReadonlyArray<Property>;
+  /** Set where the project's files may not all be the head's, and why. */
+  readonly uncounted?: string;
+  /** How much code its project holds that the head doesn't have. */
+  readonly absent?: number;
 }
 
 /**
@@ -319,10 +408,12 @@ const listedWith = (properties: ReadonlyArray<Property>) => {
 
 /** GitHub takes a comment of at most 65,536 characters, its marker included. */
 const COMMENT_MAX = 60_000;
-const capped = (body: string) =>
-  body.length <= COMMENT_MAX
+const capped = (text: string) => {
+  const body = nameless(text);
+  return body.length <= COMMENT_MAX
     ? body
     : `${body.slice(0, COMMENT_MAX - 80)}\n\n(Cut here: GitHub takes no longer comment.)`;
+};
 
 /**
  * The result in the merge question's title, which is cut at 200 characters: how the run ended
@@ -333,7 +424,9 @@ export const mergeLine = (result: View) => {
     result.status === "COMPLETE"
       ? ""
       : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
-  return `Aristotle: ${ended}${countedResult(result)}.${unanswered(result)}`;
+  return result.uncounted === undefined
+    ? `Aristotle: ${ended}${countedResult(result)}.${unanswered(result)}`
+    : `No proof of this version, as its Aristotle project may hold other versions of some files. Aristotle found there: ${ended}${countedResult(result)}.${unanswered(result)}`;
 };
 
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */
@@ -343,7 +436,9 @@ export const resultComment = (
 ) =>
   capped(
     [
-      `Aristotle checked ${at.files.join(", ")} at ${at.head}. ${resultLine(result)}`,
+      result.uncounted === undefined
+        ? `Aristotle checked ${at.files.join(", ")} at ${at.head}. ${resultLine(result)}`
+        : `This is no proof of ${at.head}. Aristotle was sent ${at.files.join(", ")} at that commit, but the other files in its project may not all be at that commit: ${result.uncounted}. ${resultLine(result)}`,
       ...(result.earlier === undefined
         ? []
         : [
@@ -372,8 +467,13 @@ export const resultComment = (
             listedWith(result.earlier ?? []),
             "",
           ]),
+      ...((result.absent ?? 0) === 0
+        ? []
+        : [
+            `The project also holds ${count(result.absent ?? 0, "source file", "source files")} this commit doesn't have, which Aristotle was told to leave out.`,
+            "",
+          ]),
       "Nothing beyond these properties was verified. A proof isn't a merge requirement.",
-      ...(result.url === null ? [] : ["", `The run on Aristotle: ${result.url}`]),
       ...(result.summary === ""
         ? []
         : [
@@ -407,13 +507,45 @@ export const olderOutcome = (on: RanOn) =>
       ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
       : "Aristotle ran on its project's older files, which may have used credits";
 
-/** Whether a proof the run stopped following still worked when it last looked. */
+interface Turn {
+  readonly run: string;
+  readonly ticket: string;
+  /** Another run sent its own into the project since this one's turn began. */
+  readonly overtaken?: boolean | undefined;
+}
+
+/**
+ * Who came for a turn in an Aristotle project, once `self` has it: first in the list. A run paused
+ * in its turn stays in it, as it takes the turn back when it goes on.
+ */
+export const turnTaken = (there: ReadonlyArray<Turn>, self: Turn): ReadonlyArray<Turn> => [
+  self,
+  ...there.filter(({ run }) => run !== self.run),
+];
+
+/** ...and once the run `sender` sends into it: what another left there is no longer all there is. */
+export const turnSent = (there: ReadonlyArray<Turn>, sender: string): ReadonlyArray<Turn> =>
+  there.map(({ run, ticket }) =>
+    run === sender ? { run, ticket } : { run, ticket, overtaken: true },
+  );
+
+/** ...and once that send was surely refused: each of `there` as it was marked before, in `were`. */
+export const turnUnsent = (
+  there: ReadonlyArray<Turn>,
+  were: ReadonlyArray<Turn>,
+): ReadonlyArray<Turn> =>
+  there.map(
+    ({ run, ticket }) =>
+      were.find((turn) => turn.run === run && turn.overtaken === true) ?? { run, ticket },
+  );
+
+/** Whether a run on Aristotle no longer followed still worked when it last looked. */
 export const standsLine = (stands: Stands) =>
   stands === "working"
-    ? "That proof was still working at the last look."
+    ? "That run was still working at the last look."
     : stands === "ended"
-      ? "That proof had ended by the last look."
-      : "Aristotle didn't say whether that proof is still working.";
+      ? "That run had ended by the last look."
+      : "Aristotle didn't say whether that run is still working.";
 
 /** What the check of a head's files on Aristotle came to. */
 export const confirmedOutcome = (missing: typeof ProofMissing.Type) =>
@@ -487,23 +619,27 @@ const filesLine = (files: ReadonlyArray<string>) => {
   return listing(more === 0 ? named : [...named, count(more, "more file", "more files")]);
 };
 
+/** What each kind of run is called in the apps. */
+const NOUN: Readonly<Record<Purpose, string>> = { proof: "proof", spec: "check" };
+
 /**
  * What the proof's steps are together, as its one row reads until its result, and once a step
  * failed and the proof isn't followed any more. "Stopped" goes first where the files are long.
  */
-export const provingSection = (files: ReadonlyArray<string>) => {
-  const stopped = `Aristotle's proof of ${filesLine(files)} stopped`;
+export const provingSection = (files: ReadonlyArray<string>, purpose: Purpose = "proof") => {
+  const what = `Aristotle's ${NOUN[purpose]} of ${filesLine(files)}`;
+  const stopped = `${what} stopped`;
   return {
-    text: clipped(`Aristotle is proving ${filesLine(files)}`, 120),
-    stopped:
-      stopped.length <= 120
-        ? stopped
-        : clipped(`Stopped: Aristotle's proof of ${filesLine(files)}`, 120),
+    text: clipped(
+      `Aristotle is ${purpose === "spec" ? "checking" : "proving"} ${filesLine(files)}`,
+      120,
+    ),
+    stopped: stopped.length <= 120 ? stopped : clipped(`Stopped: ${what}`, 120),
   };
 };
 
 /** What Aristotle is asked to prove: the files, and each property, which opens with a tap. */
-export const proveTask = (offered: Offered) => {
+export const proveTask = (offered: Offered, purpose: Purpose = "proof") => {
   const { files, context, properties } = offered;
   const lists = (most: number) => [
     // One short path is on the row already.
@@ -511,10 +647,13 @@ export const proveTask = (offered: Offered) => {
       ? inPoints(`${files.length > 1 ? "The files" : "The file"}: ${files.join(", ")}`, most)
       : []),
     ...(context.length > 0
-      ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, most)
+      ? inPoints(
+          `Sent with them${purpose === "spec" ? "" : ", unchanged"}: ${context.join(", ")}`,
+          most,
+        )
       : []),
   ];
-  const text = `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`;
+  const text = `${purpose === "spec" ? "Check" : "Prove"} ${count(properties.length, "property", "properties")} of ${filesLine(files)}`;
   // The lists take what room they need, unless a property would be cut for them.
   for (let most = POINTS - 1; most > 1; most--) {
     const about = lists(most);
@@ -527,32 +666,35 @@ export const proveTask = (offered: Offered) => {
 
 /** Whether and how a proof started. A `refused` one surely sent nothing. */
 export const startedOutcome =
-  (files: ReadonlyArray<string>) =>
+  (files: ReadonlyArray<string>, purpose: Purpose = "proof") =>
   (
     started:
       | {
           readonly state: "started";
           readonly files: { readonly kind: string; readonly why?: string };
         }
+      | { readonly state: "changed" }
       | { readonly state: "refused"; readonly why: string }
       | { readonly state: "unknown" },
   ) =>
-    started.state === "started"
-      ? started.files.kind === "older"
-        ? {
-            text: "Aristotle started it without this head's files, and it may have used credits",
-            points: [started.files.why ?? ""],
-          }
-        : `Aristotle started the proof of ${filesLine(files)}`
-      : started.state === "refused"
-        ? {
-            text: "Aristotle didn't start it",
-            points: [started.why, "Nothing was sent this time, so it used no credits."],
-          }
-        : {
-            text: "Aristotle doesn't show whether it started",
-            points: ["If it did start, it may have used credits."],
-          };
+    started.state === "changed"
+      ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
+      : started.state === "started"
+        ? started.files.kind === "older"
+          ? {
+              text: "Aristotle started it without this head's files, and it may have used credits",
+              points: [started.files.why ?? ""],
+            }
+          : `Aristotle started the ${NOUN[purpose]} of ${filesLine(files)}`
+        : started.state === "refused"
+          ? {
+              text: "Aristotle didn't start it",
+              points: [started.why, "Nothing was sent this time, so it used no credits."],
+            }
+          : {
+              text: "Aristotle doesn't show whether it started",
+              points: ["If it did start, it may have used credits."],
+            };
 
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`
@@ -631,8 +773,9 @@ export const waitingTask = (
   files: ReadonlyArray<string>,
   progress: ProofProgress | undefined,
   began: string | undefined,
+  purpose: Purpose = "proof",
 ) => {
-  const text = `Wait for Aristotle's proof of ${filesLine(files)}`;
+  const text = `Wait for Aristotle's ${NOUN[purpose]} of ${filesLine(files)}`;
   if (progress === undefined) return { text, points: ["No numbers from Aristotle yet."] };
   const { proved, refuted, unresolved, open, earlier, earlierRefuted = 0, changed, at } = progress;
   const total = proved + refuted + unresolved + open;
@@ -641,14 +784,14 @@ export const waitingTask = (
     text,
     points: [
       total === 0
-        ? `At ${clock(at, at)}, Aristotle listed no property of this proof yet.`
+        ? `At ${clock(at, at)}, Aristotle listed no property of this run yet.`
         : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`,
       ...(ran >= 0 ? [`By then the run had taken ${lasting(ran)}.`] : []),
       ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
       ...(earlier === 0
         ? []
         : [
-            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier proof left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
+            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier run left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
           ]),
     ],
   };
@@ -659,7 +802,9 @@ export const watchOutcome = (watched: { readonly state: string }) =>
     ? "Aristotle asked something"
     : watched.state === "ended"
       ? "Aristotle's run ended"
-      : "Aristotle is still working";
+      : watched.state === "overtaken"
+        ? "Another ticket's run went into its Aristotle project while this one was paused, so what this one found can't be told apart"
+        : "Aristotle is still working";
 
 /**
  * `text` as at most `most` points, since the server cuts one that is longer: each but the first
@@ -771,7 +916,7 @@ export const replyOutcome = (question: string) => (sent: string) => {
     case "unsent":
       return `Aristotle couldn't be sent the answer to ${about}`;
     case "ended":
-      return `Not sent, as the proof had ended: the answer to ${about}`;
+      return `Not sent, as the run had ended: the answer to ${about}`;
     default:
       return `Not sent, as it held text shaped like a secret: the answer to ${about}`;
   }
@@ -902,7 +1047,13 @@ export const resultOutcome = (result: View) => {
           4,
         );
   const asked = (result.left ?? []).map((question) => `Not answered: ${question}`);
-  const all = POINTS - before.length - summary.length;
+  const uncounted =
+    result.uncounted === undefined
+      ? []
+      : [
+          `The other files in its Aristotle project may not all be this version's: ${result.uncounted}.`,
+        ];
+  const all = POINTS - uncounted.length - before.length - summary.length;
   // Two points at least for the questions, and more where the properties leave them.
   const room = all - Math.min(2, inFull(asked, 2).length);
   const own = propertyPoints(result, room - (earlier.length === 0 ? 0 : 1));
@@ -915,8 +1066,9 @@ export const resultOutcome = (result: View) => {
     room - own.length,
   );
   return {
-    text: `${early?.[0] ?? "Aristotle"}: ${countedResult(result, asked.length)}${early?.[1] ?? ""}`,
+    text: `${result.uncounted === undefined ? "" : "Not counted for this version. "}${early?.[0] ?? "Aristotle"}: ${countedResult(result, asked.length)}${early?.[1] ?? ""}`,
     points: [
+      ...uncounted,
       ...before,
       ...own,
       ...unchecked,
@@ -924,4 +1076,26 @@ export const resultOutcome = (result: View) => {
       ...summary,
     ],
   };
+};
+
+/** What a look at the Aristotle project the settings name came to; nothing to say of one that's ready. */
+export const lookedOutcome = (name: string) => (now: ProofReady) => {
+  switch (now.state) {
+    case "ready":
+      return undefined;
+    case "busy":
+      return now.paused
+        ? `A run in the Aristotle project “${name}” is paused there, where only you can continue or stop it. This one waits for that`
+        : `Another run is going in the Aristotle project “${name}”. This one waits for it to end`;
+    case "refused":
+      return {
+        text: `Some files of the Aristotle project “${name}” can't be sent again`,
+        points: now.problems.map(scrub),
+      };
+    default:
+      return {
+        text: `Couldn't look at the Aristotle project “${name}”`,
+        points: [now.why],
+      };
+  }
 };

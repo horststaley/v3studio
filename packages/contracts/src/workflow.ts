@@ -4,6 +4,9 @@ import { IssueRef } from "./issue.ts";
 import { WorkflowAgentRole } from "./orchestrationV2.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
+/** What the name of a pool starts with where the loop's proofs take turns in one Aristotle project. */
+export const PROOF_TURNS = "aristotle-project/";
+
 export const WorkflowRunStatus = Schema.Literals([
   "running",
   "waiting",
