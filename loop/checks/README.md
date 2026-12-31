@@ -17,14 +17,14 @@ gh api repos/OWNER/REPO/issues/NUMBER/labels -f 'labels[]=loop-check:x86Sim'
 
 A box's builder can do that with its own token. The status has the check's name, and says:
 
-| Status  | Its words                      | What it means                                                                     |
-| ------- | ------------------------------ | --------------------------------------------------------------------------------- |
-| pending | Waiting for Einstein: …        | Another run is going, GitHub hasn't built the app yet, or the machine has no room |
-| pending | Running on Einstein since …    |                                                                                   |
-| success | Passed in 31 min               | The command ended with 0 and left the file that says it came to its end           |
-| failure | Failed in 31 min               | The same, with 1                                                                  |
-| failure | Timed out: stopped after …     | It took longer than the check's time limit                                        |
-| error   | Couldn't run: … and the reason | Anything else. It says nothing about the change, and never counts as passed       |
+| Status  | Its words                      | What it means                                                                           |
+| ------- | ------------------------------ | --------------------------------------------------------------------------------------- |
+| pending | Waiting for Einstein: …        | Another run is going, GitHub hasn't built the app yet, or the machine has no room       |
+| pending | Running on Einstein since …    |                                                                                         |
+| success | Passed in 31 min               | The command ended with 0 and left the file that says it came to its end                 |
+| failure | Failed in 31 min               | The same, with 1                                                                        |
+| failure | Timed out: stopped after …     | It took longer than the check's time limit                                              |
+| error   | Couldn't run: … and the reason | It never began, or stopped before its end; log.txt may say more. Never counts as passed |
 
 - Only the newest commit counts. A newer one takes the place of one that waits, and stops a run of an older one.
 - To have the same commit checked again, take the label off, wait two minutes and put it on again. Or push an empty
@@ -76,7 +76,7 @@ longer queues, or with a machine that is often busy, set more: 180 looks are 6 h
 Tell the project's builder in its brief when to ask, for example:
 
 > When you change the iPhone app, put the label `loop-check:x86Sim` on your pull request once it is open. If that check
-> says "Couldn't run", your change isn't the reason: push an empty commit to have it tried again.
+> says "Couldn't run", read its log.txt: if your change isn't the reason, push an empty commit to have it tried again.
 
 To have a merge need the check always, name it in the repository's rules or in the warden's `required_checks`. Then every
 pull request has to carry the label.
