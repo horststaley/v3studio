@@ -642,9 +642,11 @@ ENV PATH=/opt/tools/bin:$PATH
   hour don't hold for this. Measured in December 2026 with 8 jobs: g++ 16.2 from source took 6 minutes and
   8 GB, a cross toolchain for the N64 (binutils, gcc, newlib) 3 minutes and 4 GB, and Boost 1.90 a minute and
   2 GB. That is 11 minutes, or about an hour with one job, and podman writes each layer twice.
-- **Layers** are kept from one role's image to the next, so a stage that doesn't start from `BASE` runs once,
-  and go when the build is over. An image that such a stage starts from stays in podman's store until you
-  remove it.
+- **Three roles aren't three full builds.** Layers are kept from one role's image to the next, so a stage that
+  doesn't start from `BASE` runs once, and what it made is copied into each. Only the steps in a stage on
+  `BASE` run for each role, since each has its own standard image. So put what takes long in a stage of its
+  own. The layers go when the command is over. An image that such a stage starts from stays in podman's store
+  until you remove it.
 
 A box runs nothing as root and can't download at will, so what the file puts in is all there is.
 
