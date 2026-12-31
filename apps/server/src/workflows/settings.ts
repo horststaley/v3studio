@@ -42,6 +42,8 @@ export interface FieldInput {
    * `{ folder, id, name }`, and this names the latter. The declaration's `choices` lists both.
    */
   readonly folders?: string;
+  /** For `folders`: the fields of the entry that `choices` lists the folders by. */
+  readonly foldersBy?: ReadonlyArray<string>;
   readonly default?: unknown;
   readonly optional?: boolean;
   /** What leaving an optional field empty means, which the app says for its empty choice. */
@@ -247,6 +249,7 @@ const FIELD_OPTIONS = [
   "zone",
   "found",
   "folders",
+  "foldersBy",
   "default",
   "optional",
   "empty",
@@ -522,6 +525,9 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
       throw new Error(`${at}'s folders names what is picked for one, as in "Aristotle project".`);
     }
   }
+  if (input.foldersBy !== undefined && !Array.isArray(input.foldersBy)) {
+    throw new Error(`${at}'s foldersBy is a list of fields.`);
+  }
   if (
     sources.length > 0 &&
     input.options === undefined &&
@@ -601,6 +607,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
     ...(input.folders === undefined ? {} : { folders: input.folders.trim() }),
+    ...(input.foldersBy === undefined ? {} : { foldersBy: [...input.foldersBy] }),
     optional: input.optional === true,
     ...(input.empty === undefined ? {} : { empty: input.empty }),
     confirm: input.confirm === true,
@@ -1190,6 +1197,15 @@ export const declare = (
   if (twice !== undefined) throw new Error(`${where} names the field "${twice}" twice.`);
   if (declaration.shared.some((field) => field.folders !== undefined)) {
     throw new Error(`${where}'s shared fields have no repository to pick \`folders\` of.`);
+  }
+  for (const { key, folders, foldersBy } of declaration.fields) {
+    if (foldersBy === undefined) continue;
+    const named = (by: string) => declaration.fields.some((field) => field.key === by);
+    if (folders === undefined || !foldersBy.every(named)) {
+      throw new Error(
+        `${where}'s "${key}": only \`folders\` take \`foldersBy\`, a list of its fields.`,
+      );
+    }
   }
   if (
     input.choices === undefined &&

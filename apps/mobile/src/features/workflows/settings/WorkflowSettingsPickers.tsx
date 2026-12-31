@@ -4,6 +4,7 @@ import {
   branchNames,
   folderName,
   modelSlots,
+  savedFirst,
   savedFolders,
   withEntry,
   withFolder,
@@ -56,6 +57,8 @@ type FieldHandle = {
   readonly project: ProjectId | null;
   /** Set while the form saves, or when the app may not change the field. */
   readonly locked: boolean;
+  /** For a field of folders: the title of a changed field to save before one is picked, if any. */
+  readonly first: string | null;
   readonly set: (value: Json | undefined) => void;
 };
 
@@ -102,6 +105,7 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
         value,
         project: typeof projectValue === "string" ? (projectValue as ProjectId) : null,
         locked,
+        first: target.entry === null ? null : savedFirst(group, target.entry, field, draft.values),
         set,
       };
 }
@@ -131,6 +135,7 @@ function useSetupHandle(target: FieldTarget): FieldHandle | null {
     value: target.slot === undefined ? row.value : slot?.model,
     project,
     locked,
+    first: null,
     set: (next) => {
       if (!locked) edit(setupEdit(proposal, row.choice, write(next)));
     },
@@ -324,8 +329,9 @@ function FolderPicker({ handle }: { readonly handle: FieldHandle }) {
   const current = saved.find((each) => each.folder === folder);
   const [query, setQuery] = useState("");
   const settled = useDebouncedValue(query, 250);
+  const unsaved = folder === null ? handle.first : null;
   const listed = useEnvironmentQuery(
-    target.entry === null
+    target.entry === null || unsaved !== null
       ? null
       : serverEnvironment.workflowSettingsChoices({
           environmentId: target.environmentId,
@@ -351,7 +357,10 @@ function FolderPicker({ handle }: { readonly handle: FieldHandle }) {
   const choices = (listed.data?.choices ?? []).filter(
     (choice) => folder !== null || !saved.some((each) => each.folder === choice.value),
   );
-  const problem = listed.error ?? listed.data?.problem ?? null;
+  const problem =
+    unsaved === null
+      ? (listed.error ?? listed.data?.problem ?? null)
+      : gt`Save the change to “${{ field: unsaved }}” first, then pick a folder.`;
   return (
     <SettingsScreen
       title={folder === null ? gt`Pick a folder` : (field.folders ?? field.title)}

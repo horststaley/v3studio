@@ -130,6 +130,7 @@ import {
   shownFields,
   startsOpen,
   SPAN_UNITS,
+  savedFirst,
   type SpanUnit,
   spanParts,
   spanText,
@@ -622,7 +623,15 @@ function GroupEditor({
                 value={value}
                 project={projectOf(one)}
                 found={foundFor(group, at, field, draft)}
-                asks={at === null ? undefined : { settings: declaration.name, entry: at }}
+                asks={
+                  at === null
+                    ? undefined
+                    : {
+                        settings: declaration.name,
+                        entry: at,
+                        first: savedFirst(group, at, field, draft),
+                      }
+                }
                 disabled={!canSave || busy || field.confirm}
                 onChange={(next) => {
                   keepMore();
@@ -1334,8 +1343,8 @@ export function FieldControl({
       if (field.folders !== undefined) {
         return asks === undefined ? null : (
           <FoldersControl
-            // Another entry's folder half added isn't this one's.
-            key={asks.entry}
+            // A folder half added isn't another entry's, or another repository's.
+            key={`${asks.entry}/${asks.first ?? ""}`}
             environmentId={environmentId}
             list={serverEnvironment.workflowSettingsChoices}
             field={field}

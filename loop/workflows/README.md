@@ -287,12 +287,14 @@ Known limits:
 
 - At most 100 files and 5 MB go to Aristotle at once, those sent again included. With more, nothing goes and
   the run says so: prove it by hand on Aristotle, or pick a new project.
+- The folders are those of the saved repository and branch: after a change to either, save first.
 - The setting's lists are kept for a minute. They show 50 at a time, and a search finds the rest.
 - A check before the build and a proof are two runs, each with its own yes.
 - The builder gets the first 50,000 characters of what a check found: what it refuted first, its summary
   last.
 - A property the project held already, and that reads as before a check, may or may not have been checked
-  again: Aristotle doesn't say. The builder gets how many there are, and the names of those refuted.
+  again: Aristotle doesn't say. The builder gets how many there are, and the names of at
+  most 20 of those refuted.
 - The loop renames and deletes no Aristotle project, and makes one only where a run starts a new one.
 
 To set it up for a project:

@@ -8233,6 +8233,7 @@
   "8c2331d5d2bac8eb": "Zmienione",
   "68e98822fcd528b3": ["i jeszcze ", { "i": 1, "v": "v" }],
   "4573ce0bfd2c892f": "Projektu nie ma na tym serwerze, więc nie można wyświetlić jego gałęzi.",
+  "7fb53a6e85e00014": ["Najpierw zapisz zmianę w polu „", ["field"], "”, a potem wybierz folder."],
   "8a1ead342d8b9f68": "Wybierz folder",
   "1fe4d171810e5fed": "Usuń ten folder",
   "2dd2aa499ed47d59": ["Ostatnio używany: ", ["ago"]],

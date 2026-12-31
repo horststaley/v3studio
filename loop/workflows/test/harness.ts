@@ -349,6 +349,8 @@ export interface FakeTask {
   readonly goesOnAfter?: number;
   /** Once watched this many times it ends, with `result`, whatever it still asks. */
   readonly endsAsking?: number;
+  /** Its end closes its questions, in a conversation project too. */
+  readonly closes?: boolean;
   /** Its first watch gives its questions only as the watch's time runs out. */
   readonly asksLate?: boolean;
   /** Its first this many watches each find one more question, after a moment. */

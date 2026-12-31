@@ -498,7 +498,8 @@ if (command === "questions" && !args.includes("--answer")) {
     print({ project_id: project.id, task: null, questions: [] });
     process.exit(0);
   }
-  // A conversation project lists every prompt's, and says PENDING of each without an answer.
+  // A conversation project lists every prompt's, and says PENDING of each without an answer, or
+  // UNANSWERED where the script has its end `closes` them.
   const asking = project.conversation ? project.tasks : [task];
   print({
     project_id: project.id,
@@ -512,7 +513,7 @@ if (command === "questions" && !args.includes("--answer")) {
             ? "ANSWERED"
             : !openOf(each).includes(question)
               ? "IGNORED"
-              : task.ended && !project.conversation
+              : task.ended && (!project.conversation || task.script.closes === true)
                 ? "UNANSWERED"
                 : "PENDING",
       })),

@@ -734,7 +734,8 @@ export const projectNow = (config: AristotleConfig, project: string) =>
     const latest = text(field(task, "agent_task_id")) || null;
     const updated = text(field(task, "last_updated_at")) || null;
     // A conversation project's run that stopped for an answer reads COMPLETE, and goes on by itself
-    // without one: until then, a question still open says it may. Any other project's has ended.
+    // without one: until then, a question it still waits on says it may. Once a run ended, its
+    // questions read UNANSWERED, and any other project's has ended.
     const stopped =
       latest === text(field(reply, "project_id")) &&
       statuses.some((status) => ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status));
@@ -743,7 +744,7 @@ export const projectNow = (config: AristotleConfig, project: string) =>
       if (open === null) {
         return { state: "unread", why: "Aristotle didn't list the questions open in that project" };
       }
-      if (open.length > 0) return { state: "busy", paused: false, url };
+      if (open.some(({ pending }) => pending)) return { state: "busy", paused: false, url };
     }
     return {
       state: "idle",
@@ -985,6 +986,8 @@ const openQuestions = async (
     .map((question) => ({
       id: text(field(question, "question_id")),
       content: questionText(question),
+      /** Whether an answer can still reach Aristotle. */
+      pending: field(question, "state") === "PENDING",
     }));
 };
 

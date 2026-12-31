@@ -502,6 +502,13 @@ describe("the projects a login has", () => {
       const left = yield* started([{ questions: asks.questions, endsAsking: 0, result }]);
       yield* aristotle.watch(left.config, left.project, left.task, 5000);
       expect(yield* now(left)).toBe("idle");
+      // Nor does one that ended for good, as its questions then say.
+      const closed = yield* started(
+        [{ questions: asks.questions, endsAsking: 0, closes: true, result }],
+        { conversation: "new" },
+      );
+      yield* aristotle.watch(closed.config, closed.project, closed.task, 5000);
+      expect(yield* now(closed)).toBe("idle");
       // One that just ended with nothing open is free at once, in a project of either kind.
       for (const options of [{}, { conversation: "new" }] as const) {
         const ended = yield* started([{ result }], options);

@@ -30,7 +30,9 @@ const PROJECTS: WorkflowSettingsChoices = {
   ],
 };
 
-function setup(answers: { readonly folders?: WorkflowSettingsChoices } = {}) {
+function setup(
+  answers: { readonly folders?: WorkflowSettingsChoices; readonly first?: string } = {},
+) {
   const asked: unknown[] = [];
   const list: List = Atom.family(({ input }) =>
     Atom.make(() => {
@@ -57,7 +59,7 @@ function setup(answers: { readonly folders?: WorkflowSettingsChoices } = {}) {
           optional: true,
           confirm: false,
         }}
-        asks={{ settings: "loop", entry: "garden" }}
+        asks={{ settings: "loop", entry: "garden", first: answers.first ?? null }}
         value={value}
         disabled={false}
         onChange={(next) => {
@@ -110,5 +112,16 @@ describe("FoldersControl", () => {
     await expect
       .element(screen.getByText("GitHub didn't list the files of demo/garden just now."))
       .toBeVisible();
+  });
+
+  it("asks to save a changed repository before a folder is picked, and lists none", async () => {
+    const { asked, Control } = setup({ first: "Repository" });
+    await using screen = await render(<Control />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Add a folder" }));
+    await expect
+      .element(screen.getByText("Save the change to “Repository” first, then pick a folder."))
+      .toBeVisible();
+    expect(screen.getByRole("option", { name: "planner" }).query()).toBeNull();
+    expect(asked).toEqual([]);
   });
 });

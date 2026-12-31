@@ -1860,5 +1860,20 @@ it.effect("a folder's picker lists what the workflow gives, and says so when it 
       problem: "The list couldn't be read just now. The server's log says why.",
     });
     assert.throws(() => declare("loop", input(undefined)), "needs `choices`");
+    const list = { kind: "choices", title: "One", optional: true } as const;
+    const by = (
+      foldersBy: ReadonlyArray<string>,
+      picked: { folders?: string; options?: string[] },
+    ) =>
+      declare("loop", {
+        ...input(async () => ({ choices: [], problem: null })),
+        fields: {
+          links: { ...list, ...picked, foldersBy },
+          labels: { ...list, options: ["a"] },
+        },
+      }).declaration.fields[0]?.foldersBy;
+    assert.deepEqual(by(["labels"], { folders: "Ledger" }), ["labels"]);
+    assert.throws(() => by(["gone"], { folders: "Ledger" }), "only `folders` take `foldersBy`");
+    assert.throws(() => by(["labels"], { options: ["a"] }), "only `folders` take `foldersBy`");
   }),
 );

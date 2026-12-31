@@ -1001,6 +1001,7 @@ export const LOOP = {
       title: "Aristotle projects",
       help: "Proofs of a code folder's files go on in the Aristotle project you pick for it, whichever ticket they are for. One runs there at a time. A folder without one starts a new Aristotle project for each ticket.",
       folders: "Aristotle project",
+      foldersBy: ["repo", "base"],
       optional: true,
       project: "project",
       ...PROOFS,

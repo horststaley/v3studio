@@ -30,6 +30,8 @@ import {
 export interface FolderAsks {
   readonly settings: string;
   readonly entry: string;
+  /** The title of a changed field to save before a folder is picked, if any. */
+  readonly first: string | null;
 }
 
 type ChoicesList = typeof serverEnvironment.workflowSettingsChoices;
@@ -148,15 +150,18 @@ function ChoicePicker({
   readonly onPick: (picked: { readonly value: string; readonly label: string }) => void;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const settled = useDebouncedValue(query, 250);
+  const { settings, entry, first } = asks;
+  const unsaved = from === "folders" ? first : null;
   const listed = useEnvironmentQuery(
-    open
+    open && unsaved === null
       ? list({
           environmentId,
-          input: { ...asks, field, from, search: settled },
+          input: { settings, entry, field, from, search: settled },
         })
       : null,
     m,
@@ -164,7 +169,10 @@ function ChoicePicker({
   const choices = (listed.data?.choices ?? []).filter(({ value }) => !leaveOut.includes(value));
   const text = (choice: (typeof choices)[number]) =>
     from === "folders" ? folderName(choice.value, m) : choice.label;
-  const problem = listed.error ?? listed.data?.problem ?? null;
+  const problem =
+    unsaved === null
+      ? (listed.error ?? listed.data?.problem ?? null)
+      : gt`Save the change to “${{ field: unsaved }}” first, then pick a folder.`;
   const close = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");

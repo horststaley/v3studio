@@ -76,6 +76,8 @@ export const WorkflowSettingsField = Schema.Struct({
    * in "Aristotle project". The server lists both halves, as `from: "folders"` and `"linked"`.
    */
   folders: Schema.optionalKey(Schema.String),
+  /** For a field with `folders`: the fields the folders are listed by, as they are saved. */
+  foldersBy: Schema.optionalKey(Schema.Array(Schema.String)),
   default: Schema.optional(Schema.Json),
   /** The field may be left empty. */
   optional: Schema.Boolean,

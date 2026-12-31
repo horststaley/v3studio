@@ -7549,6 +7549,7 @@
   "8c2331d5d2bac8eb": "Alterado",
   "68e98822fcd528b3": ["e mais ", { "i": 1, "v": "v" }],
   "4573ce0bfd2c892f": "O projeto não está neste servidor, então seus branches não podem ser listados.",
+  "7fb53a6e85e00014": ["Salve primeiro a alteração em “", ["field"], "” e depois escolha uma pasta."],
   "8a1ead342d8b9f68": "Escolha uma pasta",
   "1fe4d171810e5fed": "Remover esta pasta",
   "2dd2aa499ed47d59": ["Último uso: ", ["ago"]],

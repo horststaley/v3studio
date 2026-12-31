@@ -448,14 +448,33 @@ export const savedFolders = (value: unknown): ReadonlyArray<WorkflowSettingsFold
 export const folderName = (folder: string, resolve: M) =>
   folder === "." ? resolve(msg`The whole repository`) : folder;
 
-/** `value` with `picked` for its folder, in place of `was` where that one is changed. */
+/**
+ * The title of a field to save before a folder is picked for `field`, or null. The folders listed
+ * are those of the saved repository, so while `draft` names another they are no choice.
+ */
+export const savedFirst = (
+  group: Pick<WorkflowSettingsGroup, "declaration" | "values">,
+  entry: string,
+  field: WorkflowSettingsField,
+  draft: WorkflowSettingsValues,
+): string | null => {
+  const saved = group.values.entries[entry]?.values;
+  // The server says to save an entry it doesn't know.
+  if (saved === undefined) return null;
+  const changed = group.declaration.fields.find(
+    ({ key }) =>
+      field.foldersBy?.includes(key) === true &&
+      !sameValue(saved[key], draft.entries[entry]?.values[key]),
+  );
+  return changed?.title ?? null;
+};
+
+/** `value` with `picked` for its folder. */
 export const withFolder = (
   value: unknown,
   picked: WorkflowSettingsFolder,
-  was?: string,
 ): WorkflowSettingsJson => {
-  const saved = savedFolders(value);
-  const others = saved.filter(({ folder }) => folder !== picked.folder && folder !== was);
+  const others = savedFolders(value).filter(({ folder }) => folder !== picked.folder);
   return [...others, picked]
     .sort((a, b) => (a.folder < b.folder ? -1 : 1))
     .map(({ folder, id, name }) => ({ folder, id, name }));
