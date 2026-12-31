@@ -470,18 +470,41 @@ export interface QuotedFile {
   readonly path: string;
   readonly text: string;
 }
-/** The files of a commit, but for links, whose text is a path. */
-const readTree = async (repo: string, commit: string) => {
-  const { tree } = await programs.read<{
-    readonly tree: ReadonlyArray<{
-      readonly path: string;
-      readonly mode: string;
-      readonly type: string;
-      readonly sha: string;
-      readonly size?: number;
-    }>;
-  }>(`repos/${repo}/git/trees/${commit}?recursive=1`);
-  return tree.filter((one) => one.type === "blob" && one.mode !== "120000" && isSha(one.sha));
+interface Entry {
+  readonly path: string;
+  readonly mode: string;
+  readonly type: string;
+  readonly sha: string;
+  readonly size?: number;
+}
+const treeAt = (repo: string, at: string) =>
+  programs.read<{ readonly tree: ReadonlyArray<Entry>; readonly truncated?: boolean }>(
+    `repos/${repo}/git/trees/${at}`,
+  );
+/** Links are left out, as their text is a path. */
+const isRead = (one: Entry) => one.type === "blob" && one.mode !== "120000" && isSha(one.sha);
+/** One file of a commit, found folder by folder. */
+const fileAt = async (repo: string, commit: string, path: string): Promise<Entry | undefined> => {
+  const parts = path.split("/");
+  const name = parts.pop();
+  let at = commit;
+  for (const part of parts) {
+    const { tree } = await treeAt(repo, at);
+    const folder = tree.find((one) => one.path === part && one.type === "tree");
+    if (folder === undefined || !isSha(folder.sha)) return undefined;
+    at = folder.sha;
+  }
+  const file = (await treeAt(repo, at)).tree.find((one) => one.path === name && isRead(one));
+  return file && { ...file, path };
+};
+/** The files of a commit. GitHub leaves some out of a very large one, but none of those `named`. */
+const readTree = async (repo: string, commit: string, named: ReadonlyArray<string> = []) => {
+  const { tree, truncated } = await treeAt(repo, `${commit}?recursive=1`);
+  const files = tree.filter(isRead);
+  if (truncated !== true) return files;
+  const left = [...new Set(named)].filter((path) => !files.some((one) => one.path === path));
+  const found = await Promise.all(left.map((path) => fileAt(repo, commit, path)));
+  return [...files, ...found.filter((one) => one !== undefined)];
 };
 /** A file by the hash GitHub gave it, so no name in the repository is in a path. */
 const readBlob = async (repo: string, sha: string) => {
@@ -502,7 +525,8 @@ const IMAGES = 20;
  */
 const readImages = async (repo: string, head: string | null, held: Image | undefined) => {
   if (head === null) return { commit: null, paths: [], changed: false };
-  const files = (await readTree(repo, head)).filter(
+  const inUse = held === undefined ? [] : [held.path];
+  const files = (await readTree(repo, head, [IMAGE_FILE, ...inUse])).filter(
     ({ path }) => IMAGE_FILES.test(path) && isFile(path),
   );
   const shaIn = (all: typeof files) => all.find(({ path }) => path === held?.path)?.sha;
@@ -522,7 +546,7 @@ const readImages = async (repo: string, head: string | null, held: Image | undef
     changed:
       held !== undefined &&
       now !== undefined &&
-      now !== shaIn(await readTree(repo, held.commit).catch(() => [])),
+      now !== shaIn(await readTree(repo, held.commit, inUse).catch(() => [])),
   };
 };
 
@@ -540,7 +564,7 @@ export const readImage = async (repo: string, base: string, { path, commit }: Im
   }
   const { status } = compared.json as { readonly status: string };
   if (status !== "ahead" && status !== "identical") return undefined;
-  const file = (await readTree(repo, commit)).find((one) => one.path === path);
+  const file = (await readTree(repo, commit, [path])).find((one) => one.path === path);
   return file && readBlob(repo, file.sha);
 };
 

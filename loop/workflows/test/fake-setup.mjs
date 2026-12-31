@@ -2,6 +2,7 @@
 // first word says which. Both read and change one file, the world a test gives them, and note each
 // call. A call the test holds waits until it lets go, as one does that a stop of the server cuts off.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -192,18 +193,57 @@ if (compared !== null) {
   if (status !== undefined) answer({ status });
 }
 const tree = /^git\/trees\/([0-9a-f]{40})$/.exec(rest);
+const entry = ([path, { sha, mode, text }]) => ({
+  path,
+  size: Buffer.byteLength(text),
+  mode: mode ?? "100644",
+  type: "blob",
+  sha,
+});
 if (tree !== null && query === "recursive=1") {
+  if (github.noTrees > 0) {
+    change((now) => void now.github.noTrees--);
+    refuse(502, "Bad Gateway");
+  }
   answer({
-    tree: Object.entries(github.older[tree[1]] ?? github.files).map(
-      ([name, { sha, mode, text }]) => ({
-        path: name,
-        size: Buffer.byteLength(text),
-        mode: mode ?? "100644",
-        type: "blob",
-        sha,
-      }),
-    ),
+    tree: Object.entries(github.older[tree[1]] ?? github.files)
+      .filter(([name]) => !github.cut.includes(name))
+      .map(entry),
+    truncated: github.cut.length > 0,
   });
+}
+if (tree !== null) {
+  // One folder of a commit, by a hash of both.
+  const folderSha = (commit, folder) =>
+    folder === ""
+      ? commit
+      : NodeCrypto.createHash("sha1").update(`${commit}:${folder}`).digest("hex");
+  for (const [commit, files] of Object.entries({ [github.head]: github.files, ...github.older })) {
+    const folders = Object.keys(files).flatMap((name) =>
+      name.split("/").map((_, nth, parts) => parts.slice(0, nth).join("/")),
+    );
+    const folder = folders.find((one) => folderSha(commit, one) === tree[1]);
+    if (folder === undefined) continue;
+    const start = folder === "" ? "" : `${folder}/`;
+    const inIt = Object.entries(files)
+      .filter(([name]) => name.startsWith(start))
+      .map(([name, file]) => [name.slice(start.length), file]);
+    const below = new Set(
+      inIt.filter(([name]) => name.includes("/")).map(([name]) => name.split("/")[0]),
+    );
+    answer({
+      tree: [
+        ...inIt.filter(([name]) => !name.includes("/")).map(entry),
+        ...[...below].map((path) => ({
+          path,
+          mode: "040000",
+          type: "tree",
+          sha: folderSha(commit, `${start}${path}`),
+        })),
+      ],
+      truncated: false,
+    });
+  }
 }
 const blob = /^git\/blobs\/([0-9a-f]{40})$/.exec(rest);
 if (blob !== null) {

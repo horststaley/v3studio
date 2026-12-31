@@ -89,6 +89,9 @@ const start = () => ({
       ".github/workflows/ci.yml": "jobs:\n  test:\n    name: Test",
       "src/index.ts": "export const nothing = 1;",
     }) as Record<string, ReturnType<typeof file>>,
+    /** The next this many whole trees can't be read; and the files a whole tree leaves out. */
+    noTrees: 0,
+    cut: [] as Array<string>,
     /** The files other commits have, and how a branch compares to them, or that GitHub can't say. */
     older: {} as Record<string, Record<string, ReturnType<typeof file>>>,
     compared: {} as Record<string, "ahead" | "behind" | "diverged" | "fails">,

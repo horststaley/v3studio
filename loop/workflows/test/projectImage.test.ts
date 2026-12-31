@@ -291,6 +291,56 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
+    "takes the newest commit too when that couldn't be read at first",
+    async () => {
+      const s = await setup(own, { warden });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = yield* picked(s, workflows);
+            goOn(s, sha("e"), { [PATH]: `${TEXT}RUN true\n` });
+            s.say(({ github }) => void (github.noTrees = 1));
+            expect((yield* start(s, workflows, choices)).state).toBe("ready");
+            expect(s.world().server.built).toEqual([{ path: PATH, commit: sha("e") }]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "finds the one made for this and the one in use in a repository GitHub doesn't list whole",
+    async () => {
+      const deep = "services/api/Containerfile";
+      const s = await setup(
+        having(
+          { [PATH]: TEXT, [deep]: TEXT, Dockerfile: "FROM a" },
+          ({ github }) => void (github.cut = [PATH, deep]),
+        ),
+        { warden },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const first = yield* s.propose(workflows);
+            expect(first.choices.image).toMatchObject({ value: { path: PATH } });
+            expect(first.lists.images?.map(({ path }) => path)).toEqual([PATH, "Dockerfile"]);
+            const image = { path: deep, commit: sha("a") };
+            expect((yield* start(s, workflows, keep(first, { image }))).state).toBe("ready");
+            goOn(s, sha("e"), { [deep]: `${TEXT}RUN true\n` });
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({
+              value: { path: deep, commit: sha("e") },
+              why: expect.stringContaining("The file changed"),
+            });
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps the one in use at its commit only while the branch has that",
     async () => {
       const s = await setup(own, { warden });

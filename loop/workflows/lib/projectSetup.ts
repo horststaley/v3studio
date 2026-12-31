@@ -877,7 +877,7 @@ const imagePicked = async (
   const { repo, base, image } = choices;
   if (image == null) return { choices, problems: [] };
   const problem = (text: string) => ({ choices, problems: [{ choice: "image", text }] });
-  const newest = facts.images?.commit ?? image.commit;
+  const newest = githubOf(facts)?.head ?? image.commit;
   const commits = sameImage(image, facts.held.image) ? [image.commit, newest] : [newest];
   try {
     for (const commit of commits) {
