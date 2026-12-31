@@ -1032,10 +1032,11 @@ its folder.
 
 1. **Its workspace,** if you picked packages or an image file for it: root's `v3studio-project build` has
    it built and tried (`loop/boxes/README.md`, "A project's own packages" and "A project's own image
-   file"). For an image file, code first checks that its commit is on the base, reads its text for the
-   card, and has the project's folder fetch it. If only Ubuntu's archive doesn't answer, it waits five
-   minutes and builds again by itself, three times at most, on the same Yes. If it fails, nothing changes,
-   and the part says why, with the package or the file's part if it was one.
+   file"). For an image file, code first checks that its commit is on the base, and takes the base's newest
+   one if it isn't, as after you picked another branch. It reads the file's text there for the card, which
+   names that commit, and has the project's folder fetch it. If only Ubuntu's archive doesn't answer, it
+   waits five minutes and builds again by itself, three times at most, on the same Yes. If it fails, nothing
+   changes, and the part says why, with the package or the file's part if it was one.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
    adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
    agent is at work, for a day or so if it has to.

@@ -248,17 +248,54 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
+    "takes the newest commit of the branch picked when the one offered isn't on it",
+    async () => {
+      const onDev = `${TEXT}RUN true\n`;
+      const s = await setup(
+        (world) => {
+          own(world);
+          world.github.heads["dev"] = sha("e");
+          world.github.older[sha("e")] = {
+            [PATH]: { ...filesOf({ [PATH]: onDev })[PATH]!, sha: sha("8") },
+          };
+        },
+        { warden },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const choices = yield* picked(s, workflows, { base: "dev" });
+            expect(choices.image).toEqual({ path: PATH, commit: sha("a") });
+            const run = yield* s.begin(workflows, choices);
+            const [question] = (yield* workflows.get(run)).questions;
+            const { data } = question!.request as unknown as { readonly data: object };
+            const image = { path: PATH, commit: sha("e") };
+            expect(data).toMatchObject({ settings: { image: { ...image, text: onDev } } });
+            yield* s.answer(workflows, run, "Set up");
+            expect((yield* s.result(workflows, run)).result.state).toBe("ready");
+            expect(s.world().server.built).toEqual([image]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "refuses, before it asks, a commit that isn't on the branch or can't be looked up, no such file, and one no card can show",
     async () => {
       const s = await setup(
-        having({ [PATH]: TEXT, "x/Containerfile": "RUN echo ok\nRUN echo `id`" }, (world) => {
+        having({ "x/Containerfile": "RUN echo ok\nRUN echo `id`" }, (world) => {
           for (const [digit, status] of [
             ["b", "diverged"],
             ["c", "behind"],
             ["d", "fails"],
           ] as const) {
             world.github.compared[sha(digit)] = status;
-            world.github.older[sha(digit)] = world.github.files;
+            world.github.older[sha(digit)] = {
+              ...world.github.files,
+              ...filesOf({ [PATH]: TEXT }),
+            };
           }
         }),
         { warden },

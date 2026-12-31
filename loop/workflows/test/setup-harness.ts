@@ -76,6 +76,8 @@ const start = () => ({
     },
     head: sha("a"),
     branches: ["main", "dev"],
+    /** The newest commit of a branch that isn't at `head`. */
+    heads: {} as Record<string, string>,
     pulls: [sha("b"), sha("c")],
     checks: {
       [sha("b")]: { runs: ["Test", "Lint", "Sometimes"], statuses: ["loop/gate"] },

@@ -860,21 +860,30 @@ const notUbuntus = async (facts: Facts, choices: Choices, archive: string) => {
   }
 };
 
-/** The text of the image file picked, or why no card can show it. */
-const imageText = async (
+/**
+ * The image file picked with its text, or why no card can show it. At a commit that isn't on the
+ * branch, as after another branch was picked, it is that branch's newest one, which the card names.
+ */
+const imagePicked = async (
   facts: Facts,
   choices: Choices,
-): Promise<{ readonly text?: string; readonly problems: ReadonlyArray<Problem> }> => {
+): Promise<{
+  readonly choices: Choices;
+  readonly text?: string;
+  readonly problems: ReadonlyArray<Problem>;
+}> => {
   const { repo, base, image } = choices;
-  if (image == null) return { problems: [] };
-  const problem = (text: string) => ({ problems: [{ choice: "image", text }] });
+  if (image == null) return { choices, problems: [] };
+  const problem = (text: string) => ({ choices, problems: [{ choice: "image", text }] });
   try {
-    const text = await readImage(repo, base, image);
-    return text === undefined
-      ? problem(
-          "The branch doesn't have that file at that commit any more. Look at the project again and pick it anew.",
-        )
-      : { text, problems: cardProblems(settingsOf(facts, choices, text)) };
+    for (const commit of [image.commit, facts.images?.commit ?? image.commit]) {
+      const at = { ...choices, image: { path: image.path, commit } };
+      const text = await readImage(repo, base, at.image);
+      if (text !== undefined) {
+        return { choices: at, text, problems: cardProblems(settingsOf(facts, at, text)) };
+      }
+    }
+    return problem("The branch doesn't have that file. Pick another, or tools from Ubuntu.");
   } catch (error) {
     return problem(
       `${error instanceof Error ? error.message : String(error)}. Try again in a moment.`,
@@ -926,7 +935,7 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
             ...problemsOf(facts, choices),
           ];
           if (problems.length > 0) return { problems };
-          const file = yield* asked(() => imageText(facts, choices));
+          const file = yield* asked(() => imagePicked(facts, choices));
           const all = [
             ...file.problems,
             ...(choices.image == null
@@ -935,7 +944,7 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
           ];
           return all.length > 0
             ? { problems: all }
-            : (decidedOn(facts, choices, file.text) ?? null);
+            : (decidedOn(facts, file.choices, file.text) ?? null);
         }),
       );
       if (checked === null) return yield* stop("V3 Studio has no such project any more");
@@ -976,7 +985,7 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
         },
         Effect.gen(function* () {
           const had = Option.getOrNull(yield* last.get);
-          yield* last.set({ run: run.id, choices });
+          yield* last.set({ run: run.id, choices: checked.choices });
           return had?.run === run.id ? null : had;
         }),
       );

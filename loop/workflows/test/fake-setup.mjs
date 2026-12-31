@@ -157,7 +157,9 @@ if (where === repo) answer(github.repo);
 if (!where.startsWith(`${repo}/`)) refuse(404, "Not Found");
 const rest = where.slice(repo.length + 1);
 if (rest === "branches") {
-  answer(github.branches.map((name) => ({ name, commit: { sha: github.head } })));
+  answer(
+    github.branches.map((name) => ({ name, commit: { sha: github.heads[name] ?? github.head } })),
+  );
 }
 if (rest === "pulls") answer(github.pulls.map((sha) => ({ head: { sha } })));
 const checks = /^commits\/([0-9a-f]{40})\/(check-runs|status)$/.exec(rest);
@@ -175,9 +177,15 @@ if (checks !== null) {
         },
   );
 }
-const compared = /^compare\/([0-9a-f]{40})\.\.\.main$/.exec(rest);
+const compared = /^compare\/([0-9a-f]{40})\.\.\.(\w+)$/.exec(rest);
 if (compared !== null) {
-  const status = compared[1] === github.head ? "identical" : github.compared[compared[1]];
+  const onMain = compared[1] === github.head ? "identical" : github.compared[compared[1]];
+  const status =
+    compared[2] === "main"
+      ? onMain
+      : compared[1] === github.heads[compared[2]]
+        ? "identical"
+        : "diverged";
   if (status === "fails") refuse(502, "Bad Gateway");
   if (status !== undefined) answer({ status });
 }
