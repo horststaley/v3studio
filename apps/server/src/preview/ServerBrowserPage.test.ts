@@ -438,6 +438,12 @@ describe("server browser element refs", () => {
     ["boxes with a dash", (sign: string) => `<div>${sign}</div>`, "<div>-</div>"],
     ["labelled boxes", (sign: string) => `<div><small>Digit</small> <b>${sign}</b></div>`, "or"],
     ["fields", (sign: string) => `<input size="1" value="${sign}">`, "<hr>"],
+    ["spans numbered inside", (sign: string, at: number) => `<span>${at + 1}:${sign}</span>`, ""],
+    [
+      "boxes said in words",
+      (sign: string, at: number) => `<p>Digit ${at + 1} is ${sign}</p>`,
+      "<hr>",
+    ],
     ["one text with a gap", (sign: string) => sign, " "],
     ["spans with a sign between", (sign: string) => `<span>${sign}</span><i>_</i>`, "·"],
     [
@@ -454,17 +460,17 @@ describe("server browser element refs", () => {
     const shown = async (code: string) => {
       const boxes = Array.from(code, box);
       await page.setContent(
-        `<style>* { font-family: monospace }</style><p>Order 7</p>
+        `<style>* { font-family: monospace }</style><p>Order 77</p>
           <input style="opacity: 0" value="${code}"><section>${boxes.slice(0, 3).join("")}${middle}${boxes.slice(3).join("")}</section>`,
       );
       return takeSnapshot([code]);
     };
     const [one, other] = [await shown("424242"), await shown("918593")];
     for (const { visibleText, accessibilityTree } of [one, other]) {
-      expect(visibleText).toContain("Order 7");
-      expect(visibleText.replace("Order 7", "")).not.toMatch(/[0-9]/);
+      expect(visibleText).toContain("Order 77");
+      expect(visibleText.replace("Order 77", "")).not.toMatch(/[0-9]/);
       // Without its refs and boxes.
-      expect(String(accessibilityTree).replace(/\[[^\]]*\]|Order 7/g, "")).not.toMatch(/[0-9]/);
+      expect(String(accessibilityTree).replace(/\[[^\]]*\]|Order 77/g, "")).not.toMatch(/[0-9]/);
     }
     // The same picture whatever the code is.
     expect(one.screenshot.data).toBe(other.screenshot.data);

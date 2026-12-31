@@ -58,10 +58,15 @@
         for (let part = first; starts[part] < end; part++)
           if (split || !shown[part].text.includes(login)) hidePart(shown[part]);
       }
-      // In boxes of one sign each, whatever their order and the labels between: all such texts go.
-      const single = shown.filter(({ sign }) => [...sign].length === 1);
+      // Sign by sign, whatever the order and the labels: all texts go in which a sign stands alone.
+      const alone = ({ text, sign }) => {
+        const words = [...sign].length === 1 ? [sign] : text.split(/[^\p{L}\p{N}]+/u);
+        return words.filter((word) => [...word].length === 1);
+      };
+      const single = shown.filter((part) => alone(part).length > 0);
       const left = [...value];
-      for (const { sign } of single) if (left.includes(sign)) left.splice(left.indexOf(sign), 1);
+      for (const sign of single.flatMap(alone))
+        if (left.includes(sign)) left.splice(left.indexOf(sign), 1);
       if (left.length === 0) single.forEach(hidePart);
     }
     for (const { style } of covered) {

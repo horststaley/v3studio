@@ -162,10 +162,11 @@ password, key or code out, for a use the owner's phone signed a Yes to.
 - **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place,
   to get one login while a Yes to it holds. A script it ran on the same site earlier may have left something a
   later sign-in page uses. A site can write a password into its address or its storage, copy it to the clipboard
-  from a button of its own, show it on a page after the sign-in, log it in another form, such as base64, or draw
-  it other than as text, such as on a canvas. Whether a thread ended since a Yes goes by the server's clock: if
-  that is set back while the store is down, and the thread ends and is opened again before the store is back,
-  the Yes still holds until its own time is over. Once signed in, the agent can do what the account can.
+  from a button of its own, show it on a page after the sign-in, log it in another form, such as base64, draw it
+  other than as text, such as on a canvas, or show a part of it alone or inside other words. Whether a thread
+  ended since a Yes goes by the server's clock: if that is set back while the store is down, and the thread ends
+  and is opened again before the store is back, the Yes still holds until its own time is over. Once signed in,
+  the agent can do what the account can.
 - **With the owner's OK:** a key saved in an MCP server's settings can be read by a chat agent from then on, and the
   card says so. It goes only to an `https` address on a site saved with that login.
 
