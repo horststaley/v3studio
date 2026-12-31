@@ -622,6 +622,45 @@ describe("the ticket run", () => {
     );
   });
 
+  it("waits for a check on the owner's own machine, and says what that waits for", async () => {
+    const built = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const said = built(turn, world);
+          const pull = world.github.pulls.get(7);
+          if (turn.step === "build" && pull !== undefined) {
+            pull.labels = ["loop-check:Phones"];
+            const status = { context: "Phones", creator: { login: "someone" } };
+            // Taken up after the first look, and passed after the second.
+            const next = [
+              {
+                ...status,
+                state: "pending",
+                description: "Waiting for Newton: a run is going there",
+              },
+              { ...status, state: "success", description: "Passed in 31 min" },
+            ];
+            let looks = 0;
+            world.github.afterChecksRead = (commit) => {
+              const now = next[looks++ - 1];
+              if (now !== undefined) world.github.status(commit, now);
+            };
+          }
+          return said;
+        },
+        project: { ci: { poll: "100 millis", polls: 10 } },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      ended.steps.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name)).map((step) => step.title),
+    ).toEqual([
+      "Phones: Asked for, and not taken up yet",
+      "Phones: Waiting for Newton: a run is going there",
+    ]);
+  });
+
   it.each(["the PR", "the holds"])(
     "gates again when the merge step can't read %s",
     async (what) => {

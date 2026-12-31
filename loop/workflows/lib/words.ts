@@ -258,6 +258,10 @@ export const lookOutcome =
     };
   };
 
+/** The wait between two looks at CI: what a machine of the owner's says it waits for, if one does. */
+export const ciWait = (ci: Ci) =>
+  ci.waiting === undefined ? "Waiting for CI" : ci.waiting.join("; ");
+
 export const ciOutcome = (base: string) => (ci: Ci) =>
   ci.state === "passing"
     ? "CI passed"
@@ -275,7 +279,9 @@ export const ciOutcome = (base: string) => (ci: Ci) =>
         ? "The pull request was closed"
         : ci.state === "conflict"
           ? `The pull request conflicts with ${base}`
-          : "CI is still running";
+          : ci.waiting === undefined
+            ? "CI is still running"
+            : { text: "CI is still running", points: [...ci.waiting] };
 
 // What stops a merge, by the warden's condition, as a refusal reads in words.
 const CONDITIONS = {

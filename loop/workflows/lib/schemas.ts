@@ -117,6 +117,8 @@ export const Ci = Schema.Struct({
   head: CommitId,
   state: Schema.Literals(["pending", "passing", "failing", "closed", "conflict"]),
   failing: Schema.Array(Schema.String),
+  /** Each check still waited for that isn't GitHub's own, with what it says. Absent when none is. */
+  waiting: Schema.optional(Schema.Array(Schema.String)),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
 });

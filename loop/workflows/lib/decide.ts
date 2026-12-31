@@ -93,7 +93,12 @@ export interface CheckRun {
 export interface CommitStatus {
   readonly context: string;
   readonly state: string;
+  readonly description?: string | null;
+  readonly target_url?: string | null;
 }
+
+/** A PR's label that asks one of the owner's machines for the check it names: see `loop/checks`. */
+const ASKS_CHECK = /^loop-check:([A-Za-z0-9][A-Za-z0-9 ._-]{0,37})$/;
 
 // Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
 const PASSED = new Set(["success", "neutral", "skipped"]);
@@ -118,23 +123,35 @@ export const failedJobs = (
  * Where CI stands from a head's check runs and the latest status of each context. Anything still
  * running is pending, so the failures sent back are all of them. `loop/gate` is the warden's, not
  * CI's. A head with nothing listed yet is pending: checks take a moment to appear after a push.
+ * So is a check that one of the PR's `labels` asks for, until its machine has posted something.
  */
 export const ciOf = (
   head: string,
   runs: ReadonlyArray<CheckRun>,
   statuses: ReadonlyArray<CommitStatus>,
+  labels: ReadonlyArray<string> = [],
 ): Ci => {
   const counted = statuses.filter((status) => status.context !== GATE_CONTEXT);
-  const pending =
-    runs.some((run) => run.status !== "completed") ||
-    counted.some((status) => status.state === "pending");
+  const waiting = [
+    ...counted
+      .filter((status) => status.state === "pending")
+      .map(({ context, description }) => (description ? `${context}: ${description}` : context)),
+    ...labels
+      .flatMap((label) => ASKS_CHECK.exec(label)?.[1] ?? [])
+      .filter((name) => !counted.some((status) => status.context === name))
+      .map((name) => `${name}: Asked for, and not taken up yet`),
+  ];
+  const pending = runs.some((run) => run.status !== "completed") || waiting.length > 0;
   const failing = [
     ...runs.filter(runFailed).map((run) => `${run.name}: ${run.conclusion}`),
-    ...counted.filter(statusFailed).map((status) => `${status.context}: ${status.state}`),
+    ...counted.filter(statusFailed).map((status) => {
+      const more = [status.description, status.target_url].filter(Boolean).join(", ");
+      return `${status.context}: ${status.state}${more === "" ? "" : ` (${more})`}`;
+    }),
   ];
   const nothing = runs.length === 0 && counted.length === 0;
   const state = pending || nothing ? "pending" : failing.length > 0 ? "failing" : "passing";
-  return { head, state, failing };
+  return { head, state, failing, ...(waiting.length > 0 ? { waiting } : {}) };
 };
 
 export type AfterReviews =

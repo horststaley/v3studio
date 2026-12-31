@@ -111,6 +111,36 @@ describe("ciOf", () => {
     });
     expect(ciOf(A, [done("New", "something_new")], []).state).toBe("failing");
   });
+  it("says what a machine of the owner's waits for, and how its check failed", () => {
+    const check = {
+      context: "Phones",
+      description: "Waiting for Newton: another run is going there",
+    };
+    expect(ciOf(A, [done("Lint", "success")], [{ ...check, state: "pending" }])).toEqual({
+      head: A,
+      state: "pending",
+      failing: [],
+      waiting: ["Phones: Waiting for Newton: another run is going there"],
+    });
+    const failed = { context: "Phones", state: "failure", description: "Failed in 31 min" };
+    expect(ciOf(A, [], [{ ...failed, target_url: "https://example.com/files" }]).failing).toEqual([
+      "Phones: failure (Failed in 31 min, https://example.com/files)",
+    ]);
+  });
+  it("waits for a check that a label asks for, also before its machine took it up", () => {
+    const labels = ["loop", "loop-check:Phones"];
+    const lint = [done("Lint", "success")];
+    expect(ciOf(A, lint, [], labels)).toEqual({
+      head: A,
+      state: "pending",
+      failing: [],
+      waiting: ["Phones: Asked for, and not taken up yet"],
+    });
+    expect(ciOf(A, lint, [{ context: "Phones", state: "success" }], labels).state).toBe("passing");
+    // Anyone who may label can write anything: only a check's name is one.
+    expect(ciOf(A, lint, [], ["loop-check:@someone", "loop-check:[a](b)"]).state).toBe("passing");
+    expect(ciOf(A, lint, [{ context: "Phones", state: "error" }], labels).state).toBe("failing");
+  });
   it("leaves the warden's loop/gate out of CI", () => {
     expect(
       ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,
