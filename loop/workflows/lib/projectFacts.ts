@@ -502,7 +502,10 @@ const IMAGE_FILES =
   /(?:^|\/)(?:[^/]+\.)?(?:Containerfile|Dockerfile)(?:\.(?!md$|[a-z]*ignore$)[^/]+)?$/;
 const IMAGES = 20;
 
-/** The image files at the branch's newest commit, and whether the one in use is another there. */
+/**
+ * The image files at the branch's newest commit, the one for this and the one in use first, and
+ * whether the one in use is another there.
+ */
 const readImages = async (repo: string, head: string | null, held: Image | undefined) => {
   if (head === null) return { commit: null, paths: [], changed: false };
   const files = (await readTree(repo, head)).filter(
@@ -517,6 +520,7 @@ const readImages = async (repo: string, head: string | null, held: Image | undef
       .toSorted(
         (a, b) =>
           Number(b === IMAGE_FILE) - Number(a === IMAGE_FILE) ||
+          Number(b === held?.path) - Number(a === held?.path) ||
           depth(a) - depth(b) ||
           (a < b ? -1 : 1),
       )

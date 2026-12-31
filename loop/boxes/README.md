@@ -622,8 +622,9 @@ ENV PATH=/opt/tools/bin:$PATH
 - **It ends on the workspace.** The build passes the standard image in as `BASE`, and the last stage starts
   from it. `UBUNTU_SNAPSHOT` is passed too, for a file that adds packages of Ubuntu's as the images above do.
 - **What has to stay:** the relay as the entrypoint and all of `/usr/local/libexec/loop-box`, Claude Code's
-  managed settings and instructions in `/etc/claude-code`, `/etc/gitconfig`, `/usr/local/etc/npmrc`, and each
-  variable of the standard image but `PATH`. New variables that git, npm or Claude Code read as settings
+  managed settings and instructions in `/etc/claude-code`, `/etc/gitconfig`, `/usr/local/etc/npmrc`, each
+  variable of the standard image but `PATH`, and its volumes, which are none: a volume would lie over what the
+  image has in that place. New variables that git, npm or Claude Code read as settings
   (`GIT_…`, `NPM_CONFIG_…`, `CLAUDE_…`, `ANTHROPIC_…`) aren't taken either. After the build `packages.sh`
   compares the two images, with the standard one's own tools. If a part differs, it refuses the new one and
   names the part. It doesn't put parts back: the file's author should know that a line does nothing.

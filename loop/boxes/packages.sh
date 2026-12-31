@@ -219,16 +219,19 @@ variables_of() { podman image inspect --format '{{range .Config.Env}}{{println .
 
 # Whether the new image is the standard one with something added, and has its parts as they were.
 compare() {
-  local old=localhost/$BUILDING new=localhost/$BUILDING-new format changed names
+  local old=localhost/$BUILDING new=localhost/$BUILDING-new format changed names part
   format='{{range .RootFS.Layers}}{{println .}}{{end}}'
   [[ $(podman image inspect --format "$format" "$new") == "$(podman image inspect --format "$format" "$old")"* ]] ||
     die "the image file doesn't end on the workspace's image: its last stage has to start with FROM \${BASE}, after a line ARG BASE"
   { parts_of "$old" >"$work/parts" && parts_of "$new" >"$work/parts.new" && variables_of "$old" >"$work/variables" &&
     variables_of "$new" >"$work/variables.new"; } || die "the new workspace can't be looked at"
   changed=$(comm -13 <(sort "$work/parts") <(sort "$work/parts.new") | cut -d ' ' -f 1)
-  format='{{json .Config.Entrypoint}}'
-  [[ $(podman image inspect --format "$format" "$new") == "$(podman image inspect --format "$format" "$old")" ]] ||
-    changed+=$'\n'"the entrypoint"
+  # A volume would lie over what the image has in that place.
+  for part in Entrypoint Volumes; do
+    format="{{json .Config.$part}}"
+    [[ $(podman image inspect --format "$format" "$new") == "$(podman image inspect --format "$format" "$old")" ]] ||
+      changed+=$'\n'"the ${part,,}"
+  done
   # Each variable of the standard image but PATH, and any new one that git, npm or Claude Code would read as
   # a setting.
   names=$(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$work/variables" | grep -vx PATH | paste -sd '|' || true)

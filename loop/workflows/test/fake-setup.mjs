@@ -1,6 +1,7 @@
 // Stand-ins for `gh`, as someone signed in to GitHub, and for `sudo` running `v3studio-project`. The
 // first word says which. Both read and change one file, the world a test gives them, and note each
 // call. A call the test holds waits until it lets go, as one does that a stop of the server cuts off.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -65,7 +66,11 @@ if (program === "sudo") {
     if (says === "busy")
       end(4, "v3studio-project: another update is at work; its log is the newest");
     if (says === "no yes") end(1, "loop-warden: it isn't one of the owner's confirmed sessions");
-    if (says !== "done") {
+    // More than the workflow keeps of it. This process would end before it had written all that.
+    if (says === "a long log") {
+      const log = "yes '  | cc -c one.c' | head -n 2500000";
+      NodeChildProcess.execFileSync("sh", ["-c", log], { stdio: ["ignore", "inherit", "inherit"] });
+    } else if (says !== "done") {
       end(
         1,
         `  | packages.sh: Ubuntu has no package called fake\npackages.sh: ${says}\nIt is built already\nv3studio-project: the workspace of ${asked.repo} couldn't be built; nothing changed`,

@@ -216,6 +216,34 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
+    "is told of a build that said much, and finds the file in use among many",
+    async () => {
+      const path = "services/api/Containerfile";
+      const s = await setup(
+        having({ [path]: TEXT }, ({ server }) => void (server.build = ["a long log"])),
+        { warden },
+      );
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const image = { path, commit: sha("a") };
+            const choices = yield* picked(s, workflows, { image });
+            expect((yield* start(s, workflows, choices)).state).toBe("ready");
+            expect(heldBy(s)).toMatchObject({ image });
+            const many = Array.from({ length: 25 }, (_, n) => [`Dockerfile.x${n}`, `FROM x${n}`]);
+            goOn(s, sha("e"), { ...Object.fromEntries(many), [path]: `${TEXT}RUN true\n` });
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({
+              value: { path, commit: sha("e") },
+              why: expect.stringContaining("The file changed"),
+            });
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "refuses, before it asks, a commit that isn't on the branch, no such file, and one no card can show",
     async () => {
       const s = await setup(

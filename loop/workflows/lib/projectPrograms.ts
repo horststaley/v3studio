@@ -19,30 +19,37 @@ const ADD_MS = 40 * 60_000;
 /** Four images, for each of which `packages.sh` takes two hours at most, for an image file. */
 const BUILD_MS = 8 * 60 * 60_000;
 
+/** Of what a program says, the newest this many bytes are kept: a compiler's build can say more. */
+const KEPT = 32 * 1024 * 1024;
+const newestOf = (stream: NodeJS.ReadableStream) => {
+  const parts: Array<Buffer> = [];
+  let size = 0;
+  stream.on("data", (part: Buffer) => {
+    parts.push(part);
+    size += part.length;
+    while (size - parts[0]!.length >= KEPT) size -= parts.shift()!.length;
+  });
+  return () => Buffer.concat(parts).toString("utf8");
+};
+
 const run = (
   program: string,
   args: ReadonlyArray<string>,
   { input = "", ms = CALL_MS }: { readonly input?: string; readonly ms?: number } = {},
 ) =>
   new Promise<Ran>((resolve) => {
-    const child = NodeChildProcess.execFile(
-      program,
-      args,
-      {
-        timeout: ms,
-        maxBuffer: 32 * 1024 * 1024,
-        env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
-      },
-      (error, stdout, stderr) =>
-        resolve({
-          code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
-          stdout,
-          stderr,
-        }),
-    );
+    const child = NodeChildProcess.spawn(program, args, {
+      timeout: ms,
+      env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+    });
+    const stdout = newestOf(child.stdout);
+    const stderr = newestOf(child.stderr);
+    const end = (code: number | null) => resolve({ code, stdout: stdout(), stderr: stderr() });
+    child.on("error", () => end(null));
+    child.on("close", end);
     // One that never reads its input closes it, which says nothing.
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(input);
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
   });
 
 export interface Answer {
