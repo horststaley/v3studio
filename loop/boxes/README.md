@@ -654,6 +654,10 @@ ENV PATH=/opt/tools/bin:$PATH
   `BASE` run for each role, since each has its own standard image. So put what takes long in a stage of its
   own. When the command is over, the layers no image is made of go. An image that such a stage starts from
   stays in podman's store until you remove it.
+- **A step may not run again.** podman takes a layer of an image built here before, also another project's,
+  when the image it starts from, the steps before it and the files it copies are all the same. So a step
+  that downloads whatever is newest may give what it gave then. Name a version in it, and change that to
+  get another.
 
 A box runs nothing as root and can't download at will, so what the file puts in is all there is.
 

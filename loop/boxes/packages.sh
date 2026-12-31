@@ -137,7 +137,8 @@ begin() {
 run_build() {
   local minutes=$1 ended
   shift
-  # Podman's caches and downloads go with the folder, so no project's build finds another's.
+  # What a build downloads or puts in a cache mount goes with the folder, so no other build finds it there.
+  # The layers of images that stay are podman's to take again (README.md).
   TMPDIR=$work/tmp timeout --kill-after=60 "${minutes}m" podman build --force-rm \
     --build-arg BASE="localhost/$BUILDING" --build-arg UBUNTU_SNAPSHOT="$UBUNTU_SNAPSHOT" \
     --tag "localhost/$BUILDING-new" "$@" </dev/null 2>&1 |
