@@ -4052,10 +4052,10 @@ it.live("a page that took a part of a stored code stays closed to the agent's sc
     Effect.gen(function* () {
       const { open, ask, fill, value } = yield* agentLoginPage;
       // The page adds a box once the first has its character, so the code's run isn't the same.
-      yield* open(
-        `${SIGN_IN_SITE}/code`,
-        `<form onchange="this.all.value = [...this.querySelectorAll('[maxlength]')].map((box) => box.value).join('')">
-          <input type="hidden" name="all">${[...SIGN_IN.code]
+      const codePage = (
+        more: string,
+      ) => `<form onchange="this.all.value = [...this.querySelectorAll('[maxlength]')].map((box) => box.value).join('')">
+          <input type="hidden" name="all">${more}${[...SIGN_IN.code]
             .map(
               (_, index) => `<input name="n${index}" maxlength="1" autocomplete="one-time-code">`,
             )
@@ -4065,13 +4065,22 @@ it.live("a page that took a part of a stored code stays closed to the agent's sc
             if (!document.querySelector("[name=extra]")) event.target.insertAdjacentHTML(
               "beforebegin", "<input name=extra maxlength=1 autocomplete=one-time-code>");
           });
-        </script>`,
-      );
+        </script>`;
+      yield* open(`${SIGN_IN_SITE}/code`, codePage(""));
       expect(yield* fill({ oneTimeCode: SIGN_IN.code })).toEqual({ outcome: "failed" });
       expect(yield* value("[name=n0]")).toBe("");
       expect(yield* value("[name=all]")).toBe("");
       const refused = yield* Effect.flip(ask("evaluate", { expression: "globalThis.kept" }));
       expect(refused.message).toContain("login");
+
+      // Beside a password that went in, the agent hears that the code didn't.
+      yield* open(`${SIGN_IN_SITE}/both`, codePage(`<p><input name="pass" type="password"></p>`));
+      expect(yield* fill({ password: SIGN_IN.password, oneTimeCode: SIGN_IN.code })).toEqual({
+        outcome: "filled",
+        filled: ["password"],
+        refused: ["oneTimeCode"],
+      });
+      expect(yield* value("[name=n0]")).toBe("");
     }),
   ).pipe(Effect.provide(layer)),
 );
