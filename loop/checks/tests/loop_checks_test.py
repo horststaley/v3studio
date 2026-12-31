@@ -207,6 +207,28 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.link(), f"https://github.com/{REPO}/tree/{commit}")
         self.assertEqual(list((self.state / "loop-checks/runs").iterdir()), [])
 
+    def test_the_last_trys_log_stays_linked_until_the_next_run(self):
+        self.does("no-app")
+        service = self.ran()
+        page = self.link()
+        self.assertTrue(page)
+        with self.lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            service.asked[KEY]["next"] = 0
+            service.step()
+            self.assertEqual(self.posted()[-1], (A, "pending", "Waiting for Newton: another run is going there"))
+            self.assertEqual(self.link(), page)
+            entry = json.loads(json.dumps(service.asked[KEY]))
+            self.pulls(pull(labels=()))
+            service.step()
+            self.assertEqual(self.posted()[-1][1:], ("error", "Couldn't run: its label was taken off"))
+            self.assertEqual(self.link(), page)
+            self.pulls(pull())
+            service.asked[KEY] = {**entry, "trying": time.time() - 3700}
+            service.step()
+            self.assertEqual(self.posted()[-1][1:], ("error", "Couldn't run in 1 h: another run is going there"))
+            self.assertEqual(self.link(), page)
+
     def test_waits_for_the_tools_own_lock(self):
         with self.lock.open("w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)

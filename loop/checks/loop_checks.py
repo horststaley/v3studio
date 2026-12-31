@@ -413,7 +413,7 @@ class Service:
             self.run = None
         if ("said" in entry or "result" in entry) and not entry.get("done"):
             state, words = entry.get("result", ("error", f"Couldn't run: {why}"))
-            owed = {"key": key, "head": entry["head"], "state": state, "words": words, "link": entry.get("link")}
+            owed = {"key": key, "head": entry["head"], "state": state, "words": words, "link": entry.get("link", entry.get("page"))}
             self.owed.append({**owed, "since": time.time()})
         self.save()
 
@@ -436,7 +436,6 @@ class Service:
         entry, check = self.asked[key], self.check_of(key)
         number = int(key.rpartition(" ")[2])
         entry.setdefault("trying", time.time())
-        entry.pop("page", None)
         if entry["tries"] >= TRIES:
             entry["result"] = ["error", f"Couldn't run: it was cut short {TRIES} times"]
             return
@@ -456,6 +455,7 @@ class Service:
             return
         entry["folder"] = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}-{check.slug}-{number}-{pull.head[:10]}"
         entry["tries"] += 1
+        entry.pop("page", None)
         entry["say"] = f"Running on {self.settings.machine} since {datetime.now(timezone.utc):%H:%M} UTC"
         self.save()
         try:
@@ -539,7 +539,7 @@ class Service:
                     return
         if folder.is_dir() and "link" not in entry:
             words += "; its files couldn't be sent to GitHub"
-        self.post(key, entry["head"], state, words, entry.get("link"))
+        self.post(key, entry["head"], state, words, entry.get("link", entry.get("page")))
         entry["done"] = True
         self.save()
         if "link" in entry:
