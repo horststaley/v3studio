@@ -221,6 +221,11 @@ describe("a proof of files in a folder whose Aristotle project the settings name
   it.each([
     ["Aristotle doesn't give the project's files", { archives: "refused" as const }, false],
     ["GitHub cuts its list of the files short", {}, true],
+    [
+      "it holds other code whose name keeps it from being sent",
+      { projects: [ringProject({ files: { "src/id_rsa.c": PARSE_BEFORE } })] },
+      false,
+    ],
   ])("runs but never counts for the head when %s", async (_, aristotle, cut) => {
     const ended = await runTicket(
       scenario({
@@ -228,12 +233,13 @@ describe("a proof of files in a folder whose Aristotle project the settings name
         aristotle: { projects: [ringProject()], ...aristotle, script: [] },
         github: (state) => {
           state.cutTree = cut;
+          state.files.set("src/id_rsa.c", PARSE);
         },
       }),
     );
     expect(ended.run.status).toBe("completed");
     expect(card(ended.world, "proof/1/ask").data.body).toContain(
-      "The loop couldn't tell whether the project's other files are as they are at this version",
+      "The project's other files may not all be as they are at this version: ",
     );
     expect(comments(ended.world)[0]).toContain(`This is no proof of ${H1}.`);
     // Its refutation may be of older files, so it sends nothing back.
@@ -617,7 +623,7 @@ describe("a run the ticket asks for before the build", () => {
     expect(ended.run.status).toBe("completed");
     expect(sends(ended.world)).toEqual([]);
     expect(prompt(ended, "build")).toContain(
-      "There are no results from it: the owner said no to it.",
+      "There are no results from it: ` the owner said no to it `.",
     );
   });
 

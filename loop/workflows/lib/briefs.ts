@@ -289,7 +289,7 @@ const specTerms = (spec: Spec & { readonly kind: "found" }) =>
     ...(spec.uncounted === undefined
       ? []
       : [
-          `It may have checked older versions of some files: ${spec.uncounted}. Check each result against the code before you rely on it.`,
+          `It may have checked older versions of some files: ${inline(spec.uncounted)}. Check each result against the code before you rely on it.`,
         ]),
     ...(spec.ended === "COMPLETE"
       ? []
@@ -305,7 +305,7 @@ const specTerms = (spec: Spec & { readonly kind: "found" }) =>
 const specFound = (spec: Spec | undefined) => {
   if (spec === undefined) return "";
   if (spec.kind === "none") {
-    return `${specHeading(spec)}\n\nThere are no results from it: ${spec.why}. Say so in the pull request, and build without them.`;
+    return `${specHeading(spec)}\n\nThere are no results from it: ${inline(spec.why)}. Say so in the pull request, and build without them.`;
   }
   const { summary } = spec.results;
   // What it refuted first and its summary last, so that one too long to hold whole keeps the former.

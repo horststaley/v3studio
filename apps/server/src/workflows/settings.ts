@@ -359,7 +359,6 @@ const cantRun = (
   return wrong.length === 0 ? undefined : wrong.join(" ");
 };
 
-/** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
 /** Whether `folder` names one from the repository's root as git does; "." is the root itself. */
 const isFolder = (folder: unknown): folder is string =>
   typeof folder === "string" &&
@@ -385,6 +384,7 @@ const foldersProblem = (field: WorkflowSettingsField, value: unknown) => {
   return twice === undefined ? undefined : `${field.title} names the folder ${twice} twice.`;
 };
 
+/** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
 const valueProblem = (
   field: WorkflowSettingsField,
   value: unknown,

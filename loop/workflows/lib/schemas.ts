@@ -243,7 +243,7 @@ export const ProofReady = Schema.Union([
     older: Schema.Array(Schema.String),
     absent: Schema.Array(Schema.String),
     stale: Schema.Array(Schema.String),
-    /** Why the run can't tell which those are; null when it can. */
+    /** Why others may not be either, so that the result won't count; null when all are told. */
     unsure: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({

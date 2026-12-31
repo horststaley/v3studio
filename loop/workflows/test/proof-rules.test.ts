@@ -667,6 +667,7 @@ describe("the Aristotle project of a code folder", () => {
       "src/Proof.lean": "1",
       "docs/a.md": "1",
       ".env": "1",
+      "src/id_rsa.c": "1",
     };
     const head = {
       "src/same.c": "1",
@@ -675,6 +676,7 @@ describe("the Aristotle project of a code folder", () => {
       Makefile: "2",
       "docs/a.md": "2",
       ".env": "2",
+      "src/id_rsa.c": "2",
       "src/new.c": "1",
     };
     expect(differing(held, head, ["src/sent.c"])).toEqual({
@@ -682,6 +684,8 @@ describe("the Aristotle project of a code folder", () => {
       absent: ["CMakeLists.txt", "src/gone.c"],
       // One named like a credential never goes, whatever it is.
       stale: [".env", "docs/a.md"],
+      // Code all the same, so what a proof there says may be of other code than the head's.
+      barred: ["src/id_rsa.c"],
     });
   });
 

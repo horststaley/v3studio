@@ -1,12 +1,12 @@
 [
   {
     "name": "proof-ask",
-    "press": ["control:Needs you", "Use Aristotle credits to prove"],
+    "press": ["control:Workflows", "Use Aristotle credits to prove"],
     "shows": "Pump timing"
   },
   {
     "name": "spec-ask",
-    "press": ["control:Needs you", "Use Aristotle credits to check"],
+    "press": ["control:Workflows", "Use Aristotle credits to check"],
     "shows": "Every season ends before"
   },
   {

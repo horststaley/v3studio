@@ -374,7 +374,7 @@ const differs = (project: Differs & { readonly unsure: string | null }) => [
   ...(project.unsure === null
     ? []
     : [
-        `The loop couldn't tell whether the project's other files are as they are at this version: ${spelled(project.unsure)}. You can still run it, but its result won't count for this version.`,
+        `The project's other files may not all be as they are at this version: ${spelled(project.unsure)}. You can still run it, but its result won't count for this version.`,
       ]),
   ...(project.older.length === 0
     ? []

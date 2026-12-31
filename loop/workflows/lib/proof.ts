@@ -96,22 +96,26 @@ export interface Differs {
   readonly stale: ReadonlyArray<string>;
 }
 
-/** Compares the files a project holds with the head's, both by path, as git names their content. */
+/**
+ * Compares the files a project holds with the head's, both by path, as git names their content.
+ * `barred` is code that reads otherwise at the head too, but is never sent, for its name.
+ */
 export const differing = (
   held: Readonly<Record<string, string>>,
   head: Readonly<Record<string, string>>,
   sent: ReadonlyArray<string>,
-): Differs => {
+): Differs & { readonly barred: ReadonlyArray<string> } => {
   const paths = Object.keys(held)
     .filter((path) => !sent.includes(path))
     .toSorted();
   const builds = (path: string) => isCode(path) || BUILD.test(path);
-  const goes = (path: string) => builds(path) && !CREDENTIAL_NAMES.test(path);
+  const barred = (path: string) => builds(path) && CREDENTIAL_NAMES.test(path);
   const changed = paths.filter((path) => Object.hasOwn(head, path) && head[path] !== held[path]);
   return {
-    older: changed.filter(goes),
+    older: changed.filter((path) => builds(path) && !barred(path)),
     absent: paths.filter((path) => builds(path) && !Object.hasOwn(head, path)),
-    stale: changed.filter((path) => !goes(path)),
+    stale: changed.filter((path) => !builds(path)),
+    barred: changed.filter(barred),
   };
 };
 
@@ -310,7 +314,7 @@ export const refutedPoints = (result: Result, carried: ReadonlySet<string> = new
  */
 export interface View extends Result {
   readonly earlier?: ReadonlyArray<Property>;
-  /** Set where the run couldn't tell whether all the project's files are the head's, and why. */
+  /** Set where the project's files may not all be the head's, and why. */
   readonly uncounted?: string;
   /** How much code its project holds that the head doesn't have. */
   readonly absent?: number;
@@ -434,7 +438,7 @@ export const resultComment = (
     [
       result.uncounted === undefined
         ? `Aristotle checked ${at.files.join(", ")} at ${at.head}. ${resultLine(result)}`
-        : `This is no proof of ${at.head}. Aristotle was sent ${at.files.join(", ")} at that commit, but the run couldn't tell whether the other files in its project are at that commit too: ${result.uncounted}. ${resultLine(result)}`,
+        : `This is no proof of ${at.head}. Aristotle was sent ${at.files.join(", ")} at that commit, but the other files in its project may not all be at that commit: ${result.uncounted}. ${resultLine(result)}`,
       ...(result.earlier === undefined
         ? []
         : [
@@ -1010,7 +1014,7 @@ export const resultOutcome = (result: View) => {
     result.uncounted === undefined
       ? []
       : [
-          `The run couldn't tell whether the other files in its Aristotle project are this version's: ${result.uncounted}.`,
+          `The other files in its Aristotle project may not all be this version's: ${result.uncounted}.`,
         ];
   const all = POINTS - uncounted.length - before.length - summary.length;
   // Two points at least for the questions, and more where the properties leave them.

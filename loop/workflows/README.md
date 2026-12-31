@@ -253,7 +253,8 @@ of the run's own. With none named, nothing changes.
   same limits as the rest, and the card names it. The card also names code the head no longer has,
   which Aristotle never deletes, and other files that are older there; neither is sent.
 - **When it can't tell** what the project holds, or GitHub lists only part of the head's files, the
-  card says so, and so do the merge question and the pull request. That proof never counts as the
+  card says so, and so do the merge question and the pull request. They say it too of code there that
+  reads otherwise but never goes, as its name looks like a credential's. That proof never counts as the
   head's, and nothing it refutes goes back to the builder by itself.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is

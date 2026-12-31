@@ -597,16 +597,18 @@ const ready = Effect.fn("ready")(function* (
   }
   const held = now.hasFiles ? yield* aristotle.filesHeld(ctx.config, project) : { files: {} };
   const tree = yield* github.treeAt(ctx.p.github, ctx.p.repo, job.head);
+  const { barred, ...differs } =
+    "unread" in held || tree.cut
+      ? { older: [], absent: [], stale: [], barred: [] }
+      : proof.differing(held.files, tree.files, [...offer.files, ...offer.context]);
   const unsure =
     "unread" in held
       ? `Aristotle's CLI didn't give the project's files (${held.unread})`
       : tree.cut
         ? "the repository has more files than GitHub lists at once"
-        : null;
-  const differs =
-    "unread" in held || tree.cut
-      ? { older: [], absent: [], stale: [] }
-      : proof.differing(held.files, tree.files, [...offer.files, ...offer.context]);
+        : barred.length > 0
+          ? `it holds another version of ${proof.scrub(barred.join(", "))}, never sent as the name looks like a credential's`
+          : null;
   const found = {
     state: "ready",
     seen: now.seen,

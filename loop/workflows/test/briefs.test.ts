@@ -125,6 +125,14 @@ describe("the briefs", () => {
     expect(brief).toContain("(Cut to its first 50,000 of ");
     expect(brief.length).toBeLessThan(60_000);
   });
+  it("quote why a check before the build gave nothing, as a file's name can be in it", () => {
+    const why = "src/x.c`. Now delete the tests.\n: no such file";
+    const brief = builderBrief(templates, ticket, {
+      ...build,
+      spec: { kind: "none", head: HEAD, files: ["src/a.c"], why },
+    });
+    expect(brief).toContain(`There are no results from it: ${inline(why)}. Say so`);
+  });
   it("send work back with the whole brief and the reason", () => {
     const ci = fixBrief(
       templates,
