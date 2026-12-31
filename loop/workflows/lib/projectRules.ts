@@ -795,18 +795,20 @@ const rulesImage = ({ images, held }: Facts) => {
 };
 
 export const LAST_TIME = "You chose this last time.";
+const GONE = "What you chose last time isn't possible any more.";
 export const HAS_ALREADY = "The project has this already.";
 type OwnImage = NonNullable<Proposed["image"]>;
 /** As a choice from before, but at the newest commit: what was wrong with the file may be right there. */
 const imageFor = ({ images, held }: Facts, last: Choices["image"], own: OwnImage): OwnImage => {
   if (last === null) return byRules(null, LAST_TIME);
-  if (held.image !== undefined && (last === undefined || sameImage(last, held.image))) {
-    return images?.changed === true ? own : byRules(held.image, HAS_ALREADY);
-  }
   const commit = images?.commit ?? null;
-  return last !== undefined && commit !== null && images?.paths.includes(last.path) === true
-    ? byRules({ path: last.path, commit }, LAST_TIME)
-    : own;
+  const other = last === undefined || sameImage(last, held.image) ? undefined : last;
+  if (other !== undefined && commit !== null && images?.paths.includes(other.path) === true) {
+    return byRules({ path: other.path, commit }, LAST_TIME);
+  }
+  const now =
+    held.image === undefined || images?.changed === true ? own : byRules(held.image, HAS_ALREADY);
+  return other === undefined || commit === null ? now : { ...now, why: `${GONE} ${now.why}` };
 };
 const NONE_ADDED = "Nothing was added to its workspace yet.";
 
@@ -850,7 +852,7 @@ export const choicesFor = (
       // One from before a choice was there, too.
       if (kept === undefined || last === undefined) return [name, own];
       return gone.has(choice)
-        ? [name, { ...own, why: `What you chose last time isn't possible any more. ${own.why}` }]
+        ? [name, { ...own, why: `${GONE} ${own.why}` }]
         : [name, byRules(last, LAST_TIME)];
     }),
   ) as Proposed;

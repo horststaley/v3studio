@@ -633,8 +633,8 @@ ENV PATH=/opt/tools/bin:$PATH
 - **From the commit you agreed to.** The setup's card shows the file's text and the commit, which is on the
   branch finished changes merge into. The build gets the files of that commit as git's own objects, which git
   names by what is in them, and checks the file's text against the one on the card. A later commit is built
-  only after a new Yes. Files that `.gitattributes` leaves out of archives are there. Submodules and the
-  contents of Git LFS files are not.
+  only after a new Yes. The other files are as git checks them out, so `.gitattributes` counts for their line
+  ends. Files that it leaves out of archives are there. Submodules and the contents of Git LFS files are not.
 - **How it is built:** by `packages.sh file`, as the user that owns the boxes, never as root, once for each
   different image of the workspace's roles. The build's network is the open one of that user on the server,
   not the box's sites. So it also reaches what the server itself reaches, such as the cloud's metadata address

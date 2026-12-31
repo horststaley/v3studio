@@ -470,7 +470,7 @@ export interface QuotedFile {
   readonly path: string;
   readonly text: string;
 }
-/** The files of a commit, but for links, whose text is a path, and very large ones. */
+/** The files of a commit, but for links, whose text is a path. */
 const readTree = async (repo: string, commit: string) => {
   const { tree } = await programs.read<{
     readonly tree: ReadonlyArray<{
@@ -481,13 +481,7 @@ const readTree = async (repo: string, commit: string) => {
       readonly size?: number;
     }>;
   }>(`repos/${repo}/git/trees/${commit}?recursive=1`);
-  return tree.filter(
-    (one) =>
-      one.type === "blob" &&
-      one.mode !== "120000" &&
-      isSha(one.sha) &&
-      (one.size ?? 0) <= FILES.blob,
-  );
+  return tree.filter((one) => one.type === "blob" && one.mode !== "120000" && isSha(one.sha));
 };
 /** A file by the hash GitHub gave it, so no name in the repository is in a path. */
 const readBlob = async (repo: string, sha: string) => {
@@ -558,7 +552,7 @@ const readKinds = async (
   const tree = await readTree(repo, head);
   const read = async (kind: RegExp) => {
     const found = tree
-      .filter((one) => kind.test(one.path))
+      .filter((one) => kind.test(one.path) && (one.size ?? 0) <= FILES.blob)
       .toSorted((a, b) => depth(a.path) - depth(b.path))
       .slice(0, FILES.most);
     const texts = await Promise.all(

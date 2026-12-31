@@ -282,22 +282,55 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
+    "keeps the one in use when the one of an unfinished setup is gone from the branch",
+    async () => {
+      const s = await setup(own, { warden });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const inUse = { path: PATH, commit: sha("a") };
+            const first = yield* picked(s, workflows);
+            expect((yield* start(s, workflows, first)).state).toBe("ready");
+            s.say(({ server }) => void (server.build = ["the image file couldn't be built: no"]));
+            const other = { path: "tools/Dockerfile", commit: sha("a") };
+            const second = yield* picked(s, workflows, { image: other });
+            expect((yield* start(s, workflows, second)).state).toBe("incomplete");
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({ value: other });
+            goOn(s, sha("e"), { [PATH]: TEXT });
+            expect((yield* s.propose(workflows)).choices.image).toMatchObject({
+              value: inUse,
+              why: "What you chose last time isn't possible any more. The project has this already.",
+            });
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "refuses, before it asks, a commit that isn't on the branch or can't be looked up, no such file, and one no card can show",
     async () => {
       const s = await setup(
-        having({ "x/Containerfile": "RUN echo ok\nRUN echo `id`" }, (world) => {
-          for (const [digit, status] of [
-            ["b", "diverged"],
-            ["c", "behind"],
-            ["d", "fails"],
-          ] as const) {
-            world.github.compared[sha(digit)] = status;
-            world.github.older[sha(digit)] = {
-              ...world.github.files,
-              ...filesOf({ [PATH]: TEXT }),
-            };
-          }
-        }),
+        having(
+          {
+            "x/Containerfile": "RUN echo ok\nRUN echo `id`",
+            "y/Containerfile": "# long\n".repeat(40_000),
+          },
+          (world) => {
+            for (const [digit, status] of [
+              ["b", "diverged"],
+              ["c", "behind"],
+              ["d", "fails"],
+            ] as const) {
+              world.github.compared[sha(digit)] = status;
+              world.github.older[sha(digit)] = {
+                ...world.github.files,
+                ...filesOf({ [PATH]: TEXT }),
+              };
+            }
+          },
+        ),
         { warden },
       );
       await s.run(
@@ -311,6 +344,7 @@ describe("setting up a project with an image file of its own", () => {
               [PATH, "main", "The branch doesn't have that file"],
               ["loop/Other", sha("a"), "The branch doesn't have that file"],
               ["x/Containerfile", sha("a"), "Look at its line 2."],
+              ["y/Containerfile", sha("a"), "16000"],
             ] as const) {
               const choices = yield* picked(s, workflows, { image: { path, commit } });
               expect(yield* refusedOver(s, workflows, choices)).toEqual([

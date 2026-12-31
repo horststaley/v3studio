@@ -45,7 +45,8 @@ if (writes) {
 }
 
 const end = (code, out = "", error = "") => {
-  if (out !== "") console.log(out);
+  // Whole before the exit, which would cut off what the console still has to write.
+  if (out !== "") NodeFS.writeFileSync(1, `${out}\n`);
   if (error !== "") console.error(error);
   process.exit(code);
 };
@@ -192,12 +193,15 @@ if (compared !== null) {
 const tree = /^git\/trees\/([0-9a-f]{40})$/.exec(rest);
 if (tree !== null && query === "recursive=1") {
   answer({
-    tree: Object.entries(github.older[tree[1]] ?? github.files).map(([name, { sha, mode }]) => ({
-      path: name,
-      mode: mode ?? "100644",
-      type: "blob",
-      sha,
-    })),
+    tree: Object.entries(github.older[tree[1]] ?? github.files).map(
+      ([name, { sha, mode, text }]) => ({
+        path: name,
+        size: Buffer.byteLength(text),
+        mode: mode ?? "100644",
+        type: "blob",
+        sha,
+      }),
+    ),
   });
 }
 const blob = /^git\/blobs\/([0-9a-f]{40})$/.exec(rest);
