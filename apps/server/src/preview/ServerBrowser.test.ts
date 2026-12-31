@@ -4047,6 +4047,35 @@ it.live("types a stored login over two pages, each checked anew", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a page that took a part of a stored code stays closed to the agent's scripts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { open, ask, fill, value } = yield* agentLoginPage;
+      // The page adds a box once the first has its character, so the code's run isn't the same.
+      yield* open(
+        `${SIGN_IN_SITE}/code`,
+        `<form onchange="this.all.value = [...this.querySelectorAll('[maxlength]')].map((box) => box.value).join('')">
+          <input type="hidden" name="all">${[...SIGN_IN.code]
+            .map(
+              (_, index) => `<input name="n${index}" maxlength="1" autocomplete="one-time-code">`,
+            )
+            .join("")}</form><script>
+          document.querySelector("[name=n0]").addEventListener("input", (event) => {
+            globalThis.kept ??= event.target.value;
+            if (!document.querySelector("[name=extra]")) event.target.insertAdjacentHTML(
+              "beforebegin", "<input name=extra maxlength=1 autocomplete=one-time-code>");
+          });
+        </script>`,
+      );
+      expect(yield* fill({ oneTimeCode: SIGN_IN.code })).toEqual({ outcome: "failed" });
+      expect(yield* value("[name=n0]")).toBe("");
+      expect(yield* value("[name=all]")).toBe("");
+      const refused = yield* Effect.flip(ask("evaluate", { expression: "globalThis.kept" }));
+      expect(refused.message).toContain("login");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("types no stored login into a page it isn't for, or that a script could wait in", () =>
   Effect.scoped(
     Effect.gen(function* () {

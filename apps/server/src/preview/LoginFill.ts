@@ -339,8 +339,10 @@ const LOGIN_PRELUDE = `
   // A run the page changes midway, a box taken away or one added, keeps no part of the code.
   const clear = (boxes) => {
     for (const box of boxes) {
+      const view = box.ownerDocument.defaultView;
       setterOf(box).call(box, "");
-      box.dispatchEvent(new box.ownerDocument.defaultView.Event("input", { bubbles: true, composed: true }));
+      box.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
+      box.dispatchEvent(new view.Event("change", { bubbles: true }));
     }
   };
 `;
@@ -445,6 +447,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
   if (filled.length > 0 || refused.length > 0) {
     return finish(refused.length > 0 ? { outcome: "filled", filled, refused } : { outcome: "filled", filled });
   }
+  // A part of the code went in and was taken out again: the page may have kept it. The owner, who can
+  // tap the field, is told of none; an agent may not take it that nothing was typed.
+  if (stored === true && typedAny) return finish({ outcome: "failed" });
   // Another site's frame holds the login only when this page has no field to tap: on a page with
   // fields of its own, a frame is an embed, a video or a captcha.
   const typeable = candidates.some((input) => input.type === "password" || TEXT_TYPES.includes(input.type));
