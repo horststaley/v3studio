@@ -164,6 +164,19 @@ for bad in -f ../x a/../b /etc/passwd 'a b' ''; do
 done
 leaves_nothing
 
+test_ "afterwards only the images' own layers are left, and those go with them"
+layers_of() { podman image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' "$1"; }
+left() { podman images --all --quiet --no-trunc --filter label=v3studio-building | sort -u; }
 "$packages" clean
-[[ -z $(podman images --all --quiet --filter label=v3studio-building) ]] || fail "it left layers"
+for layer in $(left); do
+  whose=''
+  for image in "${made[@]}"; do
+    if [[ $(layers_of "$image") == "$(layers_of "$layer")"* ]]; then whose=$image; fi
+  done
+  [[ -n $whose ]] || fail "it left a layer of no image: $(podman history --no-trunc "$layer" 2>&1 | head -n 5)"
+done
+"$packages" remove "${made[@]}"
+made=()
+"$packages" clean
+[[ -z $(left) ]] || fail "it left layers: $(podman images --all --filter label=v3studio-building 2>&1)"
 echo "image-file.sh: passed"

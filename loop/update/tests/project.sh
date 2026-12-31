@@ -170,7 +170,7 @@ case $1 in
     echo "$made"
     ;;
   file)
-    rm -rf git && git init --quiet --bare git && git -C git index-pack --stdin >/dev/null 2>&1 ||
+    rm -rf git && git init --quiet --bare git && git -C git index-pack --stdin >/dev/null 2>&1 && git -C git cat-file -e "$4" 2>/dev/null ||
       { echo "packages.sh: the project's folder on the server doesn't have the commit $4" >&2 && exit 1; }
     text=$(git -C git cat-file blob "$4:$6" | sha256sum)
     [[ $text == "$5  -" ]] && text=right
