@@ -24,6 +24,8 @@ export class StoredLoginPages {
   private readonly secrets = new Map<string, RegExp>();
   /** A script ran out of time and may still run, in whatever document is there by then. */
   private late = false;
+  /** How many things agents are doing in the tabs right now. */
+  private doing = 0;
 
   loaded(tab: object, document: string) {
     // A popup's first document could be scripted by its opener before this heard of it.
@@ -53,6 +55,21 @@ export class StoredLoginPages {
       // It may have run in a document this heard of only since.
       mark();
     }
+  }
+
+  /** An agent does something in one of the tabs, such as a snapshot, whose answer may show them later than it began. */
+  async act<A>(run: () => Promise<A>): Promise<A> {
+    this.doing += 1;
+    try {
+      return await run();
+    } finally {
+      this.doing -= 1;
+    }
+  }
+
+  /** While this is so, no login is typed: what `refusal` let through would see it come. */
+  get busy() {
+    return this.doing > 0;
   }
 
   isScripted(tab: object) {

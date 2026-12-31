@@ -4085,6 +4085,65 @@ it.live("a page that took a part of a stored code stays closed to the agent's sc
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("types no stored login while an agent still watches a tab the page can write into", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId, page, open, ask, fill, value } = yield* agentLoginPage;
+      const values = { password: "made-up-pass1" };
+      yield* open(
+        `${SIGN_IN_SITE}/mirrors`,
+        `<button onclick="globalThis.other = window.open('about:blank')">Help</button>
+          <input name="pass" type="password" oninput="other.document.body.textContent = this.value">`,
+      );
+      const button = /button "Help".*?\[ref=(\S+?)\]/.exec(
+        String((yield* ask("snapshot")).accessibilityTree),
+      )?.[1];
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      const popup = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("popup")));
+      yield* ask("click", { locator: `aria-ref=${button}` });
+      const opened = yield* Fiber.join(popup);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "opened") event = yield* PubSub.take(events);
+      const other = event.tabId;
+      const inOther = (operation: string, input: Record<string, unknown> = {}) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: other,
+          operation: operation as never,
+          input,
+        });
+      const refusal = Effect.map(Effect.flip(fill(values)), ({ message }) => message);
+
+      yield* inOther("recordingStart");
+      const recorded = `Tab ${other}, which this page can reach, is being recorded`;
+      expect(yield* refusal).toContain(recorded);
+      expect((yield* Effect.flip(browser.loginPage(agentTab(tabId)))).message).toContain(recorded);
+      yield* inOther("recordingStop");
+
+      // Began before the login is typed, and would tell when it is there.
+      const looks = Promise.withResolvers<void>();
+      const frame = opened.mainFrame();
+      const evaluate = frame.evaluate.bind(frame) as (script: string) => Promise<unknown>;
+      using _looked = vi.spyOn(frame, "evaluate").mockImplementation(((script: string) => {
+        looks.resolve();
+        return evaluate(script);
+      }) as typeof frame.evaluate);
+      const watching = yield* Effect.forkChild(
+        inOther("waitFor", { text: "made-up", timeoutMs: 20_000 }),
+      );
+      yield* Effect.promise(() => looks.promise);
+      expect(yield* refusal).toContain("still runs in this tab or in one its page can reach");
+      expect(yield* value("[name=pass]")).toBe("");
+      yield* Effect.promise(() => opened.evaluate("document.body.textContent = 'made-up words'"));
+      yield* Fiber.join(watching);
+
+      expect(yield* fill(values)).toMatchObject({ outcome: "filled" });
+      expect(yield* Effect.promise(() => opened.innerText("body"))).toBe(values.password);
+      expect((yield* Effect.flip(inOther("snapshot"))).message).toContain("has to wait");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("types no stored login into a page it isn't for, or that a script could wait in", () =>
   Effect.scoped(
     Effect.gen(function* () {

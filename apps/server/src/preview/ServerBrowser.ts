@@ -3411,14 +3411,16 @@ const make = Effect.gen(function* () {
 
   /** `executeTabOperation`, with no login in what a failure says: the page can choose its words. */
   const executeForAgent: typeof executeTabOperation = (tab, request, deadlineMs, signal) =>
-    executeTabOperation(tab, request, deadlineMs, signal).catch((cause: unknown) => {
-      const { tag, message, detail } = ServerBrowserPage.toOperationError(cause);
-      throw new ServerBrowserPage.ServerBrowserOperationError({
-        tag,
-        message: tab.storedLogins.hide(message),
-        detail,
+    tab.storedLogins
+      .act(() => executeTabOperation(tab, request, deadlineMs, signal))
+      .catch((cause: unknown) => {
+        const { tag, message, detail } = ServerBrowserPage.toOperationError(cause);
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag,
+          message: tab.storedLogins.hide(message),
+          detail,
+        });
       });
-    });
 
   const executeTabOperation = async (
     tab: ServerTab,
@@ -4719,8 +4721,14 @@ const make = Effect.gen(function* () {
       refuse("A person controls this tab now. Ask again once they have handed it back.");
     }
     if (tab.dialog) refuse("A dialog is open in this tab. Answer it first.");
-    if (tab.recording || tab.pendingRecordingStarts > 0) {
-      refuse("This tab is being recorded. Stop that first with preview_recording_stop.");
+    const recorded = [...tabs.values()].find(
+      ({ storedLogins, recording, pendingRecordingStarts }) =>
+        storedLogins === tab.storedLogins && (recording || pendingRecordingStarts > 0),
+    );
+    if (recorded) {
+      refuse(
+        `${recorded === tab ? "This tab" : `Tab ${recorded.tabId}, which this page can reach,`} is being recorded. Stop that first with preview_recording_stop.`,
+      );
     }
     if (tab.storedLogins.isScripted(tab)) {
       refuse(
@@ -4785,6 +4793,12 @@ const make = Effect.gen(function* () {
         // Looked at again in its turn: a person may take the tab over while this waits for it.
         loginTab(tab, at.agentSessionId).control.agent(at.agentSessionId, async () => {
           loginTab(tab, at.agentSessionId);
+          if (tab.storedLogins.busy) {
+            throw new LoginPageRefused({
+              message:
+                "Something else, such as a snapshot, still runs in this tab or in one its page can reach. Wait until it is done, then ask again.",
+            });
+          }
           // Closed before anything is typed: from here to the fill's end no script can start.
           const secrets = [values.password, values.oneTimeCode].filter((secret) => !!secret);
           const { document, undo } = tab.storedLogins.close(tab, secrets as Array<string>);

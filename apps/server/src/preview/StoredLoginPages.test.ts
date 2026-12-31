@@ -144,6 +144,19 @@ describe("a page with a stored login", () => {
     }
   });
 
+  it("gets no login while an agent still does something in one of the tabs", async () => {
+    const pages = new StoredLoginPages();
+    const { promise, resolve } = Promise.withResolvers<string>();
+    const acts = [pages.act(async () => "done"), pages.act(() => promise)];
+    await acts[0];
+    expect(pages.busy).toBe(true);
+    resolve("seen");
+    expect(await acts[1]).toBe("seen");
+    expect(pages.busy).toBe(false);
+    await expect(pages.act(() => Promise.reject(new Error("failed")))).rejects.toThrow("failed");
+    expect(pages.busy).toBe(false);
+  });
+
   it("is an ordinary one again when nothing was typed", () => {
     const pages = new StoredLoginPages();
     pages.loaded(opener, "one");

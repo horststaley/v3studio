@@ -155,7 +155,8 @@ password, key or code out, for a use the owner's phone signed a Yes to.
 - **Kept from the agent:** the values. They go from the store through the server into a page of a site saved with
   the login, checked in the same call that types. What was typed is hidden in what the agent reads, and until the next
   page its scripts, recordings, drags, right clicks and keys pressed together, as for copying, are refused there, and
-  tabs that can reach that page wait. The browser pastes nothing on a middle click, since on Linux that would be
+  tabs that can reach that page wait. Nothing is typed while an agent still does something in one of these tabs, such
+  as a snapshot, or records one. The browser pastes nothing on a middle click, since on Linux that would be
   whatever text was last selected on any page.
 - **Known limits:** an agent outside a box runs as V3 Studio's user and could put itself in the server's place, to get
   one login while a Yes to it holds. A script it ran on the same site earlier may have left something a later
