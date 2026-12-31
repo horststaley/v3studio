@@ -332,7 +332,7 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
         self.assertEqual(self.lines("started"), [A])
 
-    def test_a_run_that_ended_keeps_its_result_when_the_pull_request_moves_on(self):
+    def test_a_run_that_ended_keeps_its_result_and_files_when_the_pull_request_moves_on(self):
         for late in pull(head=B), pull(labels=()), pull(state="closed"):
             with self.subTest(late):
                 (self.world / "posted.jsonl").unlink(missing_ok=True)
@@ -344,6 +344,9 @@ class LoopChecksTests(unittest.TestCase):
                 service.step()
                 self.assertIn((A, "success", "Passed in 1 min"), self.posted())
                 self.assertFalse([status for status in self.posted() if status[:2] == (A, "error")])
+                results = [json.loads(line) for line in self.lines("posted.jsonl") if '"success"' in line]
+                commit = results[0]["target_url"].rpartition("/")[2]
+                self.assertEqual(git(self.remote, "show", f"{commit}:files/status.txt"), "0")
                 self.pulls()
                 service.step()
                 service.lock.close()

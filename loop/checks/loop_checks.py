@@ -500,7 +500,7 @@ class Service:
         return folder
 
     def end_run(self):
-        """Notes how the run went, if it has ended or its time is up."""
+        """Notes and tells how the run went, if it has ended or its time is up."""
         if self.run is None or not (self.run.left() <= 0 or self.run.wait(0)):
             return
         run, entry = self.run, self.asked[self.run.key]
@@ -518,6 +518,7 @@ class Service:
         else:
             entry["result"] = [state, words]
         self.save()
+        self.tell()
 
     def tell(self):
         """Posts what GitHub hasn't been told yet. What fails is tried again at the next look."""
@@ -612,7 +613,7 @@ class Service:
                 shutil.rmtree(folder, ignore_errors=True)
 
     def step(self):
-        # First, so that a run that has ended keeps its result, whatever came since.
+        # First, so that a run that has ended keeps its result and its files, whatever came since.
         self.end_run()
         self.look()
         if self.run is None:
