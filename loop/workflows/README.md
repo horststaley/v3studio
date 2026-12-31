@@ -55,8 +55,9 @@ head the warden gated.
    what it held that the new start lacks stays on `<branch>-kept`.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
    each failed job's log ("What a failed job printed", below), and so does a
-   conflict with the base, which GitHub runs no CI for. Then the reviewers review that exact
-   head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
+   conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
+   machine of the owner's for a check (`loop/checks`), and CI isn't done until that has its status.
+   Then the reviewers review that exact head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
    model: the first one alone, and the next only once the one before found nothing, so a finding
    ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
    every run from before there was a choice does. A verdict on any

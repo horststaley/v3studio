@@ -220,6 +220,7 @@ interface PullJson {
   readonly merged_at?: string | null;
   readonly merge_commit_sha?: string | null;
   readonly mergeable_state?: string;
+  readonly labels?: ReadonlyArray<{ readonly name: string }>;
   readonly body?: string | null;
   readonly html_url: string;
   readonly head: {
@@ -293,7 +294,11 @@ export const ciOn = Effect.fn("ciOn")(function* (
     if (pull.state !== "open") {
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
-    const at = await ciAt(call, pull.head);
+    const at = await ciAt(
+      call,
+      pull.head,
+      json.labels?.map((label) => label.name),
+    );
     return at.ci.state === "pending" && json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
       : at;
@@ -310,6 +315,7 @@ interface CiRead {
 const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
+  labels?: ReadonlyArray<string>,
 ): Promise<CiRead> => {
   const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
     readonly total_count: number;
@@ -329,7 +335,7 @@ const ciAt = async (
     };
   }
   return {
-    ci: ciOf(head, runs.check_runs, combined.statuses),
+    ci: ciOf(head, runs.check_runs, combined.statuses, labels),
     failed: failedJobs(runs.check_runs, combined.statuses),
   };
 };
