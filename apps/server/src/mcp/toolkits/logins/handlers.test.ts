@@ -80,7 +80,7 @@ const bench = (
     readonly ends?: readonly [number, Partial<OrchestrationV2ThreadShell>];
     /** When the thread was archived, in seconds since 1970; it is open again. */
     readonly archived?: number;
-    /** After how many uses of the store the thread is archived and opened again. */
+    /** After how many uses, once the logins are listed, the thread is archived and opened again. */
     readonly reopened?: number;
     /** What the thread is from the start. */
     readonly ended?: Partial<OrchestrationV2ThreadShell>;
@@ -98,11 +98,9 @@ const bench = (
   const asked = Deferred.makeUnsafe<void>();
   if (options.answer !== undefined) Deferred.doneUnsafe(answered, Effect.succeed(options.answer));
   const fills = [...(options.fills ?? [])];
+  let hasListed = false;
   const archivals = () => {
-    const isReopened =
-      options.reopened !== undefined &&
-      seen.uses.length >= options.reopened &&
-      seen.started.length + seen.uses.length > 0;
+    const isReopened = hasListed && seen.uses.length >= (options.reopened ?? Infinity);
     return [options.archived ?? 0, ...(isReopened ? [1] : [])].map(
       (at) => ({ event: { occurredAt: DateTime.makeUnsafe(at * 1000) } }) as never,
     );
@@ -124,7 +122,10 @@ const bench = (
           issuedAt: 0,
         }),
         Layer.succeed(LoginStore.LoginStore, {
-          list: Effect.succeed(options.logins ?? { store: "ready", logins: [SHOP] }),
+          list: Effect.sync(() => {
+            hasListed = true;
+            return options.logins ?? { store: "ready", logins: [SHOP] };
+          }),
           held: Effect.succeed(options.held ?? []),
           use: (request) => {
             seen.uses.push(request);

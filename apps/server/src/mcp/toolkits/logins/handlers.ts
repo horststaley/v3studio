@@ -453,6 +453,10 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
     Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "t3_logins")),
   );
+  // Before anything else is looked up, so that no end during that goes unseen.
+  const since = yield* (yield* EventSinkV2)
+    .latestSequence({ threadId: scope.thread.threadId })
+    .pipe(Effect.mapError(unavailable));
   const { caller } = yield* readCaller();
   if (caller === undefined) return yield* unavailable();
   if (threadEnded(caller)) return yield* ended();
@@ -471,9 +475,6 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   }
   const project = yield* (yield* Project.ProjectService)
     .getById(projectId)
-    .pipe(Effect.mapError(unavailable));
-  const since = yield* (yield* EventSinkV2)
-    .latestSequence({ threadId })
     .pipe(Effect.mapError(unavailable));
   const asked: Asked = {
     asker: {
