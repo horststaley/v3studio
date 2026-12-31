@@ -184,7 +184,9 @@ unpack() {
   local commit=$1 sum=$2 path=$3 entry
   local -x GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR=$work/git
   git init --quiet --bare "$work/git"
-  git index-pack --stdin >/dev/null 2>&1 || die "the project's folder on the server doesn't have the commit $commit"
+  # Without the commit it is a whole pack of nothing, so this is one that was cut off.
+  git index-pack --stdin >/dev/null 2>&1 ||
+    die "the files of the commit $commit didn't come whole from the project's folder: the server's disk may be full"
   # Its parents aren't in the pack.
   echo "$commit" >"$work/git/shallow"
   entry=$(git ls-tree "$commit" -- "$path" 2>/dev/null) ||

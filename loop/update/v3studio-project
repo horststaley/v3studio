@@ -127,7 +127,7 @@ build_wanted() {
     how=(build "$image" "$name")
     if [[ -n $commit ]]; then
       how=(file "$image" "$name" "$commit" "$sum" "$path")
-      pack "$checkout" "$commit" >"$WORK/packages/$name" || say "$checkout gives no files for $commit"
+      pack "$checkout" "$commit" >"$WORK/packages/$name" || say "Not all files of $commit could be packed in $checkout"
     fi
     if made=$(packages "${how[@]}" <"$WORK/packages/$name"); then
       printf '%s %s %s\n' "$image" "$name" "$made" >>"$WORK/built"

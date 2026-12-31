@@ -172,6 +172,8 @@ ln -s ../loop/Containerfile "$project/engine/link"
 commit < <(good)
 ! pack | file_of "$commit" "$sum" engine/link || fail "it followed a link"
 grep -q "isn't a file in the commit" "$work/said" || fail "it didn't say so"
+! pack | head -c 100 | file_of "$commit" "$sum" "$file" || fail "it took a pack that was cut off"
+grep -q "didn't come whole" "$work/said" || fail "it didn't say so"
 for bad in -f ../x a/../b /etc/passwd 'a b' ''; do
   ! file_of "$commit" "$sum" "$bad" </dev/null || fail "it took '$bad' for a path"
 done
