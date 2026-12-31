@@ -28,6 +28,7 @@ import {
   hasStates,
   isHeld,
   problemsOf,
+  sameImage,
   serverOf,
   settingsOf,
 } from "./projectRules.ts";
@@ -861,8 +862,9 @@ const notUbuntus = async (facts: Facts, choices: Choices, archive: string) => {
 };
 
 /**
- * The image file picked with its text, or why no card can show it. At a commit that isn't on the
- * branch, as after another branch was picked, it is that branch's newest one, which the card names.
+ * The image file picked with its text, or why no card can show it. It is the one at the newest commit
+ * of the branch picked, which may be another than was offered, and the card names it. Only the one in
+ * use stays at its commit, while the branch has that.
  */
 const imagePicked = async (
   facts: Facts,
@@ -875,8 +877,10 @@ const imagePicked = async (
   const { repo, base, image } = choices;
   if (image == null) return { choices, problems: [] };
   const problem = (text: string) => ({ choices, problems: [{ choice: "image", text }] });
+  const newest = facts.images?.commit ?? image.commit;
+  const commits = sameImage(image, facts.held.image) ? [image.commit, newest] : [newest];
   try {
-    for (const commit of [image.commit, facts.images?.commit ?? image.commit]) {
+    for (const commit of commits) {
       const at = { ...choices, image: { path: image.path, commit } };
       const text = await readImage(repo, base, at.image);
       if (text !== undefined) {

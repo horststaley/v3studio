@@ -87,7 +87,7 @@ const factsAt = (facts: Facts, tickets: Tickets | undefined): Facts => {
       };
 };
 
-const sameImage = (a: Image | null | undefined, b: Image | null | undefined) =>
+export const sameImage = (a: Image | null | undefined, b: Image | null | undefined) =>
   a?.path === b?.path && a?.commit === b?.commit;
 /** The image files a workspace can be built from; undefined where there is none to choose. */
 const imagesOf = ({ images, held }: Facts): Lists["images"] => {
@@ -133,7 +133,13 @@ const keepsImage = ({ held }: Facts, image: Choices["image"], packages: Choices[
  */
 export const settingsOf = (
   facts: Facts,
-  { packages, tickets, image, ...choices }: Choices,
+  {
+    image,
+    // The server keeps an image file until it is told of packages, if only of none.
+    packages = image === null && facts.held.image !== undefined ? [] : undefined,
+    tickets,
+    ...choices
+  }: Choices,
   text?: string,
 ): ProjectSettings => ({
   ...choices,

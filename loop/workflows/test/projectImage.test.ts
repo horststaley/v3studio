@@ -212,6 +212,14 @@ describe("setting up a project with an image file of its own", () => {
             expect(heldBy(s)).not.toHaveProperty("image");
             expect((yield* s.propose(workflows)).choices.image).toMatchObject({ value: next });
             expect(s.world().server.built).toHaveLength(2);
+
+            // None is none too without a word on tools.
+            const again = yield* picked(s, workflows, { image: next });
+            expect((yield* start(s, workflows, again)).state).toBe("ready");
+            expect(heldBy(s)).toMatchObject({ image: next });
+            const { packages: _, ...bare } = yield* picked(s, workflows, { image: null });
+            expect((yield* start(s, workflows, bare)).state).toBe("ready");
+            expect(heldBy(s)).not.toHaveProperty("image");
           }),
         ),
       );
@@ -247,14 +255,15 @@ describe("setting up a project with an image file of its own", () => {
     TIMEOUT,
   );
 
-  it(
-    "takes the newest commit of the branch picked when the one offered isn't on it",
-    async () => {
+  it.each(["diverged", "ahead"] as const)(
+    "takes the newest commit of another branch picked, which has %s",
+    async (status) => {
       const onDev = `${TEXT}RUN true\n`;
       const s = await setup(
         (world) => {
           own(world);
           world.github.heads["dev"] = sha("e");
+          world.github.compared[sha("a")] = status;
           world.github.older[sha("e")] = {
             [PATH]: { ...filesOf({ [PATH]: onDev })[PATH]!, sha: sha("8") },
           };
@@ -274,6 +283,31 @@ describe("setting up a project with an image file of its own", () => {
             yield* s.answer(workflows, run, "Set up");
             expect((yield* s.result(workflows, run)).result.state).toBe("ready");
             expect(s.world().server.built).toEqual([image]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the one in use at its commit only while the branch has that",
+    async () => {
+      const s = await setup(own, { warden });
+      await s.run(
+        s.serve(
+          Effect.fn(function* (workflows) {
+            const inUse = { path: PATH, commit: sha("a") };
+            const choices = yield* picked(s, workflows);
+            expect((yield* start(s, workflows, choices)).state).toBe("ready");
+            goOn(s, sha("e"), { [PATH]: `${TEXT}RUN true\n` });
+            const same = yield* picked(s, workflows, { image: inUse });
+            expect((yield* start(s, workflows, same)).state).toBe("ready");
+            expect(heldBy(s)).toMatchObject({ image: inUse });
+            // Its history was written anew.
+            s.say(({ github }) => void (github.compared[sha("a")] = "diverged"));
+            expect((yield* start(s, workflows, same)).state).toBe("ready");
+            expect(heldBy(s)).toMatchObject({ image: { path: PATH, commit: sha("e") } });
           }),
         ),
       );
@@ -309,7 +343,7 @@ describe("setting up a project with an image file of its own", () => {
   );
 
   it(
-    "refuses, before it asks, a commit that isn't on the branch or can't be looked up, no such file, and one no card can show",
+    "refuses, before it asks, a file the branch doesn't have now or that can't be looked up, and one no card can show",
     async () => {
       const s = await setup(
         having(
@@ -320,8 +354,7 @@ describe("setting up a project with an image file of its own", () => {
           (world) => {
             for (const [digit, status] of [
               ["b", "diverged"],
-              ["c", "behind"],
-              ["d", "fails"],
+              ["c", "ahead"],
             ] as const) {
               world.github.compared[sha(digit)] = status;
               world.github.older[sha(digit)] = {
@@ -339,7 +372,6 @@ describe("setting up a project with an image file of its own", () => {
             for (const [path, commit, says] of [
               [PATH, sha("b"), "The branch doesn't have that file"],
               [PATH, sha("c"), "The branch doesn't have that file"],
-              [PATH, sha("d"), "Try again in a moment."],
               [PATH, sha("f"), "The branch doesn't have that file"],
               [PATH, "main", "The branch doesn't have that file"],
               ["loop/Other", sha("a"), "The branch doesn't have that file"],
@@ -351,6 +383,12 @@ describe("setting up a project with an image file of its own", () => {
                 { choice: "image", text: expect.stringContaining(says) },
               ]);
             }
+            s.say(({ github }) => void (github.compared[sha("a")] = "fails"));
+            const image = { path: "x/Containerfile", commit: sha("a") };
+            const choices = yield* picked(s, workflows, { image });
+            expect(yield* refusedOver(s, workflows, choices)).toEqual([
+              { choice: "image", text: expect.stringContaining("Try again in a moment.") },
+            ]);
             expect(s.writes()).toEqual([]);
           }),
         ),

@@ -180,13 +180,14 @@ if (checks !== null) {
 }
 const compared = /^compare\/([0-9a-f]{40})\.\.\.(\w+)$/.exec(rest);
 if (compared !== null) {
-  const onMain = compared[1] === github.head ? "identical" : github.compared[compared[1]];
+  const [, commit, branch] = compared;
   const status =
-    compared[2] === "main"
-      ? onMain
-      : compared[1] === github.heads[compared[2]]
-        ? "identical"
-        : "diverged";
+    github.compared[commit] ??
+    (commit === (github.heads[branch] ?? github.head)
+      ? "identical"
+      : branch === "main"
+        ? undefined
+        : "diverged");
   if (status === "fails") refuse(502, "Bad Gateway");
   if (status !== undefined) answer({ status });
 }
