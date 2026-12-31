@@ -32,6 +32,7 @@ import {
   waitingTitle,
   turnSent,
   turnTaken,
+  turnUnsent,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -719,5 +720,10 @@ describe("the turns in an Aristotle project", () => {
     expect(sent).toEqual([b, { ...a, overtaken: true }]);
     expect(turnTaken(sent, a!)).toEqual([a, b]);
     expect(turnSent(sent, a!.run)).toEqual([{ ...b, overtaken: true }, a]);
+  });
+
+  it("takes back only the marks of a send that was refused", () => {
+    const were = [c!, { ...a!, overtaken: true }, b!];
+    expect(turnUnsent(turnSent(were, c!.run), were)).toEqual(were);
   });
 });

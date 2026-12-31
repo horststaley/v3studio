@@ -545,6 +545,25 @@ const takeTurn = (ctx: Proving, project: string) =>
     ),
   );
 
+/** Marks the other runs in the project's turn as overtaken; what it gives takes that back. */
+const markSent = Effect.fn("markSent")(function* (ctx: Proving, plan: Plan) {
+  if (plan.kind !== "continue" || plan.named === undefined) return Effect.void;
+  const turns = turnIn(plan.earlier.project);
+  const were = Option.getOrElse(yield* turns.get, () => []);
+  yield* turns.update((all) =>
+    proof.turnSent(
+      Option.getOrElse(all, () => []),
+      ctx.runId,
+    ),
+  );
+  return turns.update((all) =>
+    proof.turnUnsent(
+      Option.getOrElse(all, () => []),
+      were,
+    ),
+  );
+});
+
 /** Whether another run sent its own into the project since this one did, which was paused then. */
 const overtaken = (ctx: Proving, plan: Plan) =>
   plan.kind === "continue" && plan.named !== undefined
@@ -710,13 +729,9 @@ const send = Effect.fn("send")(function* (
         if (now.state !== "idle" || now.seen !== plan.named.seen) {
           return { state: "changed" as const };
         }
-        yield* turnIn(plan.earlier.project).update((all) =>
-          proof.turnSent(
-            Option.getOrElse(all, () => []),
-            ctx.runId,
-          ),
-        );
       }
+      // Before the send, so one cut off right after it has marked them too.
+      const unmark = yield* markSent(ctx, plan);
       yield* noted.update((names) => [...Option.getOrElse(names, () => []), name]);
       const sent =
         plan.kind === "fresh"
@@ -730,6 +745,7 @@ const send = Effect.fn("send")(function* (
               prompt: gathered.prompt,
               count: meant.length,
             });
+      if (sent.state === "refused") yield* unmark;
       return sent.state === "unknown" ? yield* found() : sent;
     }),
   );
@@ -751,6 +767,7 @@ const confirm = Effect.fn("confirm")(function* (
   since: { readonly updated: string | null } | undefined,
   earlier: ReadonlyArray<string> | null,
 ) {
+  if (yield* overtaken(ctx, plan)) return OVERTAKEN;
   const gathered = yield* gather(ctx, job, offer, changed, plan);
   if (gathered.state === "refused") return gathered.problems.join("; ");
   const looks = store.entry(
@@ -1243,6 +1260,7 @@ const runs = Effect.fn("runs")(function* (
       ),
     );
   }
+  if (missing === OVERTAKEN) return { kind: "lost", why: OVERTAKEN } satisfies Came;
   if (missing !== null) {
     return yield* older(ctx, name("older"), job, offer, missing, to, sent.url, inProof);
   }

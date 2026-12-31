@@ -149,6 +149,8 @@ export class GitHubState {
   readonly files = new Map<string, string>();
   /** The commit each read of a file's text asked for, so a test can check it read the right one. */
   readonly refs: Array<string> = [];
+  /** Whether GitHub fails (502) a read of a file's text at a commit. */
+  failsFile: ((ref: string) => boolean) | undefined;
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -304,6 +306,8 @@ export interface Scenario {
     readonly dryRunRefused?: boolean;
     /** Every send is refused before anything runs, for this reason (exit 6). */
     readonly refusesSends?: string;
+    /** ...once this many went in. */
+    readonly refusesAfter?: number;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
     /** ...or shows its last run at every watch, its time never moving. */
@@ -382,8 +386,10 @@ export interface FakeTask {
   readonly unlistedFor?: number;
   /** How those watches exit: 130 is a wait cut off that printed its last state. */
   readonly unlistedExit?: number;
-  /** The watch that finds the CLI signed out, which pauses the loop's run; Aristotle's ends then. */
+  /** The watch that finds the CLI signed out, which pauses the loop's run. */
   readonly signedOutAt?: number;
+  /** It has ended by the next look at its project, watched or not. */
+  readonly endsUnwatched?: boolean;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
@@ -741,6 +747,9 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (match !== null) {
       const file = state.files.get(decodeURIComponent(match[1]!));
       state.refs.push(url.searchParams.get("ref") ?? "");
+      if (state.failsFile?.(url.searchParams.get("ref") ?? "") === true) {
+        return send(502, { message: "Server Error" });
+      }
       if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
         return send(404, { message: "Not Found" });
       }

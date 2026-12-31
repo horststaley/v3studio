@@ -235,8 +235,9 @@ if (command === "show" && args[1] !== "--json" && option("--task") === undefined
     project.touched = now();
   }
   if (project.changesAtLook === looks) project.touched = now();
-  write(state);
   const task = project.tasks.at(-1);
+  if (task?.script.endsUnwatched === true) end(state, task);
+  write(state);
   const last = going
     ? (other.status ?? "IN_PROGRESS")
     : task === undefined
@@ -263,7 +264,11 @@ if (command === "show" && args[1] !== "--json" && option("--task") === undefined
   });
   process.exit(0);
 }
-if (["submit", "continue"].includes(command) && state.refusesSends !== undefined) {
+if (
+  ["submit", "continue"].includes(command) &&
+  state.refusesSends !== undefined &&
+  ownTasks(state).length >= (state.refusesAfter ?? 0)
+) {
   // Refused before anything ran, as without the credits for it: said on stdout.
   print({ outcome: "not_processed", error: state.refusesSends });
   process.exit(6);
@@ -449,9 +454,7 @@ if (command === "show") {
   const late = task.script.asksLate === true && task.watches === 1;
   if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
   if (task.watches === task.script.signedOutAt) {
-    // The login is gone, and the run ends on Aristotle all the same.
-    end(state, task);
-    write(state);
+    // The login is gone.
     process.stderr.write("Not signed in\n");
     process.exit(5);
   }

@@ -524,30 +524,93 @@ describe("taking turns in one Aristotle project", () => {
     },
   );
 
-  it("never takes for its own what another ticket's run left there while it was paused", async () => {
-    const ended = await runTicket(
-      scenario({
-        beside: second,
-        script: [{ ...proved("first_in_bounds"), signedOutAt: 1 }, proved("second_in_bounds")],
-        agent: ofSecond,
-      }),
-    );
-    expect(ended.world.paused?.run.detail).toContain("proof/1/watch/1");
-    expect(project(ended.world).tasks).toHaveLength(2);
-    const paused = ended.run.runId === ended.world.paused!.run.runId ? ended : ended.world.second!;
-    const other = paused === ended ? ended.world.second! : ended;
-    expect([paused.run.status, other.run.status]).toEqual(["completed", "completed"]);
-    // Whichever came first was paused: it says so, and gives its pull request no result.
-    const [its, others] = paused === ended ? [7, 8] : [8, 7];
-    expect(comments(ended.world, its)).toEqual([]);
-    expect(comments(ended.world, others)).toHaveLength(1);
-    const merges = ended.world.answered
-      .filter(({ name }) => name.startsWith("merge/"))
-      .map(({ name, ticket }) => card(ended.world, name, ticket).title);
-    expect(merges.filter((title) => title.includes("another ticket's run"))).toHaveLength(1);
-    expect(merges.filter((title) => title.includes("1 proved"))).toHaveLength(1);
-    const watch = paused.steps.findLast(({ name }) => name.startsWith("proof/1/watch/"));
-    expect(watch?.outcome).toContain("Another ticket's run went into its Aristotle project");
+  describe("when the one whose turn it is pauses, and the other takes it", () => {
+    const overtaking = async (over: Parameters<typeof scenario>[0]) => {
+      const ended = await runTicket(scenario({ beside: second, agent: ofSecond, ...over }));
+      const { world } = ended;
+      // Whichever came first was paused.
+      const first = world.paused!.run.runId === ended.run.runId;
+      const [paused, other] = first ? [ended, world.second!] : [world.second!, ended];
+      expect([paused.run.status, other.run.status]).toEqual(["completed", "completed"]);
+      const merge = (ticket: string | undefined) =>
+        card(world, `merge/${ticket === undefined ? H1 : OTHER}`, ticket).title;
+      return {
+        world,
+        pausedAt: world.paused!.run.detail,
+        paused: {
+          comments: comments(world, first ? 7 : 8),
+          merge: merge(first ? undefined : "GEN-90"),
+          steps: paused.steps,
+        },
+        other: {
+          comments: comments(world, first ? 8 : 7),
+          merge: merge(first ? "GEN-90" : undefined),
+        },
+      };
+    };
+    const quick = (name: string) => ({ ...proved(name), endsUnwatched: true });
+
+    it("never takes for its own what the other's run left there", async () => {
+      const { world, pausedAt, paused, other } = await overtaking({
+        script: [{ ...quick("first_in_bounds"), signedOutAt: 1 }, proved("second_in_bounds")],
+      });
+      expect(pausedAt).toContain("proof/1/watch/1");
+      expect(project(world).tasks).toHaveLength(2);
+      // It says so, and gives its pull request no result.
+      expect(paused.comments).toEqual([]);
+      expect(paused.merge).toContain("another ticket's run");
+      expect(
+        paused.steps.findLast(({ name }) => name.startsWith("proof/1/watch/"))?.outcome,
+      ).toContain("Another ticket's run went into its Aristotle project");
+      expect(other.comments).toHaveLength(1);
+      expect(other.merge).toContain("1 proved");
+    });
+
+    it("says so too where it paused before it knew its files were there", async () => {
+      let failed = false;
+      let seen: World | undefined;
+      const { pausedAt, paused, other } = await overtaking({
+        prove: { wait: "5 seconds" },
+        agent: (turn, world) => ofSecond(turn, (seen = world)),
+        script: [quick("first_in_bounds"), proved("second_in_bounds")],
+        aristotle: {
+          script: [],
+          projects: [ringProject()],
+          // The other's check of its files reads them; from then on Aristotle gives none.
+          downloads: ["sent", "limited"],
+        },
+        github: (state) => {
+          // Once, as the first run reads its files again after its send.
+          state.failsFile = (ref) => {
+            const [sent] = seen?.aristotle()?.projects[0]?.tasks ?? [];
+            if (failed || sent?.prompt.includes(ref) !== true) return false;
+            return (failed = true);
+          };
+        },
+      });
+      expect(pausedAt).toContain("proof/1/confirm");
+      expect(paused.comments).toEqual([]);
+      expect(paused.merge).toContain("another ticket's run");
+      expect(other.merge).toContain("1 proved");
+    });
+
+    it("keeps its result where the other's send was refused", async () => {
+      const { world, pausedAt, paused, other } = await overtaking({
+        script: [{ ...quick("first_in_bounds"), signedOutAt: 1 }],
+        aristotle: {
+          script: [],
+          projects: [ringProject()],
+          refusesSends: "You are out of credits.",
+          refusesAfter: 1,
+        },
+      });
+      expect(pausedAt).toContain("proof/1/watch/1");
+      expect(project(world).tasks).toHaveLength(1);
+      expect(paused.comments).toHaveLength(1);
+      expect(paused.merge).toContain("1 proved");
+      expect(other.comments).toEqual([]);
+      expect(other.merge).toContain("No proof");
+    });
   });
 
   it("waits for a run someone else has going there, then looks at the files as that left them", async () => {

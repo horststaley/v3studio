@@ -529,6 +529,16 @@ export const turnSent = (there: ReadonlyArray<Turn>, sender: string): ReadonlyAr
     run === sender ? { run, ticket } : { run, ticket, overtaken: true },
   );
 
+/** ...and once that send was surely refused: each of `there` as it was marked before, in `were`. */
+export const turnUnsent = (
+  there: ReadonlyArray<Turn>,
+  were: ReadonlyArray<Turn>,
+): ReadonlyArray<Turn> =>
+  there.map(
+    ({ run, ticket }) =>
+      were.find((turn) => turn.run === run && turn.overtaken === true) ?? { run, ticket },
+  );
+
 /** Whether a run on Aristotle no longer followed still worked when it last looked. */
 export const standsLine = (stands: Stands) =>
   stands === "working"
