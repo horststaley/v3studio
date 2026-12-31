@@ -1,7 +1,7 @@
 # Copy this to ~/.config/loop-checks.toml of the account the service runs as. README.md tells what each setting means.
 
-# What a waiting ticket calls this machine. It is public where the repository is.
-machine = "Einstein"
+# What a waiting ticket calls this machine. It is public where the repository is, so not the host's name.
+machine = "the test machine"
 
 # More words to take out of a run's files, beside the account's name, its home folder and the host's name.
 hide = []

@@ -302,6 +302,46 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
         self.assertEqual(self.lines("started"), [A])
 
+    def test_a_run_that_ended_keeps_its_result_when_the_pull_request_moves_on(self):
+        for late in pull(head=B), pull(labels=()), pull(state="closed"):
+            with self.subTest(late):
+                (self.world / "posted.jsonl").unlink(missing_ok=True)
+                self.pulls(pull())
+                service = self.service()
+                service.step()
+                self.assertTrue(service.run.wait(20))
+                self.pulls(late)
+                service.step()
+                self.assertIn((A, "success", "Passed in 1 min"), self.posted())
+                self.assertFalse([status for status in self.posted() if status[:2] == (A, "error")])
+                self.pulls()
+                service.step()
+                service.lock.close()
+
+    def test_a_last_status_is_posted_once_github_is_back(self):
+        self.does("hang")
+        service = self.service()
+        service.step()
+        self.until_started()
+        self.pulls(pull(labels=()))
+        with patch.object(service, "post", side_effect=checks.Trouble("down")):
+            service.step()
+        service.lock.close()
+        service = self.service()
+        service.step()
+        self.assertEqual(self.posted()[-1], (A, "error", "Couldn't run: its label was taken off"))
+        service.step()
+        self.assertEqual(len(self.posted()), 2)
+
+    def test_a_damaged_log_is_left_out(self):
+        packed = bytearray(gzip.compress(b"a log" * 1000))
+        packed[12:16] = b"\xff\xff\xff\xff"
+        (self.world / "files/bad.log.gz").write_bytes(packed)
+        (self.world / "files/half.log.gz").write_bytes(gzip.compress(b"a log" * 1000)[:30])
+        self.ran()
+        self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
+        self.assertIn("too large: 2", self.files()["result.txt"])
+
     def test_says_so_when_the_files_cannot_be_sent(self):
         service = self.service()
         service.step()

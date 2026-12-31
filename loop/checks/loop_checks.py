@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ REFS = "refs/loop-checks"
 LOOK = 60  # Seconds between two looks at GitHub.
 AGAIN = 300  # Seconds until a run that had to wait is tried again.
 STOPPING = 120  # Seconds a run has to clean up after itself.
+OWED = 86400  # Seconds a last status is tried for.
 TRIES = 3  # Of a run that ends with the service, and of sending its files.
 MAX_FILE = 50 * 1024 * 1024
 MAX_FILES = 5000
@@ -234,10 +236,13 @@ def clean_copy(source, to, cleaner):
                 continue
             data = path.read_bytes()
             if path.suffix == ".gz":
+                if path.with_suffix("").exists():
+                    left += 1
+                    continue
                 try:
                     with gzip.open(path) as packed:
                         data = packed.read(MAX_FILE + 1)
-                except (OSError, EOFError):
+                except (OSError, EOFError, zlib.error):
                     data = b"\xff"
                 relative = relative.with_suffix("")
             try:
@@ -246,7 +251,7 @@ def clean_copy(source, to, cleaner):
                 if path.suffix.lower() not in PICTURES or not cleaner.picture(data):
                     left += 1
                     continue
-            if len(data) > MAX_FILE or total + len(data) > MAX_ALL or (to / relative).exists():
+            if len(data) > MAX_FILE or total + len(data) > MAX_ALL:
                 left += 1
                 continue
             (to / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +336,8 @@ class Service:
     """The checks that are asked for, one run of them at a time.
 
     What is asked is read from GitHub at each look. `asked` holds only what GitHub doesn't: by check and pull request,
-    the commit, since when, the tries, what its status says, and the result until it is posted and after.
+    the commit, since when, the tries, what its status says, and the result until it is posted and after. `owed` holds
+    the last status of each that is asked for no more, until GitHub has taken it.
     """
 
     def __init__(self, settings, state):
@@ -346,19 +352,20 @@ class Service:
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            sys.exit("This service is running already.")
+            sys.exit("The service is running here: stop it first.")
         try:
-            self.asked = json.loads((state / "asked.json").read_text())
+            kept = json.loads((state / "asked.json").read_text())
         except (OSError, ValueError):
-            self.asked = {}
-        self.asked = {key: entry for key, entry in self.asked.items() if self.check_of(key)}
+            kept = {"asked": {}, "owed": []}
+        self.asked = {key: entry for key, entry in kept["asked"].items() if self.check_of(key)}
+        self.owed = [owed for owed in kept["owed"] if self.check_of(owed["key"])]
 
     def check_of(self, key):
         return self.checks.get(key.rpartition(" ")[0])
 
     def save(self):
         new = self.state / "asked.json.new"
-        new.write_text(json.dumps(self.asked, indent=1))
+        new.write_text(json.dumps({"asked": self.asked, "owed": self.owed}, indent=1))
         new.replace(self.state / "asked.json")
 
     def post(self, key, head, state, words, link=None):
@@ -404,12 +411,11 @@ class Service:
             self.run.stop()
             shutil.rmtree(self.run.folder, ignore_errors=True)
             self.run = None
-        self.save()
         if "said" in entry and not entry.get("done"):
-            try:
-                self.post(key, entry["head"], "error", f"Couldn't run: {why}")
-            except Trouble as trouble:
-                log(f"{key}: {trouble}")
+            state, words = entry.get("result", ("error", f"Couldn't run: {why}"))
+            owed = {"key": key, "head": entry["head"], "state": state, "words": words, "link": entry.get("link")}
+            self.owed.append({**owed, "since": time.time()})
+        self.save()
 
     def later(self, key, why, seconds):
         entry, check = self.asked[key], self.check_of(key)
@@ -486,6 +492,15 @@ class Service:
 
     def tell(self):
         """Posts what GitHub hasn't been told yet. What fails is tried again at the next look."""
+        for owed in list(self.owed):
+            key, head = owed["key"], owed["head"]
+            try:
+                # The same commit may be asked for again, and then has a newer status coming.
+                if self.asked.get(key, {}).get("head") != head and time.time() - owed["since"] < OWED:
+                    self.post(key, head, owed["state"], owed["words"], owed["link"])
+                self.owed.remove(owed)
+            except Trouble as trouble:
+                log(f"{key}: {trouble}")
         for key, entry in list(self.asked.items()):
             try:
                 if "result" in entry:
@@ -509,7 +524,8 @@ class Service:
             entry["sends"] = entry.get("sends", 0) + 1
             try:
                 entry["link"] = self.send(key, entry["head"], words, folder)
-            except (Trouble, OSError) as trouble:
+            # Whatever a run left in its files, its result is still to be posted.
+            except Exception as trouble:
                 log(f"{key}: its files could not be sent: {trouble}")
                 if entry["sends"] < TRIES:
                     return
@@ -564,8 +580,9 @@ class Service:
                 shutil.rmtree(folder, ignore_errors=True)
 
     def step(self):
-        self.look()
+        # First, so that a run that has ended keeps its result, whatever came since.
         self.end_run()
+        self.look()
         if self.run is None:
             self.start_next()
         self.tell()
@@ -588,13 +605,15 @@ class Service:
                     self.run.wait(min(LOOK, self.run.left()))
                 else:
                     time.sleep(LOOK)
+        except SystemExit:
+            # A run that is stopped with the service is no try that went wrong.
+            if self.run and self.run.key in self.asked:
+                self.asked[self.run.key]["tries"] -= 1
+                self.save()
+            raise
         finally:
             if self.run:
                 self.run.stop()
-                # It was stopped with the service, and is no try that went wrong.
-                if self.run.key in self.asked:
-                    self.asked[self.run.key]["tries"] -= 1
-                    self.save()
 
 
 def busy(lock):

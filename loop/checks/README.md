@@ -17,14 +17,14 @@ gh api repos/OWNER/REPO/issues/NUMBER/labels -f 'labels[]=loop-check:x86Sim'
 
 A box's builder can do that with its own token. The status has the check's name, and says:
 
-| Status  | Its words                      | What it means                                                                           |
-| ------- | ------------------------------ | --------------------------------------------------------------------------------------- |
-| pending | Waiting for Einstein: …        | Another run is going, GitHub hasn't built the app yet, or the machine has no room       |
-| pending | Running on Einstein since …    |                                                                                         |
-| success | Passed in 31 min               | The command ended with 0 and left the file that says it came to its end                 |
-| failure | Failed in 31 min               | The same, with 1                                                                        |
-| failure | Timed out: stopped after …     | It took longer than the check's time limit                                              |
-| error   | Couldn't run: … and the reason | It never began, or stopped before its end; log.txt may say more. Never counts as passed |
+| Status  | Its words                           | What it means                                                                           |
+| ------- | ----------------------------------- | --------------------------------------------------------------------------------------- |
+| pending | Waiting for the test machine: …     | Another run is going, GitHub hasn't built the app yet, or the machine has no room       |
+| pending | Running on the test machine since … |                                                                                         |
+| success | Passed in 31 min                    | The command ended with 0 and left the file that says it came to its end                 |
+| failure | Failed in 31 min                    | The same, with 1                                                                        |
+| failure | Timed out: stopped after …          | It took longer than the check's time limit                                              |
+| error   | Couldn't run: … and the reason      | It never began, or stopped before its end; log.txt may say more. Never counts as passed |
 
 - Only the newest commit counts. A newer one takes the place of one that waits, and stops a run of an older one.
 - To have the same commit checked again, take the label off, wait two minutes and put it on again. Or push an empty
@@ -41,13 +41,14 @@ git fetch origin COMMIT && git show --stat COMMIT && git show COMMIT:files/resul
 gh api -H 'Accept: application/vnd.github.raw' 'repos/OWNER/REPO/contents/files/home-screen.png?ref=COMMIT' > home.png
 ```
 
-The commit is kept by the ref `refs/loop-checks/NAME/NUMBER`, one for each check and pull request. The next run takes its
+The commit is kept by the ref `refs/loop-checks/NAME/NUMBER`, one for each check and pull request, with the name in small
+letters and a `-` for anything but letters and digits. The next run takes its
 place, and it is deleted at the first run after the pull request closed. Whoever can push to the repository can push
 such a ref too: what counts is the status and the commit it links to.
 
 **They are public where the repository is.** The account's name, its home folder, the host's name and the words in `hide`
 are taken out of every text, and packed logs (`.gz`) are unpacked for that. Only texts and pictures go: a picture with one
-of those words in its bytes, a hidden file, a link, or anything else is left out, and `result.txt` says how many were. It
+of those words of five letters or more in its bytes (shorter ones turn up there by chance), a hidden file, a link, or anything else is left out, and `result.txt` says how many were. It
 reads nothing but the folder it gave the command, so no play session of the owner's.
 
 ## What is trusted
@@ -66,12 +67,22 @@ account's own `gh` and needs no other key.
 ## V3 Studio's side
 
 A ticket's run treats the label as a check that has to finish: it waits from the moment the label is on, also before the
-service has seen it. The run's page then says what the status says, such as "x86Sim: Waiting for Einstein: another run is
+service has seen it. The run's page then says what the status says, such as "x86Sim: Waiting for the test machine: another run is
 going there". A failure goes back to the builder with the status's words and link.
 
 How long it waits is the project's **Look at the checks every** times **Looks before it gives up**. The 2 minutes and 60
-looks it starts with are 2 hours: enough for GitHub to build the app and for a run of 30 minutes behind another. For
-longer queues, or with a machine that is often busy, set more: 180 looks are 6 hours.
+looks it starts with are 2 hours: enough for GitHub to build the app and for a run of 30 minutes behind another.
+
+When the machine has no room, or the app is never built, one of the two gives up first:
+
+- **The ticket, with 60 looks,** after 2 hours, as the example's `wait_hours` is 4. The run stops, and its page and a comment
+  on the pull request say "CI didn't finish in time. x86Sim: Waiting for the test machine: too little memory, disk or
+  processors are free". The service goes on, and a result it posts later stays on the pull request for whoever starts the
+  ticket again.
+- **The service, with 180 looks,** which are 6 hours. After its 4 it posts "Couldn't run in 4 hours: too little memory, disk
+  or processors are free", which goes back to the builder like any failed check.
+
+Set 180 looks where the machine is often busy.
 
 Tell the project's builder in its brief when to ask, for example:
 
@@ -120,6 +131,17 @@ systemctl --user daemon-reload
 systemctl --user enable --now loop-checks
 journalctl --user -u loop-checks -f
 ```
+
+A check's command gets the service's environment. When a tool needs a variable of its own, or a folder first in `PATH`, set
+it with `systemctl --user edit loop-checks`, which keeps it apart from the unit here:
+
+```ini
+[Service]
+Environment=PATH=%h/tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+```
+
+`try` has the environment of the shell it is started from. It doesn't run beside the service: stop that first, once it is
+installed.
 
 `try` makes one run of a pull request's newest commit, with or without the label, and prints what it would post and the
 folder it would send. It keeps that folder in `~/.local/state/loop-checks`, for you to delete.
