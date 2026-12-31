@@ -182,7 +182,8 @@ case $1 in
     echo "$made"
     ;;
   installed) echo git && [[ $2 != *4 ]] || echo tree ;;
-  starts) grep -qxF "$2" images || [[ $2 != localhost/* ]] ;;
+  # The standard ones aren't built here.
+  starts) [[ $2 != localhost/v3studio-project/* ]] || grep -qxF "$2" images ;;
   images) sed 's/$/ 1 GB/' images ;;
   remove) grep -vxF "$(printf '%s\n' "${@:2}")" images >left || true && mv left images ;;
   clean) echo clean >>log ;;

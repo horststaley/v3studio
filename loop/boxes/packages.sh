@@ -234,10 +234,10 @@ compare() {
       changed+=$'\n'"the ${part,,}"
   done
   # Each variable of the standard image but PATH, and any new one that git, npm or Claude Code would read as
-  # a setting.
+  # a setting. git finds its settings by XDG_CONFIG_HOME too, and npm by PREFIX.
   names=$(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$work/variables" | grep -vx PATH | paste -sd '|' || true)
   changed+=$'\n'$(comm -3 "$work/variables" "$work/variables.new" | tr -d '\t' | cut -d = -f 1 |
-    grep -xiE "${names:-PATH}|(git|npm_config|claude|anthropic)_.*" | grep -vx PATH | sort -u | sed 's/^/the variable /' || true)
+    grep -xiE "${names:-PATH}|(git|npm_config|claude|anthropic)_.*|xdg_config_home|prefix" | grep -vx PATH | sort -u | sed 's/^/the variable /' || true)
   changed=$(grep . <<<"$changed" | paste -sd ',' | sed 's/,/, /g') || true
   [[ -z $changed ]] || die "the image file changes what has to stay as the workspace has it: $changed"
 }

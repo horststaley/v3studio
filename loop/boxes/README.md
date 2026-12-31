@@ -625,10 +625,11 @@ ENV PATH=/opt/tools/bin:$PATH
 - **What has to stay:** the relay as the entrypoint and all of `/usr/local/libexec/loop-box`, Claude Code's
   managed settings and instructions in `/etc/claude-code`, `/etc/gitconfig`, `/usr/local/etc/npmrc`, each
   variable of the standard image but `PATH`, and its volumes, which are none: a volume would lie over what the
-  image has in that place. New variables that git, npm or Claude Code read as settings
-  (`GIT_…`, `NPM_CONFIG_…`, `CLAUDE_…`, `ANTHROPIC_…`) aren't taken either. After the build `packages.sh`
-  compares the two images, with the standard one's own tools. If a part differs, it refuses the new one and
-  names the part. It doesn't put parts back: the file's author should know that a line does nothing.
+  image has in that place. New variables that git, npm or Claude Code read as settings aren't taken either:
+  `GIT_…`, `NPM_CONFIG_…`, `CLAUDE_…`, `ANTHROPIC_…`, and `XDG_CONFIG_HOME` and `PREFIX`, by which git and npm
+  find theirs. After the build `packages.sh` compares the two images, with the standard one's own tools. If a
+  part differs, it refuses the new one and names the part. It doesn't put parts back: the file's author
+  should know that a line does nothing.
 - **From the commit you agreed to.** The setup's card shows the file's text and the commit, which is on the
   branch finished changes merge into. The build gets the files of that commit as git's own objects, which git
   names by what is in them, and checks the file's text against the one on the card. A later commit is built

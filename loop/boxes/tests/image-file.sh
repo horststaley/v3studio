@@ -132,6 +132,8 @@ refuses_over "the volumes" <<<'VOLUME /etc/claude-code'
 refuses_over "the variable HTTPS_PROXY" <<<'ENV HTTPS_PROXY=http://example.com'
 refuses_over "the variable GIT_CONFIG_GLOBAL" <<<'ENV GIT_CONFIG_GLOBAL=/opt/gitconfig'
 refuses_over "the variable npm_config_registry" <<<'ENV npm_config_registry=https://example.com/'
+refuses_over "the variable XDG_CONFIG_HOME" <<<'ENV XDG_CONFIG_HOME=/opt/config'
+refuses_over "the variable PREFIX" <<<'ENV PREFIX=/opt/engine'
 refuses_over "/etc/gitconfig, the entrypoint" <<<$'RUN rm /etc/gitconfig\nENTRYPOINT []'
 commit < <(good && echo "FROM tools")
 refuses "the image file doesn't end on the workspace's image"
