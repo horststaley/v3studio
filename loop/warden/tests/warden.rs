@@ -531,6 +531,7 @@ fn settings_without_a_config_shows_only_the_policy_files() {
             "builders_change_ci": null,
             "gate": null,
             "policies": ["base.cedar"],
+            "project_tickets": true,
         })
     );
     // It takes nothing else.

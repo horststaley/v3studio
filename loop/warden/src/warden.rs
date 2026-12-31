@@ -122,6 +122,8 @@ pub struct Shown {
     pub gate: Option<ShownGate>,
     /// The policy files' names.
     pub policies: Vec<String>,
+    /// Always true: this warden can read where a project's tickets live on a setup's card.
+    pub project_tickets: bool,
 }
 
 /// What a project spent on a day, as its daily floor counts it: open reservations included.
@@ -265,6 +267,7 @@ impl Warden {
                 confirmed_sessions: outside.config.confirmed_sessions.len(),
             }),
             policies: self.read_policies().file_names(),
+            project_tickets: true,
         }
     }
 

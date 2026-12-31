@@ -126,6 +126,8 @@ the server and on GitHub.
   checked again before it is a word of apt's. Its first stage has a network that isn't limited to Ubuntu's
   archive, and runs apt alone. The packages' scripts run in the second, without one. The proposal's reasons
   and names come from a repository's text and a model, and only suggest.
+- **Where its tickets live (GEN-284):** a list to move to, and the one left, are on the card. The server binds
+  the project itself, only for a running setup whose card you said Yes to, and to the list on that card.
 - A project's agents could change a branch other than its base, such as the default one, until you add a
   rule for it. The proposal says so when the base isn't the default branch.
 

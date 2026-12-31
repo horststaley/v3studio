@@ -2908,6 +2908,9 @@
   "f48963baf9866116": "服务器没有应答，所以可能已经开始。请重试：绝不会启动两次。",
   "d90343e006c2e141": "请先选择仍为空的内容。",
   "65b578a13154fdf0": "请先为每位审查者选择不同的模型。",
+  "7fbc2e5eaea20d5f": ["GitHub 工单，", ["repository"]],
+  "b324f90a75e421d3": ["V3 Studio，", ["prefix"], "（新）"],
+  "8e0f41c8e3535bbf": ["V3 Studio，", ["prefix"]],
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -5204,6 +5207,8 @@
   "d743243ad5ff03ca": "选择仓库",
   "c62e5f445bd8ead6": "分支",
   "31fb163ca58b5f8b": "选择分支",
+  "9b73ee51cf3e448d": "工单所在位置",
+  "ed1e3b3962f4a5d6": "选择列表",
   "7c8105edc2547022": "必须通过的检查",
   "2d7d1b0c9cbc05bf": "部分差异",
   "fc09b2c29743bc12": "清除行选择",

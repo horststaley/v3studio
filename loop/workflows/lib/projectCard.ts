@@ -1,7 +1,11 @@
 // What the owner's Yes to a project's setup covers, and the one text that shows it. The warden has
 // the same rules in Rust (`loop/warden/src/project.rs`) and takes a Yes only when the card's text is
 // this one for its settings, to the letter: `loop/warden/tests/project-cards.json` holds both to it.
-import type { ProjectSetupChoices, ProjectSetupModel } from "@t3tools/contracts/projectSetup";
+import type {
+  ProjectSetupChoices,
+  ProjectSetupModel,
+  ProjectSetupTickets,
+} from "@t3tools/contracts/projectSetup";
 
 /** All of a setup: the choices, and what code works out beside them. */
 export interface ProjectSettings extends ProjectSetupChoices {
@@ -12,7 +16,12 @@ export interface ProjectSettings extends ProjectSetupChoices {
   /** The project's folder on the server, and the folder its worktrees are made in. */
   readonly checkout: string;
   readonly worktrees: string;
+  /** The list of tickets the project was bound to and leaves; left out for one bound to none. */
+  readonly from?: ProjectSetupTickets | undefined;
 }
+
+/** V3 Studio's own list of tickets, by its trackers' names. */
+export const OWN_LIST = "v3studio";
 
 export const MOST = {
   line: 100,
@@ -79,6 +88,18 @@ export const isModelName = (text: string) =>
 export const isPackage = (text: string) => /^[a-z0-9][a-z0-9+.-]{1,99}$/.test(text);
 export const isWord = (text: string) =>
   text.length <= MOST.line && /^[A-Za-z0-9._-]+$/.test(text) && !loose.test(text);
+
+/** Whether a card can say of these tickets where they live, and nothing else reads the same. */
+export const isTicketList = ({ tracker, scope }: ProjectSetupTickets) =>
+  tracker === OWN_LIST
+    ? /^[A-Z][A-Z0-9]{0,19}$/.test(scope)
+    : tracker === "github"
+      ? isRepo(scope)
+      : /^[a-z][a-z0-9-]{0,39}$/.test(tracker) && showsAsWritten(scope);
+export const sameList = (
+  a: ProjectSetupTickets | null | undefined,
+  b: ProjectSetupTickets | null | undefined,
+) => a?.tracker === b?.tracker && a?.scope.toLowerCase() === b?.scope.toLowerCase();
 
 const modelProblem = (model: ProjectSetupModel) =>
   !isWord(model.instanceId) || !isModelName(model.model)
@@ -172,6 +193,17 @@ export const cardProblems = (
     "labels",
     plain,
   );
+  const { tickets, from } = settings;
+  need(
+    [tickets, from].every((list) => list === undefined || isTicketList(list)),
+    "tickets",
+    "It has a name that a card can't show.",
+  );
+  need(
+    from === undefined || (tickets !== undefined && !sameList(tickets, from)),
+    "tickets",
+    "Its tickets live there already.",
+  );
   need(settings.started === null || showsAsWritten(settings.started), "started", plain);
   need(showsAsWritten(settings.done), "done", plain);
   need(settings.started !== settings.done, "started", "Pick another state than the merged one.");
@@ -218,6 +250,14 @@ const modelExactly = ({ instanceId, model, options }: ProjectSetupModel) =>
     ),
   ].join(", ");
 
+/** Where tickets live, in plain words. */
+export const listWords = ({ tracker, scope }: ProjectSetupTickets) =>
+  tracker === OWN_LIST
+    ? `V3 Studio's own list, with numbers that start with ${scope}`
+    : tracker === "github"
+      ? `GitHub's issues of ${scope}`
+      : `${scope} in ${tracker.charAt(0).toUpperCase()}${tracker.slice(1)}`;
+
 export const block = (text: string) => ["```text", text, "```"];
 
 /**
@@ -244,6 +284,12 @@ export const cardBody = (settings: ProjectSettings) =>
       ? []
       : [`- Ubuntu packages added to it: ${settings.packages.join(", ") || "none"}`]),
     `- Sites its agents may reach: ${settings.sites}`,
+    ...(settings.tickets === undefined
+      ? []
+      : [`- Its tickets live in: ${listWords(settings.tickets)}`]),
+    ...(settings.from === undefined
+      ? []
+      : [`- It leaves this list, whose tickets stay there: ${listWords(settings.from)}`]),
     ...settings.labels.map((label) => `- Its tickets have the label: ${label}`),
     settings.started === null
       ? "- A ticket stays in its state when work starts"
@@ -267,6 +313,12 @@ export const cardBody = (settings: ProjectSettings) =>
           "",
           "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive.",
         ]),
+    ...(settings.tickets?.tracker === OWN_LIST
+      ? [
+          "",
+          `If V3 Studio's own list has no numbers that start with ${settings.tickets.scope} yet, or lacks one of those labels, the setup adds them.`,
+        ]
+      : []),
     "",
     "GitHub then lets nobody change that branch but the workflows, after the checks and your Yes, and you as the repository's administrator. If the workspace has a box for a project dispatcher and the server keeps homes for them, it gets 20 GiB of the server's disk. The setup doesn't turn the project on. You do that in the workflows' settings.",
     "",

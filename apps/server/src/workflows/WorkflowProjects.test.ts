@@ -2,7 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { TextGenerationError } from "@t3tools/contracts/git";
-import { IssueOperationError } from "@t3tools/contracts/issue";
+import {
+  IssueOperationError,
+  IssueTrackerConnectionError,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -18,6 +22,8 @@ import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -137,6 +143,19 @@ const serve = <A, E>(
       IssueService.IssueService,
       issues as IssueService.IssueService["Service"],
     );
+    const connections: Partial<IssueTrackerConnections.IssueTrackerConnections["Service"]> = {
+      list: Effect.fail(
+        new IssueTrackerConnectionError({
+          tracker: IssueTrackerKind.make("v3studio"),
+          reason: "failed",
+          detail: "It can't be read.",
+        }),
+      ),
+    };
+    const layerConnections = Layer.succeed(
+      IssueTrackerConnections.IssueTrackerConnections,
+      connections as IssueTrackerConnections.IssueTrackerConnections["Service"],
+    );
     const layerInstances = Layer.effect(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
       Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
@@ -156,6 +175,8 @@ const serve = <A, E>(
               layerInstances,
               layerProjects,
               layerIssues,
+              layerConnections,
+              SqlitePersistence.layerMemory,
               VcsDriverRegistry.layer,
               ProviderInstallationGate.layer,
               ServerSettings.layerTest(options.settings ?? {}),

@@ -70,6 +70,9 @@ const DEFAULT_STATES: ReadonlyArray<IssueState> = [
   { category: "closed", name: "Canceled", closeReason: "canceled" },
 ];
 
+/** The states a new prefix starts with. */
+export const NEW_SCOPE_STATES = DEFAULT_STATES.map(({ name }) => name);
+
 /** One owner's tracker: nobody to assign, nothing to react with, no templates. */
 const CAPABILITIES: IssueCapabilities = {
   create: true,
@@ -351,6 +354,20 @@ export const addScope = Effect.fn("BuiltInIssueTracker.addScope")(function* (
   );
 });
 
+/** Labels a prefix's tickets can have, each made unless it is there. */
+export const addLabels = Effect.fn("BuiltInIssueTracker.addLabels")(function* (
+  prefix: string,
+  names: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (const name of names) {
+    yield* sql`
+      INSERT INTO builtin_issue_labels (prefix, name, color) VALUES (${prefix}, ${name}, NULL)
+      ON CONFLICT (prefix, name) DO NOTHING
+    `;
+  }
+});
+
 /** The tracker's tables, and the first prefix, made if missing. */
 export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -591,10 +608,7 @@ export const make = Effect.gen(function* () {
     );
     for (const name of names) {
       if (current.has(name)) continue;
-      yield* sql`
-          INSERT INTO builtin_issue_labels (prefix, name, color) VALUES (${prefix}, ${name}, NULL)
-          ON CONFLICT (prefix, name) DO NOTHING
-        `;
+      yield* addLabels(prefix, [name]).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       yield* sql`
           INSERT INTO builtin_issue_label_links (prefix, number, label)
           VALUES (${prefix}, ${number}, ${name})

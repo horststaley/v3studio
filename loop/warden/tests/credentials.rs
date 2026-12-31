@@ -2429,7 +2429,8 @@ fn settings_shows_the_floors_and_never_a_key_or_id() {
             "spent",
             "builders_change_ci",
             "gate",
-            "policies"
+            "policies",
+            "project_tickets"
         ]
     );
     assert_eq!(shown["settings"]["daily_floors"], json!({"p": 1000}));

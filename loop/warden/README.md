@@ -50,9 +50,10 @@ One JSON object per line, answered by one JSON object per line:
   1970-01-01; open reservations count, as they do against the floor), the `builders_change_ci`
   projects (all three null without a config), the gate's `reviewers` (a number), its
   `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
-  (`gate` is null without one), and the policy files' names in `policies`. It never shows a key,
-  a token, the App's or an installation's id, or a session id, and reads neither GitHub nor V3
-  Studio. What it shows of the config changes only as the config does: edit it as root, then
+  (`gate` is null without one), and the policy files' names in `policies`. `project_tickets` is always
+  true: a warden from before it can't read a setup's card that says where the tickets live (see "A
+  project's setup"). It never shows a key, a token, the App's or an installation's id, or a session id,
+  and reads neither GitHub nor V3 Studio. What it shows of the config changes only as the config does: edit it as root, then
   restart the warden. The spending is kept in memory, read from the log once, at start.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
@@ -389,9 +390,15 @@ does (see "The owner's answers"), and only when all of these hold:
   words, then every exact name;
 - they name at least `gate.reviewers` reviewers.
 
-One field may be left out, as apps from before it do: `packages`, the Ubuntu packages added to the project's
-workspace. Each is a package's name of 2 to 100 small letters, digits, `+`, `.` and `-`, the first a letter or
-digit, so none is an option. There are at most 100, no two the same, and the text names every one.
+Three fields may be left out, but not null. An app from before them leaves them out, and the text then says
+nothing of them. `tickets` is the list the project's tickets live on, as `tracker` and `scope`: a start of
+V3 Studio's own ticket numbers (`v3studio`, `GEN`), a repository's issues (`github`, `owner/name`), or what
+another tracker calls it. `from`, in the same form and only beside `tickets`, is the list the project leaves,
+and is never that same list.
+
+`packages` are the Ubuntu packages added to the project's workspace. Each is a package's name of 2 to 100 small
+letters, digits, `+`, `.` and `-`, the first a letter or digit, so none is an option. There are at most 100,
+no two the same, and the text names every one.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.
