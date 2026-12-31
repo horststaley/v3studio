@@ -437,12 +437,22 @@ class LoopChecksTests(unittest.TestCase):
         (files / "logs").mkdir()
         for name in "load.csv", "logs/duo-boot.log", "logs/duo.log", "loads.csv":
             (files / name).write_text("text")
+        for name in "logs/ipad-boot.log.gz", "logs/ipad.log.gz":
+            (files / name).write_bytes(gzip.compress(b"text"))
         self.ran()
         sent = self.files()
         self.assertEqual(
-            set(sent), {"files/loads.csv", "files/logs/duo.log", "files/status.txt", "log.txt", "result.txt"}
+            set(sent),
+            {
+                "files/loads.csv",
+                "files/logs/duo.log",
+                "files/logs/ipad.log",
+                "files/status.txt",
+                "log.txt",
+                "result.txt",
+            },
         )
-        self.assertIn("too large: 2", sent["result.txt"])
+        self.assertIn("too large: 3", sent["result.txt"])
 
     def test_masks_hardware_ids_and_private_addresses(self):
         card = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"

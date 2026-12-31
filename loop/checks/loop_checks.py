@@ -242,11 +242,13 @@ def clean_copy(source, to, cleaner, private=()):
         for name in sorted(names):
             path = Path(folder, name)
             relative = path.relative_to(source)
+            # A packed log goes unpacked, so a pattern counts for either name.
+            called = {str(relative), str(relative).removesuffix(".gz")}
             # Nothing hidden, which git or GitHub could take as an instruction.
             plain = all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9 _.,+=@-]*", part) for part in relative.parts)
             if (
                 not plain
-                or any(fnmatch.fnmatchcase(str(relative), pattern) for pattern in private)
+                or any(fnmatch.fnmatchcase(one, pattern) for one in called for pattern in private)
                 or cleaner.text(str(relative)) != str(relative)
                 or path.is_symlink()
                 or not path.is_file()
