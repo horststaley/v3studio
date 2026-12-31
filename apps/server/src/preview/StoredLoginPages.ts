@@ -1,4 +1,5 @@
 import type {
+  PreviewAutomationClickInput,
   PreviewAutomationPressInput,
   PreviewAutomationRequest,
 } from "@t3tools/contracts/previewAutomation";
@@ -123,12 +124,18 @@ export class StoredLoginPages {
     if (operation === "drag") return refused("Dragging doesn't work");
     // Only a snapshot has what the page shows of the login covered first.
     if (operation === "recordingStart") return refused("Recording doesn't work");
+    // The browser's own menu can copy what a field shows.
+    if (operation === "click" && (input as PreviewAutomationClickInput).button === "right") {
+      return refused("Right-clicking doesn't work");
+    }
     if (operation === "press") {
       const { key, modifiers = [] } = input as PreviewAutomationPressInput;
       const keys = [...modifiers, key].join("+");
       // Which keys copy or cut differs by system, so only what surely doesn't is let through.
-      if (keys !== "Shift+Tab" && /.\+|\+./.test(keys)) {
-        return refused("Only single keys and Shift+Tab, nothing such as copy, work");
+      if (keys === "ContextMenu" || (keys !== "Shift+Tab" && /.\+|\+./.test(keys))) {
+        return refused(
+          "Only single keys and Shift+Tab, nothing such as copy or the menu key, work",
+        );
       }
     }
     const { locator, selector, text } = (input ?? {}) as Partial<
