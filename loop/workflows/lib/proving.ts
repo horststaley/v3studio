@@ -64,7 +64,7 @@ const FOLDS = (() => {
   }
 })();
 /** The link to a proof's page on Aristotle, on the run, its steps and the merge question. */
-const PAGE = "The proof on Aristotle";
+const PAGE = "The run on Aristotle";
 /** Links the running step to the proof's page, if its address is known. */
 const onPage = (url: string | null | undefined) =>
   SHOWS && typeof url === "string" ? T3.link(url, PAGE) : Effect.void;
@@ -76,7 +76,7 @@ const nowIso = Effect.map(Effect.sync(Date.now), (now) => new Date(now).toISOStr
 const QUIET = "1 minute";
 /** How often, and how far apart, the run looks for a proof Aristotle didn't show it started. */
 const LOOKS = 3;
-const LOST = "Aristotle didn't show the proof it may have started";
+const LOST = "Aristotle didn't show the run it may have started";
 const LOOK_WAIT = "2 minutes";
 /** How long Aristotle has to show a proof's files, and how far apart the run looks for them. */
 const CONFIRM = "10 minutes";
@@ -226,8 +226,8 @@ interface Sent {
 }
 
 /**
- * What the run's last proof left: a project a later proof may continue, why none can be (as
- * the run can't tell what it holds), or nothing before the first.
+ * What the ticket's last run on Aristotle left: a project a later one may continue, why none can
+ * be (as it can't be told what it holds), or nothing before the first.
  */
 type Last = Sent | string | undefined;
 
@@ -433,7 +433,7 @@ const lookFor = Effect.fn("lookFor")(function* (ctx: Proving, name: string, plan
       } as const);
 });
 
-/** Where the proof of `paths` goes: the last proof's project, if it surely holds no other file. */
+/** Where the run on `paths` goes: the last one's project, if it surely holds no other file. */
 const planFor = Effect.fn("planFor")(function* (
   ctx: Proving,
   stepName: string,
@@ -467,7 +467,7 @@ const planFor = Effect.fn("planFor")(function* (
     stepName,
     {
       returns: ProofBefore,
-      label: { title: "Reading the last proof's project on Aristotle", ...rows, ...kept },
+      label: { title: "Reading the last run's project on Aristotle", ...rows, ...kept },
     },
     Effect.gen(function* () {
       const tasks = yield* aristotle.taskIds(ctx.config, last.project);
@@ -486,7 +486,7 @@ const planFor = Effect.fn("planFor")(function* (
   }
   return {
     kind: "continue",
-    why: "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less. The project keeps the earlier proof's properties: the result says which may be from an earlier version of the code.",
+    why: "It continues the last run's Aristotle project, which holds these files already, so it usually costs less. The project keeps the earlier run's properties: the result says which may be from an earlier version of the code.",
     earlier: last,
     before,
     // Refutations never sent back count as this proof's, so a standing head's proof reports them.
@@ -1145,7 +1145,7 @@ const runs = Effect.fn("runs")(function* (
         look:
           plan.kind === "fresh"
             ? `Look on Aristotle for a project named ${projectName(ctx, startName)}`
-            : `Look on Aristotle at the project ${plan.named?.name ?? plan.earlier.project} for this proof's prompt`,
+            : `Look on Aristotle at the project ${plan.named?.name ?? plan.earlier.project} for this ${purpose === "spec" ? "check" : "proof"}'s prompt`,
         timeout: question,
       },
       { title: "Asks you whether to send it again", ...inProof },
@@ -1511,7 +1511,16 @@ const older = Effect.fn("older")(function* (
         }),
       },
     },
-    Effect.andThen(onPage(url), tell(ctx, stepName, job, proof.olderComment(at, why, on))),
+    Effect.andThen(
+      onPage(url),
+      tell(
+        ctx,
+        stepName,
+        job,
+        // The CLI's own words can name an account: the step has them, the pull request doesn't.
+        proof.olderComment(at, why.startsWith(aristotle.UNREAD) ? aristotle.UNREAD : why, on),
+      ),
+    ),
   );
   return {
     kind: "older",
@@ -1642,19 +1651,17 @@ const keepLast = (proofs: Proofs, proven: Proven, untold: boolean) => {
   if (proven.named === true) return;
   // A later proof continues this one's project only if the run knows what it holds.
   if (proven.kind === "ended") {
-    proofs.last =
-      proven.result.status === "PAUSED"
-        ? "the last proof's run is paused on Aristotle"
-        : proven.sent;
+    proofs.last = proven.result.status === "PAUSED" ? "the last run there is paused" : proven.sent;
   }
-  if (proven.kind === "left") proofs.last = "the last proof may still be running";
+  if (proven.kind === "left") proofs.last = "the last run there may still be going";
   if (proven.kind === "older") {
     proofs.last =
       proven.on === "older"
-        ? "the last proof ran on its project's older files"
-        : "the last proof's files didn't read back from Aristotle";
+        ? "the last run there was on its project's older files"
+        : "the last run's files didn't read back from there";
   }
-  if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
+  if (proven.kind === "lost")
+    proofs.last = "the loop can't tell whether the last send there arrived";
 };
 
 /** What a ticket asks for, or undefined where it names no file or nothing to check. */

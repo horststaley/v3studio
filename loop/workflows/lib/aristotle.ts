@@ -562,6 +562,9 @@ export type Held =
   | { readonly state: "held" }
   | { readonly state: "other" | "unread"; readonly why: string };
 
+/** Why files couldn't be read back; what the CLI said of it follows, in brackets, for the owner. */
+export const UNREAD = "Aristotle's CLI couldn't read them back";
+
 /** Whether `project` holds each of `files` as it is here, read back with `download --artifact`. */
 export const holds = (
   config: AristotleConfig,
@@ -596,7 +599,7 @@ export const holds = (
       if (exit.code !== 0) {
         return {
           state: "unread",
-          why: `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`,
+          why: `${UNREAD} (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`,
         };
       }
       for (const file of files) {

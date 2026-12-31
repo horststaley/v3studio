@@ -298,7 +298,7 @@ describe("proving a PR with Aristotle", () => {
     // The second proof continues the first one's project, which holds the same files, and the
     // owner's question says so.
     expect(asked(ended.world, "proof/2/ask").data.body).toContain(
-      "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less.",
+      "It continues the last run's Aristotle project, which holds these files already, so it usually costs less.",
     );
     const fake = ended.world.aristotle()!;
     expect(commands(ended.world)).toEqual([
@@ -1663,6 +1663,10 @@ describe("proving a PR with Aristotle", () => {
       const told = prComments(ended.world).at(-1)!;
       expect(told).toContain("can't be confirmed to have reached src/ring.c");
       expect(told).not.toContain("older files");
+      // The CLI's own words can name an account, so only the owner reads them.
+      expect(confirm(ended).points?.[0]).toContain("Error: ");
+      expect(told).toContain(": Aristotle's CLI couldn't read them back.");
+      expect(told).not.toContain("Error: ");
     });
 
     it("a restart during the wait sends nothing again and finds the files", async () => {
@@ -2152,7 +2156,7 @@ describe("what the Workflows tab shows of a proof", () => {
     const fix = named(ended, "fix/1");
     expect(fix.task).toBe("Fix what Aristotle refuted (1 property)");
     // The page, from the start on, on the run, each wait and the merge question.
-    expect(page(ended)?.title).toBe("The proof on Aristotle");
+    expect(page(ended)?.title).toBe("The run on Aristotle");
     expect(page(ended)?.steps.filter((step) => step.startsWith("proof/1/"))).toEqual([
       "proof/1/start",
       "proof/1/watch/1",
@@ -2163,7 +2167,7 @@ describe("what the Workflows tab shows of a proof", () => {
     ]);
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H2}`)!;
     expect(merge.request).toMatchObject({
-      links: [{ label: "The proof on Aristotle", url: PAGE }],
+      links: [{ label: "The run on Aristotle", url: PAGE }],
     });
     // Looking starts, continues and answers nothing.
     expect(commands(ended.world)).toEqual([
