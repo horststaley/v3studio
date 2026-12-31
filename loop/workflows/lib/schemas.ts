@@ -245,6 +245,8 @@ export const ProofReady = Schema.Union([
     stale: Schema.Array(Schema.String),
     /** Why others may not be either, so that the result won't count; null when all are told. */
     unsure: Schema.NullOr(Schema.String),
+    /** What Aristotle's CLI said of it: only for the owner, as it can name an account. */
+    said: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     state: Schema.Literal("busy"),

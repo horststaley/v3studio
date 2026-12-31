@@ -262,6 +262,11 @@ if (command === "show" && args[1] !== "--json" && option("--task") === undefined
   });
   process.exit(0);
 }
+if (["submit", "continue"].includes(command) && state.refusesSends !== undefined) {
+  // Refused before anything ran, as without the credits for it: said on stdout.
+  print({ outcome: "not_processed", error: state.refusesSends });
+  process.exit(6);
+}
 if (command === "submit") {
   const project = {
     id: `p-${state.projects.length + 1}`,
@@ -565,7 +570,7 @@ if (command === "questions") {
 if (command === "download" && !args.some((arg) => arg.startsWith("--artifact="))) {
   // The whole project, as one archive whose paths start at its root.
   if (state.archives === "refused") {
-    process.stderr.write("Error: the archive is too large\n");
+    process.stderr.write("Error: the archive is too large for Acme Orchard\n");
     process.exit(1);
   }
   const project = state.projects.find((each) => each.id === args[1]);

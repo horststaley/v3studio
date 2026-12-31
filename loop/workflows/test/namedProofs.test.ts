@@ -226,7 +226,12 @@ describe("a proof of files in a folder whose Aristotle project the settings name
       { projects: [ringProject({ files: { "src/id_rsa.c": PARSE_BEFORE } })] },
       false,
     ],
-  ])("runs but never counts for the head when %s", async (_, aristotle, cut) => {
+    [
+      "that name has a character a page would read as its own",
+      { projects: [ringProject({ files: { "src/id_rsa`x.c": PARSE_BEFORE } })] },
+      false,
+    ],
+  ])("runs but never counts for the head when %s", async (reason, aristotle, cut) => {
     const ended = await runTicket(
       scenario({
         script: [refuted],
@@ -234,13 +239,20 @@ describe("a proof of files in a folder whose Aristotle project the settings name
         github: (state) => {
           state.cutTree = cut;
           state.files.set("src/id_rsa.c", PARSE);
+          state.files.set("src/id_rsa`x.c", PARSE);
         },
       }),
     );
     expect(ended.run.status).toBe("completed");
-    expect(card(ended.world, "proof/1/ask").data.body).toContain(
+    const { body } = card(ended.world, "proof/1/ask").data;
+    expect(body).toContain(
       "The project's other files may not all be as they are at this version: ",
     );
+    // What Aristotle's CLI said can name an account, so only the owner reads it.
+    const unread = reason.startsWith("Aristotle doesn't give");
+    expect(body?.includes("too large for Acme Orchard")).toBe(unread);
+    expect(comments(ended.world)[0]).not.toContain("Acme Orchard");
+    expect(comments(ended.world)[0]).not.toContain("id_rsa`x");
     expect(comments(ended.world)[0]).toContain(`This is no proof of ${H1}.`);
     // Its refutation may be of other files, so it sends nothing back.
     expect(steps(ended)).not.toContain("fix/1");
@@ -660,6 +672,25 @@ describe("a run the ticket asks for before the build", () => {
     expect(prompt(ended, "build")).toContain("some files couldn't go to Aristotle: ");
     expect(prompt(ended, "build")).toContain("[removed]");
     expect(prompt(ended, "build")).not.toContain(secret);
+  });
+
+  it("builds without one Aristotle refused, and only the owner reads its words", async () => {
+    const why = "Acme Orchard needs credits";
+    const ended = await runTicket(
+      scenario({
+        agent: nothingWorth,
+        aristotle: { projects: [ringProject()], script: [], refusesSends: why },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // The builder may repeat its reason in public, and Aristotle's can name an account.
+    expect(prompt(ended, "build")).toContain(
+      "There are no results from it: ` Aristotle didn't start it `.",
+    );
+    expect(ended.world.turns.map((turn) => turn.prompt).join("\n")).not.toContain("Acme Orchard");
+    expect(JSON.stringify(ended.steps.find(({ name }) => name === "spec/start")?.result)).toContain(
+      why,
+    );
   });
 
   it("builds without it when the owner skips, and tells the builder why", async () => {

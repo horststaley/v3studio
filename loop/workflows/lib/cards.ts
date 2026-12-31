@@ -98,7 +98,11 @@ const cut = (text: string, max: number) =>
  * A file's name on a card. `pathProblems` lets through no name with a backtick or an unseen
  * character, but a run under way may hold one it checked before that rule.
  */
-export const named = (path: string) => spelled(path).replaceAll("`", "<U+0060>");
+export const named = (path: string) =>
+  spelled(path).replace(
+    /[`\t\n\r]/g,
+    (found) => `<U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
 
 /** Paths in a sentence of a card's body, as inline code. */
 export const paths = (names: ReadonlyArray<string>) =>
@@ -364,17 +368,23 @@ const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}
 
 // A project's files that differ can be many: a card names this many of a kind.
 const NAMED = 20;
-const some = (names: ReadonlyArray<string>) =>
+export const some = (names: ReadonlyArray<string>, list = paths) =>
   names.length <= NAMED
-    ? paths(names)
-    : `${paths(names.slice(0, NAMED))} and ${names.length - NAMED} more`;
+    ? list(names)
+    : `${list(names.slice(0, NAMED))} and ${names.length - NAMED} more`;
+
+/** How a project's files differ, why others may too, and what Aristotle's CLI `said` of that. */
+type Unsure = Differs & {
+  readonly unsure: string | null;
+  readonly said?: string | undefined;
+};
 
 /** What of the project a proof continues isn't as at the version asked about, a line each. */
-const differs = (project: Differs & { readonly unsure: string | null }) => [
+const differs = (project: Unsure) => [
   ...(project.unsure === null
     ? []
     : [
-        `The project's other files may not all be as they are at this version: ${spelled(project.unsure)}. You can still run it, but its result won't count for this version.`,
+        `The project's other files may not all be as they are at this version: ${spelled(project.unsure)}${project.said === undefined ? "" : ` (${spelled(project.said)})`}. You can still run it, but its result won't count for this version.`,
       ]),
   ...(project.older.length === 0
     ? []
@@ -411,7 +421,7 @@ export const prove = (
     /** Whether it continues the last proof's project or starts a new one, and why. */
     readonly project: string;
     /** For a project the settings name: what it holds that differs, and its page. */
-    readonly differs?: (Differs & { readonly unsure: string | null }) | undefined;
+    readonly differs?: Unsure | undefined;
     readonly url?: string | null | undefined;
     readonly timeout: Duration.Input;
   },

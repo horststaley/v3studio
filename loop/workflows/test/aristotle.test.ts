@@ -530,7 +530,7 @@ describe("the projects a login has", () => {
       });
       const refused = yield* started([], { projects: [made("a")], archives: "refused" });
       expect(yield* aristotle.filesHeld(refused.config, "a")).toEqual({
-        unread: "Error: the archive is too large",
+        unread: "Error: the archive is too large for Acme Orchard",
       });
     }),
   );

@@ -281,7 +281,9 @@ to check, and the owner's card shows both. Each still takes the owner's yes.
   changes only documents.
 
 The pull request's comment holds no link, id or account of Aristotle's: the link to the run's page is
-on the owner's card and in the app.
+on the owner's card and in the app. What Aristotle's CLI says when it refuses something can name an
+account, so only the owner reads it, there too: the pull request and the briefs give the reason in the
+run's own words.
 
 Known limits:
 

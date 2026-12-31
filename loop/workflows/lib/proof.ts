@@ -615,7 +615,10 @@ export const proveTask = (offered: Offered, purpose: Purpose = "proof") => {
       ? inPoints(`${files.length > 1 ? "The files" : "The file"}: ${files.join(", ")}`, most)
       : []),
     ...(context.length > 0
-      ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, most)
+      ? inPoints(
+          `Sent with them${purpose === "spec" ? "" : ", unchanged"}: ${context.join(", ")}`,
+          most,
+        )
       : []),
   ];
   const text = `${purpose === "spec" ? "Check" : "Prove"} ${count(properties.length, "property", "properties")} of ${filesLine(files)}`;

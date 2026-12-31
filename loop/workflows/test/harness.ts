@@ -301,6 +301,8 @@ export interface Scenario {
     readonly downloads?: ReadonlyArray<"sent" | "before" | "refused" | "limited" | "cut">;
     /** The CLI's dry run finds nothing it would send (exit 2). */
     readonly dryRunRefused?: boolean;
+    /** Every send is refused before anything runs, for this reason (exit 6). */
+    readonly refusesSends?: string;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
     /** ...or shows its last run at every watch, its time never moving. */
