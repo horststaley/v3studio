@@ -1,13 +1,16 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { LoginFailureReason, LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
 import * as Redacted from "effect/Redacted";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
+import { recordServerClock } from "../clock.ts";
 import {
   type LoginDraft,
   loginDraft,
   loginFailureText,
   loginLine,
+  loginNow,
   loginProblem,
   loginSaveInput,
   loginUseLine,
@@ -134,6 +137,19 @@ it("tells which Yes still holds, for whom, and how long yet in whole minutes", (
   });
   // Deleted meanwhile: its Yes gives nothing out, but it is still there to end.
   expect(loginYesRow(yes, [], mSource, now).label).toBe("shop.example.com");
+});
+
+it("goes by the server's clock, in whole minutes", () => {
+  const environmentId = EnvironmentId.make("logins-clock");
+  const now = Date.parse("2026-12-30T10:04:00.000Z");
+  expect(loginNow(environmentId, now)).toBe(now);
+  // This device is four minutes ahead of the server.
+  recordServerClock(environmentId, {
+    serverTimeMs: now - 4 * 60_000 + 500,
+    requestedAtMs: now,
+    receivedAtMs: now,
+  });
+  expect(loginNow(environmentId, now)).toBe(Date.parse("2026-12-30T10:00:00.000Z"));
 });
 
 it("tells a login's last use", () => {

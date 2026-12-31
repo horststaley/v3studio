@@ -4,10 +4,7 @@ import { type LoginList, LoginStoreError } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import type {
-  OrchestrationV2StoredEvent,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -83,6 +80,8 @@ const bench = (
     readonly ends?: readonly [number, Partial<OrchestrationV2ThreadShell>];
     /** When the thread was archived, in seconds since 1970; it is open again. */
     readonly archived?: number;
+    /** After how many uses of the store the thread is archived and opened again. */
+    readonly reopened?: number;
     /** What the thread is from the start. */
     readonly ended?: Partial<OrchestrationV2ThreadShell>;
   } = {},
@@ -99,6 +98,15 @@ const bench = (
   const asked = Deferred.makeUnsafe<void>();
   if (options.answer !== undefined) Deferred.doneUnsafe(answered, Effect.succeed(options.answer));
   const fills = [...(options.fills ?? [])];
+  const archivals = () => {
+    const isReopened =
+      options.reopened !== undefined &&
+      seen.uses.length >= options.reopened &&
+      seen.started.length + seen.uses.length > 0;
+    return [options.archived ?? 0, ...(isReopened ? [1] : [])].map(
+      (at) => ({ event: { occurredAt: DateTime.makeUnsafe(at * 1000) } }) as never,
+    );
+  };
   const layer = McpToolAccess.HandlersLayer.layer(LoginsHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -151,13 +159,11 @@ const bench = (
           ),
         ),
         Layer.succeed(EventSink.EventSinkV2, {
-          latestSequence: () => Effect.succeed(1),
+          latestSequence: () => Effect.sync(() => archivals().length),
           stream: (input) =>
-            options.archived === undefined || input?.eventType !== "thread.archived"
-              ? Stream.empty
-              : Stream.succeed({
-                  event: { occurredAt: DateTime.makeUnsafe(options.archived * 1000) },
-                } as OrchestrationV2StoredEvent),
+            input?.eventType === "thread.archived"
+              ? Stream.fromIterable(archivals().slice(input.afterSequence))
+              : Stream.empty,
         } as Partial<EventSink.EventSinkV2["Service"]> as never),
         Layer.succeed(ServerBrowser.ServerBrowser, {
           threadTabs: () => Effect.succeed([{ tabId: TAB, url: "https://shop.example/login" }]),
@@ -664,6 +670,35 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         const refused = yield* giveKey().pipe(Effect.provide(layer));
         expect(refused.message, words).toContain(words);
         expect([seen.started, seen.uses]).toEqual([[], []]);
+      }
+    }),
+  );
+
+  it.effect("types and saves nothing if the thread ended and was opened again meanwhile", () =>
+    Effect.gen(function* () {
+      const settings = { mcpServers: { orders: orders("https://api.shop.example/mcp") } } as never;
+      for (const [held, reopened, ask] of [
+        [[YES], 1, use],
+        [[], 0, use],
+        [[], 1, use],
+        [[], 0, giveKey],
+        [[], 1, giveKey],
+      ] as const) {
+        const { seen, layer } = bench({ answer: "yes", held, reopened, settings });
+        const { done, text } = yield* Effect.gen(function* () {
+          const result = yield* ask();
+          const kept = (yield* (yield* ServerSettings.ServerSettingsService).getSettings)
+            .mcpServers;
+          expect(kept.orders?.transport).toMatchObject({ headers: [] });
+          return result;
+        }).pipe(Effect.provide(layer));
+        expect(done).toBe(false);
+        expect(text).toContain(
+          reopened === 0 ? "Nothing was used." : "this thread ended just then",
+        );
+        expect(seen.uses.length).toBe(reopened);
+        expect(seen.typed).toEqual([]);
+        expect(seen.ended).toEqual(reopened === 0 ? [] : [THREAD]);
       }
     }),
   );

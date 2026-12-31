@@ -12,7 +12,8 @@ import * as Redacted from "effect/Redacted";
 
 import { loginShown, showsAsWritten } from "../../../logins/loginShown.ts";
 import * as LoginStore from "../../../logins/LoginStore.ts";
-import { endedSince, threadEnded } from "../../../logins/LoginYeses.ts";
+import { endedAfter, endedSince, threadEnded } from "../../../logins/LoginYeses.ts";
+import { EventSinkV2 } from "../../../orchestration-v2/EventSink.ts";
 import type { LoginFieldKind } from "../../../preview/LoginFill.ts";
 import * as LoginFill from "../../../preview/LoginFill.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
@@ -135,6 +136,8 @@ interface Asker {
   readonly title: string;
   readonly projectId: ProjectId;
   readonly project: string;
+  /** The thread's last event as the agent asked. An end after it stops every use of this call. */
+  readonly since: number;
 }
 
 /** The parts of the card that are the same for a tab and a key, in what it can show. */
@@ -252,10 +255,16 @@ const askOwner = Effect.fn("logins.askOwner")(function* <R>(
 });
 
 const ended = () =>
-  invalid("This thread is settled, archived or deleted, so no login is used in it.");
-const goesOn = Effect.gen(function* () {
+  invalid(
+    "This thread was settled, archived or deleted, so no login is used in it. If it goes on, ask again.",
+  );
+const goesOn = Effect.fn("logins.goesOn")(function* ({ threadId, since }: Asker) {
   const { caller } = yield* readCaller();
   if (caller === undefined || threadEnded(caller)) return yield* ended();
+  // It may be open again. What can't be looked up counts as ended.
+  if (yield* endedAfter(threadId, since).pipe(Effect.orElseSucceed(() => true))) {
+    return yield* ended();
+  }
 });
 
 /**
@@ -264,11 +273,12 @@ const goesOn = Effect.gen(function* () {
  * late for it, so it is ended here. Once the store is asked, no answer here says that nothing was used.
  */
 const useWhileOpen = Effect.fn("logins.useWhileOpen")(function* <R>(
+  asker: Asker,
   request: LoginStore.LoginUseRequest,
   act: (values: LoginStore.UsedLogin) => Effect.Effect<Outcome, never, R>,
 ) {
   const store = yield* LoginStore.LoginStore;
-  yield* goesOn;
+  yield* goesOn(asker);
   const endYes = store
     .endYeses(request.thread)
     .pipe(
@@ -278,7 +288,7 @@ const useWhileOpen = Effect.fn("logins.useWhileOpen")(function* <R>(
     );
   return yield* store.use(request).pipe(
     Effect.flatMap((values) =>
-      goesOn.pipe(
+      goesOn(asker).pipe(
         Effect.matchEffect({
           onFailure: () =>
             Effect.as(
@@ -349,6 +359,7 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
     Effect.fn("logins.saveKeyOnYes")(function* (run) {
       yield* same;
       return yield* useWhileOpen(
+        asker,
         { run, login: login.id, site, thread: threadId, target },
         // Read again: the store takes a moment, and what is saved is the whole entry.
         ({ password }) =>
@@ -391,7 +402,7 @@ const signIn = Effect.fn("logins.signIn")(function* (
   if (!login.sites.includes(site)) return yield* notSaved(site, login);
   const target = { tab };
   const type = (run: string) =>
-    useWhileOpen({ run, login: login.id, site, thread: threadId, target }, (values) => {
+    useWhileOpen(asker, { run, login: login.id, site, thread: threadId, target }, (values) => {
       const username = values.user_name && Redacted.value(values.user_name);
       const code = values.code && Redacted.value(values.code);
       const sent: LoginFill.LoginValues = {
@@ -461,8 +472,12 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   const project = yield* (yield* Project.ProjectService)
     .getById(projectId)
     .pipe(Effect.mapError(unavailable));
+  const since = yield* (yield* EventSinkV2)
+    .latestSequence({ threadId })
+    .pipe(Effect.mapError(unavailable));
   const asked: Asked = {
     asker: {
+      since,
       threadId,
       title: caller.title,
       projectId,

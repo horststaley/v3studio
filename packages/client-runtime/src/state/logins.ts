@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   LoginFailureReason,
   type LoginSaveInput,
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
+import { toServerClock } from "../clock.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -204,6 +206,10 @@ export function loginProblem(failure: unknown, resolve: M = mSource): LoginProbl
 /** The line under a login's name: "ana@example.com · shop.example, pay.example". */
 export const loginLine = (login: LoginSummary): string =>
   [login.userName, login.sites.join(", ")].filter((part) => part !== "").join(" · ");
+
+/** The minute it is on the login store's server, whose clock its times are by. */
+export const loginNow = (environmentId: EnvironmentId, nowMs: number): number =>
+  Math.floor(toServerClock(environmentId, nowMs) / 60_000) * 60_000;
 
 /** When a login was last used and for whom: "Last used 5m ago · Sort the orders · Garden". */
 export const loginUseLine = (

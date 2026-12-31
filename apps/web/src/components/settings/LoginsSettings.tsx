@@ -6,6 +6,7 @@ import {
   loginDraft,
   loginFailureText,
   loginLine,
+  loginNow,
   type LoginProblem,
   loginProblem,
   loginSaveInput,
@@ -82,7 +83,7 @@ function EnvironmentLogins({ environment }: { readonly environment: EnvironmentP
   const remove = useAtomCommand(loginEnvironment.remove, { reportFailure: false });
   const readFile = useAtomCommand(loginEnvironment.file, { reportFailure: false });
   const endYeses = useAtomCommand(loginEnvironment.endYeses, { reportFailure: false });
-  const now = Date.parse(`${useNowMinute()}:00.000Z`);
+  const now = loginNow(environmentId, Date.parse(`${useNowMinute()}:00.000Z`));
   // `null` is the form for a new login.
   const [editing, setEditing] = useState<LoginSummary | null | undefined>(undefined);
 

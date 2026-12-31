@@ -4,6 +4,7 @@ import {
   LOGIN_STORE_INSTALL_COMMAND,
   loginFailureText,
   loginLine,
+  loginNow,
   loginUseLine,
   loginYesRow,
 } from "@t3tools/client-runtime/state/logins";
@@ -96,7 +97,7 @@ function EnvironmentLogins({
   const canChange = useAtomValue(loginEnvironment.save.permissionAtom(environmentId));
   const readFile = useAtomCommand(loginEnvironment.file, { reportFailure: false });
   const endYeses = useAtomCommand(loginEnvironment.endYeses, { reportFailure: false });
-  const now = useNowMinuteMs();
+  const now = loginNow(environmentId, useNowMinuteMs());
   const [ending, setEnding] = useState(false);
   const [sharing, setSharing] = useState(false);
   // `null` is the form for a new login.

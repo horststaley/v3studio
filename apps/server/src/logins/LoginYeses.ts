@@ -32,19 +32,27 @@ const ENDS = ["thread.archived", "thread.deleted", "thread.settled"] as const;
 const givenAt = ({ tab, until }: LoginStore.HeldYes) =>
   until * 1000 - Duration.toMillis(tab === undefined ? "24 hours" : "5 minutes");
 
-/** Whether the thread of a Yes has ended since the Yes was given, though it may be open again by now. */
-export const endedSince = Effect.fn("LoginYeses.endedSince")(function* (yes: LoginStore.HeldYes) {
+/** Whether a thread has ended after an event and a time, though it may be open again by now. */
+export const endedAfter = Effect.fn("LoginYeses.endedAfter")(function* (
+  threadId: ThreadId,
+  afterSequence: number,
+  time = 0,
+) {
   const events = yield* EventSinkV2;
-  const threadId = ThreadId.make(yes.thread);
   const throughSequence = yield* events.latestSequence({ threadId });
-  // Events are kept for a day at least, as long as a Yes holds at most.
   const end = yield* Stream.fromIterable(ENDS).pipe(
-    Stream.flatMap((eventType) => events.stream({ threadId, eventType, throughSequence })),
-    Stream.filter(({ event }) => DateTime.toEpochMillis(event.occurredAt) >= givenAt(yes)),
+    Stream.flatMap((eventType) =>
+      events.stream({ threadId, eventType, afterSequence, throughSequence }),
+    ),
+    Stream.filter(({ event }) => DateTime.toEpochMillis(event.occurredAt) >= time),
     Stream.runHead,
   );
   return Option.isSome(end);
 });
+
+/** Whether the thread of a Yes has ended since. Events are kept for a day, as long as a Yes holds. */
+export const endedSince = (yes: LoginStore.HeldYes) =>
+  endedAfter(ThreadId.make(yes.thread), 0, givenAt(yes));
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
