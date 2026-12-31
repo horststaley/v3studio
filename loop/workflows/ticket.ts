@@ -48,6 +48,7 @@ import { packageSearch } from "./lib/projectPackages.ts";
 import { projectProposal } from "./lib/projectProposal.ts";
 import { workspaceRebuild } from "./lib/projectRebuild.ts";
 import { projectSetupWorkflow } from "./lib/projectSetup.ts";
+import * as proof from "./lib/proof.ts";
 import * as proving from "./lib/proving.ts";
 import { rootCommandWorkflow } from "./lib/rootCommand.ts";
 import {
@@ -189,6 +190,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   yield* followsTicket(end.id).delete;
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   yield* store.entry(keys.proofLooks(end.id), Schema.Record(Schema.String, Schema.Number)).delete;
+  yield* proving.leaveTurns(end.id);
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
   const read = yield* Effect.result(Effect.try({ try: loadMachine, catch: failure }));
@@ -324,7 +326,10 @@ export const ticket = workflow(
       ...(p.environment === undefined ? {} : { environment: p.environment }),
       ...(p.dispatch === undefined ? {} : { model: p.dispatch }),
       workspace: { type: "worktree", baseRef: p.base, startFromOrigin: true },
-      brief: dispatchBrief(p.templates, ticketText, at),
+      brief: dispatchBrief(p.templates, ticketText, {
+        ...at,
+        proves: p.prove !== undefined && p.aristotle !== undefined,
+      }),
       returns: Dispatch,
       timeout: span(p.timeouts.dispatch),
       label: {
@@ -603,7 +608,30 @@ export const ticket = workflow(
         rebrief: Effect.orDie(Effect.map(messages.give(run.id, name), brief)),
       };
     });
-    const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
+    const asksProof = proving.askedFor(dispatch.value.proof);
+    const proofs = proving.proofsOf(p, {
+      runId: run.id,
+      asked: asksProof,
+      ticket: () => ticketText,
+      branch,
+      instructions,
+      builder,
+      remember: (thread) => remember(run.id, thread),
+    });
+    // The run the ticket asks for before the build, whose results the builder and reviewers get.
+    const asksSpec = proving.askedFor(dispatch.value.spec);
+    const spec =
+      proofs === undefined || asksSpec === undefined
+        ? undefined
+        : yield* proving.beforeBuild(proofs, asksSpec);
+    const build = {
+      ...at,
+      branch,
+      plan: dispatch.value.plan,
+      screens: p.pictures?.paths,
+      spec,
+      proves: proofs === undefined ? undefined : asksProof?.files.map(proof.scrub),
+    };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
@@ -718,17 +746,6 @@ export const ticket = workflow(
           label: { title: "Waiting for CI", group: words.round(round), ...kept },
         });
       }
-    });
-
-    const proofs = proving.proofsOf(p, {
-      runId: run.id,
-      number,
-      pr,
-      ticket: () => ticketText,
-      branch,
-      instructions,
-      builder,
-      remember: (thread) => remember(run.id, thread),
     });
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
@@ -1148,6 +1165,7 @@ export const ticket = workflow(
               round,
               screens: p.pictures?.paths,
               seesImages: p.pictures?.seeing?.includes(reviewer.name),
+              spec,
             },
             earlier,
             instructions,
@@ -1323,7 +1341,10 @@ export const ticket = workflow(
           reviewAgain();
           continue;
         }
-        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
+        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round), {
+          number,
+          pr,
+        });
         if (proven.kind === "moved") {
           pending = "moved";
           continue;

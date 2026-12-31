@@ -200,6 +200,7 @@ import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/Workf
 import {
   WorkflowSettingsBranchRouteScreen,
   WorkflowSettingsChoicesRouteScreen,
+  WorkflowSettingsFolderRouteScreen,
   WorkflowSettingsModelRouteScreen,
 } from "./features/workflows/settings/WorkflowSettingsPickers";
 
@@ -280,6 +281,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   WorkflowSettingsTools: msg("Add a tool"),
   WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
   WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
+  WorkflowSettingsFolder: msg({ context: "noun, page title for picking a code folder" })`Folder`,
   WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
@@ -975,6 +977,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     WorkflowSettingsBranch: createNativeStackScreen({
       screen: WorkflowSettingsBranchRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsFolder: createNativeStackScreen({
+      screen: WorkflowSettingsFolderRouteScreen,
       options: settingsPage(),
     }),
     WorkflowSettingsChoices: createNativeStackScreen({

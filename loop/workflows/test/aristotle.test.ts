@@ -442,3 +442,96 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 });
+
+describe("the projects a login has", () => {
+  const files = { "src/a.c": "int a;\n", "README.md": "Words.\n" };
+  const made = (id: string, more: object = {}) => ({ id, name: `Project ${id}`, files, ...more });
+
+  it.live("lists each it can change, over as many pages as there are", () =>
+    Effect.gen(function* () {
+      const { config } = yield* started([], {
+        pageSize: 2,
+        projects: [made("a"), made("b", { readOnly: true }), made("c"), made("d"), made("e")],
+      });
+      const listed = yield* aristotle.listProjects(config);
+      expect(listed?.cut).toBe(false);
+      // The last is the one `started` made.
+      expect(listed?.projects.map(({ id }) => id).slice(0, 4)).toEqual(["a", "c", "d", "e"]);
+      expect(listed?.projects[0]?.name).toBe("Project a");
+    }),
+  );
+
+  it.live("lists none, rather than some, when Aristotle doesn't answer", () =>
+    Effect.gen(function* () {
+      const { config } = yield* started([], { looks: "limited" });
+      expect(yield* aristotle.listProjects(config)).toBeNull();
+    }),
+  );
+
+  it.live("says whether something runs in one, and why it can't be used", () =>
+    Effect.gen(function* () {
+      const { config } = yield* started([], {
+        projects: [
+          made("idle"),
+          made("busy", { otherRun: { looks: 1 } }),
+          made("paused", { otherRun: { looks: 9, status: "PAUSED" } }),
+          made("theirs", { readOnly: true }),
+        ],
+      });
+      const now = (id: string) => aristotle.projectNow(config, id);
+      expect(yield* now("idle")).toMatchObject({ state: "idle", hasFiles: true, task: null });
+      expect(yield* now("busy")).toMatchObject({ state: "busy", paused: false });
+      expect(yield* now("busy")).toMatchObject({ state: "idle" });
+      expect(yield* now("paused")).toMatchObject({ state: "busy", paused: true });
+      expect(yield* now("theirs")).toMatchObject({ state: "gone" });
+      expect(yield* now("none")).toMatchObject({ state: "gone" });
+    }),
+  );
+
+  it.live("takes one that just stopped for an answer as going, as it goes on by itself", () =>
+    Effect.gen(function* () {
+      const result = { status: "COMPLETE", summary: "Done.", properties: [] };
+      const asks = { questions: [{ id: "q", content: "Which?" }], stopsToWait: true, result };
+      const now = ({ config, project }: { config: aristotle.AristotleConfig; project: string }) =>
+        Effect.map(aristotle.projectNow(config, project), ({ state }) => state);
+      expect(yield* now(yield* started([asks], { conversation: "new" }))).toBe("busy");
+      // Aristotle no longer waits for an answer to one left open months ago.
+      const old = yield* started([asks], { conversation: "new", longAgo: true });
+      expect(yield* now(old)).toBe("idle");
+      // Nor does a run in any other project once it ended, whatever it left open.
+      const left = yield* started([{ questions: asks.questions, endsAsking: 0, result }]);
+      yield* aristotle.watch(left.config, left.project, left.task, 5000);
+      expect(yield* now(left)).toBe("idle");
+      // Nor does one that ended for good, as its questions then say.
+      const closed = yield* started(
+        [{ questions: asks.questions, endsAsking: 0, closes: true, result }],
+        { conversation: "new" },
+      );
+      yield* aristotle.watch(closed.config, closed.project, closed.task, 5000);
+      expect(yield* now(closed)).toBe("idle");
+      // One that just ended with nothing open is free at once, in a project of either kind.
+      for (const options of [{}, { conversation: "new" }] as const) {
+        const ended = yield* started([{ result }], options);
+        yield* aristotle.watch(ended.config, ended.project, ended.task, 5000);
+        expect(yield* now(ended)).toBe("idle");
+      }
+    }),
+  );
+
+  it.live("reads every file one holds as git names it, or says why it can't", () =>
+    Effect.gen(function* () {
+      const { config } = yield* started([], { projects: [made("a")] });
+      expect(yield* aristotle.filesHeld(config, "a")).toEqual({
+        files: {
+          // `git hash-object` of each.
+          "src/a.c": "4e610c04d58371663d95ca8237eea260b08f090c",
+          "README.md": "c4328ef315972973ff140b5c8bdd9d24ffba8dab",
+        },
+      });
+      const refused = yield* started([], { projects: [made("a")], archives: "refused" });
+      expect(yield* aristotle.filesHeld(refused.config, "a")).toEqual({
+        unread: "Error: the archive is too large for Acme Orchard",
+      });
+    }),
+  );
+});

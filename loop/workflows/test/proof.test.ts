@@ -298,7 +298,7 @@ describe("proving a PR with Aristotle", () => {
     // The second proof continues the first one's project, which holds the same files, and the
     // owner's question says so.
     expect(asked(ended.world, "proof/2/ask").data.body).toContain(
-      "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less.",
+      "It continues the last run's Aristotle project, which holds these files already, so it usually costs less.",
     );
     const fake = ended.world.aristotle()!;
     expect(commands(ended.world)).toEqual([
@@ -416,7 +416,7 @@ describe("proving a PR with Aristotle", () => {
       // The run says so once, and writes no answer to the other question.
       const reply = ended.steps.find((step) => step.name === "proof/1/reply/1")!;
       expect(reply.outcome).toBe(
-        "Not sent, as the proof had ended: the answer to “May I fix ring_push?”",
+        "Not sent, as the run had ended: the answer to “May I fix ring_push?”",
       );
       expect(reply.bookkeeping).not.toBe(true);
       expect(steps(ended)).not.toContain("proof/1/answer/2");
@@ -495,8 +495,8 @@ describe("proving a PR with Aristotle", () => {
             (turn.step === "proof/2/answer/1"
               ? { decision: "answer", answer: "No.", why: "The ticket says so." }
               : fixing(turn, world)),
-          answer: (name, world) =>
-            answer?.(name, world) ??
+          answer: (name, world, ticket) =>
+            answer?.(name, world, ticket) ??
             (/^proof\/\d+\/ask$/.test(name)
               ? "Prove it"
               : name === `merge/${H2}`
@@ -699,7 +699,7 @@ describe("proving a PR with Aristotle", () => {
       const owner = ended.steps.find((step) => step.name === "proof/1/owner/1")!;
       expect(owner.points).toContain("You, the owner, answered: Fix it");
       expect(ended.steps.find((step) => step.name === "proof/1/reply/1")!.outcome).toMatch(
-        /^Not sent, as the proof had ended: /,
+        /^Not sent, as the run had ended: /,
       );
       // No step that was done ran again.
       expect(ended.world.agentStarts.filter((step) => step.startsWith("proof/"))).toEqual([
@@ -1524,7 +1524,7 @@ describe("proving a PR with Aristotle", () => {
     const told = prComments(ended.world).find((body) => body.includes("proof didn't reach"))!;
     expect(told).toContain("Aristotle may have run on what reached its new project instead");
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits. That proof was still working at the last look.",
+      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits. That run was still working at the last look.",
     );
   });
 
@@ -1555,8 +1555,8 @@ describe("proving a PR with Aristotle", () => {
           },
           agent: fixing,
           prove: { watch: "1 second", ...prove },
-          answer: (name, world) =>
-            answer?.(name, world) ??
+          answer: (name, world, ticket) =>
+            answer?.(name, world, ticket) ??
             (/^proof\/\d+\/ask$/.test(name)
               ? "Prove it"
               : name === `merge/${H2}`
@@ -1610,16 +1610,16 @@ describe("proving a PR with Aristotle", () => {
     });
 
     it.each([
-      ["still works", {}, "That proof was still working at the last look."],
+      ["still works", {}, "That run was still working at the last look."],
       [
         "ended meanwhile",
         { second: { ...proved(), endsAsking: 0 } },
-        "That proof had ended by the last look.",
+        "That run had ended by the last look.",
       ],
       [
         "ended with no property",
         { second: { result: { ...proved().result!, properties: [] }, endsAsking: 0 } },
-        "That proof had ended by the last look.",
+        "That run had ended by the last look.",
       ],
       [
         // It reads COMPLETE, over the first proof's settled properties.
@@ -1631,12 +1631,12 @@ describe("proving a PR with Aristotle", () => {
             questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
           },
         },
-        "Aristotle didn't say whether that proof is still working.",
+        "Aristotle didn't say whether that run is still working.",
       ],
       [
         "Aristotle says nothing of",
         { looks: "limited" },
-        "Aristotle didn't say whether that proof is still working.",
+        "Aristotle didn't say whether that run is still working.",
       ],
     ] as const)("gives up one that %s once the time runs out", async (_, how, stands) => {
       const ended = await twice({ downloads: ["before"], prove: { wait: "2 seconds" }, ...how });
@@ -1663,6 +1663,10 @@ describe("proving a PR with Aristotle", () => {
       const told = prComments(ended.world).at(-1)!;
       expect(told).toContain("can't be confirmed to have reached src/ring.c");
       expect(told).not.toContain("older files");
+      // The CLI's own words can name an account, so only the owner reads them.
+      expect(confirm(ended).points?.[0]).toContain("Error: ");
+      expect(told).toContain(": Aristotle's CLI couldn't read them back.");
+      expect(told).not.toContain("Error: ");
     });
 
     it("a restart during the wait sends nothing again and finds the files", async () => {
@@ -1794,7 +1798,10 @@ const withoutProofs = () => {
   };
   const ticket = cut("ticket.ts", [
     [/\nimport \* as proving from "\.\/lib\/proving\.ts";/, ""],
-    [/\n {4}const proofs = proving\.proofsOf\([\s\S]*?\n {4}\}\);\n/, "\n"],
+    [/\n {4}const asksProof = [\s\S]*?proving\.beforeBuild\([^\n]*\n/, "\n"],
+    [/\n {6}spec,\n {6}proves: [^\n]*/, ""],
+    [/\n {14}spec,/, ""],
+    [/\n {2}yield\* proving\.leaveTurns\([^\n]*/, ""],
     [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
     [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
@@ -1806,7 +1813,7 @@ const withoutProofs = () => {
   ]);
   // Settings come through the app's declaration now: before proving, a project carried none.
   const settings = cut(NodePath.join("lib", "projects.ts"), [
-    [/\n {2}prove: Schema\.optional\([^\n]*/, ""],
+    [/\n {2}prove: Schema\.optional\([\s\S]*?\n {2}\),/, ""],
     [/\n {8}\.\.\.\(prove === undefined[^\n]*/, ""],
   ]);
   if (/proving|proofs/.test(ticket) || /\{ prove, aristotle \}/.test(settings)) {
@@ -2149,7 +2156,7 @@ describe("what the Workflows tab shows of a proof", () => {
     const fix = named(ended, "fix/1");
     expect(fix.task).toBe("Fix what Aristotle refuted (1 property)");
     // The page, from the start on, on the run, each wait and the merge question.
-    expect(page(ended)?.title).toBe("The proof on Aristotle");
+    expect(page(ended)?.title).toBe("The run on Aristotle");
     expect(page(ended)?.steps.filter((step) => step.startsWith("proof/1/"))).toEqual([
       "proof/1/start",
       "proof/1/watch/1",
@@ -2160,7 +2167,7 @@ describe("what the Workflows tab shows of a proof", () => {
     ]);
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H2}`)!;
     expect(merge.request).toMatchObject({
-      links: [{ label: "The proof on Aristotle", url: PAGE }],
+      links: [{ label: "The run on Aristotle", url: PAGE }],
     });
     // Looking starts, continues and answers nothing.
     expect(commands(ended.world)).toEqual([
@@ -2311,7 +2318,7 @@ describe("what the Workflows tab shows of a proof", () => {
     // The proof of init_zeroes is the first run's, which this one hasn't checked again.
     expect(wait.title).toBe("Aristotle: 1 still open, 1 not checked again");
     expect(wait.taskPoints).toContain(
-      "Not counted: 1 other property of the project, as an earlier proof left it.",
+      "Not counted: 1 other property of the project, as an earlier run left it.",
     );
     expect(named(ended, "proof/2/result").outcome).toBe("Aristotle: 1 proved, 1 not checked again");
     expect(named(ended, "proof/2/result").points).toEqual([

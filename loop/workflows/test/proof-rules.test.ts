@@ -7,7 +7,10 @@ import {
   answerOutcome,
   checkedOutcome,
   contentProblems,
+  differing,
+  folderOf,
   mergeLine,
+  nameless,
   ownerOutcome,
   pathProblems,
   offerOutcome,
@@ -27,6 +30,9 @@ import {
   since,
   waitingTask,
   waitingTitle,
+  turnSent,
+  turnTaken,
+  turnUnsent,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -105,15 +111,15 @@ describe("what goes to Aristotle", () => {
     ]);
   });
 
-  it("needs a file the PR changes and a source, and at most 50 files", () => {
+  it("needs a file the PR changes and a source, and at most 100 files", () => {
     expect(pathProblems(["src/old.c"], [], ["src/new.c"])).toEqual([
       "none of the files to prove is one this pull request changes",
     ]);
     expect(pathProblems(["src/ring.h"], [], ["src/ring.h"])).toEqual([
       "no C, C++, Rust or Verilog source among them",
     ]);
-    const many = Array.from({ length: 51 }, (_, index) => `src/f${index}.c`);
-    expect(pathProblems(many, [], many)).toEqual(["51 files, more than 50"]);
+    const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.c`);
+    expect(pathProblems(many, [], many)).toEqual(["101 files, more than 100"]);
   });
 
   it("names the kind of secret a file holds, never its text", () => {
@@ -196,7 +202,7 @@ describe("how a result reads", () => {
     );
   });
 
-  it("puts each property under its outcome, with the summary's assumptions and the run's page", () => {
+  it("puts each property under its outcome, with the summary's assumptions and no link to the run", () => {
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, result);
     expect(comment).toContain(
       "**Proved**, under the assumptions in Aristotle's summary below:\n- in_bounds",
@@ -204,7 +210,7 @@ describe("how a result reads", () => {
     expect(comment).toContain("**Refuted**:\n- no_overflow: n = 2^31 - 1 overflows");
     expect(comment).toContain("**Unresolved**, so not verified:\n- terminates: OUT_OF_BUDGET");
     expect(comment).toContain("Nothing beyond these properties was verified.");
-    expect(comment).toContain("The run on Aristotle: https://aristotle.test/p-1");
+    expect(comment).not.toContain("https://aristotle.test/p-1");
     expect(comment).toContain("```text\nAssumes n < 8.\n```");
   });
 
@@ -273,6 +279,16 @@ describe("how a result reads", () => {
   it("sends each refuted property back as a point", () => {
     expect(refutedPoints(result)).toEqual([
       { summary: "The property no_overflow doesn't hold: n = 2^31 - 1 overflows" },
+    ]);
+    // The builder may quote it on the pull request, so it names nothing of Aristotle's.
+    const id = "aaaaaaaa-0000-4000-8000-000000000001";
+    const naming = {
+      ...result.properties[1]!,
+      name: `no_overflow_x (${id})`,
+      why: `see https://aristotle.harmonic.fun/projects/${id}`,
+    };
+    expect(refutedPoints({ ...result, properties: [naming] })).toEqual([
+      { summary: "The property no_overflow_x ([removed]) doesn't hold: see [removed]" },
     ]);
     // As many as the comment lists, and how many more.
     const many = Array.from({ length: 30 }, (_, n) => ({
@@ -432,7 +448,7 @@ describe("how a proof reads in the Workflows tab", () => {
     const alone = progressOf([listed[1]!], [{ id: "1", mark: "refuted" }], AT);
     expect(waitingTitle(alone)).toBe("Aristotle: 1 refuted earlier");
     expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
-      "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
+      "Not counted: 1 other property of the project, as an earlier run left it, 1 refuted.",
     );
     // One an earlier proof refuted and never sent back counts, but its time isn't this proof's.
     const unsent = progressOf([listed[1]!], [], AT, [{ id: "1", mark: "refuted" }]);
@@ -440,7 +456,7 @@ describe("how a proof reads in the Workflows tab", () => {
     // Before Aristotle lists anything, no number is made up.
     expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
-      "At 14:10 UTC, Aristotle listed no property of this proof yet.",
+      "At 14:10 UTC, Aristotle listed no property of this run yet.",
     ]);
   });
 
@@ -487,7 +503,7 @@ describe("how a proof reads in the Workflows tab", () => {
       "Aristotle had stopped waiting for the answer to “Why?”",
       "Aristotle may not have got the answer to “Why?”",
       "Aristotle couldn't be sent the answer to “Why?”",
-      "Not sent, as the proof had ended: the answer to “Why?”",
+      "Not sent, as the run had ended: the answer to “Why?”",
       "Not sent, as it held text shaped like a secret: the answer to “Why?”",
     ]);
   });
@@ -621,5 +637,93 @@ describe("how a proof reads in the Workflows tab", () => {
       expect(text).not.toContain(status);
       expect(points[0]).toMatch(/ It may have used credits\.$/);
     }
+  });
+});
+
+describe("the Aristotle project of a code folder", () => {
+  const named = [
+    { folder: ".", id: "all", name: "All" },
+    { folder: "src/net", id: "net", name: "Net" },
+    { folder: "src", id: "src", name: "Src" },
+  ];
+
+  it("is the innermost folder's, only where every file has the same one", () => {
+    expect(folderOf(named, ["src/net/a.c"])?.id).toBe("net");
+    expect(folderOf(named, ["src/a.c", "src/ui/b.c"])?.id).toBe("src");
+    expect(folderOf(named, ["lib/a.c"])?.id).toBe("all");
+    expect(folderOf(named, ["src/a.c", "src/net/a.c"])).toBeUndefined();
+    // Beside it, not in it.
+    expect(folderOf(named.slice(1), ["src/network/a.c"])?.id).toBe("src");
+    expect(folderOf(named.slice(1), ["srcs/a.c"])).toBeUndefined();
+    expect(folderOf(named.slice(1), ["src/a.c", "lib/a.c"])).toBeUndefined();
+    expect(folderOf([], ["src/a.c"])).toBeUndefined();
+  });
+
+  it("holds files that are older, gone from the head, or no code, each told apart", () => {
+    const held = {
+      "src/same.c": "1",
+      "src/old.c": "1",
+      "src/sent.c": "1",
+      Makefile: "1",
+      "CMakeLists.txt": "1",
+      "src/gone.c": "1",
+      "src/Proof.lean": "1",
+      "docs/a.md": "1",
+      ".env": "1",
+      "src/id_rsa.c": "1",
+    };
+    const head = {
+      "src/same.c": "1",
+      "src/old.c": "2",
+      "src/sent.c": "2",
+      Makefile: "2",
+      "docs/a.md": "2",
+      ".env": "2",
+      "src/id_rsa.c": "2",
+      "src/new.c": "1",
+    };
+    expect(differing(held, head, ["src/sent.c"])).toEqual({
+      older: ["Makefile", "src/old.c"],
+      absent: ["CMakeLists.txt", "src/gone.c"],
+      // One named like a credential never goes, whatever it is.
+      stale: [".env", "docs/a.md"],
+      // Code all the same, so what a proof there says may be of other code than the head's.
+      barred: ["src/id_rsa.c"],
+    });
+  });
+
+  it("is named nowhere public: no link and no id of Aristotle's", () => {
+    const id = "0f0e0d0c-1111-4222-8333-444455556666";
+    expect(
+      nameless(
+        `See https://aristotle.harmonic.fun/projects/${id}, or project ${id}. In aristotle.toml.`,
+      ),
+    ).toBe("See [removed] or project [removed]. In aristotle.toml.");
+    expect(nameless("Ask your admin to allow aristotle.harmonic.fun.")).toBe(
+      "Ask your admin to allow [removed]",
+    );
+  });
+});
+
+describe("the turns in an Aristotle project", () => {
+  const [a, b, c] = ["A", "B", "C"].map((name) => ({ run: `run-${name}`, ticket: `GEN-${name}` }));
+
+  it("puts the run first, and keeps one paused in its turn, which takes it back", () => {
+    expect(turnTaken([], a!)).toEqual([a]);
+    expect(turnTaken([a!, b!, c!], a!)).toEqual([a, b, c]);
+    // A paused in its turn, so B got it.
+    expect(turnTaken([a!, b!, c!], b!)).toEqual([b, a, c]);
+  });
+
+  it("marks the others once the run sends, until each takes a turn of its own", () => {
+    const sent = turnSent([b!, a!], b!.run);
+    expect(sent).toEqual([b, { ...a, overtaken: true }]);
+    expect(turnTaken(sent, a!)).toEqual([a, b]);
+    expect(turnSent(sent, a!.run)).toEqual([{ ...b, overtaken: true }, a]);
+  });
+
+  it("takes back only the marks of a send that was refused", () => {
+    const were = [c!, { ...a!, overtaken: true }, b!];
+    expect(turnUnsent(turnSent(were, c!.run), were)).toEqual(were);
   });
 });

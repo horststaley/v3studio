@@ -5,13 +5,14 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { IssueScopeRef } from "@t3tools/contracts/issue";
 import type { VcsRemote } from "@t3tools/contracts/vcs";
 import {
-  type WorkflowSettingsChoices,
-  type WorkflowSettingsChoicesInput,
+  WorkflowSettingsChoices,
   WorkflowSettingsError,
+  type WorkflowSettingsFolderChoicesInput,
   type WorkflowSettingsGroup,
   type WorkflowSettingsList,
   WorkflowSettingsOutside,
   type WorkflowSettingsProblem,
+  type WorkflowSettingsProjectChoicesInput,
   type WorkflowSettingsSaveInput,
   type WorkflowSettingsSaveResult,
   type WorkflowSettingsUndoInput,
@@ -57,6 +58,9 @@ const decodeStored = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unkno
 const decodeOutside = Schema.decodeUnknownEffect(WorkflowSettingsOutside);
 // The page waits this long for what is set outside the app before showing why it couldn't.
 const OUTSIDE_WAIT = "10 seconds";
+const decodeChoices = Schema.decodeUnknownEffect(WorkflowSettingsChoices);
+/** Listing hundreds of an outside service's projects takes a call for each hundred. */
+const CHOICES_WAIT = "1 minute";
 const outsideFailure = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -259,6 +263,10 @@ export class WorkflowSettings extends Context.Service<
       by: SavedBy,
       nameOf?: ModelName,
     ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
+    /** What the workflow lists for a field with `folders`. */
+    readonly folderChoices: (
+      input: WorkflowSettingsFolderChoicesInput,
+    ) => Effect.Effect<WorkflowSettingsChoices>;
   }
 >()("t3/workflows/WorkflowSettings") {}
 
@@ -460,6 +468,37 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       );
     };
 
+    const folderChoices = Effect.fn("WorkflowSettings.folderChoices")(function* ({
+      settings: name,
+      ...asked
+    }: WorkflowSettingsFolderChoicesInput): Effect.fn.Return<WorkflowSettingsChoices> {
+      const none = (problem: string) => ({ choices: [], problem });
+      const one = declared.get(name)?.declared;
+      const field = one?.declaration.fields.find(({ key }) => key === asked.field);
+      const read = one?.choices;
+      if (one === undefined || field?.folders === undefined || read === undefined) {
+        return none("These settings no longer have this field. Open them again.");
+      }
+      const { shared, entries } = one.handle.now();
+      return yield* Effect.tryPromise({
+        try: async () => read(asked, { shared, entries }),
+        catch: outsideFailure,
+      }).pipe(
+        Effect.flatMap((given) => decodeChoices(given)),
+        Effect.timeout(CHOICES_WAIT),
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning("What a folder's picker offers couldn't be read", {
+              settings: name,
+              field: asked.field,
+              reason: outsideFailure(error),
+            }),
+            none("The list couldn't be read just now. The server's log says why."),
+          ),
+        ),
+      );
+    });
+
     const group = Effect.fn("WorkflowSettings.group")(function* (
       file: string,
       one: Declared,
@@ -647,6 +686,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
         return { groups };
       }),
+      folderChoices,
       save: Effect.fn("WorkflowSettings.save")(function* (input, by, nameOf) {
         return yield* keep(input.name, input.baseVersion, input.values, by, null, nameOf);
       }, inTurn),
@@ -810,7 +850,9 @@ export const projectRepos = Effect.fn("WorkflowSettings.projectRepos")(function*
  */
 export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(function* (
   issues: IssueService["Service"],
-  input: WorkflowSettingsChoicesInput & { readonly from: "tracker-labels" | "tracker-states" },
+  input: WorkflowSettingsProjectChoicesInput & {
+    readonly from: "tracker-labels" | "tracker-states";
+  },
   /** One of the lists the project can use; else the one it does. */
   at?: IssueScopeRef & { readonly host: string },
 ): Effect.fn.Return<WorkflowSettingsChoices> {
