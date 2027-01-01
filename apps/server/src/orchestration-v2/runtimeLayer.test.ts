@@ -133,7 +133,10 @@ import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { claudeQueryEnvironment } from "./Adapters/ClaudeAdapter.ts";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  SIGN_IN_CHANGING_ERROR_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 
 const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
   ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -4768,6 +4771,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+
+      // Retry sends this message, so no workflow is told to send it again itself.
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("setup-fails"),
+        threadId,
+        runId: runs[0]!.id,
+        failure: {
+          class: "validation_error",
+          message: "The worktree could not be made.",
+          code: null,
+          retryable: false,
+        },
+      });
+      const [failed] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.equal(failed?.status, "failed");
+      assert.isUndefined(failed?.promptNeverSent);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -5540,18 +5560,34 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
     }),
   );
 
-  it.effect("a step's turn that failed before its agent started says why", () =>
+  it.effect.each([
+    { name: "failed before its agent started", status: "failed", ending: "failed", unread: true },
+    {
+      name: "a restart cut before it started",
+      status: "cancelled",
+      ending: "stopped",
+      unread: true,
+    },
+    // As a person's stop leaves it, and a failure stored before runs were marked.
+    {
+      name: "was stopped before it started",
+      status: "cancelled",
+      ending: "stopped",
+      unread: false,
+    },
+    { name: "failed with no mark", status: "failed", ending: "failed", unread: false },
+  ] as const)("a step's turn that $name says why", ({ name, status, ending, unread }) =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const projectId = ProjectId.make("workflow-launch-failure");
-      const threadId = ThreadId.make("workflow-launch-failure");
+      const projectId = ProjectId.make(`workflow-launch-failure:${name}`);
+      const threadId = ThreadId.make(`workflow-launch-failure:${name}`);
       yield* projects.create({
         commandId: CommandId.make(`${threadId}:project`),
         projectId,
         title: "Workflow launch failure",
-        workspaceRoot: "/tmp/workflow-launch-failure",
+        workspaceRoot: `/tmp/workflow-launch-failure/${name}`,
       });
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -5590,7 +5626,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
               userMessageId: MessageId.make(`${step}:prompt`),
               rootNodeId: nodeId,
               activeAttemptId: null,
-              status: "failed",
+              status,
+              ...(unread ? { promptNeverSent: true as const } : {}),
               requestedAt: now,
               startedAt: null,
               completedAt: now,
@@ -5620,7 +5657,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
               completedAt: now,
               updatedAt: now,
               type: "error",
-              failure: { class: "validation_error", message, code: null, retryable: false },
+              failure: {
+                class: "validation_error",
+                message,
+                code: SIGN_IN_CHANGING_ERROR_CODE,
+                retryable: false,
+              },
             },
           },
         ],
@@ -5629,7 +5671,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         const agents = yield* WorkflowAgents;
         return yield* agents.result({ threadId, turnId: step });
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
-      assert.deepEqual(result, { ending: "failed", detail: `failed: ${message}`, reply: "" });
+      assert.deepEqual(result, {
+        ending,
+        detail: `${status}: ${message}`,
+        reply: "",
+        signInChanging: true,
+        ...(unread ? { neverStarted: true } : {}),
+      });
     }),
   );
 

@@ -7,10 +7,11 @@ import {
   RunId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  SIGN_IN_CHANGING_ERROR_CODE,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
@@ -381,7 +382,13 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
   });
   const errorItem = (
     runId: RunId,
-    failureClass: "provider_error" | "usage_limit" | "permission_error" | "validation_error",
+    failureClass:
+      | "provider_error"
+      | "usage_limit"
+      | "permission_error"
+      | "validation_error"
+      | "unknown",
+    code: string | null = null,
   ) =>
     ({
       id: TurnItemId.make(`item:err:${runId}`),
@@ -391,7 +398,7 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
       status: "failed",
       updatedAt: DateTime.makeUnsafe(1_000),
       type: "error",
-      failure: { class: failureClass, message: failureClass },
+      failure: { class: failureClass, message: failureClass, code },
     }) as unknown as OrchestrationV2TurnItem;
 
   const attempt1 = deliveryRun(2);
@@ -468,14 +475,19 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
     }),
   );
 
-  // Non-retryable failure classes must not retry.
-  for (const failureClass of ["usage_limit", "permission_error", "validation_error"] as const) {
+  // Non-retryable failures must not retry, nor a turn that waited out its time for a sign-in.
+  for (const [failureClass, code] of [
+    ["usage_limit", null],
+    ["permission_error", null],
+    ["validation_error", null],
+    ["unknown", SIGN_IN_CHANGING_ERROR_CODE],
+  ] as const) {
     assert.isUndefined(
       delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
         runs: [parent, attempt1],
         messages,
         providerTurns: [],
-        turnItems: [errorItem(attempt1.id, failureClass)],
+        turnItems: [errorItem(attempt1.id, failureClass, code)],
       }),
     );
   }

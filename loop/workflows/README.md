@@ -82,8 +82,12 @@ head the warden gated.
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
-   then the run gates again. After a refused merge, the owner decides whether to gate again,
-   unless GitHub is still waiting for checks on the head (step 7).
+   then the run gates again. When the warden then says that all that stops it is that the answer came
+   from a device that isn't on its list, the run asks the same question again, as `merge/<head>/2` and
+   on, naming that device; a Merge from a listed one counts (`loop/warden/README.md`, "Adding a
+   device"). After any other refusal, or one from a warden from before it said so, and after a refused
+   merge, the owner decides whether to gate again, unless GitHub is still waiting for checks on the
+   head (step 7).
 
    A project that names its screens (`pictures`) checks the head first, in the step
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
@@ -166,7 +170,8 @@ get wrong:
   changes nothing: the look queues one event for the dispatcher, once for each text.
 - A change found at the merge sends the same head to another round. When the owner had said Merge to
   it, that answer stands once every reviewer approves the head again, since a merge question is asked
-  once for a head. The step says why nothing merged yet, and the dispatcher is told.
+  once for a head, but for an answer from a device that isn't on the warden's list. The step says why
+  nothing merged yet, and the dispatcher is told.
 - An agent at work, or resumed after a pause, keeps the text its step began with. A Yes in the moment
   between the merge step's read and GitHub's merge comes too late.
 - A run that read its ticket before runs looked never does, and replays as it was. A run that does
@@ -582,7 +587,8 @@ less, it can read the runs alone. A run it cancels says so. A resume runs the fa
 needs no card: what they spend still counts to the project's daily limit, which the warden holds.
 
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
-role, box, repo and daily limit: while it runs, the step the warden reads (`GET
+role, box, repo and daily limit, whether that wake ended well or failed (not when its turn was
+stopped): while it runs, the step the warden reads (`GET
 /api/workflows/runs/<run>/steps/<step>`) reads as running, so the box keeps its access; the run's
 page still shows the step as it ended. It counts only while that dispatcher's run is live and the
 loop has its dispatcher on (its saved settings say so, and the watcher looked at it within the last
@@ -835,6 +841,10 @@ What a maintainer could get wrong:
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
   or background work is tried again each minute, for a day; a thread that took no wake by then ends
   the run after an hour's rest, and the next run tells the same events in that thread or a new one.
+  A turn that finds its provider's sign-in changing waits up to 15 minutes for it to end, as any
+  step's does; a wake or a brief whose turn still never started ends the run the same way, and the
+  next run sends it again. One whose turn did start counts as sent, even if it then failed, and so
+  does a first brief whose worktree couldn't be made: Retry in its thread sends that one.
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
@@ -1203,7 +1213,7 @@ choice), the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
-and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a merge the owner sends back (twice before
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
 it merges, with nothing pushed for it, a push meanwhile, a restart before the fix, and a run that asked before
 this answer existed), a failed job's log (and an App that may not read it), a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate

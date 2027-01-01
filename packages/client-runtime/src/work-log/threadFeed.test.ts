@@ -2693,7 +2693,8 @@ it.each(
       status: "failed",
       failure: {
         class: failureClass,
-        message: "The provider stopped this turn.\nRetry later.",
+        message:
+          "This agent's box didn't start: its workflow run is paused. The server's log has the details.\nRetry later.",
         code: null,
         retryable: true,
       },

@@ -1,8 +1,32 @@
 import {
   isDeliveredProviderTurn,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+
+/** Starts the id of every message a workflow step sends. */
+export const AGENT_MESSAGE_ID_PREFIX = "workflow:";
+
+/** The loop's workflow that wakes a project's dispatcher. */
+export const DISPATCHER_WORKFLOW = "loop-dispatcher";
+
+/**
+ * Whether `run` is a dispatcher's wake whose turn never started. Its workflow sends the news again
+ * itself: resumed, or carried into a later turn, it would be told twice. Another workflow's step
+ * can have the same role and send nothing again, so the workflow counts too.
+ */
+export function isSentAgain(
+  thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+  run: Pick<OrchestrationV2Run, "promptNeverSent" | "userMessageId">,
+): boolean {
+  return (
+    thread.workflowRun?.role === "dispatcher" &&
+    thread.workflowRun.workflow === DISPATCHER_WORKFLOW &&
+    run.promptNeverSent === true &&
+    run.userMessageId.startsWith(AGENT_MESSAGE_ID_PREFIX)
+  );
+}
 
 export function unsentManualContinuationSource(
   run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,

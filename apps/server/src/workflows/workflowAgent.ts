@@ -118,7 +118,16 @@ const headlineOf = (line: string | undefined): string | undefined => {
 
 type Attempt<A> =
   | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
-  | { readonly outcome: "failed"; readonly reason: string; readonly thread?: AgentThread };
+  | {
+      readonly outcome: "failed";
+      readonly reason: string;
+      readonly thread?: AgentThread;
+      /** Set when `thread` has the brief but no turn with it ever started: the agent never saw it. */
+      readonly neverStarted?: true;
+    };
+
+/** How the detail of a step begins whose agent's turn someone stopped. */
+export const TURN_STOPPED = "the agent's turn was stopped";
 
 const AGENT_OPTIONS = [
   "brief",
@@ -489,6 +498,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       ),
     );
 
+  // Whether the agent may have seen the brief, in any round.
+  let started = false;
   for (let round = 0; ; round++) {
     // Journaled before the turn starts, so a start that is run again asks for the same.
     const brief =
@@ -528,10 +539,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
-        limited = result.usageLimited === true;
-        problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
+        limited = result.usageLimited === true || result.signInChanging === true;
+        started ||= result.neverStarted !== true;
+        problem = `${stopped ? TURN_STOPPED : "the agent's turn was cut short"}: ${result.detail}`;
         break;
       }
+      started = true;
       if (decodeOutput === undefined) {
         const tried: Attempt<A> = {
           outcome: "done",
@@ -612,16 +625,17 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       ));
       if (lingers) problem = `${problem}; its turn could not be stopped`;
     }
-    // A turn that died is not the job's fault the first time: once more, on a thread of its own,
-    // or on the same thread for a step that continues one, since only that thread has its project.
-    // Anything else is not tried again behind a person's back: one they stopped, one that never
-    // started, one a usage limit ended, or one that did its work and would not give its result.
+    // A turn that died is not the job's fault the first time: once more, on a thread of its own, or
+    // on the same one for a step that continues it, since only that thread has its project. Not if a
+    // person stopped it, it could not be started, it met a usage limit or waited out a sign-in, or
+    // it did its work but gave no result: those aren't tried again behind a person's back.
     if (round % 2 === 0 && died && !lingers && !limited && options.retry !== false) continue;
     if (onFailure === "return") {
       const tried: Attempt<A> = {
         outcome: "failed",
         reason: problem,
         ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
+        ...(turn.failed === undefined && !started ? { neverStarted: true } : {}),
       };
       yield* journaled(
         run,
