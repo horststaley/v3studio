@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   WorkflowAgentRole,
 } from "@t3tools/contracts/orchestrationV2";
@@ -139,7 +141,19 @@ export const agentMessageId = (key: string) =>
   `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
 
 /** Whether a workflow step sent the message `id`. */
-export const isAgentMessageId = (id: string) => id.startsWith("workflow:");
+const isAgentMessageId = (id: string) => id.startsWith("workflow:");
+
+/**
+ * Whether `run` is a dispatcher's wake whose turn never started. Its workflow sends the news again
+ * itself: carried into a later turn too, it would be told twice.
+ */
+export const isSentAgain = (
+  thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+  run: Pick<OrchestrationV2Run, "promptNeverSent" | "userMessageId">,
+) =>
+  thread.workflowRun?.role === "dispatcher" &&
+  run.promptNeverSent === true &&
+  isAgentMessageId(run.userMessageId);
 
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,

@@ -123,7 +123,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { isAgentMessageId } from "../workflows/WorkflowAgents.ts";
+import { isSentAgain } from "../workflows/WorkflowAgents.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -1230,12 +1230,6 @@ export const layer: Layer.Layer<
             (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
-      // A dispatcher's workflow sends a wake whose turn never started again itself: carried into a
-      // later turn too, its news would be told twice.
-      const isSentAgain = (source: OrchestrationV2Run) =>
-        projection.thread.workflowRun?.role === "dispatcher" &&
-        source.promptNeverSent === true &&
-        isAgentMessageId(source.userMessageId);
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
       const firstDestination = providerThread?.firstRunOrdinal;
       const firstHandoff =
@@ -2424,7 +2418,7 @@ export const layer: Layer.Layer<
               source.status === "interrupted" ||
               (source.status === "cancelled" && droppedAttemptIds.has(source.activeAttemptId))) &&
             !deliveredAttemptIds.has(source.activeAttemptId) &&
-            !isSentAgain(source),
+            !isSentAgain(projection.thread, source),
         );
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
@@ -2534,7 +2528,7 @@ export const layer: Layer.Layer<
             source.ordinal >= boundary &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            !isSentAgain(source);
+            !isSentAgain(projection.thread, source);
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
           for (const source of runs) {

@@ -278,13 +278,9 @@ describe("Spec: Provider turn startup", () => {
   );
 
   describe("while the provider's sign-in changes", () => {
-    const signIn = (
-      minutes: number,
-      { from = 0, ...options }: Pick<StoryOptions, "wrapProjectionStore"> & { from?: number } = {},
-    ) =>
-      Story.make({
-        name: "sign-in-changing",
-        ...options,
+    /** Every provider instance's sign-in changes from the minute `from` until `until`. */
+    const changing = (from: number, until: number) =>
+      ({
         providerInstances: {
           getInstance: () =>
             Effect.succeed({
@@ -293,12 +289,16 @@ describe("Spec: Provider turn startup", () => {
                   Clock.currentTimeMillis,
                   (now) =>
                     now >= Duration.toMillis(Duration.minutes(from)) &&
-                    now < Duration.toMillis(Duration.minutes(minutes)),
+                    now < Duration.toMillis(Duration.minutes(until)),
                 ),
               },
             } as never),
         },
-      });
+      }) satisfies StoryOptions;
+    const signIn = (
+      minutes: number,
+      { from = 0, ...options }: Pick<StoryOptions, "wrapProjectionStore"> & { from?: number } = {},
+    ) => Story.make({ name: "sign-in-changing", ...options, ...changing(from, minutes) });
     const stepThread = (thread: ThreadId, role: "builder" | "reviewer" | "dispatcher") =>
       Thread.create(thread, {
         workflowRun: {
@@ -356,6 +356,123 @@ describe("Spec: Provider turn startup", () => {
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/2"))),
         Story.turnStarts(thread, "2 runs ended"),
+      );
+    });
+
+    describe("with a second provider", () => {
+      const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const claudeModel = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-6",
+      };
+      const twoProviders = (until: number) =>
+        Story.make({
+          name: "sign-in-changing-switch",
+          defaultModel: codexModel,
+          providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+          ...changing(1, until),
+        });
+      const untold = (text: string) => new RegExp(`^(?![\\s\\S]*2 runs ended)[\\s\\S]*${text}$`);
+
+      it.effect("doesn't carry a wake that gave up to the provider the owner switches to", () => {
+        const thread = Thread.ref("gives-up-then-switch");
+        const switchStory = twoProviders(20);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["completed", "failed"]),
+          Story.advance("4 minutes"),
+          Story.when(Thread.switchProvider(thread, claudeModel)),
+          Story.when(Thread.send(thread, "How is it going?")),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect("doesn't carry it to a message that waited behind it for another provider", () => {
+        const thread = Thread.ref("gives-up-before-queued");
+        const switchStory = twoProviders(17);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "How is it going?", { modelSelection: claudeModel })),
+          Story.runs(thread, ["completed", "starting", "queued"]),
+          Story.advance("15 minutes"),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect("doesn't carry it when the owner restarts a later turn on another provider", () => {
+        const thread = Thread.ref("gives-up-then-restart");
+        const switchStory = twoProviders(17);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["completed", "failed"]),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "How is it going?")),
+          Story.turnStarts(thread, untold("How is it going\\?"), { provider: codex }),
+          Story.when(Thread.restart(thread, "Go on here", { modelSelection: claudeModel })),
+          Story.turnInterrupts(thread),
+          Story.call(codex.unloadThread, { threadId: thread }),
+          Story.succeed(codex.unloadThread),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*Go on here"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect(
+        "still carries the earlier talk when the wake that gave up was the first after a switch",
+        () => {
+          const thread = Thread.ref("switch-then-gives-up");
+          const switchStory = twoProviders(20);
+          const { codex, claude } = switchStory.providers;
+          return switchStory(
+            Story.when(stepThread(thread, "dispatcher")),
+            Story.when(Thread.send(thread, "Ship the parser first")),
+            Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+            Story.emit(Provider.turnCompleted(thread)),
+            Story.advance("1 minute"),
+            Story.when(Thread.switchProvider(thread, claudeModel)),
+            Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+            // After a switch the start, and so its wait, begins only once the clock moves.
+            Story.advance("1 minute"),
+            Story.runs(thread, ["completed", "starting"]),
+            Story.advance("15 minutes"),
+            Story.runs(thread, ["completed", "failed"]),
+            Story.advance("3 minutes"),
+            Story.when(Thread.send(thread, "How is it going?")),
+            Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+              provider: claude,
+              model: claudeModel.model,
+            }),
+          );
+        },
       );
     });
 

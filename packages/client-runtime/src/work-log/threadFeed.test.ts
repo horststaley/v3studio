@@ -1345,23 +1345,6 @@ describe("buildThreadFeed", () => {
     },
   );
 
-  it("shows why an agent's box didn't start in full", () => {
-    const message =
-      "This agent's box didn't start: its workflow run is paused. The server's log has the details.";
-    const [activity] = buildThreadFeed([
-      projected(
-        {
-          ...base("box", "2026-06-20T00:00:03.000Z", 2),
-          type: "error",
-          status: "failed",
-          failure: { class: "transport_error", message, code: null, retryable: null },
-        },
-        0,
-      ),
-    ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
-    expect(activity).toMatchObject({ detail: message, prominent: true, canExpand: false });
-  });
-
   it("labels a retry row by its attempt and outcome instead of its stale message", () => {
     const message = "You've used today's free messages.";
     const activityFor = (status: "running" | "completed") =>
@@ -2691,7 +2674,8 @@ it.each(
       status: "failed",
       failure: {
         class: failureClass,
-        message: "The provider stopped this turn.\nRetry later.",
+        message:
+          "This agent's box didn't start: its workflow run is paused. The server's log has the details.\nRetry later.",
         code: null,
         retryable: true,
       },

@@ -313,7 +313,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
-import { hasOwnProviderSession } from "../workflows/WorkflowAgents.ts";
+import { hasOwnProviderSession, isSentAgain } from "../workflows/WorkflowAgents.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -3732,6 +3732,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.filter(
               (run) =>
                 isHandoffSourceRun(run) &&
+                !isSentAgain(projection.thread, run) &&
                 run.ordinal >= contextBoundary &&
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
@@ -8708,14 +8709,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
       const contextBoundary = contextBoundaryOrdinal(input.projection);
-      const localItems = yield* readBoundedHandoffItems(
+      const sentAgainRunIds = new Set(
+        input.projection.runs
+          .filter((run) => isSentAgain(input.projection.thread, run))
+          .map((run) => run.id),
+      );
+      const localItems = (yield* readBoundedHandoffItems(
         input.command.threadId,
         contextBoundary === 0
           ? undefined
           : input.projection.runs
               .filter((run) => run.ordinal >= contextBoundary)
               .map((run) => run.id),
-      );
+      )).filter((item) => item.runId === null || !sentAgainRunIds.has(item.runId));
       restartHandoff = yield* contextHandoffService
         .prepareProviderHandoff({
           threadId: input.command.threadId,
@@ -11457,6 +11463,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.filter(
             (run) =>
               isHandoffSourceRun(run) &&
+              !isSentAgain(projection.thread, run) &&
               run.ordinal >= contextBoundary &&
               run.ordinal >
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&
