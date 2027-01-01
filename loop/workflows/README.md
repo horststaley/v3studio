@@ -226,12 +226,12 @@ maintainer could get wrong:
   takes it back once the run works again or ended, or once a few looks in a row fail for good. After
   "Go on waiting" the `…/wait` step only looks, for as long as it takes, also through errors that
   pass. One that lasts goes to the next watch, which pauses the ticket's run if the login or the
-  project is gone. The card comes back only for a new pause, told by `last_updated_at`, or once the
-  balance shows credits that the card before didn't know of. After "Go on without the rest", or no
-  answer in the question's time, what it has counts as its result, and the merge question says it
-  stopped before its end. Where its properties can't be read after a few looks, the card and the
-  merge question say so instead. None of the pause counts against "Wait for a proof", and the run
-  keeps its turn in a shared project.
+  project is gone, and else goes on waiting. The card comes back only for a new pause, told by
+  `last_updated_at`, or once the balance shows credits that the card before didn't know of. After
+  "Go on without the rest", or no answer in the question's time, what it has counts as its result,
+  and the merge question says it stopped before its end. Where its properties can't be read after a
+  few looks, the card and the merge question say so instead. None of the pause counts against "Wait
+  for a proof", and the run keeps its turn in a shared project.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
   last one's project, as the owner chose, only when that proof
   ended with its files confirmed and this one sends every path again: Aristotle never deletes a

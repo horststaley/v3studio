@@ -107,8 +107,8 @@ export type Watched =
       readonly why: Pause;
       readonly unread?: true;
     }
-  /** `url`, the project's page, where the CLI printed it. */
-  | { readonly state: "running"; readonly url?: string };
+  /** `url`, the project's page, where the CLI printed it. `failed`: an error that passes, and no news. */
+  | { readonly state: "running"; readonly url?: string; readonly failed?: true };
 
 /** Whether a task works, is paused or has ended; `unknown` when the CLI doesn't tell. */
 export type Stands = "working" | "ended" | "paused" | "unknown";
@@ -1062,7 +1062,7 @@ export const watch = (
     // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
     // handler (130) or before it (a signal): look again later.
     if (reply === undefined && LOOK_AGAIN.includes(exit.code) && !(known && unseen(exit))) {
-      return { state: "running" };
+      return { state: "running", failed: true };
     }
     if (reply === undefined) throw failure("show", exit);
     const status = text(field(field(reply, "task"), "status"));

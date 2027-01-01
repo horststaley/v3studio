@@ -469,6 +469,68 @@ describe("a proof Aristotle pauses", () => {
     expect(ended.steps.find((step) => /\/reply\/1$/.test(step.name))?.result).toBe("paused");
   });
 
+  it("asks about the pause an answer found, also after rate limits at the end of the wait", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [
+          {
+            ...pausing({ ...noCredits(FOR_GOOD), exits: { 2: 6, 3: 6, 4: 6 } }),
+            questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+            asksLate: true,
+            pausesAfter: 1,
+            hold: true,
+          },
+        ],
+        prove: { wait: "2 seconds", watch: "2 seconds" },
+        answer: (name) =>
+          PAUSED.test(name) ? WITHOUT : name.includes("/late/") ? "Go on without it" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.steps.find((step) => /\/reply\/1$/.test(step.name))?.result).toBe("paused");
+    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("run stopped before its end, paused");
+  });
+
+  it("counts no rate limit against the wait once credits came", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(FOR_GOOD), exits: { 3: 6, 4: 6, 5: 6 } })],
+        aristotle: { credits: [1000, 0, 50] },
+        prove: { wait: "2 seconds", watch: "1 second" },
+        answer: (name) =>
+          !PAUSED.test(name)
+            ? name.includes("/late/")
+              ? "Go on without it"
+              : undefined
+            : name.endsWith("/1")
+              ? WAIT
+              : WITHOUT,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(2);
+    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+  });
+
+  it.each([
+    ["asks nothing new of a pause its owner waits on", [1000, 0], 1],
+    ["asks again only once there are credits", [1000, 0, 0, 50], 2],
+  ])("%s after a look that failed for good, also over a restart", async (_, credits, cards) => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(7), exits: { 2: 5 } })],
+        aristotle: { credits },
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 4 },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(cards);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    onlyLooked(ended.world);
+  });
+
   it("keeps the card through a single look that fails", async () => {
     let looks = 0;
     const ended = await runTicket(

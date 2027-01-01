@@ -827,6 +827,12 @@ const begun = Effect.fn("begun")(function* <E, R>(
 });
 
 /**
+ * Whether the run was seen paused, `before` or as the last that is known of it. Once it was, a look
+ * that doesn't find it is an error.
+ */
+type SeenPaused = "never" | "before" | "last";
+
+/**
  * One watch, and how long it took, so the run counts its wait from what it journaled. Unless the
  * run ended, it then reads how far the proof is, which starts and bills nothing on Aristotle.
  */
@@ -836,12 +842,17 @@ const timed = Effect.fn("timed")(function* (
   reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
   before: aristotle.Before | undefined,
   ms: number,
-  known: boolean,
+  paused: SeenPaused,
 ) {
   yield* onPage(sent.url);
   const look = (sure: boolean) =>
     Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms, before, sure));
-  let [took, watched] = yield* look(known);
+  let [took, watched] = yield* look(paused !== "never");
+  // Where the last news was a pause, looks that fail leave it at that, and are no time of the wait.
+  while (paused === "last" && watched.state === "running" && watched.failed === true) {
+    yield* Effect.sleep(shorter(QUIET, ctx.watch));
+    [took, watched] = yield* look(true);
+  }
   const seen = watched.state === "paused" ? { seen: true as const } : {};
   // A pause without its properties is read again before the owner hears of it. Like the rest of the
   // pause, that is no time of the wait.
@@ -849,8 +860,7 @@ const timed = Effect.fn("timed")(function* (
     if (watched.state !== "paused" || watched.unread !== true) break;
     yield* Effect.sleep(shorter(RESEND, ctx.watch));
     const [more, read] = yield* look(true);
-    // One that failed, and so has no page, tells nothing new: the run is still paused.
-    if (read.state === "running" && read.url === undefined) continue;
+    if (read.state === "running" && read.failed === true) continue;
     if (read.state !== "paused") took = Duration.sum(took, more);
     watched = read;
   }
@@ -1383,8 +1393,9 @@ const runs = Effect.fn("runs")(function* (
   // Whether this wait already ran past its time once for a look after a question.
   let looked = false;
   let asked = 0;
-  /** Whether the run was seen paused, so that a look which doesn't find it is an error. */
-  let known = false;
+  let paused: SeenPaused = "never";
+  /** The pause the owner waits on, where the looks at it ended in an error before any news. */
+  let waitsOn: Parameters<typeof pauseOver>[2] | undefined;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
@@ -1408,11 +1419,12 @@ const runs = Effect.fn("runs")(function* (
       },
       Effect.gen(function* () {
         if (yield* overtaken(ctx, to)) return { state: "overtaken" as const };
-        return yield* timed(ctx, sent, reported, before, most(watchMs), known);
+        return yield* timed(ctx, sent, reported, before, most(watchMs), paused);
       }),
     );
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
-    known ||= watched.seen === true;
+    if (watched.seen === true || paused === "last") paused = "before";
+    if (watched.state !== "paused") waitsOn = undefined;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
     if ("progress" in watched) progress = watched.progress ?? progress;
@@ -1439,7 +1451,10 @@ const runs = Effect.fn("runs")(function* (
     if (watched.state === "paused" && !stale) {
       // None of this counts as waiting for the proof: it does nothing until the owner continues it.
       const { updated, url } = watched.result;
-      const was = { updated, why: watched.why, credits: watched.credits };
+      // The owner said to wait on this same pause, so isn't asked again.
+      const same =
+        waitsOn !== undefined && !aristotle.newer(updated, waitsOn.updated) ? waitsOn : undefined;
+      const was = same ?? { updated, why: watched.why, credits: watched.credits };
       const over = (stepName: string, card?: { readonly run: string; readonly name: string }) =>
         step(
           stepName,
@@ -1454,33 +1469,37 @@ const runs = Effect.fn("runs")(function* (
           pauseOver(ctx, sent, was, card),
         );
       const card = { run: ctx.runId, name: name(`paused/${watch}`) };
-      const [said, end] = yield* Effect.all(
-        [
-          cards.proofPaused(
-            card.name,
-            {
-              purpose,
-              ticket: ctx.ticket().displayKey,
-              why: watched.why,
-              credits: watched.credits,
-              far:
-                watched.unread === true
-                  ? null
-                  : proof.farLine(
-                      to.kind === "continue"
-                        ? proof.since(watched.result, reported, [])
-                        : watched.result,
-                    ),
-              url: url ?? sent.url,
-              timeout: question,
-            },
-            { title: "Asks you about the paused run", ...inProof },
-          ),
-          over(`${card.name}/look`, card),
-        ],
-        { concurrency: "unbounded" },
-      );
-      if (said === "wait") yield* over(`${card.name}/wait`);
+      const [said, end] = same
+        ? (["wait", undefined] as const)
+        : yield* Effect.all(
+            [
+              cards.proofPaused(
+                card.name,
+                {
+                  purpose,
+                  ticket: ctx.ticket().displayKey,
+                  why: watched.why,
+                  credits: watched.credits,
+                  far:
+                    watched.unread === true
+                      ? null
+                      : proof.farLine(
+                          to.kind === "continue"
+                            ? proof.since(watched.result, reported, [])
+                            : watched.result,
+                        ),
+                  url: url ?? sent.url,
+                  timeout: question,
+                },
+                { title: "Asks you about the paused run", ...inProof },
+              ),
+              over(`${card.name}/look`, card),
+            ],
+            { concurrency: "unbounded" },
+          );
+      const last = said === "wait" ? yield* over(`${card.name}/wait`) : end;
+      waitsOn = said === "wait" && last === "unsaid" ? was : undefined;
+      paused = "last";
       if (said === "wait" || (said === undefined && end !== "answered")) continue;
       if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
     }
@@ -1644,7 +1663,7 @@ const runs = Effect.fn("runs")(function* (
                 ),
         );
         if (went === "paused") {
-          known = true;
+          paused = "last";
           // Nobody answered it, so it's answered anew if the proof still asks once it goes on.
           handled.delete(open.id);
           // The next watch tells the owner of the pause, also where the wait has just run out.
