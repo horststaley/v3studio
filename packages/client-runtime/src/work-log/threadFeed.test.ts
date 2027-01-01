@@ -166,6 +166,25 @@ it("finds text an agent sent with send_to_user by its item id", () => {
   expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
 });
 
+it("shows a setting the Studio chat changed in place, and a refused one as any tool call", () => {
+  const studio = (output: unknown): OrchestrationV2TurnItem => ({
+    ...base("change", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__t3_studio",
+    input: { action: "change" },
+    output,
+  });
+  const shown = (output: unknown) => {
+    const feed = buildThreadFeed([projected(studio(output), 0)]);
+    return deriveThreadFeedPresentation(feed, null, new Set());
+  };
+  expect(shown({ text: "Changed.", studioChangeId: "change-1" })).toMatchObject([
+    { type: "studio-change", changeId: "change-1" },
+  ]);
+  const refused = shown({ isError: true, structuredContent: { studioChangeId: "change-1" } });
+  expect(refused.some(({ type }) => type === "studio-change")).toBe(false);
+});
+
 it("finds a cited HTML preview by its tool item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("chart", "2026-08-29T00:00:00.000Z", 1),

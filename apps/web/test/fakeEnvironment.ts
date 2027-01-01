@@ -258,6 +258,8 @@ export interface FakeThread {
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
+  /** Makes this a thread a workflow's step started, such as the Studio chat. */
+  readonly workflowRun?: OrchestrationV2ThreadShell["workflowRun"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
@@ -310,6 +312,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
+    ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
@@ -367,6 +370,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
+      ...(shell.workflowRun === undefined ? {} : { workflowRun: shell.workflowRun }),
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
       createdAt: AT,

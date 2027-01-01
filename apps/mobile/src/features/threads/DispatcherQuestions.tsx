@@ -5,6 +5,7 @@ import {
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
+  threadOwnQuestions,
   type NeedsYouQuestion,
   threadLoginQuestions,
 } from "@t3tools/client-runtime/state/needs-you";
@@ -145,9 +146,9 @@ function QuestionsFold(props: {
 }
 
 /**
- * In a project's dispatcher thread, the questions its project's runs ask the owner; in any other,
- * whether its agent may use a login. The same cards as Needs you, answered here only by the owner,
- * with any line the dispatcher added.
+ * In a project's dispatcher thread, the questions its project's runs ask the owner; in the Studio
+ * chat, the cards it put up; in any other, whether its agent may use a login. The same cards as
+ * Needs you, answered here only by the owner, with any line the dispatcher added.
  */
 export function DispatcherQuestions(props: {
   readonly thread: EnvironmentThreadShell;
@@ -160,7 +161,9 @@ export function DispatcherQuestions(props: {
   const dispatches = origin?.role === "dispatcher";
   const asked = dispatches
     ? dispatcherThreadQuestions(items, thread)
-    : threadLoginQuestions(items, thread);
+    : origin?.role === "studio"
+      ? threadOwnQuestions(items, thread)
+      : threadLoginQuestions(items, thread);
   return (
     <>
       {dispatches ? <DispatcherStopped origin={origin} projectId={thread.projectId} /> : null}

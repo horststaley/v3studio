@@ -9,6 +9,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { STUDIO_WORKFLOW } from "@t3tools/contracts/studio";
 import {
   type ServerConfig,
   type ServerFeatureFlags,
@@ -1493,6 +1494,22 @@ export function createServerEnvironmentAtoms<R, E>(
       sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),
     ).pipe(Atom.withLabel(`environment-data:server:workflows:live-across:${environmentIdsKey}`));
   });
+  const openStudio = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:studio:open",
+    tag: WS_METHODS.studioOpen,
+  });
+  // Of the environments asked about, those with a Studio chat this client may open.
+  const studioEnvironmentsAcross = Atom.family((environmentIdsKey: string) =>
+    Atom.make((get) =>
+      get(workflowsLiveAcross(environmentIdsKey)).flatMap(({ environmentId, result }) =>
+        Option.getOrUndefined(AsyncResult.value(result))?.workflows.some(
+          ({ name }) => name === STUDIO_WORKFLOW,
+        ) && get(openStudio.permissionAtom(environmentId))
+          ? [environmentId]
+          : [],
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:studio:across:${environmentIdsKey}`)),
+  );
   // One change of a run or file at a time per target, so a double click does not act twice.
   const workflowRunConcurrency = {
     mode: "singleFlight" as const,
@@ -2335,10 +2352,8 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),
-    openStudio: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:studio:open",
-      tag: WS_METHODS.studioOpen,
-    }),
+    openStudio,
+    studioEnvironmentsAcross,
     undoStudioChange: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:undo",
       tag: WS_METHODS.studioUndo,

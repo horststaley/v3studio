@@ -1,0 +1,250 @@
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { STUDIO_WORKFLOW, StudioError, type StudioChange } from "@t3tools/contracts/studio";
+import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
+import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+// Imported here so that their first transform isn't in a test's time.
+import "~/components/ChatView";
+import "~/components/settings/SettingsPanels";
+import "~/components/workflows/WorkflowsPage";
+import {
+  answerRpc,
+  CLAUDE_PROVIDER,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+  type FakeThread,
+} from "../../../test/fakeEnvironment";
+import { openApp } from "../../../test/openApp";
+
+// The socket is the only fake layer.
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+const history = threadWithHistory("studio", 1);
+const [asked, answered] = history.items as [OrchestrationV2TurnItem, OrchestrationV2TurnItem];
+const change: StudioChange = {
+  id: "change-1",
+  title: "Hide threads with certain tags",
+  before: "Off",
+  after: "On",
+  page: "general",
+  changedAt: "2026-12-30T10:00:00.000Z",
+  undone: null,
+};
+/** The chat after the owner asked for one change: the tool call that made it, then the answer. */
+const chat: FakeThread = {
+  ...history,
+  title: "Studio",
+  workflowRun: {
+    environmentId: ENVIRONMENT_ID,
+    runId: "run-studio",
+    workflow: STUDIO_WORKFLOW,
+    step: "chat",
+    role: "studio",
+  },
+  items: [
+    asked,
+    {
+      ...answered,
+      id: "studio-change" as never,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_studio",
+      input: { action: "change" },
+      output: { structuredContent: { text: "Changed.", studioChangeId: change.id }, content: [] },
+    } as OrchestrationV2TurnItem,
+    {
+      ...answered,
+      ordinal: 2,
+      text: `Done. The rest is on [the server's own page](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "labs" })}), and the reviewers are in [Tailspin's settings](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "workflows", project: "Tailspin" })}).`,
+    } as OrchestrationV2TurnItem,
+  ],
+};
+const workflow = { name: STUDIO_WORKFLOW, version: 1, triggers: [] };
+const at = "2026-12-30T10:00:00.000Z";
+const card: WorkflowRunsSnapshot = {
+  workflows: [workflow],
+  runs: [
+    {
+      runId: "run-card",
+      workflow: "loop-studio-change",
+      version: 1,
+      title: "Change Tailspin's settings",
+      status: "waiting",
+      detail: null,
+      result: null,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      subject: {
+        kind: "thread",
+        key: chat.id,
+        address: { threadId: chat.id, projectId: "scratch" },
+        title: "",
+        url: null,
+      },
+      startedAt: at,
+      updatedAt: at,
+      endedAt: null,
+    } as WorkflowRunsSnapshot["runs"][number],
+  ],
+  questions: [
+    {
+      runId: "run-card",
+      name: "change",
+      request: {
+        title: "Change Tailspin's settings?",
+        body: "**Rounds**: 2 → 3",
+        choices: ["Yes", "No"],
+      },
+      askedAt: at,
+      asking: "asking-1",
+      thread: null,
+    },
+  ],
+};
+
+// The app keeps these subscriptions from one test to the next, so each test says what they hold.
+const workflows = Effect.runSync(SubscriptionRef.make<WorkflowRunsSnapshot>(card));
+const changes = Effect.runSync(
+  SubscriptionRef.make<{ readonly changes: ReadonlyArray<StudioChange> }>({ changes: [] }),
+);
+
+/** A server with the chat in it, and what its rows and cards say. */
+function server(snapshot: WorkflowRunsSnapshot) {
+  Effect.runSync(SubscriptionRef.set(workflows, snapshot));
+  Effect.runSync(SubscriptionRef.set(changes, { changes: [change] }));
+  const opened = vi.fn(() => Effect.succeed({ threadId: chat.id }));
+  const undo = vi.fn(
+    (_input: { readonly id: string }): Effect.Effect<void, StudioError> => Effect.void,
+  );
+  const held: Disposable[] = [
+    installFakeEnvironment([chat], {
+      providers: [CLAUDE_PROVIDER],
+      settings: { workflowsEnabled: true },
+    }),
+    answerRpc(WS_METHODS.workflowsSubscribe, () => SubscriptionRef.changes(workflows)),
+    answerRpc(WS_METHODS.studioChanges, () => SubscriptionRef.changes(changes)),
+    answerRpc(WS_METHODS.studioOpen, opened),
+    answerRpc(WS_METHODS.studioUndo, undo as never),
+  ];
+  return {
+    opened,
+    undo,
+    /** As when this device or another one undid it: the server tells every device. */
+    undone: (by: string) =>
+      Effect.runSync(
+        SubscriptionRef.set(changes, {
+          changes: [{ ...change, undone: { at, by } }],
+        }),
+      ),
+    [Symbol.dispose]: () => held.forEach((one) => one[Symbol.dispose]()),
+  };
+}
+const only = (name: string): WorkflowRunsSnapshot => ({
+  workflows: [{ ...workflow, name }],
+  runs: [],
+  questions: [],
+});
+
+it("opens from Settings, and shows a change with its Undo as the server has it", async () => {
+  await page.viewport(1280, 800);
+  using studio = server(only(STUDIO_WORKFLOW));
+  await using app = await openApp("/settings/general");
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${chat.id}`),
+  );
+  expect(studio.opened).toHaveBeenCalledOnce();
+
+  const undo = page.getByRole("button", { name: `Undo the change of ${change.title}` });
+  await expect.element(undo).toBeVisible();
+  // Someone changed the setting since, so the server undoes nothing and says so.
+  const why = "This setting was changed again since, so it stays as it is now.";
+  studio.undo.mockReturnValueOnce(Effect.fail(new StudioError({ message: why })));
+  await undo.click();
+  await expect.element(page.getByText(why)).toBeVisible();
+  expect(studio.undo.mock.lastCall?.[0]).toEqual({ id: change.id });
+
+  // Another device undid it: this one's row follows, with nothing left to undo.
+  studio.undone("Ada's iPhone");
+  await expect.element(page.getByText("Undone from Ada's iPhone")).toBeVisible();
+  await expect.element(undo).not.toBeInTheDocument();
+  await expect.element(page.getByText(why)).not.toBeInTheDocument();
+});
+
+it("leads from an answer to the page of a setting", async () => {
+  await page.viewport(1280, 800);
+  using _studio = server(only(STUDIO_WORKFLOW));
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${chat.id}`);
+  await page.getByRole("link", { name: "the server's own page" }).click();
+  await vi.waitFor(() => {
+    expect(app.router.state.location.pathname).toBe("/settings/labs");
+    expect(app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  });
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },
+  });
+  await page.getByRole("link", { name: "Tailspin's settings" }).click();
+  await vi.waitFor(() => {
+    expect(app.router.state.location.pathname).toBe("/workflows");
+    expect(app.router.state.location.search).toMatchObject({
+      env: ENVIRONMENT_ID,
+      settings: true,
+      entry: "Tailspin",
+    });
+  });
+});
+
+it("opens from Workflows, with the card that waits for the owner", async () => {
+  await page.viewport(1280, 800);
+  using studio = server(card);
+  await using app = await openApp("/workflows");
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${chat.id}`),
+  );
+  expect(studio.opened).toHaveBeenCalledOnce();
+  const cards = page.getByRole("region", { name: "Questions that wait for you" });
+  await expect.element(cards.getByText("Change Tailspin's settings?")).toBeVisible();
+  await expect.element(cards.getByRole("button", { name: "Yes" })).toBeVisible();
+});
+
+it("says why it couldn't be opened, and isn't there on a server without it", async () => {
+  await page.viewport(1280, 800);
+  {
+    using studio = server(only(STUDIO_WORKFLOW));
+    const why = "The Studio chat needs a Claude account on this server. Add one in Settings.";
+    studio.opened.mockReturnValueOnce(Effect.fail(new StudioError({ message: why })) as never);
+    await using app = await openApp("/settings/general");
+    await page.getByRole("button", { name: "Studio", exact: true }).click();
+    await expect.element(page.getByText(why)).toBeVisible();
+    expect(app.router.state.location.pathname).toBe("/settings/general");
+  }
+  using _studio = server(only("loop-dispatch"));
+  await using _app = await openApp("/settings/general");
+  await expect.element(page.getByRole("button", { name: "Workflows", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Studio", exact: true }))
+    .not.toBeInTheDocument();
+});

@@ -11,6 +11,8 @@ import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-na
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
+import { openSettingsPageLink } from "../settings/settingsPageLink";
+import { ThreadStudioChange } from "../studio/StudioChangeRow";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
 import {
@@ -122,6 +124,7 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { parseSettingsPageHref } from "@t3tools/shared/settingsPageLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import {
   parseComposerContextHref,
@@ -2531,6 +2534,10 @@ function renderFeedEntry(
 
   if (entry.type === "home-widget") return <ThreadHomeWidgetUnsupported />;
 
+  if (entry.type === "studio-change") {
+    return <ThreadStudioChange environmentId={props.environmentId} changeId={entry.changeId} />;
+  }
+
   if (entry.type === "sent-message") {
     return (
       <View className="mb-1 px-1">
@@ -4125,6 +4132,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const workflowRun = parseWorkflowRunHref(href);
     if (workflowRun) {
       navigation.navigate("WorkflowRun", workflowRun);
+      return;
+    }
+    const settingsPage = parseSettingsPageHref(href);
+    if (settingsPage) {
+      openSettingsPageLink(navigation, settingsPage);
       return;
     }
     const media = resolveMarkdownMediaPreview(href, {

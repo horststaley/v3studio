@@ -27,6 +27,7 @@ import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-de
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
+  studioChangeIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -137,6 +138,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly widgetId: string;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "studio-change";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly changeId: string;
     }
   | {
       readonly id: string;
@@ -736,6 +744,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         widgetId: homeWidgetId,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const studioChangeId =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? studioChangeIdFromToolItem(item)
+        : undefined;
+    if (studioChangeId !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "studio-change",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        changeId: studioChangeId,
         ...attemptMetadata,
       });
       continue;

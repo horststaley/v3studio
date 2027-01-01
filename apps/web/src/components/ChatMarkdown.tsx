@@ -98,6 +98,7 @@ import React, {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseSettingsPageHref } from "@t3tools/shared/settingsPageLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
@@ -1706,6 +1707,28 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <Link
           to="/workflows"
           search={{ env: workflowRun.environmentId, run: workflowRun.runId }}
+          className={props.className}
+          data-markdown-image-link={!hastHasText(node) || undefined}
+        >
+          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+        </Link>
+      );
+    }
+    const settingsPage = href ? parseSettingsPageHref(href) : null;
+    if (settingsPage) {
+      const { environmentId: machine, page, project } = settingsPage;
+      return (
+        <Link
+          {...(page === "workflows"
+            ? {
+                to: "/workflows",
+                search: {
+                  env: machine,
+                  settings: true,
+                  ...(project === undefined ? {} : { entry: project }),
+                },
+              }
+            : { to: `/settings/${page}`, search: { machine } })}
           className={props.className}
           data-markdown-image-link={!hastHasText(node) || undefined}
         >

@@ -13,6 +13,7 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
+  BotMessageSquareIcon,
   PlugIcon,
   createLucideIcon,
   CalendarClockIcon,
@@ -74,6 +75,8 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useEnvironments } from "../../state/environments";
+import { useStudioChat } from "../studio/useStudioChat";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
@@ -165,6 +168,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
+  const studio = useStudioChat();
+  const { environments } = useEnvironments();
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
@@ -462,6 +467,35 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         <SearchIcon />
                       </SidebarMenuButton>
                     </SidebarMenuItem>
+                  </SidebarMenu>
+                )}
+                {studio.environmentIds.length === 0 ? null : (
+                  <SidebarMenu>
+                    {studio.environmentIds.map((environmentId) => {
+                      const server = environments.find(
+                        (environment) => environment.environmentId === environmentId,
+                      )?.label;
+                      const name =
+                        studio.environmentIds.length > 1 && server !== undefined
+                          ? gt`Studio on ${{ environment: server }}`
+                          : gt({ context: "name of the chat that changes settings" })`Studio`;
+                      return (
+                        <SidebarMenuItem key={environmentId}>
+                          <SidebarMenuButton
+                            aria-busy={studio.opening === environmentId}
+                            disabled={studio.opening !== null}
+                            onClick={() => void studio.open(environmentId)}
+                          >
+                            <BotMessageSquareIcon />
+                            <span
+                              className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
+                            >
+                              {name}
+                            </span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">

@@ -43,6 +43,7 @@ import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvid
 import { openSettings } from "./settings-navigation";
 import { settingsConnections } from "./SettingsRouteScreen.logic";
 import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
+import { useStudioChat } from "../studio/useStudioChat";
 import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 
 export function SettingsRouteScreen() {
@@ -198,8 +199,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     overflowRows.some(({ id }) => id === "workflows") ? gt`Workflow settings` : gt`Workflows`,
   );
   const namedRows = useNamedRows();
+  const studioRows = useStudioRows();
   const sections = filterSettingsSections(
     [
+      { rows: studioRows },
       { rows: overflowRows },
       { title: gt`Connections`, rows: props.connections },
       ...indexSections,
@@ -343,6 +346,24 @@ function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSe
       ],
     },
   ];
+}
+
+/** The chat about settings, above them: one of each server that has it. */
+function useStudioRows(): SettingsListRow[] {
+  const gt = useGT();
+  const closeFloatingSidebar = useCloseFloatingSidebar();
+  const { servers, opening, open } = useStudioChat();
+  return servers.map(({ environmentId, label }) => ({
+    id: `studio:${environmentId}`,
+    icon: "ellipsis.bubble",
+    label: gt({ context: "name of the chat that changes settings" })`Studio`,
+    value: opening === environmentId ? gt`Opening…` : servers.length > 1 ? label : undefined,
+    disabled: opening !== null,
+    onPress: () => {
+      closeFloatingSidebar();
+      void open(environmentId);
+    },
+  }));
 }
 
 function useNamedRows(): SettingsListRow[] {

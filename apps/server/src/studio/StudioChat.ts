@@ -4,7 +4,7 @@
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable } from "@t3tools/contracts/server";
-import { StudioError, type StudioOpenResult } from "@t3tools/contracts/studio";
+import { STUDIO_WORKFLOW, StudioError, type StudioOpenResult } from "@t3tools/contracts/studio";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,8 +20,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 
-/** The loop's workflow that makes the chat, which also tags its runs with this. */
-const STUDIO = "loop-studio";
 /** Where that workflow keeps the chat's thread (`STUDIO_THREAD` in `loop/workflows/lib/keys.ts`). */
 const STUDIO_THREAD = "engine/studio/thread";
 const CLAUDE = "claudeAgent";
@@ -125,7 +123,7 @@ const make = Effect.gen(function* () {
     );
     const { runId } = yield* workflows
       .start(
-        STUDIO,
+        STUDIO_WORKFLOW,
         { project: projectId, model: yield* model },
         { idempotencyKey: `studio/chat/${yield* Effect.sync(SecureRandom.uuidV4Unsafe)}/` },
       )
@@ -159,7 +157,7 @@ const make = Effect.gen(function* () {
       }
       // Its workflow keeps the thread only once the first turn is over.
       const runs = yield* workflows
-        .list({ tag: STUDIO })
+        .list({ tag: STUDIO_WORKFLOW })
         .pipe(Effect.mapError(() => fail(NOT_NOW)));
       const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
       const shell = yield* made(opening?.runId ?? (yield* start)).pipe(

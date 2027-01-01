@@ -25,6 +25,7 @@ import { useState, use, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -45,6 +46,7 @@ import { useProjects, useServerConfigs, useThreadShells } from "../../state/enti
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { reportFailure } from "./WorkflowStepCard";
 import { useProjectsSetUp } from "./setup/useProjectSetup";
+import { useStudioChat } from "../studio/useStudioChat";
 import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { workflowStartSections } from "./workflowStart.logic";
@@ -378,6 +380,42 @@ function FirstSetup(props: {
   );
 }
 
+/** The way into the Studio chat of each server that has one. */
+function StudioRows() {
+  const gt = useGT();
+  const { servers, opening, open } = useStudioChat();
+  return servers.map(({ environmentId, label }) => (
+    <Pressable
+      key={environmentId}
+      accessibilityRole="button"
+      accessibilityState={{ busy: opening === environmentId, disabled: opening !== null }}
+      disabled={opening !== null}
+      className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+      onPress={() => void open(environmentId)}
+    >
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="font-t3-medium text-base text-foreground">
+          {servers.length > 1
+            ? gt`Studio on ${{ environment: label }}`
+            : gt({ context: "name of the chat that changes settings" })`Studio`}
+        </Text>
+        <Text className="text-sm text-foreground-muted">
+          {opening === environmentId
+            ? gt`Opening…`
+            : gt`Ask about your settings, or have them changed.`}
+        </Text>
+      </View>
+      <SymbolView
+        name="chevron.right"
+        size={16}
+        tintColorClassName="accent-chevron"
+        type="monochrome"
+        weight="semibold"
+      />
+    </Pressable>
+  ));
+}
+
 /** The runs of every environment this device is connected to, and what can be started there. */
 function WorkflowRuns() {
   const { environments, isReady } = useEnvironments();
@@ -478,6 +516,7 @@ function WorkflowRuns() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
+      <StudioRows />
       {sections.flatMap(({ environment, snapshot, error, off }) =>
         off
           ? [

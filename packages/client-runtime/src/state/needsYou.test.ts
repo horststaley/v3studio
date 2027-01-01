@@ -15,6 +15,7 @@ import {
   needsYouThreadKey,
   needsYouUnlisted,
   threadLoginQuestions,
+  threadOwnQuestions,
 } from "./needsYou.ts";
 
 const studio = EnvironmentId.make("env-studio");
@@ -360,6 +361,14 @@ describe("dispatcherThreadQuestions", () => {
     // Another dispatcher thread of the first project shows its questions; no thread's request.
     expect(shown("other", lumen)).toEqual(["run-1", "run-p"]);
     expect(shown("dispatcher", lumen, laptop)).toEqual([]);
+  });
+
+  it("leaves the project's questions out of a thread that shows only its own", () => {
+    const own = (id: string, environmentId = studio) =>
+      threadOwnQuestions(items, { id, environmentId }).map((item) => item.question.runId);
+    expect(own("dispatcher")).toEqual(["run-p"]);
+    expect(own("other")).toEqual([]);
+    expect(own("dispatcher", laptop)).toEqual([]);
   });
 });
 
