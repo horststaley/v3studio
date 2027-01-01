@@ -534,9 +534,10 @@ describe("reading Aristotle's nights", () => {
   });
 
   /** As the night before left it: the fault in `push`, told. */
-  const known = (upTo: number) =>
+  const known = (upTo: number, made = upTo) =>
     JSON.stringify({
       upTo,
+      made,
       faults: {
         "loop/src/ring.rs#push Ring.push_in_bounds": {
           name: "Ring.push_in_bounds",
@@ -623,7 +624,10 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           // The newer one passed, a moment from now.
           const at = (yield* Clock.currentTimeMillis) + 60_000;
-          yield* s.w.store(keys.nightFaults("example"), JSON.stringify({ upTo: at, faults: {} }));
+          yield* s.w.store(
+            keys.nightFaults("example"),
+            JSON.stringify({ upTo: at, made: at, faults: {} }),
+          );
           yield* s.w.serve(
             Effect.gen(function* () {
               yield* s.night(1, { how: 1, found: PUSH });
@@ -632,6 +636,27 @@ describe("reading Aristotle's nights", () => {
               );
               expect(yield* standing).toEqual([]);
               expect(told(s)).toEqual([]);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("clears nothing for an older night that GitHub ran again and that passed", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          // A night made later found the fault, and started before this one's new try.
+          const at = (yield* Clock.currentTimeMillis) + 60_000;
+          yield* s.w.store(keys.nightFaults("example"), known(0, at));
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              yield* s.night(1, { how: 0, found: PROVED });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: Nothing refuted\./);
+              expect(yield* standing).toHaveLength(1);
             }),
           );
         }),
@@ -679,27 +704,36 @@ describe("reading Aristotle's nights", () => {
       .finally(s.close);
   });
 
-  it("goes by Aristotle where GitHub gives no log", async () => {
+  it("goes by Aristotle where GitHub's job can't say, or its run broke off", async () => {
     const s = await studio();
     await s.w
       .run(
         Effect.gen(function* () {
           yield* begun(s);
+          const last = Effect.map(s.w.nights, (runs) => ends(runs)[0]);
           yield* s.w.serve(
             Effect.gen(function* () {
               yield* s.night(1, { how: 1, found: PUSH, mute: true });
+              expect(yield* last).toMatch(/^completed: 1 new fault\./);
               yield* s.night(2, { how: 3, mute: true });
-              const output_summary = "push fails.\n## Aristotle stopped before finishing\n";
+              expect(yield* last).toBe(
+                "stopped: The night didn't finish. Changed code: not checked, as its job failed, and its log can't be read",
+              );
+              const output_summary = "take fails.\n## Aristotle stopped before finishing\n";
               const asked = { ended: "COMPLETE_WITH_ERRORS", task: { output_summary } };
               const queue = [property("Queue.take", "refuted", "src/queue.rs")];
               yield* s.night(3, { how: 1, found: queue, mute: true, ...asked });
-              const [red, both, other] = ends(yield* s.w.nights).toSorted();
-              expect(both).toMatch(
-                /^stopped: 1 .*Aristotle stopped with questions only you can answer$/,
+              expect(yield* last).toMatch(
+                /^stopped: 1 new fault\..*Aristotle stopped with questions only you can answer$/,
               );
-              expect(red).toMatch(/^completed: 1 new fault\./);
-              expect(other).toBe(
-                "stopped: The night didn't finish. Changed code: not checked, as its job failed, and its log can't be read",
+              // Its results never came through to the job.
+              const map = [property("Map.get", "refuted", "src/map.rs")];
+              yield* s.night(4, { how: 3, found: map });
+              expect(yield* last).toMatch(/^completed: 1 new fault\./);
+              const set = [property("Set.a", "proved"), property("Set.b", "refuted", "src/set.rs")];
+              yield* s.night(5, { how: 1, found: set, ended: "FAILED" });
+              expect(yield* last).toBe(
+                "stopped: 1 new fault. Changed code: 1 refuted, and the rest not checked, as its run failed on Aristotle",
               );
             }),
           );
@@ -865,6 +899,12 @@ describe("the parts of reading a night", () => {
     expect(lookedAt(second.next, [], then + 48 * hour, "gone").missing).not.toBeNull();
     // No one looks for more than a day at a time below, as that alone would say nothing is missing.
     const at = then + 40 * hour;
+    // GitHub not answering isn't a night missing, until it hasn't for as long.
+    const mute = lookedAt(was, undefined, then, "unread");
+    expect(mute).toEqual({ ended: [], missing: null, next: was });
+    const later = lookedAt(was, undefined, then + 30 * hour, "unread");
+    expect(later.missing).toBe(was.looked);
+    expect(lookedAt(later.next, undefined, then + 90 * hour, "unread").missing).toBeNull();
     const night = { id: 1, attempt: 1, done: true, createdAt: at, updatedAt: at };
     const third = lookedAt(second.next, [night], at, "off");
     const fourth = lookedAt(third.next, [night], at + 20 * hour, "off");

@@ -62,7 +62,7 @@ const Night = Schema.Struct({
   night: Schema.Union([
     /** A run of the nightly workflow on GitHub, and which try of it. */
     Schema.Struct({ run: Schema.Number, attempt: Schema.Number }),
-    /** None came in time, by when the last one started, in epoch milliseconds. */
+    /** None since then, in epoch milliseconds, and what is known of why, as a sentence. */
     Schema.Struct({ missing: Schema.Number, why: Schema.String }),
   ]),
 });
@@ -91,15 +91,17 @@ const dated = (at: string | number) =>
     new Date(at),
   );
 
-/** Why no night came, by what GitHub said of the workflow. */
+/** What is so of a night that didn't come, by what GitHub said of the workflow, if it answered. */
 const missingWhy = (state: github.WorkflowState | undefined) =>
   state === undefined
-    ? "GitHub didn't let V3 Studio read its nightly runs, which takes “Actions: read-only” on the loop's GitHub App"
-    : state === "absent"
-      ? `the repository has no ${FILE} on GitHub yet`
-      : state === "off"
-        ? "GitHub has turned its nightly workflow off"
-        : "GitHub started none";
+    ? "GitHub hasn't let V3 Studio read its nightly runs, so no one can say whether one ran. That takes “Actions: read-only” on the loop's GitHub App"
+    : `No night ran: ${
+        state === "absent"
+          ? `the repository has no ${FILE} on GitHub yet`
+          : state === "off"
+            ? "GitHub has turned its nightly workflow off"
+            : "GitHub started none"
+      }`;
 
 /** The chat of the project's dispatcher, so a night shows under its project and it may read it. */
 const aboutDispatcher = Effect.fn("nights.aboutDispatcher")(function* (
@@ -148,10 +150,12 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     const found = yield* runOf(config, night, at);
     if (found.state === "unread") return { state: "again", why: found.why } as const;
     if ("url" in found && found.url !== null) yield* T3.link(found.url, "The run on Aristotle");
-    // Without its log, a red job may be one that refuted something: Aristotle's results tell.
-    const refuted =
-      "properties" in found && found.properties.some(({ outcome }) => outcome === "refuted");
-    if (ended.state === "short" && (ended.code !== null || !refuted)) {
+    // Its run may have ended all the same, as when only its results didn't come through to the job:
+    // then what it refuted or asks counts.
+    const tells =
+      found.state === "ended" &&
+      (found.asks || found.properties.some(({ outcome }) => outcome === "refuted"));
+    if (ended.state === "short" && !tells) {
       return { state: "unfinished", why: shortWhy(found, ended.code) } as const;
     }
     const finished =
@@ -189,9 +193,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     },
     Effect.fn(function* ({ project: name, night: at }, run) {
       if ("missing" in at) {
-        // The night that should have come a day after the last one.
-        yield* title(`${name}: Aristotle's night of ${dated(at.missing + 24 * 3_600_000)}`);
-        return yield* stop(`No night ran: ${at.why}`);
+        yield* title(`${name}: no night of Aristotle's since ${dated(at.missing)}`);
+        return yield* stop(at.why);
       }
       yield* title(`${name}: Aristotle's night`);
       const p = yield* step(
@@ -319,7 +322,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                       told === 0
                         ? left === 0
                           ? "Nothing new for the dispatcher"
-                          : `Told no one of its new faults, as the project's dispatcher ${on ? "isn't ready yet" : "is off"}`
+                          : `Told no one of its faults, as the project's dispatcher ${on ? "isn't ready yet" : "is off"}`
                         : `Told the dispatcher of ${told === 1 ? "a fault" : `${told} faults`} to look at`,
                     points,
                   },
@@ -331,17 +334,27 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const known = store.entry(keys.nightFaults(name), Known);
           const faults = came.changed.state === "checked" ? came.changed.faults : [];
           const madeAt = Date.parse(night.createdAt);
+          const startedAt = Date.parse(night.startedAt);
           const none = { count: 0, fresh: 0, points: [], told: 0, left: 0, on, late: false };
           const done = yield* store.transaction(
             Effect.gen(function* () {
-              const before = Option.getOrElse(yield* known.get, () => ({ upTo: 0, faults: {} }));
-              if (madeAt < before.upTo) {
+              const before = Option.getOrElse(yield* known.get, () => ({
+                upTo: 0,
+                made: 0,
+                faults: {},
+              }));
+              if (startedAt < before.upTo) {
                 const points = listed(faults);
                 return { ...none, count: faults.length, points, late: true };
               }
               // A night that passed reviewed all since the last that did: what it found before is fixed.
               if (night.whole && clears(came)) {
-                yield* known.set({ upTo: madeAt, faults: {} });
+                const older = madeAt < before.made;
+                yield* known.set({
+                  upTo: startedAt,
+                  made: Math.max(madeAt, before.made),
+                  faults: older ? before.faults : {},
+                });
                 return none;
               }
               if (faults.length === 0) return none;
@@ -377,8 +390,12 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   )
                 : next;
               // One from a chosen commit says nothing of what an older night covers.
-              const upTo = night.whole ? madeAt : before.upTo;
-              yield* known.set({ upTo, faults: marked });
+              // Nor does one that broke off: the code it left out may be what an older night found.
+              const at =
+                night.whole && isWhole(came)
+                  ? { upTo: startedAt, made: Math.max(madeAt, before.made) }
+                  : { upTo: before.upTo, made: before.made };
+              yield* known.set({ ...at, faults: marked });
               return {
                 count: faults.length,
                 fresh,

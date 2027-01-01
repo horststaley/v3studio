@@ -268,11 +268,14 @@ which is the night's page under Workflows. That run finds the night on Aristotle
   finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night that
   didn't finish, or can't be read, shows as stopped.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
-  late. The next is said only after a night came, or for another reason.
+  late. The next is said only after a night came, or for another reason. When GitHub itself doesn't answer, that is
+  said once it hasn't for 30 hours, as no one can tell then whether a night ran.
 - **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
   reviews the same code again and may word it anew: the message then names what was found in that function
   before, and the dispatcher judges, with the open tickets and its own proposals. A night that passes clears
   what was known.
+- **A run that broke off**, or whose results never reached GitHub's job, still counts for what it refuted, though the
+  night shows as stopped if the rest wasn't checked.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
 - **How to set a fault off** stays on the night's page and in the dispatcher's chat. The ticket says what is
   wrong and where, and the builder keeps the rest out of the pull request, as both may be public.
@@ -284,8 +287,9 @@ What a maintainer could get wrong:
   download that failed exits with 1 too. `endsOf` in `lib/nightFile.ts` goes by the step that failed.
 - The login the server reads with must be of the same Aristotle account as the key GitHub has.
 - The function of a fault is a best effort, from the lines above the one Aristotle names.
-- A night can be read late, when GitHub or Aristotle didn't answer at first. One made before the newest night
-  compared changes nothing of what is known, and tells nothing: the newer one reviewed that code too.
+- A night can be read late, when GitHub or Aristotle didn't answer at first. One that started before the last night
+  compared changes nothing of what is known, and tells nothing: the later one reviewed that code too. A night GitHub ran again
+  goes by its latest try, and clears nothing if its code is older than the newest compared.
 - A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
 - With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
   found again.

@@ -886,10 +886,15 @@ export type Elsewhere =
       readonly summary: string;
       /** Whether Aristotle stopped it for decisions only its owner can make. */
       readonly asks: boolean;
+      /**
+       * How its run broke off, if it did: then it holds only what was refuted by then, which counts,
+       * as the CLI has it, where its proofs don't.
+       */
+      readonly cut: "failed" | "cancelled" | null;
       /** When its project was made, as an ISO time. */
       readonly made: string | null;
     }
-  /** It stopped short of checked results, `why` as far as Aristotle says. */
+  /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
       readonly state: "short";
       readonly why: "credits" | "budget" | "failed" | "cancelled" | null;
@@ -904,11 +909,7 @@ export type Elsewhere =
 /** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
 const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
 /** Why a run stopped short, by the status it ended at. */
-const SHORT: Readonly<Record<string, "budget" | "failed" | "cancelled">> = {
-  OUT_OF_BUDGET: "budget",
-  FAILED: "failed",
-  CANCELED: "cancelled",
-};
+const SHORT = { OUT_OF_BUDGET: "budget", FAILED: "failed", CANCELED: "cancelled" } as const;
 
 /** What the run in the project named `name` came to, which something else started. It only reads. */
 export const endedNamed = (config: AristotleConfig, name: string) =>
@@ -926,45 +927,57 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     const url = pageOf(reply);
     const made = text(field(field(reply, "project"), "created_at")) || null;
     if (!ENDED.has(status)) return unread("Aristotle still shows it at work");
-    if (!["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status)) {
+    const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
+    const short = (): Elsewhere => {
       const task = field(reply, "task");
       const credits =
         field(task, "budget_failure_reason_name") === "OUT_OF_CREDITS" ||
         text(field(task, "out_of_credits_scope")) !== "";
-      return { state: "short", why: credits ? "credits" : (SHORT[status] ?? null), url, made };
-    }
+      return {
+        state: "short",
+        why: credits ? "credits" : status in SHORT ? SHORT[status as keyof typeof SHORT] : null,
+        url,
+        made,
+      };
+    };
+    if (!["COMPLETE", "COMPLETE_WITH_ERRORS", "FAILED", "CANCELED"].includes(status))
+      return short();
     const listed = await declarationsOf(config, project, CALL_MS, signal);
     if (listed === null) return unread("Aristotle didn't list its properties");
+    const properties = listed
+      .filter(
+        (each) =>
+          field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
+      )
+      .map((each) => {
+        const line = field(each, "source_line");
+        return {
+          id: marked(each).id,
+          name: cut(scrub(text(field(each, "name"))), 200),
+          outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+          states: cut(scrub(text(field(each, "description"))), 1000),
+          why: cut(
+            scrub(
+              text(field(each, "evidence_message")) || text(field(each, "failure_reason_name")),
+            ),
+            1000,
+          ),
+          file: scrub(text(field(each, "source_file"))) || null,
+          line: typeof line === "number" ? line : null,
+        };
+      });
+    const refuted = properties.filter(({ outcome }) => outcome === "refuted");
+    if (cutBy !== null && refuted.length === 0) return short();
     return {
       state: "ended",
       url,
       made,
+      cut: cutBy,
       asks:
         status === "COMPLETE_WITH_ERRORS" &&
         STOPPED_TO_ASK.test(text(field(field(reply, "task"), "output_summary"))),
       summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
-      properties: listed
-        .filter(
-          (each) =>
-            field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
-        )
-        .map((each) => {
-          const line = field(each, "source_line");
-          return {
-            id: marked(each).id,
-            name: cut(scrub(text(field(each, "name"))), 200),
-            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
-            states: cut(scrub(text(field(each, "description"))), 1000),
-            why: cut(
-              scrub(
-                text(field(each, "evidence_message")) || text(field(each, "failure_reason_name")),
-              ),
-              1000,
-            ),
-            file: scrub(text(field(each, "source_file"))) || null,
-            line: typeof line === "number" ? line : null,
-          };
-        }),
+      properties: cutBy === null ? properties : refuted,
     };
   });
 

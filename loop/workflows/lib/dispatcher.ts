@@ -274,7 +274,9 @@ export const dispatcherWorkflow = (
         ]),
       ).values(),
     ];
-    const nights = yield* allRuns(NIGHT, keys.nights(name), ENDED);
+    const nights = (yield* allRuns(NIGHT, keys.nights(name), ENDED)).filter(
+      (run) => !ofAnotherProject(run, entry.project),
+    );
     const held = {
       ...asked,
       now: asked.upTo,

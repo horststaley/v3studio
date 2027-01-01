@@ -29,6 +29,8 @@ export const Came = Schema.Union([
     faults: Schema.Array(Fault),
     /** Whether Aristotle stopped with a question, and left the rest undone. */
     asks: Schema.Boolean,
+    /** Why it broke off after what it refuted, if it did: then nothing else of it counts. */
+    cut: Schema.NullOr(Schema.String),
     /** Aristotle's own words on the run. */
     summary: Schema.String,
   }),
@@ -118,7 +120,10 @@ export const cameOf = (
     total: found.properties.length,
     proved: found.properties.filter(({ outcome }) => outcome === "proved").length,
     faults,
-    asks: found.asks || (ended.counted?.errors ?? 0) > 0 || (!ended.passed && faults.length === 0),
+    asks:
+      found.cut === null &&
+      (found.asks || (ended.counted?.errors ?? 0) > 0 || (!ended.passed && faults.length === 0)),
+    cut: found.cut === null ? null : SHORT[found.cut],
     summary: found.summary,
   };
 };
@@ -136,10 +141,12 @@ type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
 /** What a project's nights found so far. */
 export const Known = Schema.Struct({
   /**
-   * When the newest whole night compared was made on GitHub, in epoch milliseconds. One made before, read
-   * late as its first reads failed, changes nothing: the newer one reviewed that code too.
+   * When the last whole night compared started, in epoch milliseconds, its latest try. One that started
+   * before, read late as its first reads failed, changes nothing: the later one reviewed that code too.
    */
   upTo: Schema.Number,
+  /** When the newest of them was first made: an older one tried again has older code, and clears nothing. */
+  made: Schema.Number,
   faults: Schema.Record(Schema.String, KnownFault),
 });
 
@@ -206,6 +213,9 @@ export const partText = (part: Part, came: Came) => {
     case "unfinished":
       return `${name}: not checked, as ${came.why}`;
     case "checked": {
+      if (came.cut !== null) {
+        return `${name}: ${came.faults.length} refuted, and the rest not checked, as ${came.cut}`;
+      }
       const open = came.total - came.proved - came.faults.length;
       const counts = listing([
         `${came.proved} of ${came.total} properties proved`,
@@ -221,7 +231,9 @@ export const partText = (part: Part, came: Came) => {
 export const isWhole = (night: Night) =>
   PARTS.every((part) => {
     const came = night[part];
-    return came.state !== "unfinished" && !(came.state === "checked" && came.asks);
+    return (
+      came.state !== "unfinished" && !(came.state === "checked" && (came.asks || came.cut !== null))
+    );
   });
 
 const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
@@ -278,7 +290,7 @@ const NEWS = 3 * DAY;
 export const Watch = Schema.Struct({
   /** When it began to look: a night that ended before isn't read. */
   from: Schema.Number,
-  /** When it looked last, and when the last night started, or would have, in epoch milliseconds. */
+  /** When GitHub last answered, and when the last night started, or would have, in epoch milliseconds. */
   looked: Schema.Number,
   last: Schema.Number,
   /** The nights read, of those GitHub still lists, as `<run>.<attempt>`. */
@@ -302,7 +314,8 @@ interface Listed {
 
 /**
  * What a look at `now` has to read: the nights that ended since, and whether one is missing, by when
- * the last one started. `runs` is undefined where GitHub couldn't be read.
+ * the last one started. `runs` is undefined where GitHub couldn't be read: then it is missing only
+ * once GitHub hasn't answered for as long, as no one can say that none came.
  */
 export const lookedAt = (
   before: Watch | undefined,
@@ -316,8 +329,16 @@ export const lookedAt = (
   readonly missing: number | null;
 } => {
   const was: Watch = before ?? { from: now, looked: now, last: now, read: [] };
+  if (runs === undefined) {
+    const told = now - was.looked <= LATE || was.missed === why;
+    return {
+      ended: [],
+      missing: told ? null : was.looked,
+      next: told ? was : { ...was, missed: why },
+    };
+  }
   // The oldest first, as each is compared with what those before it found.
-  const ended = (runs ?? [])
+  const ended = runs
     .filter(
       (run) =>
         run.done &&
@@ -329,10 +350,10 @@ export const lookedAt = (
     was.last,
     // No one looked for a day, so no one can say that a night of then is missing.
     now - was.looked > DAY ? now : 0,
-    ...(runs ?? []).map(({ createdAt }) => createdAt),
+    ...runs.map(({ createdAt }) => createdAt),
   );
   const missing = now - last > LATE;
-  const came = (runs ?? []).some(({ createdAt }) => createdAt > was.last);
+  const came = runs.some(({ createdAt }) => createdAt > was.last);
   const missed = missing ? why : came ? undefined : was.missed;
   return {
     ended,
@@ -343,9 +364,7 @@ export const lookedAt = (
       last: missing ? last + DAY : last,
       ...(missed === undefined ? {} : { missed }),
       read: [
-        ...(runs === undefined
-          ? was.read
-          : was.read.filter((one) => runs.some((run) => tryOf(run) === one))),
+        ...was.read.filter((one) => runs.some((run) => tryOf(run) === one)),
         ...ended.map(tryOf),
       ],
     },
