@@ -125,8 +125,11 @@ test_ "after a setup that was cut short before it showed the recovery key, the n
 install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"'
 ! in_terminal '' env PATH="$work/bin:$PATH" "$setup" studio >"$work/out" || fail "it wasn't cut short"
 [[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
-! in_terminal "$(/usr/local/bin/loop-vault key)"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
+# No power cut can be made here. This `sync` stands in for one: it notes the names that one would leave.
+install -D -m 0755 /dev/stdin "$work/noting/sync" <<<$'#!/bin/sh\nls '"${key%/*} >$work/synced"$'\nexec /bin/sync "$@"'
+! in_terminal "$(/usr/local/bin/loop-vault key)"$'\n' env PATH="$work/noting:$PATH" "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
 [[ -e $unseen ]] || fail "a refused restore lost the sign of a store that was never started"
+[[ $(ls "${key%/*}") == "$(<"$work/synced")" ]] || fail "after a refused restore, a power cut would lose that sign"
 before=$(sha256sum "$store" "$unseen")
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
 grep -q 'may never have shown the recovery key' "$work/out" || fail "it stopped for another reason"

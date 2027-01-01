@@ -90,10 +90,12 @@ set_aside() {
   [[ $1 == "$KEY" || ! -e $KEY ]] || run mv -f "$KEY" "$KEY.old"
   run sync "$1" "$KEYS"
 }
-# The file was refused, so the store is as it was.
+# The file was refused, so the store is as it was. That is on the disk too, so that a power cut doesn't
+# bring the names from before back. A disk that fails here doesn't keep the service from its start.
 put_back() {
   [[ ! -e $UNSEEN.old ]] || mv -f "$UNSEEN.old" "$UNSEEN"
   [[ ! -e $KEY.old ]] || mv -f "$KEY.old" "$KEY"
+  sync "$KEYS" || true
 }
 
 if ((!dry)); then
