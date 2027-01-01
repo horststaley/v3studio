@@ -272,8 +272,8 @@ which is the night's page under Workflows. That run finds the night on Aristotle
   said once it hasn't for 30 hours, as no one can tell then whether a night ran.
 - **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
   reviews the same code again and may word it anew: the message then names what was found in that function
-  before, and the dispatcher judges, with the open tickets and its own proposals. A night that passes clears
-  what was known.
+  before, and the dispatcher judges, with the open tickets and its own proposals. A night that reviewed some
+  code and passes clears what was known.
 - **A run that broke off**, or whose results never reached GitHub's job, still counts for what it refuted, though the
   night shows as stopped if the rest wasn't checked. Not one that ran out of time, as the CLI counts nothing of it,
   nor one stopped on GitHub.
@@ -292,6 +292,8 @@ What a maintainer could get wrong:
   with older code than the newest night compared, or an earlier try of it, tells nothing and clears nothing: the
   newer one reviewed that code too. Its faults are on its page.
 - A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
+- Nor does a night with no code to review. It goes by the last night that passed on GitHub, and that one may have
+  stated no property.
 - With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
   found again.
 

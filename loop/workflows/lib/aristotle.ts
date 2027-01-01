@@ -897,7 +897,7 @@ export type Elsewhere =
   /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
       readonly state: "short";
-      readonly why: "credits" | "budget" | "failed" | "cancelled" | null;
+      readonly why: "credits" | "budget" | "failed" | "cancelled" | "paused" | null;
       readonly url: string | null;
       readonly made: string | null;
     }
@@ -909,7 +909,12 @@ export type Elsewhere =
 /** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
 const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
 /** Why a run stopped short, by the status it ended at. */
-const SHORT = { OUT_OF_BUDGET: "budget", FAILED: "failed", CANCELED: "cancelled" } as const;
+const SHORT = {
+  OUT_OF_BUDGET: "budget",
+  FAILED: "failed",
+  CANCELED: "cancelled",
+  PAUSED: "paused",
+} as const;
 
 /** What the run in the project named `name` came to, which something else started. It only reads. */
 export const endedNamed = (config: AristotleConfig, name: string) =>

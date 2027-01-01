@@ -609,6 +609,18 @@ describe("reading Aristotle's nights", () => {
                 "completed: Nothing refuted. Changed code: 1 of 2 properties proved and 1 without a result",
               );
               expect(yield* standing).toHaveLength(1);
+              // Nor for one that stated no property, and those after it with no code to review.
+              yield* s.night(3, { how: 0, found: [] });
+              yield* s.w.nights;
+              yield* s.night(4, { how: "no new commits" });
+              yield* s.w.nights;
+              yield* s.night(5, { how: 0 });
+              yield* s.w.nights;
+              const [kept] = yield* (yield* Workflows.Workflows).stored(
+                keys.nightFaults("example"),
+              );
+              expect(kept!.value).toMatchObject({ newest: { made: 0 } });
+              expect(yield* standing).toHaveLength(1);
               yield* s.night(2, { how: 0, found: PROVED });
               yield* s.w.nights;
               expect(yield* standing).toEqual([]);
@@ -692,6 +704,7 @@ describe("reading Aristotle's nights", () => {
               });
               const broke = { budget_failure_reason_name: "OUT_OF_CREDITS" };
               yield* s.night(2, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: broke });
+              yield* s.night(9, { how: 3, found: [], ended: "PAUSED" });
               yield* s.night(3, { how: 6 });
               yield* s.night(4, { how: 8 });
               yield* s.night(5, { how: 0, found: PROVED, named: 2 });
@@ -710,6 +723,7 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as Aristotle shows V3 Studio no run by the name the night gave it",
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
+                  "Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it",
                 ]
                   .map((why) => `stopped: The night didn't finish. ${why}`)
                   .toSpliced(
@@ -774,9 +788,9 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(1, { how: "no new commits" });
               // New commits, with none to the code: the review starts no run on Aristotle.
               yield* s.night(2, { how: 0 });
-              expect(ends(yield* s.w.nights)).toEqual([
+              expect(ends(yield* s.w.nights).toSorted()).toEqual([
                 "completed: No code had changed",
-                "completed: No code had changed",
+                "completed: No property was checked. Aristotle shows no run for the night, as when no code had changed",
               ]);
             }),
           );

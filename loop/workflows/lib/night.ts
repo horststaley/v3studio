@@ -19,7 +19,8 @@ export type Fault = typeof Fault.Type;
 
 /** What came of one check. */
 export const Came = Schema.Union([
-  Schema.Struct({ state: Schema.Literals(["nothing", "stands"]) }),
+  /** "no run": Aristotle has none for it and no property came of it, as when no code had changed. */
+  Schema.Struct({ state: Schema.Literals(["nothing", "no run", "stands"]) }),
   /** It didn't run or finish, or couldn't be read, so it says nothing about faults. */
   Schema.Struct({ state: Schema.Literal("unfinished"), why: Schema.String }),
   Schema.Struct({
@@ -61,6 +62,7 @@ const SHORT = {
   budget: "its run on Aristotle used up what it may use",
   failed: "its run failed on Aristotle",
   cancelled: "its run was cancelled on Aristotle",
+  paused: "its run is paused on Aristotle until you resume or cancel it",
 } as const;
 /** Why a check whose program exited `code` didn't finish, as far as Aristotle says of its run. */
 export const shortWhy = (found: Elsewhere | undefined, code?: number | null) =>
@@ -85,9 +87,10 @@ export const cameOf = (
   folder: string,
 ): Came => {
   const unfinished = (why: string) => ({ state: "unfinished", why }) as const;
-  // A change with no code in it starts no run, and its job passes.
+  // A change with no code in it starts no run, and its job passes. So does one whose run stated no
+  // property and didn't get its name, which GitHub's job doesn't tell apart.
   if (found.state === "none" && ended.passed && ended.counted?.all === 0) {
-    return { state: "nothing" };
+    return { state: "no run" };
   }
   if (found.state === "none") {
     return unfinished("Aristotle shows V3 Studio no run by the name the night gave it");
@@ -198,18 +201,21 @@ export const isOlder = (night: Made, newest: Made) =>
 
 /** Whether a check looked at code at all: Aristotle can end well with no property stated. */
 const looked = (came: Came) => came.state === "checked" && came.total > 0;
-/** Whether a night compares with others: it reviewed some code, or there was none to. */
+const idle = (came: Came) => came.state === "nothing" || came.state === "no run";
+/**
+ * Whether a night compares with others: it reviewed some code. One with none to review says nothing of
+ * the faults before it: GitHub's job goes by the last that passed, which may have stated no property.
+ */
 export const compares = (night: Night) =>
-  PARTS.every((part) => night[part].state === "nothing" || looked(night[part]));
+  PARTS.some((part) => looked(night[part])) &&
+  PARTS.every((part) => idle(night[part]) || looked(night[part]));
 
 /** Whether a night leaves no fault of before standing: it checked all there was, and passed. */
 export const clears = (night: Night) =>
+  compares(night) &&
   PARTS.every((part) => {
     const came = night[part];
-    return (
-      came.state === "nothing" ||
-      (came.state === "checked" && came.total > 0 && came.faults.length === 0 && !came.asks)
-    );
+    return came.state !== "checked" || (came.faults.length === 0 && !came.asks);
   });
 
 const NAMED: Readonly<Record<Part, string>> = { changed: "Changed code" };
@@ -220,6 +226,8 @@ export const partText = (part: Part, came: Came) => {
   switch (came.state) {
     case "nothing":
       return "No code had changed";
+    case "no run":
+      return "No property was checked. Aristotle shows no run for the night, as when no code had changed";
     case "stands":
       return "Nothing ran, as nothing has changed since the last night, which failed";
     case "unfinished":
