@@ -766,9 +766,12 @@ export const shortOf = (short: Short) =>
     ? "the loop's Aristotle login used up its monthly credit budget"
     : "Aristotle had no credits left";
 
-/** Whether and how a proof started. A `refused` one surely sent nothing. */
+/**
+ * Whether and how a proof started. A `refused` one surely sent nothing. One that is `absent` may
+ * still show, until the last look for it, `settled`.
+ */
 export const startedOutcome =
-  (files: ReadonlyArray<string>, purpose: Purpose = "proof") =>
+  (files: ReadonlyArray<string>, purpose: Purpose = "proof", settled = true) =>
   (
     started:
       | {
@@ -783,8 +786,9 @@ export const startedOutcome =
           readonly short?: Short | undefined;
         }
       | { readonly state: "unknown"; readonly said?: string | undefined },
-  ) =>
-    started.state === "changed"
+  ) => {
+    const never = started.state === "absent" && settled;
+    return started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
       : started.state === "started"
         ? started.files.kind === "older"
@@ -799,18 +803,19 @@ export const startedOutcome =
               points: [started.why, "Nothing was sent this time, so it used no credits."],
             }
           : {
-              ...(started.state === "absent"
-                ? {
-                    text: `Aristotle has no such project, so it didn't start${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`,
-                  }
-                : { text: "Aristotle doesn't show whether it started" }),
+              text: never
+                ? `Aristotle has no such project, so it didn't start${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`
+                : started.state === "absent"
+                  ? "Aristotle doesn't show it yet, so it's looked for again"
+                  : "Aristotle doesn't show whether it started",
               points: [
                 ...(started.said === undefined ? [] : [`The send failed with: ${started.said}`]),
-                started.state === "absent"
+                never
                   ? "Nothing ran, so it used no credits."
                   : "If it did start, it may have used credits.",
               ],
             };
+  };
 
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`

@@ -1763,6 +1763,17 @@ describe("proving a PR with Aristotle", () => {
       expect(asked(late.world, "proof/1/absent").data.body).toContain("the reply was lost");
       expect(commands(late.world).filter((command) => command === "submit")).toHaveLength(1);
       expect(merge(late)).toContain("1 proved");
+      // Only once the run stops looking does a step say that nothing ran.
+      const said = (step: string) => {
+        const { outcome, points } = result(late, step)!;
+        return [outcome, ...(points ?? [])].join("\n");
+      };
+      for (const step of ["start", "start/look/1", "start/look/2"]) {
+        expect(said(`proof/1/${step}`)).toContain("doesn't show it yet, so it's looked for again");
+        expect(said(`proof/1/${step}`)).toContain("it may have used credits");
+      }
+      expect(said("proof/1/start/look/3")).toContain("it didn't start");
+      expect(said("proof/1/start/look/3")).toContain("it used no credits");
     });
   });
 
