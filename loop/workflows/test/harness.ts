@@ -203,8 +203,8 @@ export interface Scenario {
   readonly worktree?: (turn: Turn) => string | undefined;
   /**
    * The owner's answer to each question, by name, with a reason where the choice needs one;
-   * undefined is a question the test didn't expect, and null one left to time out. `unsigned` is
-   * sent as the CLI sends it, from no signed-in app.
+   * undefined is a question the test didn't expect, and null one left open, which is put again after
+   * a restart. `unsigned` is sent as the CLI sends it, from no signed-in app.
    */
   readonly answer: (
     name: string,
@@ -325,6 +325,11 @@ export interface Scenario {
     readonly pageSize?: number;
     /** The archive of a whole project isn't given (exit 1). */
     readonly archives?: "refused";
+    /**
+     * What each read of the balance gives, the last for every later one too: the credits left, only
+     * whether any are, as for a login that isn't an admin's, or no answer. Plenty by default.
+     */
+    readonly credits?: ReadonlyArray<number | "out_of_credits" | "low" | "disabled" | "unread">;
     /** Every look at a task that waits for nothing is rate limited, or can't read its properties. */
     readonly looks?: "limited" | "unread";
   };
@@ -396,6 +401,16 @@ export interface FakeTask {
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
+  /**
+   * The times Aristotle pauses it, from its first look on: for so many `looks` at it, until its owner
+   * continues it. The look after them finds it at work, and the next one its next pause.
+   */
+  readonly pauses?: ReadonlyArray<{
+    readonly looks: number;
+    readonly summary: string;
+    readonly scope?: "organization" | "member";
+    readonly properties: ReadonlyArray<FakeProperty>;
+  }>;
   /** The properties its project holds from each watch on, the first watch's first. */
   readonly progress?: ReadonlyArray<ReadonlyArray<FakeProperty>>;
   readonly result?: {
@@ -439,6 +454,9 @@ export interface FakeAristotle {
       readonly prompt: string;
       readonly answers: Readonly<Record<string, string>>;
       readonly watches: number;
+      /** How many looks found it in the pause it is in, and how many pauses are over. */
+      readonly pausedLooks?: number;
+      readonly pausesOver?: number;
       /** An answer set it going again after it ended. */
       readonly again?: boolean;
       /** When it last changed, as the CLI gives it. */
@@ -931,7 +949,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -1268,6 +1286,7 @@ export const runTicket = async (scenario: Scenario) => {
       driven = ticket === undefined ? runId : driven;
       const asked = askedOf.get(runId) ?? new Set<string>();
       askedOf.set(runId, asked);
+      const left = new Set<string>();
       // A short sleep leaves the run running, so its step is looked for at each change.
       if (scenario.tells !== undefined) {
         yield* workflows.watch.pipe(
@@ -1295,7 +1314,7 @@ export const runTicket = async (scenario: Scenario) => {
                 now.detail !== null &&
                 (now.detail === until ||
                   (!toldAt.has(now.detail) && scenario.tells?.(now.detail) !== undefined) ||
-                  (QUESTION.test(now.detail) && !asked.has(now.detail)))),
+                  (QUESTION.test(now.detail) && !asked.has(now.detail) && !left.has(now.detail)))),
           )
           .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
@@ -1313,15 +1332,18 @@ export const runTicket = async (scenario: Scenario) => {
         yield* tell(runId, name);
         if (name === until) return undefined;
         if (!QUESTION.test(name)) continue;
-        asked.add(name);
         const question = read.questions.find((open) => open.name === name);
         const given = scenario.answer(name, world, ticket ?? issue.displayKey);
+        if (given === null) {
+          left.add(name);
+          continue;
+        }
         if (question === undefined || given === undefined) {
           return yield* Effect.die(
             new Error(`The run asked ${name}, which the test didn't expect.`),
           );
         }
-        if (given === null) continue;
+        asked.add(name);
         const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
         world.answered.push({
           name,

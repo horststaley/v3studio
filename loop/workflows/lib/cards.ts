@@ -3,6 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import type { Pause } from "./aristotle.ts";
 import { spelled, written } from "./briefs.ts";
 import { type Differs, type Purpose, startOf } from "./proof.ts";
 
@@ -16,6 +17,7 @@ export const ASKS = {
   prove: "Prove part of a pull request",
   proofQuestion: "Answer Aristotle",
   proofLate: "Proof still running",
+  proofPaused: "Proof paused",
   proofLost: "Proof not found",
 } as const;
 
@@ -423,6 +425,8 @@ export const prove = (
     /** For a project the settings name: what it holds that differs, and its page. */
     readonly differs?: Unsure | undefined;
     readonly url?: string | null | undefined;
+    /** Aristotle says there are no credits left. */
+    readonly broke?: boolean | undefined;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -455,6 +459,12 @@ export const prove = (
         ...(asked.pr === undefined ? {} : { pr: asked.pr }),
         head: asked.head,
         body: [
+          ...(asked.broke === true
+            ? [
+                "Your organization has no Aristotle credits left, so Aristotle may refuse this or pause it until you add some.",
+                "",
+              ]
+            : []),
           `To ${spec ? "check" : "prove"}, in ${paths(asked.files)}:`,
           written(bullets(asked.properties)),
           ...(asked.context.length === 0
@@ -636,6 +646,89 @@ export const proofLate = (
     }),
     (answer) => chosen(answer) === "Wait on",
   );
+
+/** Why a proof is paused, as its card's title says it, and then its body. */
+const PAUSED: Readonly<Record<NonNullable<Pause>, readonly [string, string]>> = {
+  credits: [": the credits are used up", "Your organization's Aristotle credits are used up."],
+  budget: [
+    ": your monthly credits are used up",
+    "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or a new one starts next month.",
+  ],
+  "check-in": [
+    " at a credit check-in",
+    "It stopped at a credit check-in, where Aristotle asks you before it uses more credits.",
+  ],
+};
+const WAIT = "Go on waiting";
+
+/**
+ * Aristotle paused the proof, which only the owner can continue, on its page: `wait` for that, or go
+ * on `without` what is still open. Undefined when no one answered, or the card was taken back.
+ */
+export const proofPaused = (
+  name: string,
+  asked: {
+    readonly purpose: Purpose;
+    readonly ticket: string;
+    readonly why: Pause;
+    /** Whether there are credits now, if it paused for them and Aristotle said. */
+    readonly credits: "some" | "none" | null;
+    /** How far it got. */
+    readonly far: string;
+    readonly url: string | null;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
+  const noun = NOUN[asked.purpose];
+  const [short, why] =
+    asked.why === null ? ["", "Aristotle doesn't say why it paused."] : PAUSED[asked.why];
+  const said = (answer: Given) => {
+    const choice = chosen(answer);
+    return choice === undefined ? undefined : choice === WAIT ? "wait" : "without";
+  };
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofPaused",
+      label: {
+        ...label,
+        outcome: (answer) => {
+          const choice = said(answer);
+          return choice === undefined
+            ? undefined
+            : choice === "wait"
+              ? `Waiting for the ${noun}, which goes on once you continue it on Aristotle`
+              : `Went on without the rest of the ${noun}`;
+        },
+      },
+      title: cut(`Aristotle paused ${asked.ticket}'s ${noun}${short}. Go on waiting for it?`, 200),
+      choices: [
+        {
+          value: WAIT,
+          description:
+            "Wait for as long as it stays paused. To give up later, cancel the run on Aristotle's page.",
+        },
+        {
+          value: "Go on without the rest",
+          description: `Go on to the ${NEXT[asked.purpose]} with what it found so far. The run stays paused on Aristotle. If you continue it there later, it uses credits, but its result isn't read.`,
+        },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: [
+          `${why} Aristotle keeps what it did.`,
+          "",
+          asked.far,
+          "",
+          `To let it finish, ${asked.credits === "some" ? "continue it on Aristotle's page: there are credits again" : "add credits if needed, then continue it on Aristotle's page"}. This card goes away once it works again.`,
+        ].join("\n"),
+      },
+      ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),
+      timeout: asked.timeout,
+    }),
+    said,
+  );
+};
 
 /** A proof's start may have gone through, but Aristotle doesn't show it: true to send it again. */
 export const proofLost = (

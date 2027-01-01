@@ -29,7 +29,7 @@ export interface Demo {
 
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * ten questions waiting, until the scope closes.
+ * eleven questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -125,7 +125,7 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
-    for (const kind of ["prove", "spec", "signed"]) yield* ask(kind, kind);
+    for (const kind of ["paused", "prove", "spec", "signed"]) yield* ask(kind, kind);
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
@@ -137,7 +137,7 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["prove", "spec", "setup"]) {
+    for (const name of ["paused", "prove", "spec", "setup"]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );

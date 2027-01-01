@@ -1,0 +1,440 @@
+// Proofs Aristotle pauses, and the balance the owner hears of before one is sent, end to end
+// against the fake Aristotle CLI: no real run, key or credit.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  builds,
+  dispatches,
+  type FakeTask,
+  reviews,
+  runTicket,
+  type Scenario,
+  sha,
+  type World,
+} from "./harness.ts";
+
+const H1 = sha("first push");
+const PAGE = "https://aristotle.test/p-1";
+const WAIT = "Go on waiting";
+const WITHOUT = "Go on without the rest";
+
+const NO_CREDITS =
+  "Aristotle paused because your organization ran out of credits. It keeps what it did. Nothing runs until the organization has credits and you resume the project, or you cancel it.";
+const CHECK_IN =
+  "Aristotle paused at a credit check-in after using 500 credits. Nothing runs until you resume the project or cancel it.";
+
+const HALF = [
+  { name: "ring_push_in_bounds", outcome: "proved" },
+  { name: "ring_pop_in_bounds", outcome: "in_progress" },
+  { name: "ring_keeps_order", outcome: "in_progress" },
+];
+const WHOLE = HALF.map(({ name }) => ({ name, outcome: "proved" }));
+/** More looks than any test makes: its owner never continues it. */
+const FOR_GOOD = 100_000;
+
+const noCredits = (looks: number, properties = HALF) =>
+  ({ looks, summary: NO_CREDITS, scope: "organization", properties }) as const;
+const pausing = (...pauses: NonNullable<FakeTask["pauses"]>): FakeTask => ({
+  pauses,
+  result: { status: "COMPLETE", summary: "Proved all three.", properties: WHOLE },
+});
+
+const scenario = ({
+  script,
+  answer,
+  aristotle,
+  prove,
+  asks,
+  ...rest
+}: Omit<Partial<Scenario>, "aristotle"> & {
+  readonly script: ReadonlyArray<FakeTask>;
+  readonly aristotle?: Omit<NonNullable<Scenario["aristotle"]>, "script">;
+  readonly prove?: Record<string, string>;
+  /** The ticket asks for a check before the build. */
+  readonly asks?: boolean;
+}): Scenario => {
+  let gates = 0;
+  return {
+    agent: (turn, world) =>
+      turn.step === "dispatch"
+        ? {
+            ...dispatches(),
+            ...(asks === true
+              ? {
+                  spec: { files: ["src/ring.c"], context: [], properties: ["It stays in bounds."] },
+                }
+              : {}),
+          }
+        : turn.step === "build"
+          ? builds(world, turn, H1)
+          : /^proof\/\d+\/offer$/.test(turn.step)
+            ? {
+                worth: asks !== true,
+                why: "ring_push indexes an array with a counter.",
+                files: ["src/ring.c"],
+                context: [],
+                properties: ["ring_push never writes past the end of data."],
+              }
+            : reviews(world, turn, "approve"),
+    answer: (name, world, ticket) => {
+      const own = answer?.(name, world, ticket);
+      if (own !== undefined) return own;
+      if (name === "proof/1/ask") return "Prove it";
+      if (name === "spec/ask") return "Check it";
+      return name.startsWith("merge/") ? "Merge" : undefined;
+    },
+    project: { prove: { wait: "1 hour", watch: "1 second", ...prove } },
+    // The merge is the owner's to answer, so its question is there to read.
+    warden: {
+      gate: () =>
+        ++gates === 1
+          ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+          : { allow: true, reasons: ["the owner answered merge"] },
+    },
+    github: (state) => {
+      state.changed = ["src/ring.c"];
+      state.files.set("src/ring.c", "int ring_push(struct ring *r, int v);\n");
+    },
+    aristotle: { script, ...aristotle },
+    ...rest,
+  };
+};
+
+type Ended = Awaited<ReturnType<typeof runTicket>>;
+const task = (world: World) => world.aristotle()!.projects[0]?.tasks[0];
+/** The questions about a pause that came up, answered or not. */
+const pauseCards = (ended: Ended) => ended.steps.filter((step) => /\/paused\/\d+$/.test(step.name));
+const card = (world: World, name: string | RegExp) =>
+  world.answered.find((each) =>
+    typeof name === "string" ? each.name === name : name.test(each.name),
+  )!.request as {
+    title: string;
+    choices: ReadonlyArray<string>;
+    choiceDetails: ReadonlyArray<{ value: string; description: string }>;
+    data: { body: string };
+    links?: ReadonlyArray<{ label: string; url: string }>;
+  };
+const PAUSED = /\/paused\/\d+$/;
+/** The run is the one that was sent, once, and nothing but looks went to Aristotle after it. */
+const onlyLooked = (world: World) => {
+  const calls = world.aristotle()!.calls.filter((call) => !call.includes("--dry-run"));
+  const sent = calls.findIndex(([command]) => command === "submit");
+  const after = calls.slice(sent + 1).filter((call) => !call.includes("--answer"));
+  expect(after).toHaveLength(calls.length - sent - 1);
+  expect(
+    after.filter(([command]) => !["show", "properties", "questions", "balance"].includes(command!)),
+  ).toEqual([]);
+};
+const comments = (world: World) =>
+  (world.github.comments.get(7) ?? [])
+    .map(({ body }) => body)
+    .filter((body) => body.startsWith("Aristotle checked"));
+
+describe("a proof Aristotle pauses", () => {
+  it("asks the owner, says how far it got, and once they continue it takes its whole result", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(4))],
+        aristotle: { credits: [1000, 0] },
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // Asked once, though it stayed paused after the answer.
+    expect(pauseCards(ended).map((step) => step.name)).toEqual(["proof/1/paused/1"]);
+    const asked = card(ended.world, PAUSED);
+    expect(asked.title).toMatch(
+      /^Aristotle paused [A-Z]+-\d+'s proof: the credits are used up\. Go on waiting for it\?$/,
+    );
+    expect(asked.choices).toEqual([WAIT, WITHOUT]);
+    expect(asked.data.body).toBe(
+      [
+        "Your organization's Aristotle credits are used up. Aristotle keeps what it did.",
+        "",
+        "So far: 1 proved, 0 refuted and 2 still open.",
+        "",
+        "To let it finish, add credits if needed, then continue it on Aristotle's page. This card goes away once it works again.",
+      ].join("\n"),
+    );
+    expect(asked.links).toEqual([{ label: "The run on Aristotle", url: PAGE }]);
+    expect(comments(ended.world)).toEqual([
+      expect.stringContaining("Aristotle proved 3, refuted 0 and left 0 unresolved"),
+    ]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    onlyLooked(ended.world);
+  });
+
+  it("goes on with what it found when the owner says so, and the merge question says it stopped early", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(FOR_GOOD))],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain(
+      "Aristotle: run stopped before its end, paused; 2 unresolved, 1 proved.",
+    );
+    expect(comments(ended.world)).toEqual([
+      expect.stringContaining("The run stopped before its end, paused."),
+    ]);
+    expect(ended.steps.find((step) => step.name === "proof/1/result")?.outcome).toBe(
+      "Stopped early: 2 unresolved, 1 proved (paused)",
+    );
+    onlyLooked(ended.world);
+  });
+
+  it.each([
+    [
+      "a check-in",
+      { summary: CHECK_IN },
+      / at a credit check-in\. Go on/,
+      "It stopped at a credit check-in, where Aristotle asks you before it uses more credits.",
+    ],
+    [
+      "the owner's monthly budget",
+      { summary: "Aristotle paused.", scope: "member" },
+      /: your monthly credits are used up\. Go on/,
+      "You reached your monthly budget of Aristotle credits.",
+    ],
+    [
+      "no reason it gives",
+      { summary: "" },
+      /'s proof\. Go on/,
+      "Aristotle doesn't say why it paused.",
+    ],
+  ] as const)("says it paused for %s", async (_, pause, title, why) => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...pause, looks: FOR_GOOD, properties: HALF })],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world, PAUSED).title).toMatch(title);
+    expect(card(ended.world, PAUSED).data.body).toContain(why);
+  });
+
+  it("takes the card back once the run works again, and watches on", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(3))],
+        // Left open.
+        answer: (name) => (PAUSED.test(name) ? null : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended).map((step) => step.detail)).toEqual([
+      expect.stringContaining("Aristotle went on with the run"),
+    ]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    onlyLooked(ended.world);
+  });
+
+  it("asks again only for another pause", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(5), { looks: 5, summary: CHECK_IN, properties: WHOLE })],
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      ended.world.answered
+        .filter(({ name }) => PAUSED.test(name))
+        .map(({ request }) => (request as { title: string }).title),
+    ).toEqual([
+      expect.stringContaining("the credits are used up"),
+      expect.stringContaining("at a credit check-in"),
+    ]);
+  });
+
+  it("asks again about the same pause once there are credits to continue it with", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(FOR_GOOD))],
+        // At the yes, at the pause, and then while it waits.
+        aristotle: { credits: [1000, 0, 0, "unread", 50] },
+        answer: (name, world) =>
+          !PAUSED.test(name)
+            ? undefined
+            : world.answered.some((each) => PAUSED.test(each.name))
+              ? WITHOUT
+              : WAIT,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const bodies = ended.world.answered
+      .filter(({ name }) => PAUSED.test(name))
+      .map(({ request }) => (request as { data: { body: string } }).data.body);
+    expect(bodies).toEqual([
+      expect.stringContaining("add credits if needed, then continue it"),
+      expect.stringContaining("continue it on Aristotle's page: there are credits again"),
+    ]);
+  });
+
+  it("doesn't count the pause against the wait for a proof", async () => {
+    const ended = await runTicket(
+      scenario({
+        // Each look at the pause is a second apart, so it lasts well past the wait.
+        script: [{ ...pausing(noCredits(7)), hold: true, endOnWatch: 4 }],
+        prove: { wait: "4 seconds" },
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
+
+  it("asks about a check before the build too, and builds with what it found", async () => {
+    const ended = await runTicket(
+      scenario({
+        asks: true,
+        script: [pausing(noCredits(FOR_GOOD))],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended).map((step) => step.name)).toEqual(["spec/paused/1"]);
+    const asked = card(ended.world, PAUSED);
+    expect(asked.title).toContain("'s check before the build: the credits are used up");
+    expect(asked.choiceDetails[1]!.description).toMatch(/^Go on to the build with/);
+    const build = ended.world.turns.find((turn) => turn.step === "build")!.prompt;
+    expect(build).toContain("ring_push_in_bounds");
+    expect(build).toContain("Its run ended as paused");
+  });
+});
+
+describe("a restart while a proof is paused", () => {
+  /** What a restart must leave as it is: one run on Aristotle, one result. */
+  const once = (ended: Ended) => {
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.aristotle()!.projects.map(({ tasks }) => tasks.length)).toEqual([1]);
+    expect(comments(ended.world)).toHaveLength(1);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    onlyLooked(ended.world);
+  };
+
+  it("keeps the card up, which its owner can still answer", async () => {
+    let restarted = false;
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(FOR_GOOD))],
+        // Left open until the restart.
+        answer: (name) => (PAUSED.test(name) ? (restarted ? WITHOUT : null) : undefined),
+        restart: {
+          when: (_, world) => {
+            restarted ||= (task(world)?.pausedLooks ?? 0) >= 3;
+            return restarted;
+          },
+        },
+      }),
+    );
+    once(ended);
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("stopped before its end");
+  });
+
+  it("still takes the card back once the run works again", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(5))],
+        answer: (name) => (PAUSED.test(name) ? null : undefined),
+        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 2 },
+      }),
+    );
+    once(ended);
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
+
+  it("goes on right after the run worked again, whether or not the card was taken back yet", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [{ ...pausing(noCredits(3)), hold: true, endOnWatch: 3 }],
+        answer: (name) => (PAUSED.test(name) ? null : undefined),
+        restart: { when: (_, world) => (task(world)?.pausesOver ?? 0) === 1 },
+      }),
+    );
+    once(ended);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
+
+  it("asks nothing again while it waits on the owner's word", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(8))],
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 6 },
+      }),
+    );
+    once(ended);
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
+});
+
+describe("the card that asks to use Aristotle's credits", () => {
+  const NONE = "Your organization has no Aristotle credits left";
+  it.each([
+    ["says so at a balance of 0", 0, true],
+    ["says so when Aristotle only says they are used up", "out_of_credits", true],
+    ["says nothing of a balance above 0", 1, false],
+    ["says nothing of one it can't read", "unread", false],
+  ] as const)("%s", async (_, credits, says) => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing()],
+        aristotle: { credits: [credits] },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const { body } = card(ended.world, "proof/1/ask").data;
+    expect(body.includes(NONE)).toBe(says);
+    expect(/credit/i.test(body)).toBe(says);
+  });
+});
+
+describe("a run in flight when the pause card lands", () => {
+  /** The ticket workflow as it was before, when a pause counted as the proof's end. */
+  const withoutPauses = () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+    const here = NodePath.join(import.meta.dirname, "..");
+    NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+    for (const [file, now, then] of [
+      ["aristotle.ts", 'result.status === "PAUSED"', "false"],
+      ["proving.ts", "yield* aristotle.creditsLeft(ctx.config)", "null"],
+    ] as const) {
+      const path = NodePath.join(folder, "lib", file);
+      const source = NodeFS.readFileSync(path, "utf8");
+      if (!source.includes(now)) throw new Error(`${file} no longer has ${now}`);
+      NodeFS.writeFileSync(path, source.replace(now, then));
+    }
+    return folder;
+  };
+
+  it("goes on past a pause it already took for the end, without a card", async () => {
+    const before = withoutPauses();
+    try {
+      const ended = await runTicket(
+        scenario({
+          script: [pausing(noCredits(FOR_GOOD))],
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: `merge/${H1}` },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(pauseCards(ended)).toEqual([]);
+      expect(comments(ended.world)).toHaveLength(1);
+      onlyLooked(ended.world);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});

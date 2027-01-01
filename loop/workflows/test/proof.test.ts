@@ -103,8 +103,8 @@ const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
 const commands = (world: World) =>
   (world.aristotle()?.calls ?? [])
-    // Less the dry run, and each read of the questions that answers none.
-    .filter((call) => !call.includes("--dry-run"))
+    // Less the dry run, and each read of the balance, or of the questions that answers none.
+    .filter((call) => !call.includes("--dry-run") && call[0] !== "balance")
     .filter((call) => call[0] !== "questions" || call.includes("--answer"))
     .map((call) => call[0]);
 const prComments = (world: World) => (world.github.comments.get(7) ?? []).map((c) => c.body);

@@ -188,7 +188,54 @@ const end = (s, task) => {
   setProperties(s, task, task.script.result.properties);
 };
 
+/**
+ * The pause `task` is in at this look at it, its next one from the first look on. After its `looks`
+ * its owner continued it, and this look finds it at work.
+ */
+const pausedNow = (s, task) => {
+  const pause = task.script.pauses?.[task.pausesOver ?? 0];
+  if (pause === undefined) return undefined;
+  if (task.pausedLooks === undefined) {
+    task.pausedLooks = 0;
+    task.updated = now();
+    setProperties(s, task, pause.properties);
+  }
+  if (task.pausedLooks++ < pause.looks) return pause;
+  task.pausesOver = (task.pausesOver ?? 0) + 1;
+  delete task.pausedLooks;
+  task.updated = now();
+  return undefined;
+};
+const pausedJson = (task, pause) => ({
+  ...taskJson(task, "PAUSED"),
+  output_summary: pause.summary,
+  out_of_credits_scope: pause.scope ?? null,
+});
+
 const [command] = args;
+if (command === "balance") {
+  // Each read's, the last for every later one too.
+  const nth = state.calls.filter(([name]) => name === command).length;
+  const left = state.credits?.[Math.min(nth, state.credits.length) - 1] ?? 1000;
+  const reply = { status: "available", unit: "small_credits", balance: null, credit_status: null };
+  if (left === "unread") {
+    process.stderr.write("Credit balance unavailable: the server didn't answer\n");
+    print({ ...reply, status: "unavailable", error: "Credit balance unavailable" });
+    process.exit(3);
+  }
+  if (typeof left === "string") {
+    // For a login that isn't its organization's admin.
+    print({
+      ...reply,
+      status: "restricted",
+      credit_status: left,
+      error: "Exact balance restricted",
+    });
+  } else {
+    print({ ...reply, balance: { credits: left, paid_credits: left, free_credits: 0 } });
+  }
+  process.exit(0);
+}
 if (command === "submit" && args.includes("--dry-run")) {
   if (state.dryRunRefused === true) {
     // Errors go to stderr; nothing goes to stdout.
@@ -241,11 +288,13 @@ if (command === "show" && args[1] !== "--json" && option("--task") === undefined
     ? (other.status ?? "IN_PROGRESS")
     : task === undefined
       ? null
-      : task.ended
-        ? task.script.result.status
-        : waits(task)
-          ? "COMPLETE"
-          : "IN_PROGRESS";
+      : task.pausedLooks !== undefined
+        ? "PAUSED"
+        : task.ended
+          ? task.script.result.status
+          : waits(task)
+            ? "COMPLETE"
+            : "IN_PROGRESS";
   print({
     project_id: project.id,
     project: {
@@ -376,19 +425,21 @@ if (command === "show" && !args.includes("--non-interactive")) {
   if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
-  if (endedAsking(task)) {
-    end(state, task);
-    write(state);
-  }
+  const pause = pausedNow(state, task);
+  if (endedAsking(task)) end(state, task);
+  write(state);
   const limit = Number(option("--limit") ?? 0);
   print({
     project_id: project.id,
-    task: waits(task)
-      ? waitingJson(task)
-      : taskJson(
-          task,
-          task.ended && task.again !== true ? task.script.result.status : underWay(task),
-        ),
+    task:
+      pause !== undefined
+        ? pausedJson(task, pause)
+        : waits(task)
+          ? waitingJson(task)
+          : taskJson(
+              task,
+              task.ended && task.again !== true ? task.script.result.status : underWay(task),
+            ),
     web_url: page(project.id),
     // A conversation project's are every prompt's.
     events:
@@ -421,6 +472,19 @@ if (command === "show") {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
     const asked = { id: `new-${task.watches}`, content: `Question ${task.watches}?` };
     task.script.questions = [...(task.script.questions ?? []), asked];
+  }
+  const pause = pausedNow(state, task);
+  if (pause !== undefined) {
+    write(state);
+    const project = state.projects.find((each) => each.id === task.project);
+    print({
+      project_id: task.project,
+      task: pausedJson(task, pause),
+      web_url: page(task.project),
+      properties: project.properties,
+    });
+    // As for a run that waits for an answer, but it gives no questions.
+    process.exit(10);
   }
   const progress = task.script.progress?.[task.watches - 1];
   if (progress !== undefined) setProperties(state, task, progress);
