@@ -438,6 +438,29 @@ describe("a restart while that card is open", () => {
     }
   });
 
+  it("shows its dispatcher a proof left right after the update, before the first look", async () => {
+    const before = onlyAsked([noRecords]);
+    try {
+      const ended = await runTicket(
+        scenario({
+          task: long(),
+          // The first look comes 5 seconds after the update.
+          prove: { watch: "1 minute" },
+          answer: (name) => (LATE.test(name) ? WITHOUT : undefined),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/1/late/1" },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(lateCards(ended)).toEqual([WITHOUT]);
+      expect(looksAt(ended.world)).toBe(0);
+      expect(ended.proofs).toMatchObject([
+        { "proof/1": { state: "started", on: { project: "p-1" } } },
+      ]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
   it("leaves a proof as it ended where an older version's card was answered before", async () => {
     const before = onlyAsked();
     try {

@@ -2042,8 +2042,19 @@ const runs = Effect.fn("runs")(function* (
         cards.WENT_ON.late(purpose),
         inProof,
       );
-      // Going on leaves the proof running: the loop never stops an Aristotle run.
-      if (on === false) return { kind: "left", sent } satisfies Came;
+      if (on === false) {
+        // The card can close before the first look at the proof, and no watch comes after it.
+        yield* step(
+          `${late}/left`,
+          {
+            returns: Schema.Void,
+            label: { title: "Keeping where the proof is", ...inProof, ...kept },
+          },
+          note(ctx, job, offer, { state: "started", on: onOf(sent, before) }),
+        );
+        // Going on leaves the proof running: the loop never stops an Aristotle run.
+        return { kind: "left", sent } satisfies Came;
+      }
       if (on === "paused" || on === "asked") {
         // The next watch takes it up. The owner gave the proof no more time, so it gets none.
         if (on === "paused") paused = "last";
