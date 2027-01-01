@@ -120,7 +120,7 @@ but not this machine's key to it, $KEY.
 If you have the recovery key, open the store with it:
      sudo $0 --restore $STORE $owner
 
-If you don't, no one can read its logins. Make a new store:
+If you don't, or it's refused, no one can read its logins. Make a new store:
   1. Move the old store away:
      sudo mv $STORE $STORE.unopened
   2. Run this setup again, and write down the recovery key it shows.
@@ -150,8 +150,6 @@ if [[ -n $backup ]]; then
   # A new machine has no key, and another machine's doesn't open here. The new one takes its place
   # only once the store is written for it. Cut short between the two, the store doesn't open, as it
   # didn't before without its key: the same command again puts the file back.
-  # The store may hold logins from here on, so it's no longer one that was never started.
-  run rm -f "$UNSEEN"
   key=$KEY
   if ((dry)) || ! systemd-creds decrypt --name=server-key "$KEY" - >/dev/null 2>&1; then
     key=$KEY.new
@@ -160,6 +158,7 @@ if [[ -n $backup ]]; then
   fi
   if ((dry)); then
     run systemctl stop loop-vault
+    run rm -f "$UNSEEN"
     vault "$key" restore --store "$STORE"
   else
     printf '%s takes the place of every login the store holds now.\nIts recovery key: ' "$backup" >&3
@@ -168,7 +167,13 @@ if [[ -n $backup ]]; then
     # Stopped, so no change of its own is written over the file that goes back.
     active=$(systemctl is-active loop-vault || true)
     systemctl stop loop-vault
+    # Once the file is back the store may hold logins, so the sign that it was never started goes
+    # first, and comes back if the file is refused.
+    unseen=
+    [[ ! -e $UNSEEN ]] || unseen=1
+    rm -f "$UNSEEN"
     if ! { printf '%s\n' "$recovery" && cat -- "$backup"; } | vault "$key" restore --store "$STORE"; then
+      [[ -z $unseen ]] || : >"$UNSEEN"
       [[ $active != active ]] || systemctl start loop-vault
       die "$backup wasn't put back"
     fi
@@ -178,7 +183,7 @@ if [[ -n $backup ]]; then
 elif ((make)); then
   # A key without a store opens nothing yet, so a setup cut short here starts over. Cut short once the
   # store is there, the key still has its first name, and the next run says what to do.
-  run rm -f "$KEY" "$UNSEEN"
+  run rm -f "$KEY" "$KEY.new" "$UNSEEN"
   new_key "$UNSEEN"
   if ((dry)); then
     vault "$UNSEEN" make --store "$STORE"

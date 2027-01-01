@@ -21,7 +21,8 @@ GEN-290 changed `store.rs`, `server.rs` and `main.rs`. For what changed, the tes
   place, and writes it nowhere. A restore with a wrong key or a broken file changes nothing.
 - **Answers:** nothing is saved without the warden's allow. No reply and no log line held a password or a setup key,
   but for the encrypted file; the reply that gives a login out for a signed Yes came later, with GEN-280.
-  Every file saved is sealed for both keys. Changes are made one at a time. A served connection gets one reply at most, and one if it sent a whole line.
+  Every file saved is sealed for both keys. Changes are made one at a time. A served connection is written one reply
+  at most, and the whole of it if it sent a line, or more bytes than one may have, and takes the reply in time.
 
 ## Refuted: the code was wrong
 

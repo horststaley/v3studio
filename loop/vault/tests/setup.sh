@@ -114,6 +114,7 @@ test_ "after a setup that was cut short before it showed the recovery key, the n
 install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"'
 ! in_terminal '' env PATH="$work/bin:$PATH" "$setup" studio >"$work/out" || fail "it wasn't cut short"
 [[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
+! in_terminal "$(/usr/local/bin/loop-vault key)"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
 before=$(sha256sum "$store" "$unseen")
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
 grep -q 'may never have shown the recovery key' "$work/out" || fail "it stopped for another reason"
