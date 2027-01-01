@@ -172,6 +172,7 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
     (flags) => flags.secretProviders,
   );
+  const isMissing = (page: StudioPage | null) => page === "secrets" && !secretsPage;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // One change or Undo at a time: of two devices' Undo at once, the second finds it undone.
   const inTurn = (yield* Semaphore.make(1)).withPermits(1);
@@ -393,7 +394,7 @@ const make = Effect.gen(function* () {
       return yield* refused(
         setting.way,
         setting.title,
-        setting.page === null
+        setting.page === null || isMissing(setting.page)
           ? "on no settings page, but in the server's settings file"
           : link(setting.page, setting.title),
       );
@@ -564,7 +565,7 @@ const make = Effect.gen(function* () {
       const { groups } = yield* workflowSettings.list;
       const pages = new Map<StudioPage | null, Array<Schema.Json>>();
       for (const [key, setting] of Object.entries(APP_SETTINGS)) {
-        if (setting === null || (setting.page === "secrets" && !secretsPage)) continue;
+        if (setting === null || isMissing(setting.page)) continue;
         const value = current[key as keyof ServerSettings];
         const held = pages.get(setting.page) ?? [];
         pages.set(setting.page, held);

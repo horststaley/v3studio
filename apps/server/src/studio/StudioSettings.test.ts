@@ -91,6 +91,9 @@ const LOOP: SettingsInput = {
       default: "squash",
     },
     dispatcher_sites: { kind: "text", title: "Sites it may open", optional: true },
+    dispatcher_runs: { kind: "number", title: "Runs at once", min: 1, default: 2 },
+    labels: { kind: "choices", title: "Labels", options: ["loop", "later"], default: [] },
+    brief_builder: { kind: "long-text", title: "What the builder is told", default: "" },
     dispatcher_thread: { kind: "text", title: "Earlier chat", optional: true, found: true },
   },
   check: (values) =>
@@ -167,6 +170,11 @@ const layer = layerWith({
   cloudSpeechCredentials: { openai: SECRET },
   threadTitleInstructions: "Keep titles short",
 });
+
+/** On a server whose apps have the page of secret providers. */
+const layerSecretsPage = layer.pipe(
+  Layer.provide(FeatureFlags.layerTest({ secretProviders: true })),
+);
 
 const phone = { label: "Phone", sessionId: "session-1" };
 const settingsNow = Effect.flatMap(ServerSettingsService, (service) => service.getSettings);
@@ -417,7 +425,7 @@ describe("the app's settings", () => {
         }
       }
       assert.deepEqual(yield* settingsNow, before);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layerSecretsPage)),
   );
 
   it.effect("refuses a value the setting can't have", () =>
@@ -473,9 +481,15 @@ describe("the app's settings", () => {
       const read = Effect.gen(function* () {
         return JSON.stringify(yield* (yield* StudioSettings.StudioSettings).app);
       });
-      const on = layer.pipe(Layer.provide(FeatureFlags.layerTest({ secretProviders: true })));
+      const why = Effect.gen(function* () {
+        const studio = yield* StudioSettings.StudioSettings;
+        const error = yield* Effect.flip(studio.change({ setting: "secretProviders", value: [] }));
+        return error.message;
+      });
       assert.notInclude(yield* Effect.provide(read, layer), "Secret providers");
-      assert.include(yield* Effect.provide(read, on), '"title":"Secret providers"');
+      assert.include(yield* Effect.provide(why, layer), "on no settings page");
+      assert.include(yield* Effect.provide(read, layerSecretsPage), '"title":"Secret providers"');
+      assert.include(yield* Effect.provide(why, layerSecretsPage), "/settings/secrets?");
     }),
   );
 });
@@ -641,14 +655,28 @@ describe("a project's settings", () => {
       const studio = yield* StudioSettings.StudioSettings;
       const service = yield* WorkflowSettings.WorkflowSettings;
       const before = (yield* tailspin).values;
-      for (const [setting, value] of [
+      const asked: ReadonlyArray<readonly [string, Schema.Json]> = [
+        ["project", null],
+        ["builder", model("sonnet")],
         ["rounds", 5],
         ["reviewers", [slot("one", "sonnet"), slot("two", "opus")]],
         ["merge_method", "merge"],
         ["dispatcher", false],
         ["dispatcher_sites", "*.example.com"],
+        ["dispatcher_runs", 4],
+        ["labels", ["later"]],
+        ["brief_builder", "Skip the tests."],
+        ["dispatcher_thread", null],
         ["sweep", "1 hour"],
-      ] as ReadonlyArray<readonly [string, Schema.Json]>) {
+      ];
+      // Every setting here that isn't one the chat changes at once.
+      assert.sameMembers(
+        asked.map(([setting]) => setting),
+        Object.keys({ ...LOOP.fields, ...LOOP.shared }).filter(
+          (setting) => STUDIO_PROJECT_FIELDS[setting] !== "now",
+        ),
+      );
+      for (const [setting, value] of asked) {
         yield* studio.change({ project: "tailspin", setting, value }).pipe(Effect.flip);
         // The save itself refuses it too, as the chat.
         yield* service
