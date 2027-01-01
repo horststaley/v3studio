@@ -362,8 +362,11 @@ vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
 }));
 vi.mock("../features/threads/HtmlRenderWebView", () => ({}));
 vi.mock("../features/threads/McpAppWebView", () => ({}));
-vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
+vi.mock("../features/layout/adaptive-workspace-context", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
+}));
+vi.mock("../features/settings/settings-environment-filter", () => ({
+  useShowSettingsOf: () => vi.fn(),
 }));
 vi.mock("../features/threads/thread-workflow-opening", () => ({ useWorkflowOpening: () => null }));
 vi.mock("../features/threads/useFileChipShare", () => ({ useFileChipShare: () => vi.fn() }));
