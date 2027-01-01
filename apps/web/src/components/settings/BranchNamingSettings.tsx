@@ -14,7 +14,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-const MODES = {
+export const BRANCH_NAMING_MODE_LABELS = {
   static: msg("Always the same prefix"),
   semantic: msg("A prefix that fits the work"),
   custom: msg("Custom instructions"),
@@ -70,14 +70,14 @@ export function BranchNamingSettings() {
                 {(value: BranchNamingMode | null) =>
                   value === null
                     ? gt({ context: "values differ across targets" })`Mixed`
-                    : m(MODES[value])
+                    : m(BRANCH_NAMING_MODE_LABELS[value])
                 }
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {BranchNamingMode.literals.map((mode) => (
                 <SelectItem key={mode} value={mode}>
-                  {m(MODES[mode])}
+                  {m(BRANCH_NAMING_MODE_LABELS[mode])}
                 </SelectItem>
               ))}
             </SelectPopup>

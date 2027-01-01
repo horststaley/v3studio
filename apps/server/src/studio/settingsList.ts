@@ -98,9 +98,9 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   pullRequestMergeMethod: linked("source-control", "Default merge method"),
   sourceControlHosts: hidden("source-control", "Source control"),
   offeredSourceControlProviders: linked("source-control", "Source control hosts offered"),
-  sourceControlWritingStyle: linked("source-control", "Follow pull request templates"),
+  sourceControlWritingStyle: linked("source-control", "Commit and pull request writing"),
   sourceControlWriterModelSelection: linked("source-control", "Source control writer model"),
-  reviewGuidesEnabled: linked("source-control", "Review guides"),
+  reviewGuidesEnabled: linked("source-control", "Review guides (beta)"),
   reviewGuideModelSelection: linked("source-control", "Review guide model"),
   reviewGuideInstructions: linked("source-control", "Review guide instructions"),
 

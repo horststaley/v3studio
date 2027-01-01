@@ -4,6 +4,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
 import { STUDIO_PROJECT_FIELDS } from "@t3tools/contracts/studio";
 import { getBackgroundActivityPresetSettings } from "@t3tools/shared/backgroundActivitySettings";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@t3tools/shared/sidebarRowLayout";
 import { assert, describe, it } from "@effect/vitest";
@@ -345,7 +346,10 @@ describe("the app's settings", () => {
     Effect.gen(function* () {
       const read = JSON.stringify(yield* (yield* StudioSettings.StudioSettings).app);
       assert.include(read, `"title":"Background activity","value":"${profile}"`);
-      assert.include(read, `"title":"Git fetch interval","value":"${Duration.format(fetched)}"`);
+      assert.include(
+        read,
+        `"title":"Git fetch interval","value":"${Duration.toSeconds(fetched)} seconds"`,
+      );
     }).pipe(Effect.provide(layerWith(stored))),
   );
 
@@ -456,6 +460,17 @@ describe("the app's settings", () => {
       );
       assert.notInclude(read, SECRET);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("link to the secret providers only where the apps have their page", () =>
+    Effect.gen(function* () {
+      const read = Effect.gen(function* () {
+        return JSON.stringify(yield* (yield* StudioSettings.StudioSettings).app);
+      });
+      const on = layer.pipe(Layer.provide(FeatureFlags.layerTest({ secretProviders: true })));
+      assert.notInclude(yield* Effect.provide(read, layer), "Secret providers");
+      assert.include(yield* Effect.provide(read, on), '"title":"Secret providers"');
+    }),
   );
 });
 

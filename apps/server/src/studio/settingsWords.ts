@@ -16,6 +16,7 @@ import type {
   IdleCompactionMode,
   ResponseStreamingMode,
   ServerSettings,
+  SourceControlWritingStyleSettings,
 } from "@t3tools/contracts/settings";
 import type { SpeechModelUnloadTimeout } from "@t3tools/contracts/speech";
 import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
@@ -160,6 +161,9 @@ const VALUE_NAMES: Partial<Record<keyof ServerSettings, Readonly<Record<string, 
     min_15: "After 15 minutes",
     hour_1: "After 1 hour",
   } satisfies Record<SpeechModelUnloadTimeout, string>,
+  addProjectBaseDirectory: { unset: "~/" },
+  worktreesDirectory: { unset: "Default" },
+  branchNamePrefix: { unset: "No prefix" },
   environmentName: { unset: "The machine's name" },
   environmentIcon: {
     unset: "The one that fits the machine",
@@ -184,6 +188,12 @@ const BACKGROUND_PROFILES: Record<BackgroundActivityProfileSelection, string> = 
   performance: "Performance",
   "battery-saver": "Battery saver",
   custom: "Advanced",
+};
+
+const WRITING_STYLES: Record<SourceControlWritingStyleSettings["mode"], string> = {
+  repo_conventions: "Repository conventions",
+  conventional_commits: "Conventional Commits",
+  custom: "Custom instructions",
 };
 
 /** Whether two values of a setting mean the same, however each is written. */
@@ -212,14 +222,28 @@ export const sameMeaning = (key: string, one: unknown, other: unknown): boolean 
 export const appWords = (providers: Providers, key: string, value: unknown): string => {
   const names = VALUE_NAMES[key as keyof ServerSettings] ?? {};
   if (value === undefined || value === null || value === "") return names["unset"] ?? "None";
+  // The page names the graphics card, which the settings have only the id of.
+  if (key === "speechAcceleration" && String(value).startsWith("gpu:")) return "Selected GPU";
   if (typeof value === "string" && value !== "unset") return own(names, value) ?? value;
   if (key === "defaultSidebarRowLayout") return layoutWords(value);
   if (key === "backgroundActivity") {
     return BACKGROUND_PROFILES[(value as BackgroundActivitySettings).profile];
   }
+  if (key === "sourceControlWritingStyle") {
+    const { mode, customInstructions, followChangeRequestTemplates } =
+      value as SourceControlWritingStyleSettings;
+    return [
+      WRITING_STYLES[mode],
+      ...(mode === "custom" && customInstructions !== "" ? [customInstructions] : []),
+      `Follow pull request templates: ${followChangeRequestTemplates ? "On" : "Off"}`,
+    ].join(". ");
+  }
   if (key === "sidebarAutoSettleAfterDays") return value === 1 ? "1 day" : `${text(value)} days`;
   if (typeof value === "boolean") return value ? "On" : "Off";
-  if (Duration.isDuration(value)) return Duration.format(value);
+  if (Duration.isDuration(value)) {
+    const seconds = Duration.toSeconds(value);
+    return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+  }
   if (Predicate.hasProperty(value, "instanceId")) return modelWords(providers, value);
   if (Array.isArray(value)) return list(value.map(text));
   return text(value);

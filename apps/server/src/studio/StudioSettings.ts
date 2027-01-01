@@ -33,11 +33,13 @@ import {
   SIDEBAR_ROW_LAYOUT_FORM,
   sidebarRowLayoutProblem,
 } from "@t3tools/shared/sidebarRowLayout";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -164,6 +166,11 @@ const make = Effect.gen(function* () {
   const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const projects = yield* ProjectService.ProjectService;
+  // Off, as it is at first, the apps have no page of secret providers.
+  const secretsPage = Option.exists(
+    yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
+    (flags) => flags.secretProviders,
+  );
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // One change or Undo at a time: of two devices' Undo at once, the second finds it undone.
   const inTurn = (yield* Semaphore.make(1)).withPermits(1);
@@ -556,7 +563,7 @@ const make = Effect.gen(function* () {
       const { groups } = yield* workflowSettings.list;
       const pages = new Map<StudioPage | null, Array<Schema.Json>>();
       for (const [key, setting] of Object.entries(APP_SETTINGS)) {
-        if (setting === null) continue;
+        if (setting === null || (setting.page === "secrets" && !secretsPage)) continue;
         const value = current[key as keyof ServerSettings];
         const held = pages.get(setting.page) ?? [];
         pages.set(setting.page, held);
