@@ -795,11 +795,10 @@ const make = Effect.gen(function* () {
           }
           const before = entry.values[setting] ?? null;
           const after = given(field, value);
-          // Left empty, a setting can be what it would be anyway, which a card shows no change in.
-          const asEmpty =
-            (before === null || after === null) &&
-            fieldWords(known, field, before) === fieldWords(known, field, after);
-          if (asEmpty || sameMeaning(setting, before, after))
+          // A time left empty is the one its page names, so a card would show no change to that.
+          const full = (one: Schema.Json) =>
+            field.kind === "span" ? (one ?? field.empty ?? null) : one;
+          if (sameMeaning(setting, full(before), full(after)))
             return yield* fail(`${workflowTitle(field)} already is so.`);
           return {
             field: setting,

@@ -67,6 +67,8 @@ const LOOP: SettingsInput = {
   fields: {
     project: { kind: "choice", title: "Project", from: "projects", optional: true },
     builder: { kind: "model", title: "Builder" },
+    dispatch: { kind: "model", title: "Planner", optional: true },
+    dispatcher_model: { kind: "model", title: "Dispatcher", optional: true, empty: "Opus" },
     reviewers: { kind: "model-slots", title: "Reviewers", min: 2 },
     rounds: { kind: "number", title: "Review rounds", min: 1, max: 20, default: 3 },
     dispatcher: { kind: "switch", title: "Project dispatcher", default: true },
@@ -659,6 +661,8 @@ describe("a project's settings", () => {
       const asked: ReadonlyArray<readonly [string, Schema.Json]> = [
         ["project", null],
         ["builder", model("sonnet")],
+        ["dispatch", model("sonnet")],
+        ["dispatcher_model", model("sonnet")],
         ["prove_watch", "15 minutes"],
         ["rounds", 5],
         ["reviewers", [slot("one", "sonnet"), slot("two", "opus")]],
@@ -721,6 +725,12 @@ describe("a project's settings", () => {
       assert.deepEqual(yield* ask("prove_watch", "15 minutes"), [
         { field: "prove_watch", before: null, after: "15 minutes" },
       ]);
+      // Only the same value already is so: not one that is called the same, nor one that is none.
+      assert.deepEqual(yield* ask("dispatcher_model", model("opus")), [
+        { field: "dispatcher_model", before: null, after: model("opus") },
+      ]);
+      assert.include(yield* why("dispatch", {}), "is a model and its options");
+      assert.include(yield* why("prove_watch", ""), "is a length of time");
       // A model with its options in the older form is no model here, and is turned down in words.
       const older = { ...model("sonnet"), options: { effort: "high" } };
       assert.include(yield* why("builder", older), "is a model and its options");
