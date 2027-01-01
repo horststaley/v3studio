@@ -835,16 +835,17 @@ const timed = Effect.fn("timed")(function* (
   ms: number,
 ) {
   yield* onPage(sent.url);
-  const [took, watched] = yield* Effect.timed(
-    // A pause without its properties is read again before the owner hears of it.
-    aristotle.watch(ctx.config, sent.project, sent.task, ms, before).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced(shorter(RESEND, ctx.watch)),
-        times: 2,
-        until: (read) => read.state !== "paused" || read.unread !== true,
-      }),
-    ),
-  );
+  const look = Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms, before));
+  let [took, watched] = yield* look;
+  // A pause without its properties is read again before the owner hears of it. Like the rest of the
+  // pause, that is no time of the wait.
+  for (let again = 0; again < 2; again++) {
+    if (watched.state !== "paused" || watched.unread !== true) break;
+    yield* Effect.sleep(shorter(RESEND, ctx.watch));
+    const [more, read] = yield* look;
+    if (read.state !== "paused") took = Duration.sum(took, more);
+    watched = read;
+  }
   const read = { ...watched, waited: Duration.toMillis(took), given: ms };
   if (read.state === "ended") return read;
   if (read.state === "paused") {

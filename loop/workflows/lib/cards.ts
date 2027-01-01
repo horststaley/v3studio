@@ -692,6 +692,12 @@ export const proofPaused = (
     const choice = chosen(answer);
     return choice === undefined ? undefined : choice === WAIT ? "wait" : "without";
   };
+  const how =
+    asked.why === "budget"
+      ? "continue it on Aristotle's page once you have budget again"
+      : asked.credits === "some"
+        ? "continue it on Aristotle's page: there are credits now"
+        : "add credits if needed, then continue it on Aristotle's page";
   return Effect.map(
     T3.ask(name, {
       kind: "proofPaused",
@@ -715,7 +721,8 @@ export const proofPaused = (
         },
         {
           value: "Go on without the rest",
-          description: `Go on to the ${NEXT[asked.purpose]} ${asked.far === null ? "without what it found so far, which couldn't be read" : "with what it found so far"}. The run stays paused on Aristotle. If you continue it there later, it uses credits, but its result isn't read.`,
+          // The apps cut it after two lines, some 110 characters.
+          description: `Go on to the ${NEXT[asked.purpose]} ${asked.far === null ? "without" : "with"} what it found. Continuing the run later uses credits, but its result isn't read.`,
         },
       ],
       data: {
@@ -725,7 +732,7 @@ export const proofPaused = (
           "",
           asked.far ?? "How far it got couldn't be read.",
           "",
-          `To let it finish, ${asked.credits === "some" ? "continue it on Aristotle's page: there are credits now" : "add credits if needed, then continue it on Aristotle's page"}. This card goes away once it works again.`,
+          `To let it finish, ${how}. This card goes away once it works again.`,
         ].join("\n"),
       },
       ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),

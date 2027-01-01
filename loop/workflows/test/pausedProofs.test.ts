@@ -166,6 +166,13 @@ describe("a proof Aristotle pauses", () => {
       ].join("\n"),
     );
     expect(asked.links).toEqual([{ label: "The run on Aristotle", url: PAGE }]);
+    // The apps show two lines of each, and the end of the second says what it costs.
+    expect(asked.choiceDetails[1]!.description).toBe(
+      "Go on to the merge with what it found. Continuing the run later uses credits, but its result isn't read.",
+    );
+    for (const { description } of asked.choiceDetails) {
+      expect(description.length).toBeLessThanOrEqual(110);
+    }
     expect(comments(ended.world)).toEqual([
       expect.stringContaining("Aristotle proved 3, refuted 0 and left 0 unresolved"),
     ]);
@@ -205,7 +212,7 @@ describe("a proof Aristotle pauses", () => {
       "the owner's monthly budget",
       { summary: "Aristotle paused.", scope: "member" },
       /: your monthly credits are used up\. Go on/,
-      "You reached your monthly budget of Aristotle credits.",
+      "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or you get a new budget next month. Aristotle keeps what it did.\n\nSo far: 1 proved, 0 refuted and 2 still open.\n\nTo let it finish, continue it on Aristotle's page once you have budget again. This card",
     ],
     [
       "no reason it gives",
@@ -252,7 +259,7 @@ describe("a proof Aristotle pauses", () => {
     expect(pauseCards(ended)).toHaveLength(1);
     const asked = card(ended.world, PAUSED);
     expect(asked.data.body).toContain("How far it got couldn't be read.");
-    expect(asked.choiceDetails[1]!.description).toContain("without what it found so far");
+    expect(asked.choiceDetails[1]!.description).toContain("without what it found.");
     const told = asks
       ? ended.world.turns.find((turn) => turn.step === "build")!.prompt
       : card(ended.world, `merge/${H1}`).title;
@@ -403,19 +410,31 @@ describe("a proof Aristotle pauses", () => {
     expect(card(ended.world, `merge/${H1}`).title).toContain("still running");
   });
 
-  it("doesn't count the pause against the wait for a proof", async () => {
-    const ended = await runTicket(
-      scenario({
-        // Each look at the pause is a second apart, so it lasts well past the wait.
-        script: [{ ...pausing(noCredits(7)), hold: true, endOnWatch: 4 }],
-        prove: { wait: "4 seconds" },
-        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
-      }),
-    );
-    expect(ended.run.status).toBe("completed");
-    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
-    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
-  });
+  it.each([
+    // Each look at the pause is a second apart, so it lasts well past the wait.
+    ["", noCredits(7), 4, { wait: "4 seconds" }],
+    // Read twice more, 2 seconds apart, before the card: with the watch after it, past the wait.
+    [
+      ", nor the looks for its properties",
+      { ...noCredits(3), unreadFor: 2 },
+      5,
+      { wait: "5 seconds", watch: "2 seconds" },
+    ],
+  ] as const)(
+    "doesn't count the pause%s against the wait for a proof",
+    async (_, pause, endOnWatch, prove) => {
+      const ended = await runTicket(
+        scenario({
+          script: [{ ...pausing(pause), hold: true, endOnWatch }],
+          prove,
+          answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+      expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    },
+  );
 
   it("asks about a check before the build too, and builds with what it found", async () => {
     const ended = await runTicket(
