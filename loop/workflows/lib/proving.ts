@@ -455,8 +455,12 @@ const note = Effect.fn("note")(function* (
     const records = Option.getOrElse(all, (): Readonly<Record<string, ProofRecord>> => ({}));
     const before = records[job.at];
     const { why: _, ...last } = (change.sent === undefined ? before : undefined) ?? {};
+    // A step that comes to its send a second time was cut off before the first: nothing went then.
     const lost =
-      change.sent !== undefined && before?.state === "sending" && before.sent?.into !== undefined
+      change.sent !== undefined &&
+      before?.state === "sending" &&
+      before.sent?.into !== undefined &&
+      before.sent.step !== change.sent.step
         ? { into: before.sent.into, at: before.sent.at }
         : before?.lost;
     return {

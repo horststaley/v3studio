@@ -65,7 +65,7 @@ export interface Result {
   readonly summary: string;
   readonly url: string | null;
   readonly properties: ReadonlyArray<Property>;
-  /** What it asked and got no answer to; absent when that's nothing, or can't be told. */
+  /** What it asked and got no answer to; absent only when that can't be told. */
   readonly left?: ReadonlyArray<string> | undefined;
 }
 
