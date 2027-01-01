@@ -2,6 +2,7 @@
 // of its run: which faults are new, and the words for it. Pure, so the runs in `nights.ts` only journal
 // what these return.
 import type { Elsewhere } from "./aristotle.ts";
+import type { ListedRun } from "./github.ts";
 import { functionAt } from "./functionAt.ts";
 import { type Ended, NO_CREDITS, type Part, PARTS } from "./nightFile.ts";
 import { listing } from "./proof.ts";
@@ -344,14 +345,6 @@ export type Watch = typeof Watch.Type;
 export const tryOf = (run: { readonly id: number; readonly attempt: number }) =>
   `${run.id}.${run.attempt}`;
 
-interface Listed {
-  readonly id: number;
-  readonly attempt: number;
-  readonly done: boolean;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
 /**
  * What a look at `now` has to read: the first of the nights that ended since, and whether one is missing,
  * by when the last one started. The others wait for later looks, as each is compared with what those
@@ -360,7 +353,7 @@ interface Listed {
  */
 export const lookedAt = (
   before: Watch | undefined,
-  runs: ReadonlyArray<Listed> | undefined,
+  runs: ReadonlyArray<ListedRun> | undefined,
   now: number,
   /** Why none would have come, as GitHub says now. */
   why: string,
@@ -368,7 +361,7 @@ export const lookedAt = (
   { on = true, reading = false } = {},
 ): {
   readonly next: Watch;
-  readonly ended: Listed | undefined;
+  readonly ended: ListedRun | undefined;
   /** When the last one started, and from when this one was waited for, which tells one miss from another. */
   readonly missing: { readonly last: number; readonly waits: number } | null;
 } => {
