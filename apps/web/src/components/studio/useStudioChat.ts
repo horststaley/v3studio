@@ -32,7 +32,7 @@ export function useStudioChat() {
   // The first time, the server starts the chat's agent, which takes a few seconds.
   const [opening, setOpening] = useState<EnvironmentId | null>(null);
   const open = async (environmentId: EnvironmentId) => {
-    const from = router.state.location.pathname;
+    const from = router.state.location.href;
     setOpening(environmentId);
     const result = await openStudio({ environmentId, input: {} });
     if (result._tag === "Success") {
@@ -41,7 +41,7 @@ export function useStudioChat() {
       await waitForThreadShell(thread);
       setOpening(null);
       // Someone who went elsewhere meanwhile stays there.
-      if (router.state.location.pathname !== from) return;
+      if (router.state.location.href !== from) return;
       void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
       return;
     }

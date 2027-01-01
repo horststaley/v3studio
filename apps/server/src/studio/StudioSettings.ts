@@ -795,7 +795,11 @@ const make = Effect.gen(function* () {
           }
           const before = entry.values[setting] ?? null;
           const after = given(field, value);
-          if (sameMeaning(setting, before, after))
+          // Left empty, a setting can be what it would be anyway, which a card shows no change in.
+          const asEmpty =
+            (before === null || after === null) &&
+            fieldWords(known, field, before) === fieldWords(known, field, after);
+          if (asEmpty || sameMeaning(setting, before, after))
             return yield* fail(`${workflowTitle(field)} already is so.`);
           return {
             field: setting,

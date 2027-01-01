@@ -81,6 +81,7 @@ const LOOP: SettingsInput = {
     },
     dispatcher_weekly_time: { kind: "text", title: "Report time", default: "09:00" },
     dispatcher_zone: { kind: "text", title: "Time zone", default: "UTC" },
+    prove_watch: { kind: "span", title: "Watch a proof for", optional: true, empty: "5 minutes" },
     merge_method: {
       kind: "choice",
       title: "Merge method",
@@ -658,6 +659,7 @@ describe("a project's settings", () => {
       const asked: ReadonlyArray<readonly [string, Schema.Json]> = [
         ["project", null],
         ["builder", model("sonnet")],
+        ["prove_watch", "15 minutes"],
         ["rounds", 5],
         ["reviewers", [slot("one", "sonnet"), slot("two", "opus")]],
         ["merge_method", "merge"],
@@ -714,6 +716,14 @@ describe("a project's settings", () => {
       assert.include(yield* why("rounds", 3), "already is so");
       // Left empty it would be its default, which is what the card has to say.
       assert.include(yield* why("rounds", null), "already is so");
+      assert.include(yield* why("prove_watch", null), "already is so");
+      assert.include(yield* why("prove_watch", "5 minutes"), "already is so");
+      assert.deepEqual(yield* ask("prove_watch", "15 minutes"), [
+        { field: "prove_watch", before: null, after: "15 minutes" },
+      ]);
+      // A model with its options in the older form is no model here, and is turned down in words.
+      const older = { ...model("sonnet"), options: { effort: "high" } };
+      assert.include(yield* why("builder", older), "is a model and its options");
       assert.include(yield* why("rounds", 50), "at most 20");
       assert.include(yield* why("dispatcher_digest", true), "needs no card");
       assert.include(yield* why("merge_method", "merge"), "can't be changed from this chat");
