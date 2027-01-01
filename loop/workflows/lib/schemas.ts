@@ -78,6 +78,11 @@ export const Gate = Schema.Struct({
   /** The audit record the warden made, which its `loop/gate` status names. */
   seq: Schema.NullOr(Schema.Number),
   reasons: Schema.Array(Schema.String),
+  /**
+   * All that stops it is that the owner's answer came from a device the warden takes none from.
+   * Absent otherwise, and from a warden or a run from before it was told apart.
+   */
+  unlisted: Schema.optional(Schema.Literal(true)),
 });
 export type Gate = typeof Gate.Type;
 
@@ -139,6 +144,8 @@ export const Landed = Schema.Union([
     outcome: Schema.Literal("refused"),
     why: Schema.String,
     gate: Schema.optional(Schema.Literal(true)),
+    /** As the gate's. */
+    unlisted: Schema.optional(Schema.Literal(true)),
   }),
 ]);
 export type Landed = typeof Landed.Type;

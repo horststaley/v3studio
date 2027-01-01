@@ -101,6 +101,10 @@ pub struct Reply {
     /// has it, and that one has no box's session.
     #[serde(rename = "session", skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<String>,
+    /// All that stops a refused `gate` is that the owner's answer came from a session that isn't
+    /// confirmed, so the run may ask again. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted_device: bool,
     /// The owner's Yes to the use of a login, for an allowed `login`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login: Option<Yes>,
@@ -166,6 +170,7 @@ impl Reply {
             session: None,
             settings: None,
             confirmed: None,
+            unlisted_device: false,
             login: None,
         }
     }
@@ -489,7 +494,10 @@ impl Warden {
         });
         record.reasons = decision.reasons;
         if !decision.allow {
-            return self.record(record);
+            let mut reply = self.record(record);
+            // Unrecorded, the refusal is the log's.
+            reply.unlisted_device = decision.unlisted_device && reply.seq.is_some();
+            return reply;
         }
         let mut refusal = record.clone();
         record.decision = Verdict::Allow;
@@ -615,7 +623,7 @@ impl Warden {
         let answer = match owner_answer(&step, "permit", &outside.config.confirmed_sessions) {
             Ok(answer) => answer,
             Err(why) => {
-                record.reasons = vec![clip(&why, MAX_REASON)];
+                record.reasons = vec![clip(&String::from(why), MAX_REASON)];
                 return self.record(record);
             }
         };

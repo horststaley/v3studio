@@ -359,6 +359,9 @@ const approvedBy = (reviewers: number) =>
  */
 export const gateOutcome = (asked: boolean, reviewers: number) => (gated: Gate) => {
   if (gated.allow) return "Cleared to merge";
+  if (gated.unlisted === true) {
+    return "Not merged: your answer came from a device V3 Studio doesn't take merges from";
+  }
   const read = conditionsOf(gated.reasons);
   if (read === null) return "Not merged: the server couldn't check it";
   const merge = read.get("merge") ?? null;
@@ -394,6 +397,10 @@ export const gateRefusal = (gated: Gate) => {
   const [text, points] = typeof read === "string" ? [read, []] : [read.text, read.points];
   return [text.replace(/^Not merged: /, ""), ...points].join(". ");
 };
+
+/** Why the merge question is asked again: `device` is what V3 Studio calls the one it was answered on. */
+export const unlistedDevice = (device: string | undefined) =>
+  `Your answer came from ${device === undefined ? "a device" : `“${device}”, a device`} V3 Studio doesn't take merges from. Answer on one it knows, such as your iPhone.`;
 
 /** Whether the head's screens were seen, with a line for each reviewer. */
 export const picturesOutcome = (checked: PicturesCheck) =>

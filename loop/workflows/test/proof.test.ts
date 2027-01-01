@@ -2116,7 +2116,7 @@ const withoutProofs = () => {
     [/\n {6}spec,\n {6}proves: [^\n]*/, ""],
     [/\n {14}spec,/, ""],
     [/\n {2}yield\* proving\.leaveTurns\([^\n]*/, ""],
-    [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
+    [/proving\.mergeWhy\(proofs, head, reason\)/, "reason"],
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
     [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
     [
