@@ -86,6 +86,8 @@ describe("how a night finds what changed", () => {
     readonly at: "first" | "second" | "third" | "gone";
     readonly conclusion: string;
     readonly title?: string;
+    /** When it was made; days apart by default, all after the second commit. */
+    readonly on?: string;
   }
   /** A repository of three commits, the first two days old, and the step's run on the last one. */
   const find = (past: ReadonlyArray<Past>, event = "schedule", since = "", young = false) => {
@@ -130,11 +132,11 @@ describe("how a night finds what changed", () => {
       "aside",
       "HEAD^{tree}",
     );
-    const listed = past.map(({ at, conclusion, title = "Aristotle nightly" }, index) => ({
+    const listed = past.map(({ at, conclusion, on, title = "Aristotle nightly" }, index) => ({
       conclusion,
       headSha: commits[at],
       url: `https://github.test/runs/${index}`,
-      createdAt: new Date(Date.UTC(2026, 0, 9 - index)).toISOString(),
+      createdAt: on ?? new Date(Date.UTC(2026, 0, 9 - index)).toISOString(),
       displayTitle: title,
     }));
     NodeFS.writeFileSync(NodePath.join(folder, "runs.json"), JSON.stringify(listed));
@@ -176,8 +178,17 @@ done
       [failed("second"), passed("first")],
       "base=first",
     ],
-    ["the past day, when none has passed", [failed("first")], "base=second"],
-    ["the past day, when main was rewritten", [passed("gone")], "base=second"],
+    ["the day before the first night, when none has passed", [failed("first")], "base=second"],
+    [
+      "that day also once later nights failed, so what the first one found stays in",
+      [failed("second"), { ...failed("second"), on: "2026-01-02T12:00:00Z" }],
+      "base=first",
+    ],
+    [
+      "the day before the last that passed, when main was rewritten",
+      [passed("gone")],
+      "base=second",
+    ],
     ["no pass of a review from a chosen commit", [chosen, passed("first")], "base=first"],
     ["nothing, with no commit since one that passed", [passed("third")], "skip=true"],
   ] as const)("compares with %s", (_, past, found) => {
@@ -195,7 +206,7 @@ done
 
   it.each([
     ["a commit that isn't in main's history", "aside", false, "isn't in the history of main."],
-    ["no pass and no commit older than a day", "", true, "No commit is older than a day"],
+    ["no night yet and no commit older than a day", "", true, "No commit is older than "],
   ])("is red, and says so, with %s", (_, since, young, says) => {
     const ran = find([], "workflow_dispatch", since, young);
     expect([ran.code, ran.found]).toEqual([1, null]);

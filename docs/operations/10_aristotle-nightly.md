@@ -93,12 +93,12 @@ jobs:
           SINCE: ${{ inputs.since }}
         run: |
           workflow="${GITHUB_WORKFLOW_REF%%@refs/*}"
-          # This workflow's finished runs on this branch, newest first: "<conclusion> <commit> <url>".
+          # This workflow's finished runs on this branch, newest first: "<conclusion> <commit> <url> <start>".
           # Not those from a chosen commit: they may have left out code that no night has passed.
           runs() {
             gh run list --repo "$GITHUB_REPOSITORY" --workflow "${workflow##*/}" --branch "$GITHUB_REF_NAME" \
               --limit 100 --json conclusion,headSha,url,createdAt,displayTitle "$@" \
-              --jq 'map(select(.displayTitle == "Aristotle nightly")) | sort_by(.createdAt) | reverse | .[] | "\(.conclusion) \(.headSha) \(.url)"'
+              --jq 'map(select(.displayTitle == "Aristotle nightly")) | sort_by(.createdAt) | reverse | .[] | "\(.conclusion) \(.headSha) \(.url) \(.createdAt)"'
           }
           if [ -n "$SINCE" ]; then
             base=$(git rev-parse --verify "$SINCE^{commit}")
@@ -109,7 +109,7 @@ jobs:
             fi
           else
             finished=$(runs --status completed)
-            read -r conclusion commit url <<< "$(grep -m1 -E '^(success|failure) ' <<< "$finished" || true)" || true
+            read -r conclusion commit url _ <<< "$(grep -m1 -E '^(success|failure) ' <<< "$finished" || true)" || true
             if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$commit" = "$GITHUB_SHA" ]; then
               if [ "$conclusion" = failure ]; then
                 echo "::error::No new commits since $url failed. Run the workflow by hand to review again."
@@ -120,13 +120,21 @@ jobs:
               exit 0
             fi
             passed=$(runs --status success)
-            read -r _ base _ <<< "$passed" || true
-            if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD; then
-              # No night has passed yet, or main was rewritten: review the past day.
-              base=$(git rev-list -1 --before="24 hours ago" HEAD)
+            read -r _ base _ start <<< "$passed" || true
+            if [ -z "$base" ]; then
+              # No night has passed yet: from where the first night began, a day before it started, as nothing it
+              # covered has passed. With no night yet, the past day.
+              read -r _ _ _ start <<< "$(tail -n 1 <<< "$finished")" || true
+              start=$(date -u -d "${start:-now} 24 hours ago" +%FT%TZ)
+            elif ! git merge-base --is-ancestor "$base" HEAD; then
+              # Main was rewritten: from main as it stood when the last night that passed started.
+              base=
+            fi
+            if [ -z "$base" ]; then
+              base=$(git rev-list -1 --before="$start" HEAD)
               # From the first commit, the review would leave out that commit's code, and pass.
               if [ -z "$base" ]; then
-                echo "::error::No commit is older than a day, so the past day can't be reviewed."
+                echo "::error::No commit is older than $start, where the review would start."
                 exit 1
               fi
             fi
