@@ -301,7 +301,7 @@ describe("a dispatcher's look at its project's proofs", () => {
       { state: "ended", found: "1 refuted", properties: [{ name: "pop_in_bounds" }] },
       {
         state: "ended",
-        why: "it doesn't count for this version: it holds another version of src/ring.h; a later proof went into its Aristotle project since, so what its properties state is as they read now",
+        why: "it doesn't count for this version: it holds another version of src/ring.h; a later proof went into its Aristotle project since, so what its properties state is as they read now; a property given without its words reads otherwise on Aristotle by now",
         found: "2 proved",
       },
     ]);
@@ -444,6 +444,20 @@ describe("a dispatcher's look at its project's proofs", () => {
         { state: "ended", why, questions: ["May head start at 8?"] },
       ]);
     }
+    // No later proof is on record, yet the property changed, as by hand.
+    const [changed] = await look(
+      ([on], [marks]) => ({
+        "project-1": { "run-1": { "proof/1": ended(on, [{ id: marks![0]!.id, mark: "old" }]) } },
+      }),
+      [{ runId: "run-1" }],
+      [{ result: RESULT }],
+    );
+    expect(given(changed).proofs).toMatchObject([
+      { why: "a property given without its words reads otherwise on Aristotle by now" },
+    ]);
+    expect(given(changed).proofs[0]!["properties"]).toEqual([
+      { name: "push_in_bounds", result: "proved" },
+    ]);
   });
 
   it("gives the latest ten in brief, and all of one run's", async () => {

@@ -72,6 +72,7 @@ const UNLISTED = "Aristotle didn't say just now whether it has open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
 const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
+const REWORDED = "a property given without its words reads otherwise on Aristotle by now";
 
 type Kept = ProofRecord & { readonly runId: string };
 
@@ -156,14 +157,16 @@ const shown = Effect.fn("shown")(function* (
       ? null
       : yield* aristotle.statedNow(config, on.project);
   const states = new Map(stated?.map((each) => [`${each.id} ${each.mark}`, each.states]));
+  // Only while a property reads as it did are the words there now surely its own.
+  const worded = result?.properties.map(({ id, mark }) => states.has(`${id} ${mark}`)) ?? [];
   const why = [
     stands.why,
     open && seen === null && record.state === "ended" && record.result?.status !== "PAUSED"
       ? REOPENED
       : undefined,
     unread ? (followed ? MIXED : UNREAD) : undefined,
-    followed && seen === null && states.size > 0 ? RESTATED : undefined,
-    whole && stated === null && (result?.properties.length ?? 0) > 0 ? UNWORDED : undefined,
+    followed && seen === null && worded.includes(true) ? RESTATED : undefined,
+    whole && worded.includes(false) ? (stated === null ? UNWORDED : REWORDED) : undefined,
     seen?.unlisted === true ? UNLISTED : undefined,
   ]
     .filter((each) => each !== undefined)
