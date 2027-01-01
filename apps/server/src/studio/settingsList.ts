@@ -117,7 +117,7 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   mcpServers: hidden("tools", "MCP servers"),
   codexMcpToolApprovals: hidden("tools", "MCP tool approvals"),
   eagerMcpServers: hidden("tools", "MCP servers that start with every session"),
-  dismissedMcpSignIns: hidden(null, "MCP sign-in notices"),
+  dismissedMcpSignIns: hidden(null, "MCP sign-in notices turned off with Don't ask again"),
   disabledAgentMcpServers: hidden("tools", "MCP servers turned off"),
   disabledSkills: linked(null, "Skills turned off"),
 

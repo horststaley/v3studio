@@ -3209,11 +3209,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
   ) {
     const previous = runs.findLast((run) => run.status === "completed");
-    const dispatches = isStandingRole(thread.workflowRun?.role);
+    const standing = isStandingRole(thread.workflowRun?.role);
     if (
       (message.scheduledTaskId === undefined &&
         message.idleCompaction === undefined &&
-        !dispatches) ||
+        !standing) ||
       previous === undefined ||
       previous.completedAt === null ||
       runs.some(isActiveRun)
@@ -3228,10 +3228,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.unsettledAt != null &&
         DateTime.isLessThanOrEqualTo(previous.completedAt, thread.unsettledAt));
     if (putAway) return thread;
-    // Only a check, an idle compaction or a dispatcher's run can end quiet: no other needs a read.
+    // Only a check, an idle compaction or a standing thread's run can end quiet: no other needs a read.
     const prompt = messages.find((candidate) => candidate.id === previous.userMessageId);
     if (
-      !dispatches &&
+      !standing &&
       prompt !== undefined &&
       prompt.scheduledTaskId === undefined &&
       idleCompactionOf(prompt) === undefined

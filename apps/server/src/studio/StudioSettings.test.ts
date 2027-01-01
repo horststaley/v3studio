@@ -267,7 +267,9 @@ describe("the app's settings", () => {
         const error = yield* studio.change({ setting: key, value: true }).pipe(Effect.flip);
         if (setting !== null) {
           const where =
-            setting.page === null ? "on no page" : `(/settings/${setting.page}?machine=env-1)`;
+            setting.page === null
+              ? "on no settings page"
+              : `(/settings/${setting.page}?machine=env-1)`;
           assert.include(error.message, where, key);
         }
       }

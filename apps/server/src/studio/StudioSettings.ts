@@ -355,7 +355,7 @@ const make = Effect.gen(function* () {
         setting.way,
         setting.title,
         setting.page === null
-          ? "on no page, only in the server's settings file"
+          ? "on no settings page, but in the server's settings file"
           : link(setting.page, setting.title),
       );
     }
