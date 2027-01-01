@@ -748,30 +748,38 @@ export const ticket = workflow(
       }
     });
 
-    // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
-    const askedHeads = new Set<string>();
+    // How often each head was asked about, as a question's name is used once in a run, and the
+    // device its last Merge came from.
+    const askedHeads = new Map<string, { asking: number; device?: string | undefined }>();
     /**
-     * Asks the owner whether to merge `head`, once a head: null once they say merge, what to
-     * change when they send it back, and otherwise the run stops. `changed` when the ticket did
-     * since the reviews, before anything was asked.
+     * Asks the owner whether to merge `head`, once a head, and again only after an answer from a
+     * device the warden takes none from: null once they say merge, what to change when they send it
+     * back, and otherwise the run stops. `changed` when the ticket did since the reviews, before
+     * anything was asked.
      */
     const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
-      if (yield* ticketChanged(`ticket/${round}/merge`, round, { approved: false })) {
+      const asking = (askedHeads.get(head)?.asking ?? 0) + 1;
+      const look = `ticket/${round}/merge${asking === 1 ? "" : `/${asking}`}`;
+      if (yield* ticketChanged(look, round, { approved: false })) {
         return "changed" as const;
       }
-      askedHeads.add(head);
+      askedHeads.set(head, { asking });
       const answer = yield* cards.merge(
         {
           pr,
           base: p.base,
           head,
+          asking,
           ticket: facts.displayKey,
           why,
           note: words.mergeNote(small, ticketText.changes !== undefined),
           links: proving.mergeLinks(proofs, head),
           timeout: span(p.timeouts.question),
         },
-        { title: "Asks you whether to merge", group: words.round(round) },
+        {
+          title: asking === 1 ? "Asks you whether to merge" : "Asks you again whether to merge",
+          group: words.round(round),
+        },
       );
       if (answer === "unaskable") {
         return yield* stopWith(
@@ -786,7 +794,9 @@ export const ticket = workflow(
           `merge/${round}`,
         );
       }
-      return answer === "merge" ? null : answer;
+      if ("sentBack" in answer) return answer;
+      askedHeads.set(head, { asking, device: answer.device });
+      return null;
     });
     /**
      * Whether the head's screens were seen, for a project that names its screens: why the owner
@@ -907,6 +917,7 @@ export const ticket = workflow(
         // The warden's own lines stay in the step's result, behind "Show details".
         let why = words.gateRefusal(gated);
         let refusedByGate = !gated.allow;
+        let unlisted = gated.unlisted === true;
         if (gated.allow && gated.seq !== null) {
           const landed = yield* step(
             `land/${round}/${attempt}`,
@@ -973,6 +984,7 @@ export const ticket = workflow(
           } else {
             why = landed.why;
             refusedByGate = "gate" in landed;
+            unlisted = "unlisted" in landed;
           }
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
@@ -980,14 +992,15 @@ export const ticket = workflow(
         if ((yield* recheck(`recheck/${round}/${attempt}`, round, head)) === "moved") {
           return "moved" as const;
         }
-        if (refusedByGate && !askedHeads.has(head)) {
-          // The owner's answer to the merge question for this head stands in for a permit.
-          const back = yield* askMerge(
-            round,
-            head,
-            proving.mergeWhy(proofs, head, "The gate needs your answer."),
-            small,
-          );
+        const asked = askedHeads.get(head);
+        if (refusedByGate && (asked === undefined || unlisted)) {
+          // The owner's answer to the merge question for this head stands in for a permit. One from
+          // a device the warden takes none from never will, so it's asked again under a new name.
+          const reason =
+            asked === undefined
+              ? "The gate needs your answer."
+              : words.unlistedDevice(asked.device);
+          const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, reason), small);
           if (back !== null) return back;
           continue;
         }
@@ -1055,7 +1068,7 @@ export const ticket = workflow(
         wanted = said.text;
       }
       // A Merge they gave an earlier head was for before this: a push back to it isn't what they want.
-      for (const earlier of askedHeads) returned.add(earlier);
+      for (const earlier of askedHeads.keys()) returned.add(earlier);
       budget++;
       last = `You sent it back: ${wanted}`;
       // The points so far were about the version before what the owner asked for.

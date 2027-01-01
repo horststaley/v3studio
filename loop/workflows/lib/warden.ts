@@ -16,6 +16,7 @@ interface Reply {
   readonly seq?: number;
   readonly holds?: ReadonlyArray<unknown>;
   readonly settings?: unknown;
+  readonly unlisted_device?: unknown;
 }
 
 /** What the warden's config holds that is safe to show, as its `settings` request answers. */
@@ -152,6 +153,9 @@ export const gate = (
           allow: reply.decision === "allow",
           seq: typeof reply.seq === "number" ? reply.seq : null,
           reasons: reply.reasons,
+          ...(reply.decision === "deny" && reply.unlisted_device === true
+            ? { unlisted: true as const }
+            : {}),
         }),
   );
 
