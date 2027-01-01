@@ -148,12 +148,12 @@ describe("a proof Aristotle pauses", () => {
     expect(pauseCards(ended).map((step) => step.name)).toEqual(["proof/1/paused/1"]);
     const asked = card(ended.world, PAUSED);
     expect(asked.title).toMatch(
-      /^Aristotle paused [A-Z]+-\d+'s proof: the credits are used up\. Go on waiting for it\?$/,
+      /^Aristotle paused [A-Z]+-\d+'s proof: the credits were used up\. Go on waiting for it\?$/,
     );
     expect(asked.choices).toEqual([WAIT, WITHOUT]);
     expect(asked.data.body).toBe(
       [
-        "Your organization's Aristotle credits are used up. Aristotle keeps what it did.",
+        "Your organization's Aristotle credits were used up. Aristotle keeps what it did.",
         "",
         "So far: 1 proved, 0 refuted and 2 still open.",
         "",
@@ -249,34 +249,40 @@ describe("a proof Aristotle pauses", () => {
         .filter(({ name }) => PAUSED.test(name))
         .map(({ request }) => (request as { title: string }).title),
     ).toEqual([
-      expect.stringContaining("the credits are used up"),
+      expect.stringContaining("the credits were used up"),
       expect.stringContaining("at a credit check-in"),
     ]);
   });
 
-  it("asks again about the same pause once there are credits to continue it with", async () => {
-    const ended = await runTicket(
-      scenario({
-        script: [pausing(noCredits(FOR_GOOD))],
-        // At the yes, at the pause, and then while it waits.
-        aristotle: { credits: [1000, 0, 0, "unread", 50] },
-        answer: (name, world) =>
-          !PAUSED.test(name)
-            ? undefined
-            : world.answered.some((each) => PAUSED.test(each.name))
-              ? WITHOUT
-              : WAIT,
-      }),
-    );
-    expect(ended.run.status).toBe("completed");
-    const bodies = ended.world.answered
-      .filter(({ name }) => PAUSED.test(name))
-      .map(({ request }) => (request as { data: { body: string } }).data.body);
-    expect(bodies).toEqual([
-      expect.stringContaining("add credits if needed, then continue it"),
-      expect.stringContaining("continue it on Aristotle's page: there are credits again"),
-    ]);
-  });
+  it.each([
+    ["for credits", NO_CREDITS],
+    ["without saying why", ""],
+  ])(
+    "asks again about a pause %s once there are credits to continue it with",
+    async (_, summary) => {
+      const ended = await runTicket(
+        scenario({
+          script: [pausing({ looks: FOR_GOOD, summary, properties: HALF })],
+          // At the yes, at the pause, and then while it waits.
+          aristotle: { credits: [1000, 0, 0, "unread", 50] },
+          answer: (name, world) =>
+            !PAUSED.test(name)
+              ? undefined
+              : world.answered.some((each) => PAUSED.test(each.name))
+                ? WITHOUT
+                : WAIT,
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      const bodies = ended.world.answered
+        .filter(({ name }) => PAUSED.test(name))
+        .map(({ request }) => (request as { data: { body: string } }).data.body);
+      expect(bodies).toEqual([
+        expect.stringContaining("add credits if needed, then continue it"),
+        expect.stringContaining("continue it on Aristotle's page: there are credits now"),
+      ]);
+    },
+  );
 
   it("doesn't count the pause against the wait for a proof", async () => {
     const ended = await runTicket(
@@ -303,7 +309,7 @@ describe("a proof Aristotle pauses", () => {
     expect(ended.run.status).toBe("completed");
     expect(pauseCards(ended).map((step) => step.name)).toEqual(["spec/paused/1"]);
     const asked = card(ended.world, PAUSED);
-    expect(asked.title).toContain("'s check before the build: the credits are used up");
+    expect(asked.title).toContain("'s check before the build: the credits were used up");
     expect(asked.choiceDetails[1]!.description).toMatch(/^Go on to the build with/);
     const build = ended.world.turns.find((turn) => turn.step === "build")!.prompt;
     expect(build).toContain("ring_push_in_bounds");

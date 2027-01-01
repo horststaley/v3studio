@@ -309,7 +309,7 @@ export const ProofMissing = Schema.NullOr(
       /** Aristotle never said, at the last look, what the project holds. */
       unread: Schema.Boolean,
       /** Whether the proof still worked at the last look, and its page if that gave it. */
-      stands: Schema.Literals(["working", "ended", "unknown"]),
+      stands: Schema.Literals(["working", "ended", "paused", "unknown"]),
       url: Schema.NullOr(Schema.String),
     }),
   ]),
@@ -375,7 +375,7 @@ export const ProofWatched = Schema.Union([
     state: Schema.Literal("paused"),
     result: ProofResult,
     why: Schema.NullOr(Schema.Literals(["credits", "budget", "check-in"])),
-    /** Whether any credits were left, where it paused for them and Aristotle said. */
+    /** Whether any credits were left, where Aristotle said and they can be what it waits for. */
     credits: CreditsLeft,
     ...watchedFor,
   }),

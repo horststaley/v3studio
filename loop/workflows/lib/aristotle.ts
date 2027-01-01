@@ -102,8 +102,8 @@ export type Watched =
   /** `url`, the project's page, where the CLI printed it. */
   | { readonly state: "running"; readonly url?: string };
 
-/** Whether a task works or has ended; `unknown` when the CLI doesn't tell. */
-export type Stands = "working" | "ended" | "unknown";
+/** Whether a task works, is paused or has ended; `unknown` when the CLI doesn't tell. */
+export type Stands = "working" | "ended" | "paused" | "unknown";
 
 /** The statuses a task stops at: `PAUSED` waits for its owner, which the loop never is. */
 export const ENDED = new Set([
@@ -938,7 +938,7 @@ const standOf = (
   reply: Record<string, unknown> | undefined,
   before: Before | undefined,
   asks = true,
-): Stands | "paused" => {
+): Stands => {
   const task = field(reply, "task");
   const status = text(field(task, "status"));
   if (WORKING.has(status)) return "working";
@@ -981,6 +981,7 @@ export const standsNow = (
     if (!ENDED.has(status) || (since !== undefined && !newer(updated, since.updated))) {
       return { stands: "unknown", url };
     }
+    if (status === "PAUSED") return { stands: "paused", url };
     // The CLI also says a conversation project's task completed when it stopped for an answer. This
     // look doesn't tell its properties from the earlier proofs', so an open question decides.
     const conversation =

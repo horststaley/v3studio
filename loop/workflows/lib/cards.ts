@@ -649,7 +649,7 @@ export const proofLate = (
 
 /** Why a proof is paused, as its card's title says it, and then its body. */
 const PAUSED: Readonly<Record<NonNullable<Pause>, readonly [string, string]>> = {
-  credits: [": the credits are used up", "Your organization's Aristotle credits are used up."],
+  credits: [": the credits were used up", "Your organization's Aristotle credits were used up."],
   budget: [
     ": your monthly credits are used up",
     "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or a new one starts next month.",
@@ -671,7 +671,7 @@ export const proofPaused = (
     readonly purpose: Purpose;
     readonly ticket: string;
     readonly why: Pause;
-    /** Whether there are credits now, if it paused for them and Aristotle said. */
+    /** Whether there are credits now, if Aristotle said and they can be what it waits for. */
     readonly credits: "some" | "none" | null;
     /** How far it got. */
     readonly far: string;
@@ -720,7 +720,7 @@ export const proofPaused = (
           "",
           asked.far,
           "",
-          `To let it finish, ${asked.credits === "some" ? "continue it on Aristotle's page: there are credits again" : "add credits if needed, then continue it on Aristotle's page"}. This card goes away once it works again.`,
+          `To let it finish, ${asked.credits === "some" ? "continue it on Aristotle's page: there are credits now" : "add credits if needed, then continue it on Aristotle's page"}. This card goes away once it works again.`,
         ].join("\n"),
       },
       ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),

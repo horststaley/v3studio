@@ -1622,6 +1622,16 @@ describe("proving a PR with Aristotle", () => {
         "That run had ended by the last look.",
       ],
       [
+        "Aristotle paused",
+        {
+          second: {
+            ...proved(),
+            pauses: [{ looks: 1000, summary: "Aristotle paused.", properties: [] }],
+          },
+        },
+        "That run was paused on Aristotle at the last look.",
+      ],
+      [
         // It reads COMPLETE, over the first proof's settled properties.
         "stopped for an answer",
         {

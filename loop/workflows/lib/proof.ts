@@ -557,7 +557,9 @@ export const standsLine = (stands: Stands) =>
     ? "That run was still working at the last look."
     : stands === "ended"
       ? "That run had ended by the last look."
-      : "Aristotle didn't say whether that run is still working.";
+      : stands === "paused"
+        ? "That run was paused on Aristotle at the last look."
+        : "Aristotle didn't say whether that run is still working.";
 
 /** What the check of a head's files on Aristotle came to. */
 export const confirmedOutcome = (missing: typeof ProofMissing.Type) =>

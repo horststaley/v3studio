@@ -826,7 +826,7 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "ended") return read;
   if (read.state === "paused") {
     yield* onPage(read.result.url);
-    const credits = read.why === "credits" ? yield* aristotle.creditsLeft(ctx.config) : null;
+    const credits = read.why === "budget" ? null : yield* aristotle.creditsLeft(ctx.config);
     return { ...read, credits };
   }
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);

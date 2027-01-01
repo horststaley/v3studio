@@ -229,7 +229,7 @@ maintainer could get wrong:
   `download --artifact` reading them back). Aristotle can take minutes to show files sent to a
   project that goes again, so the run looks again for about 10 minutes before it says they aren't
   there, and takes an older version, a missing file and no answer alike until then. A proof without
-  them is reported, not watched, and the merge question says whether it still worked.
+  them is reported, not watched, and the merge question says whether it still worked or was paused.
 - A restart never sends twice: the run notes a send before it goes, and a send run again looks
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
