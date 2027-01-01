@@ -638,9 +638,13 @@ const nightly = ({ faults, all, first, unsure }: NonNullable<WakeEvent["night"]>
   [
     ` refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
     unsure
-      ? " It was cut short before Aristotle checked them, so each is only a claim, which may be wrong."
+      ? ` It was cut short before Aristotle checked ${all === 1 ? "it, so it" : "them, so each"} is only a claim, which may be wrong.`
       : "",
-    faults.length === all ? "" : ` Here are ${first} to ${first + faults.length - 1}.`,
+    faults.length === all
+      ? ""
+      : faults.length === 1
+        ? ` Here is number ${first}.`
+        : ` Here are ${first} to ${first + faults.length - 1}.`,
     ...faults.map(
       ({ name, at, states, why, before, near }, index) =>
         ` (${first + index}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,

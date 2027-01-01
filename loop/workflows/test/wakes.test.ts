@@ -34,6 +34,20 @@ const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => 
 const busy = { now: false, number: 2, ready: [] };
 
 describe("waking a project's dispatcher", () => {
+  it("speaks of one fault of a night as one", () => {
+    const fault = { name: "a", at: null, states: "", why: "", before: [], near: "file" } as const;
+    const says = (all: number, first: number) => {
+      const night = { all, first, unsure: true, faults: [fault] };
+      const event = { id: "n", kind: "night", runId: null, title: "n", detail: null } as const;
+      const events = [{ ...event, status: null, pauses: 0, night }];
+      return wakeText("example", events, { going: 0, number: 1 });
+    };
+    expect(says(1, 1)).toContain("checked it, so it is only a claim, which may be wrong. (1) ");
+    expect(says(11, 11)).toContain(
+      "so each is only a claim, which may be wrong. Here is number 11. (11) ",
+    );
+  });
+
   it("keeps the longest faults of a night within what the server takes, and tells them all", () => {
     const long = '"'.repeat(1000);
     const fault = { name: long, at: long, states: long, why: long, near: "file" as const };
