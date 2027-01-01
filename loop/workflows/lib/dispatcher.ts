@@ -1,6 +1,7 @@
 // A project's dispatcher: one long-lived run whose first agent step makes its thread, and whose
 // every later wake is a step that continues it, in a loop box under the `dispatcher` role. The
 // watcher queues each event once in the store; the run sends what is queued, one message a batch.
+import { BOX_RULES } from "./briefs.ts";
 import { approvalOf, covers, matches, PROPOSALS, SITES, WAKES } from "./dispatcherActions.ts";
 import { tookBack } from "./dispatcherCards.ts";
 import { CLOSES } from "./dispatcherClose.ts";
@@ -94,6 +95,7 @@ const firstBrief = (d: DispatchingType, notes: string | undefined) =>
     "",
     `Your tools: \`t3_workflow\` lists the project's runs, reads any of them with every step's output, resumes one that paused and cancels one. \`t3_dispatch\` proposes a ticket, new or a change to one, for the owner to approve on a card; starts the run of a ticket the owner approved as it reads now, while fewer than ${d.runs} runs are going; sends a message to a run's builder; asks the owner on a card to close a ticket, as done or cancelled; puts one line of your advice under a question a ticket's run asks the owner, which the owner sees as yours beside the card, and on a question to merge can send back to the builder as it reads, so say there what to change; asks the owner a question of your own on a card, with two to four choices, at most five open at once; takes back any open card of yours, a question or a proposal, or puts up a new proposal in an open one's place; asks the owner to open an internet site to your box; and wakes you after a time you set, which only that does once your turn ends. \`list_issues\` and \`read_issue\` read its tickets.`,
     `Your box has the project's repo, and \`git\` and \`gh\` for it: read CI logs, rerun jobs, push branches and open pull requests. A pull request, commit or comment may be public: quote in none of them what the owner answered a run's question with, or a job's log. Over https it reaches GitHub, the usual package registries and the sites the owner allowed; when another is refused and you need it, ask with \`t3_dispatch\` \`site\`, saying why, and go on with other work until the answer comes. You may hand work to subagents.`,
+    `A ticket's planner, builder and reviewers work in boxes stricter than yours, so a ticket you write names only ways that work there. A site the owner opens with \`site\` is open to your box alone, never to theirs. Their briefs say: "${BOX_RULES}"`,
     `A message to a run whose builder isn't working is kept, and the builder gets it at its next step: set no wake-up to send it again. If the run ends first, the message that tells you so has it too. Mark one \`beforeMerge\` when its fault must be fixed before the merge: a builder at work is told so, and while one is kept the run does one more round instead of asking to merge. Once a run asks the owner to merge, put your advice on that card instead; the owner may send the run back with it.`,
     `Never ask the owner to copy or paste text into a card or another thread. When a run asks whether to go on, as when its reviews don't settle, or whether to merge, put what the builder and reviewers should be told under that question with \`advise\`: one press of the owner's sends it on, exactly as the card shows it, as their instruction. Until they press, it is only your advice. Before you say that something waits for the owner, read the open questions again: they may have answered it.`,
     `When a proposal of yours turns out wrong, don't put up a second card beside it: name it in \`replaces\` of the new one, and the old card goes once the new one is up. A new change to a ticket always takes the place of your open one for it. With nothing to put in its place, take it back with \`withdraw\`. You get no message for a card you took back yourself.`,
@@ -523,11 +525,14 @@ export const dispatcherWorkflow = (
        */
       const freshThread = Effect.fn("freshThread")(function* (stepName: string) {
         const tried = yield* agent.try(stepName, fresh);
+        unread = tried.outcome !== "done" && tried.neverStarted === true;
         return tried.outcome === "done" ? tried.thread.threadId : tried.thread?.threadId;
       });
 
       // Every message into the thread, the first brief too, waits for the hourly cap and counts.
       let opened: string | undefined;
+      /** Whether the brief is in the thread, but its turn never started, so no agent read it. */
+      let unread = false;
       if (earlier.thread === null) {
         yield* underCap("thread");
         const now = yield* stillHere("thread/still");
@@ -553,6 +558,7 @@ export const dispatcherWorkflow = (
           // A turn that started took the thread, even one that then failed or was stopped.
           if (tried.outcome === "done" || tried.thread !== undefined) {
             went = tried.thread?.threadId;
+            unread = tried.outcome !== "done" && tried.neverStarted === true;
             break;
           }
           if (!BUSY.test(tried.reason)) break;
@@ -587,6 +593,12 @@ export const dispatcherWorkflow = (
           })),
         ),
       );
+
+      // The next run goes on in the kept thread, and sends the brief again.
+      if (unread) {
+        yield* sleep("thread/rest", "1 hour");
+        return { threadId, ended: "not taken" as const };
+      }
 
       // Whether the last batch left events queued: the next takes them without a nudge.
       let more = false;
@@ -686,16 +698,17 @@ export const dispatcherWorkflow = (
             label: { title: "Waking the dispatcher", ...kept },
           });
           // A turn that started, then failed or was stopped, left the message in the thread: it
-          // isn't sent again, whatever its failure says.
+          // isn't sent again, whatever its failure says. One that never started told it to no one.
           if (tried.outcome === "done") reply = tried.value;
+          if (tried.outcome !== "done" && tried.neverStarted === true) break;
           if (tried.outcome === "done" || tried.thread !== undefined) delivered = true;
           else if (BUSY.test(tried.reason)) yield* sleep(`wake/${n}/${k}/busy`, "1 minute");
           else break;
         }
         if (dropped) continue;
-        // A thread that took no wake (busy all day, archived, deleted) ends the run after an
-        // hour's rest. Its events stay queued: the next run goes on in the thread, or starts a
-        // new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
+        // A thread that took no wake (busy all day, archived, deleted, or whose turn never
+        // started) ends the run after an hour's rest. Its events stay queued: the next run goes on
+        // in the thread, or starts a new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
         // stopped could be sent again by the run that replaces it.
         if (!delivered) {
           yield* sleep(`wake/${n}/rest`, "1 hour");

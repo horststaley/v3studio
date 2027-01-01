@@ -9,6 +9,7 @@ import type {
   WorkflowRunStepRead,
   WorkflowStepRepository,
 } from "@t3tools/contracts/workflow";
+import { DISPATCHER_WORKFLOW } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import { DispatcherSites } from "./dispatcherSites.ts";
 import { PhoneKeys } from "./phoneKeys.ts";
+import { TURN_STOPPED } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
 
 /**
@@ -115,9 +117,6 @@ export interface WorkflowStepSources<E> {
 
 const isRunNotFound = Schema.is(Workflows.WorkflowRunNotFoundError);
 
-/** The workflow whose steps run a project's dispatcher, the one role a turn of the owner's keeps. */
-const DISPATCHER_WORKFLOW = "loop-dispatcher";
-
 /** Reads one step of one run, with its thread's project and that project's push repo. */
 export const makeStepReader =
   <E>(sources: WorkflowStepSources<E>) =>
@@ -160,10 +159,12 @@ export const makeStepReader =
           ? yield* sources.sites(project.id).pipe(Effect.mapError(failed))
           : null;
       // Between wakes, the owner's turn in a live dispatcher's thread runs as its latest step,
-      // so that step reads as running while the turn does, and no other message joins it. A read
-      // that fails, or can't tell who started the turn, leaves the step as it ended.
+      // so that step reads as running while the turn does, and no other message joins it, whether
+      // the step completed or failed. One whose turn was stopped stays ended, and so does one
+      // where a read fails or can't tell who started the turn.
       const ownersTurn =
-        step.status === "completed" &&
+        (step.status === "completed" ||
+          (step.status === "failed" && step.detail?.startsWith(TURN_STOPPED) !== true)) &&
         step.kind === "agent" &&
         step.threadId !== null &&
         sites !== null &&

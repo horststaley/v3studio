@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   BLANKS,
+  BOX_RULES,
   builderBrief,
   dispatchBrief,
   EARLIER_LIMIT,
@@ -171,6 +172,17 @@ describe("the briefs", () => {
       { kind: "conflict", base: "main" },
     );
     expect(conflict).toContain("`git fetch origin main`), merge `origin/main`");
+  });
+  it("each say once how to read another public repository, and what no answer can allow", () => {
+    const pull = { ...build, pr: 7 };
+    for (const brief of [
+      dispatchBrief(templates, ticket, { repo: "owner/repo", base: "main" }),
+      builderBrief(templates, ticket, build),
+      fixBrief(templates, ticket, pull, { kind: "ci", failing: ["Lint: failure"] }),
+      reviewerBrief(templates, ticket, { ...pull, head: HEAD, round: 1 }),
+    ]) {
+      expect(brief.split(BOX_RULES)).toHaveLength(2);
+    }
   });
   it("name the exact head a reviewer reviews", () => {
     const brief = reviewerBrief(templates, ticket, { ...build, pr: 7, head: HEAD, round: 2 });

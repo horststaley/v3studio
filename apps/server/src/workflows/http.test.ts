@@ -19,6 +19,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as WorkflowHttp from "./http.ts";
+import { TURN_STOPPED } from "./workflowAgent.ts";
 import { PhoneKeys } from "./phoneKeys.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import * as Workflows from "./Workflows.ts";
@@ -331,9 +332,14 @@ describe("a dispatcher's step while the owner's turn runs", () => {
     readonly run?: Partial<WorkflowRun>;
     readonly role?: "builder" | "dispatcher";
     readonly sites?: Effect.Effect<typeof SITES | null, Workflows.WorkflowRunNotFoundError>;
+    readonly latest?: Partial<WorkflowStep>;
   }) =>
     WorkflowHttp.makeStepReader({
-      run: () => Effect.succeed({ run: { ...dispatcherRun, ...options.run }, steps: wakes }),
+      run: () =>
+        Effect.succeed({
+          run: { ...dispatcherRun, ...options.run },
+          steps: [wakes[0]!, { ...wakes[1]!, ...options.latest }],
+        }),
       thread: () =>
         Effect.succeed({
           projectId: ProjectId.make("project-1"),
@@ -364,6 +370,38 @@ describe("a dispatcher's step while the owner's turn runs", () => {
       expect(yield* status({ owner: Effect.succeed(true), run: { status: "waiting" } })).toBe(
         "running",
       );
+    }),
+  );
+
+  it.effect("lets the owner in after a wake that failed, as after one that completed", () =>
+    Effect.gen(function* () {
+      const failed = {
+        status: "failed",
+        detail: "the agent's turn was cut short: failed: This provider's sign-in is changing.",
+      } as const;
+      expect(yield* status({ owner: Effect.succeed(true), latest: failed })).toBe("running");
+      // A guest's or a token's message starts no turn of the owner's.
+      expect(yield* status({ owner: Effect.succeed(false), latest: failed })).toBe("failed");
+      // The other conditions hold as they do after a wake that completed.
+      for (const other of [
+        { run: { status: "paused" } },
+        { role: "builder" },
+        { sites: Effect.succeed(null) },
+      ] as const) {
+        expect(yield* status({ owner: Effect.succeed(true), latest: failed, ...other })).toBe(
+          "failed",
+        );
+      }
+      // One whose turn was stopped stays as it ended, and so does one whose run was cancelled.
+      const stopped = { status: "failed", detail: `${TURN_STOPPED}: interrupted` } as const;
+      expect(yield* status({ owner: Effect.succeed(true), latest: stopped })).toBe("failed");
+      expect(
+        yield* status({
+          owner: Effect.succeed(true),
+          latest: failed,
+          run: { status: "cancelled" },
+        }),
+      ).toBe("failed");
     }),
   );
 

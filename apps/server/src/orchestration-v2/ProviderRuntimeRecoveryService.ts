@@ -855,7 +855,15 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status, queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status,
+            queuePosition: null,
+            completedAt: now,
+            ...(unstartedRuns.some((unstarted) => unstarted.id === run.id)
+              ? { promptNeverSent: true as const }
+              : {}),
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>

@@ -4,6 +4,7 @@ import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  SIGN_IN_CHANGING_ERROR_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -592,6 +593,19 @@ export function continuationFailedBeforePrompt(
   );
 }
 
+/**
+ * Failures no start is tried again for: these fail the same way however often they start, or, for a
+ * sign-in that was still changing, have waited as long as a turn may.
+ */
+function failsEveryStart(failure: ReturnType<typeof latestRootProviderFailure>): boolean {
+  return (
+    failure?.class === "usage_limit" ||
+    failure?.class === "permission_error" ||
+    failure?.class === "validation_error" ||
+    failure?.code === SIGN_IN_CHANGING_ERROR_CODE
+  );
+}
+
 const CONTINUATION_START_RETRY_DELAYS_MS = [60_000, 180_000];
 
 /** Backoff before restarting a continuation that failed to start, or undefined to let it fail. */
@@ -606,14 +620,7 @@ export function continuationStartRetryDelayMs(
   },
 ): number | undefined {
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
-  // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
-  if (
-    failureClass === "usage_limit" ||
-    failureClass === "permission_error" ||
-    failureClass === "validation_error"
-  )
-    return;
+  if (failsEveryStart(latestRootProviderFailure(run, projection.turnItems))) return;
   let failedStarts = 0;
   for (
     let current: OrchestrationV2Run | undefined = run;
@@ -669,16 +676,8 @@ export function delegatedDeliveryStartRetry(
   },
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
-  // These fail the same way however often they start.
   const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
-  const failureClass = failure?.class;
-  if (
-    failureClass === "usage_limit" ||
-    failureClass === "permission_error" ||
-    failureClass === "validation_error"
-  ) {
-    return;
-  }
+  if (failsEveryStart(failure)) return;
   const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
