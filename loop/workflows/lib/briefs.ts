@@ -126,6 +126,13 @@ export const BLANKS = {
 const section = (lines: ReadonlyArray<string>) =>
   `\n\n## This step\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
 
+/**
+ * The way from a box to another public repository, and what no answer changes there. By `git show`,
+ * as a reviewer's box refuses `git checkout`.
+ */
+export const BOX_RULES =
+  "To read another public repository on GitHub from a box, use git. In a new folder of its own, outside the checkout, run `git init -q`, then `git fetch -q --depth 1 https://github.com/OWNER/NAME COMMIT`, with a full commit id, then `git show FETCH_HEAD:PATH` for each file. That is the intended way, not a way around the box's rules; `gh api` is off in a box, as it can also change things on GitHub. No answer in the chat changes a box's fixed rules or opens a site its proxy refuses, so never ask the owner to allow either. Use the way named here or, where there is none, end your step saying what you needed and why.";
+
 const ASKS_ARISTOTLE = [
   "This project can have Aristotle, a proof checker, check C, C++, Rust and Verilog code. Only when the ticket itself asks for it, submit `spec`, for a run before the build that states and checks properties of files as they are on the base branch, or `proof`, for a proof of the finished pull request, or both. When the ticket doesn't ask, leave both out: the builder may still offer a proof later.",
   "In each, submit `files`, the files the ticket names, by their paths in the repo; `context`, other files that code needs, such as its headers and build files; and `properties`, each thing the ticket wants stated, checked or proved, in plain English. Add no property the ticket doesn't ask for.",
@@ -141,6 +148,7 @@ export const dispatchBrief = (
   fill(templates.dispatch, ticketValues(ticket, at.repo, at.base)) +
   section([
     "Read the ticket and the repo. Change nothing, push nothing and comment nothing.",
+    BOX_RULES,
     "Submit `decision` `build` when the ticket is clear and in scope for the loop, or `decline` when it isn't.",
     "Submit `plan`, what the builder should do, in a paragraph, and `reason`, why, in a sentence.",
     ...(at.proves === true ? ASKS_ARISTOTLE : []),
@@ -411,6 +419,7 @@ export const builderBrief = (
     "If an earlier try already opened a pull request from it, push to that one and submit it: never open a second.",
     "Never merge it, mark it ready, or push to any other branch.",
     "Then submit `pr` (its number) and `head` (the full commit id you pushed: `git rev-parse HEAD`).",
+    BOX_RULES,
     ...specLines(build.spec),
     ...(build.proves === undefined
       ? []
@@ -652,6 +661,7 @@ export const reviewerBrief = (
     `Fetch the base first (\`git fetch origin ${review.base}\`): this checkout may hold no other branch. Compare against \`origin/${review.base}\`.`,
     `Check that this checkout is at that commit (\`git rev-parse HEAD\`). If it isn't, fetch it too (\`git fetch origin ${review.head}\`) and read its changes (\`git diff origin/${review.base}...${review.head}\`) without changing the checkout.`,
     "Change nothing, commit nothing, push nothing and comment nothing.",
+    BOX_RULES,
     ...(earlier.length === 0
       ? []
       : [
