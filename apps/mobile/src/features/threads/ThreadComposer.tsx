@@ -1124,7 +1124,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              {isStudioChat ? null : (
+              {isStudioChat ? (
+                // The text starts where the + would, which is where it starts with more lines too.
+                <View className="w-2.5 shrink-0" />
+              ) : (
                 <ComposerAttachmentButton
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isEditorLocked}
