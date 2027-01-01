@@ -3,6 +3,7 @@ import type { StudioPage } from "@t3tools/contracts/studio";
 import type { SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
 
 import type { RootStackNavigation } from "../../lib/root-stack-reset";
+import { threadSelectionDeferral } from "../layout/deferred-navigation";
 import { openSettings, type SettingsPageName } from "./settings-navigation";
 
 /** Where this app has what the web app's settings page holds. */
@@ -42,11 +43,11 @@ export function openSettingsPageLink(
       ...(link.project === undefined ? {} : { entry: link.project }),
     });
   } else {
-    openSettings(
-      navigation,
-      link.section === "notifications" ? "SettingsNotifications" : PAGES[link.page],
-    );
-    // Once Settings is open: it forgets its server whenever it is closed.
-    showOnly(link.environmentId);
+    const page = link.section === "notifications" ? "SettingsNotifications" : PAGES[link.page];
+    // Both wait together for a Back that still runs: Settings forgets its server while it is closed.
+    threadSelectionDeferral.run(() => {
+      openSettings(navigation, page);
+      showOnly(link.environmentId);
+    });
   }
 }

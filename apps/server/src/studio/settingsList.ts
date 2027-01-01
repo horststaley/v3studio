@@ -12,7 +12,7 @@ import type { SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
 export type StudioWay = "now" | "yes" | "link";
 
 export interface AppSetting {
-  /** As its settings page has it. */
+  /** As its settings page has it, or what it is where the page gives it no title. */
   readonly title: string;
   /** Null for one that no page of the apps has. */
   readonly page: StudioPage | null;
@@ -68,7 +68,7 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   worktreeSubmodules: linked("worktrees", "Submodules"),
   branchNamingMode: linked("worktrees", "Worktree branch naming"),
   branchNamePrefix: linked("worktrees", "Branch prefix"),
-  branchNameInstructions: linked("worktrees", "Branch name instructions"),
+  branchNameInstructions: linked("worktrees", "Branch naming instructions"),
 
   storageCleanup: linked("maintenance", "Artifacts and logs"),
   enableProviderUpdateChecks: linked("maintenance", "Look for new agent versions"),
@@ -135,7 +135,7 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   cloudSpeechCredentials: hidden("voice", "Keys for transcription"),
   speechModelId: linked("voice", "Transcription model"),
   speechAcceleration: linked("voice", "Transcription hardware"),
-  speechModelUnloadTimeout: linked("voice", "Transcription model unloading"),
+  speechModelUnloadTimeout: linked("voice", "Unload model"),
   speechProjectCustomWords: linked("voice", "Project dictionary"),
   speechPostProcessingModelSelection: linked("voice", "Cleanup model"),
 

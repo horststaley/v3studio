@@ -1,24 +1,38 @@
 // A setting's value in words, for the Studio chat's rows, its cards and its agent.
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import { isProviderAvailable } from "@t3tools/contracts/server";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { SIDEBAR_ROW_LINES } from "@t3tools/shared/sidebarRowLayout";
 import * as Duration from "effect/Duration";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+
+import { same } from "../workflows/settings.ts";
 
 type Providers = ReadonlyArray<ServerProvider>;
+const isModel = Schema.is(ModelSelection);
 
 const list = (parts: ReadonlyArray<string>) => (parts.length === 0 ? "None" : parts.join(", "));
 const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
-/** A model and its options as the app names them: "Opus 5.6, high". */
+/**
+ * A model and its options as the app names them: "Opus 5.6, high". Where another account has one of
+ * that name, or its own no longer has it, with the account: "Opus 5.6 on Work, high".
+ */
 const modelWords = (providers: Providers, value: unknown): string => {
   if (!Predicate.hasProperty(value, "model")) return "None";
   const { instanceId, model, options } = value as ModelSelection;
-  const found = providers
-    .find((provider) => provider.instanceId === instanceId)
-    ?.models.find((one) => one.slug === model);
+  const account = providers.find((provider) => provider.instanceId === instanceId);
+  const found = account?.models.find((one) => one.slug === model);
+  const name = found?.name ?? model;
+  const others = providers.filter((provider) => provider !== account);
+  const called = others.some(({ displayName }) => displayName === account?.displayName)
+    ? instanceId
+    : (account?.displayName ?? instanceId);
+  const alone =
+    found !== undefined && !others.some(({ models }) => models.some((one) => one.name === name));
   const chosen = (Array.isArray(options) ? options : []).map(({ id, value: picked }) => {
     const option = found?.capabilities?.optionDescriptors?.find((one) => one.id === id);
     if (typeof picked === "boolean") return `${option?.label ?? id} ${picked ? "on" : "off"}`;
@@ -26,7 +40,7 @@ const modelWords = (providers: Providers, value: unknown): string => {
       option?.type === "select" ? option.options.find((one) => one.id === picked) : undefined;
     return choice?.label ?? picked;
   });
-  return [found?.name ?? model, ...chosen].join(", ");
+  return [alone ? name : `${name} on ${called}`, ...chosen].join(", ");
 };
 
 /** The row layout, line by line: "Top: projectIcon, projectName. Middle: title." */
@@ -42,6 +56,26 @@ const layoutWords = (value: unknown): string => {
   return [...lines, ...(layout["keep"]?.length ? ["Every row has the same height"] : [])].join(
     ". ",
   );
+};
+
+/** Whether two values of an app setting mean the same, however each is written. */
+export const sameMeaning = (key: string, one: unknown, other: unknown): boolean => {
+  if (isModel(one) && isModel(other)) return modelSelectionsEqual(one, other);
+  const plain = (value: unknown): unknown => {
+    // A line of the layout that holds nothing is as good as left out.
+    if (key === "defaultSidebarRowLayout" && Predicate.isObject(value)) {
+      return Object.fromEntries(
+        Object.entries(value).flatMap(([line, items]) =>
+          !Array.isArray(items) || items.length === 0
+            ? []
+            : [[line, line === "keep" ? items.toSorted() : items]],
+        ),
+      );
+    }
+    if (key === "hiddenThreadTags" && Array.isArray(value)) return [...new Set(value)].toSorted();
+    return value;
+  };
+  return same(plain(one), plain(other));
 };
 
 /** An app setting's value. */

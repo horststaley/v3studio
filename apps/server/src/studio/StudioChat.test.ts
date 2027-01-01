@@ -4,7 +4,9 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -39,6 +41,8 @@ const world = (
     readonly stops?: string;
     /** Whether the workflow's first message never reaches the thread it makes. */
     readonly unsent?: boolean;
+    /** Whether the workflow is held before its first step, which tags its run. */
+    readonly held?: boolean;
   } = {},
 ) => {
   const shells = new Map<string, Shell>();
@@ -52,6 +56,7 @@ const world = (
       stored = run.thread ?? undefined;
     }
   };
+  let held = options.held === true;
   let settlesNext = false;
   /** What a read finds, and then the turn that is to end right after it. */
   const reads = <A>(read: () => A) =>
@@ -92,15 +97,22 @@ const world = (
                   status: "running",
                   detail: options.stops,
                 },
-                steps: [{ threadId: runs.get(runId)?.thread ?? null }],
+                steps: held ? [] : [{ threadId: runs.get(runId)?.thread ?? null }],
                 references: [],
                 questions: [],
               } as never),
-            list: () =>
+            list: (filter) =>
               reads(() =>
-                [...runs]
-                  .map(([runId, run]) => ({ runId, status: "running", ...run }))
-                  .toReversed(),
+                filter?.tag !== undefined && held
+                  ? []
+                  : [...runs]
+                      .map(([runId, run]) => ({
+                        runId,
+                        workflow: "loop-studio",
+                        status: "running",
+                        ...run,
+                      }))
+                      .toReversed(),
               ) as never,
             stored: () =>
               reads(() =>
@@ -138,6 +150,10 @@ const world = (
     shells,
     started,
     settle,
+    /** The workflow goes on. */
+    release: () => {
+      held = false;
+    },
     /** It is over right after the server's next read of what there is. */
     settleAfterNextRead: () => {
       settlesNext = true;
@@ -178,6 +194,20 @@ it.effect("finds the chat whose first turn ends just as another device opens it"
     const first = yield* open;
     w.settleAfterNextRead();
     assert.deepEqual(yield* open, first);
+    assert.lengthOf(w.started, 1);
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("finds the chat that was given up on before its workflow's first step", () => {
+  const w = world({ held: true });
+  return Effect.gen(function* () {
+    const first = yield* open.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("45 seconds");
+    assert.include((yield* Fiber.join(first)).message, "just now");
+    const second = yield* open.pipe(Effect.forkChild({ startImmediately: true }));
+    w.release();
+    yield* TestClock.adjust("1 second");
+    assert.deepEqual(yield* Fiber.join(second), { threadId: ThreadId.make("thread-1") });
     assert.lengthOf(w.started, 1);
   }).pipe(Effect.provide(w.layer));
 });

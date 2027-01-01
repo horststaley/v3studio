@@ -53,7 +53,7 @@ import {
   type StudioWay,
   workflowWay,
 } from "./settingsList.ts";
-import { appWords, fieldWords, modelProblem } from "./settingsWords.ts";
+import { appWords, fieldWords, modelProblem, sameMeaning } from "./settingsWords.ts";
 
 /** As many rows as a client is given: a chat's older ones still show what its agent said. */
 const CHANGES_SHOWN = 300;
@@ -366,7 +366,7 @@ const make = Effect.gen(function* () {
     let wrote = false;
     yield* writeApp(patch, (current) => {
       before = current[key as keyof ServerSettings] as Schema.Json;
-      wrote = !same(before, after);
+      wrote = !sameMeaning(key, before, after);
       return wrote;
     });
     if (!wrote) return null;

@@ -135,9 +135,13 @@ const make = Effect.gen(function* () {
     open: Effect.gen(function* () {
       // Its workflow keeps the thread only once the first turn is over, and then ends: read in this
       // order, one that ends in between is found as the thread it kept.
-      const runs = yield* workflows
-        .list({ tag: STUDIO_WORKFLOW })
-        .pipe(Effect.mapError(() => fail(NOT_NOW)));
+      // One that has only just begun has no tag yet, so those at work are read first, whatever their tag.
+      const runs = (yield* Effect.forEach(
+        [{ status: "running" as const }, { tag: STUDIO_WORKFLOW }],
+        (which) => workflows.list(which),
+      ).pipe(Effect.mapError(() => fail(NOT_NOW))))
+        .flat()
+        .filter(({ workflow }) => workflow === STUDIO_WORKFLOW);
       const held = yield* known;
       if (held !== undefined) {
         if (held.archivedAt !== null) {
@@ -153,7 +157,7 @@ const make = Effect.gen(function* () {
         return { threadId: held.id };
       }
       const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
-      const shell = yield* made(opening?.runId ?? (yield* start)).pipe(
+      const shell = yield* made(opening?.runId ?? (yield* Effect.uninterruptible(start))).pipe(
         Effect.timeoutOrElse({ duration: OPENS_WITHIN, orElse: () => Effect.fail(fail(NOT_NOW)) }),
       );
       return { threadId: shell.id };

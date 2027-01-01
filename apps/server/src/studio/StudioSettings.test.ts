@@ -22,6 +22,7 @@ import { declare, type SettingsInput } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import { APP_SETTINGS, appSetting } from "./settingsList.ts";
 import * as StudioSettings from "./StudioSettings.ts";
+import { appWords } from "./settingsWords.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const model = (slug: string, effort?: string) => ({
@@ -243,6 +244,36 @@ describe("the app's settings", () => {
         assert.deepEqual((yield* settingsNow)[key] as Schema.Json, later);
       }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("makes no row for what it is already, written another way", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const layout = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT;
+      const ways: ReadonlyArray<readonly [string, Schema.Json, Schema.Json]> = [
+        ["defaultModelSelection", model("opus"), { ...model("opus"), options: [] }],
+        ["defaultSidebarRowLayout", layout, { ...layout, keep: [] }],
+        ["hiddenThreadTags", ["old", "later"], ["later", "old", "old"]],
+      ];
+      for (const [setting, one, other] of ways) {
+        assert.isNotNull(yield* studio.change({ setting, value: one }), setting);
+        assert.isNull(yield* studio.change({ setting, value: other }), setting);
+        assert.deepEqual((yield* settingsNow)[setting as keyof ServerSettings] as Schema.Json, one);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it("names the account of a model that two accounts have", () => {
+    const work = { ...provider, instanceId: ProviderInstanceId.make("work"), displayName: "Work" };
+    const words = (providers: ReadonlyArray<ServerProvider>, value: unknown) =>
+      appWords(providers, "defaultModelSelection", value);
+    const atWork = { ...model("opus", "high"), instanceId: "work" };
+    assert.equal(words([provider, work], model("opus", "high")), "Opus on Claude, High");
+    assert.equal(words([provider, work], atWork), "Opus on Work, High");
+    // Two accounts of one name go by their ids.
+    const twin = { ...work, displayName: "Claude" };
+    assert.equal(words([provider, twin], atWork), "Opus on work, High");
+    assert.equal(words([provider], { ...atWork, options: [] }), "opus on work");
+  });
 
   it.effect("says it when only the rows' height changes", () =>
     Effect.gen(function* () {
