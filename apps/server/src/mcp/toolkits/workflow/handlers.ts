@@ -1,11 +1,13 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { callingDispatcherProject, ownRun, ownRuns } from "../../dispatcherProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { aboutDispatcher } from "../dispatch/questions.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
 
 const invalid = (message: string) =>
@@ -25,19 +27,57 @@ const DISPATCHER_ACTIONS: ReadonlySet<string> = new Set([
   "questions",
   "resume",
   "cancel",
+  "proofs",
 ]);
 /** How many runs a dispatcher's list gives when it names no `limit`. */
 const DISPATCHER_LISTS = 50;
+/** How long a look at proofs is waited for, within what an agent's tool call may take. */
+const PROOFS_WAIT = "50 seconds";
 
 /** The project a dispatcher calling is held to, once `action` is one it has; undefined for others. */
 const heldTo = Effect.fn("workflow.heldTo")(function* (action: string) {
   const projectId = yield* callingDispatcherProject;
   if (projectId !== undefined && !DISPATCHER_ACTIONS.has(action)) {
     return yield* invalid(
-      `A project's dispatcher has no \`${action}\` here: it lists, reads, resumes and cancels its project's runs, and lists their questions. Tickets start through \`t3_dispatch\`, and only the owner answers.`,
+      `A project's dispatcher has no \`${action}\` here: it lists, reads, resumes and cancels its project's runs, and lists their questions and proofs. Tickets start through \`t3_dispatch\`, and only the owner answers.`,
     );
   }
   return projectId;
+});
+
+/**
+ * How a project's proofs on Aristotle stand, which one of the loop's own runs reads with its login
+ * there. Only for a dispatcher, whose thread says which project: the caller names none.
+ */
+const proofsOf = Effect.fn("workflow.proofsOf")(function* (
+  workflows: Workflows.Workflows["Service"],
+  own: string | undefined,
+  runId: string | undefined,
+) {
+  if (own === undefined) return yield* invalid("Only a project's dispatcher has `proofs`.");
+  if (runId !== undefined) yield* ownRun(workflows, own, runId);
+  const random = yield* SecureRandom.SecureRandom;
+  const look = yield* workflows
+    .start(
+      "loop-dispatcher-proofs",
+      { projectId: own, ...(runId === undefined ? {} : { runId }) },
+      {
+        idempotencyKey: `loop/dispatcher-proofs/${own}/${yield* random.uuidV4()}/`,
+        ...(yield* aboutDispatcher(own)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  // One that takes longer is given as it stands, for the dispatcher to read again.
+  const ended = yield* workflows
+    .waitFor(look.runId, (now) => now.status !== "running")
+    .pipe(Effect.timeoutOption(PROOFS_WAIT));
+  if (Option.isSome(ended) && ended.value.status === "paused") {
+    // Nobody runs the failed step of a look again: the next look is a run of its own.
+    yield* workflows
+      .cancel(look.runId, `The look failed: ${ended.value.detail ?? "a step failed"}`)
+      .pipe(Effect.ignore);
+  }
+  return { run: (yield* ownRun(workflows, own, look.runId)).run };
 });
 
 export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
@@ -70,6 +110,7 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
             entries: yield* workflows.stored(input.key ?? "").pipe(Effect.mapError(refused)),
           };
         }
+        if (input.action === "proofs") return yield* proofsOf(workflows, own, input.runId);
         if (input.action === "list") {
           const filter = {
             ...(input.status === undefined ? {} : { status: input.status }),

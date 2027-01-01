@@ -4,17 +4,20 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import "./globals.ts";
 import * as aristotle from "../lib/aristotle.ts";
 import { type FakeTask, installAristotle } from "./harness.ts";
 
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
 const proved: FakeTask = {
   result: { status: "COMPLETE", summary: "", properties: [{ name: "p", outcome: "proved" }] },
 };
 
-/** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
-const started = Effect.fn("started")(function* (
+/** The fake with `script`, gone after the test, and what came of sending it `src/a.c`. */
+const sending = Effect.fn("sending")(function* (
   script: ReadonlyArray<FakeTask>,
   options: Omit<Parameters<typeof installAristotle>[1], "script"> = {},
 ) {
@@ -31,8 +34,14 @@ const started = Effect.fn("started")(function* (
     prompt: "Prove it.",
     name: "loop test",
   });
+  return { config: fake.config, sent, upload, read: fake.read };
+});
+
+/** The same, where it started. */
+const started = Effect.fn("started")(function* (...args: Parameters<typeof sending>) {
+  const { sent, ...run } = yield* sending(...args);
   if (sent.state !== "started") return yield* Effect.die(`The fake didn't start: ${sent.state}`);
-  return { config: fake.config, project: sent.project, task: sent.task, upload, read: fake.read };
+  return { ...run, project: sent.project, task: sent.task };
 });
 
 /** Two proofs in one conversation project: the first at its end, and the second sent. */
@@ -240,7 +249,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
       const result = { ...proved.result!, status: "OUT_OF_BUDGET" };
       for (const [conversation, questions, left] of [
         [true, [], ["Why?"]],
-        [true, ["q-1"], undefined],
+        [true, ["q-1"], []],
         // Unknown what was open before: nothing is said rather than another proof's question.
         [true, null, undefined],
         [false, null, ["Why?"]],
@@ -323,7 +332,9 @@ describe("Aristotle's CLI, as the client reads it", () => {
         const watched = yield* run.watch();
         expect([does, watched.state]).toEqual([does, state]);
         const asks = second.questions === undefined ? undefined : ["Why?"];
-        if (watched.state === "ended") expect([does, watched.result.left]).toEqual([does, asks]);
+        if (watched.state === "ended") {
+          expect([does, watched.result.left]).toEqual([does, asks ?? []]);
+        }
         if (watched.state === "asked") {
           expect(watched.questions.map(({ id }) => id)).toEqual(["q-1"]);
         }
@@ -344,7 +355,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(run.before.questions).toEqual(["q-0"]);
       // As if the only question it lists had been open before.
       const watched = yield* run.watch({ ...run.before, questions: ["q-1"] });
-      expect(watched.state === "ended" && [watched.result.left]).toEqual([undefined]);
+      expect(watched.state === "ended" && watched.result.left).toEqual([]);
       // Aristotle didn't list those: once this proof shows, the ones it waits on are its own.
       expect(yield* run.watch({ ...run.before, questions: null })).toMatchObject({
         state: "asked",
@@ -474,6 +485,133 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("reads a refusal for credits as one, however the account's CLI gives it", () =>
+    Effect.gen(function* () {
+      for (const conversation of [undefined, "new"] as const) {
+        for (const scope of [undefined, "member"] as const) {
+          const { sent, read } = yield* sending([], {
+            outOfCredits: { sends: 1, ...(scope === undefined ? {} : { scope }) },
+            ...(conversation === undefined ? {} : { conversation }),
+          });
+          expect(sent).toMatchObject({
+            state: "refused",
+            short: scope ?? "organization",
+            // The CLI's own words, and not what it says after them.
+            why: expect.stringMatching(/credit/),
+          });
+          expect(read()!.projects).toEqual([]);
+        }
+      }
+    }),
+  );
+
+  it.live("can't tell from a refusal for credits that followed a try which may have gone in", () =>
+    Effect.gen(function* () {
+      const refusedAfter = (again: string) =>
+        Effect.map(
+          sending([], { outOfCredits: { sends: 1, again }, conversation: "new" }),
+          ({ sent }) => sent,
+        );
+      const ordinary = yield* Effect.map(
+        sending([], { outOfCredits: { sends: 1, again: "429 on POST /projects" } }),
+        ({ sent }) => sent,
+      );
+      for (const sent of [yield* refusedAfter("ReadTimeout on POST /projects"), ordinary]) {
+        expect(sent).toMatchObject({
+          state: "unknown",
+          said: expect.stringContaining("credits"),
+        });
+      }
+      // Nor from any other refusal of the last try.
+      const blocked = (proxiedAfter: string) =>
+        Effect.map(sending([], { proxiedAfter, conversation: "new" }), ({ sent }) => sent);
+      expect(yield* blocked("ReadTimeout on POST /projects")).toMatchObject({ state: "unknown" });
+      expect(yield* blocked("429 on GET /project/p-1")).toMatchObject({ state: "refused" });
+      // A read or an upload starts nothing, however often it is made.
+      for (const harmless of [
+        "429 on GET /project/p-1: Too many",
+        "ReadTimeout on POST /uploads",
+      ]) {
+        expect(yield* refusedAfter(harmless)).toMatchObject({
+          state: "refused",
+          short: "organization",
+        });
+      }
+    }),
+  );
+
+  it.live("takes no send for refused once it went in, whatever the read after it came to", () =>
+    Effect.gen(function* () {
+      const first = yield* sending([proved], { blockedAfter: "submit", conversation: "new" });
+      expect(first.sent).toMatchObject({
+        state: "unknown",
+        said: expect.stringContaining("blocked by a proxy"),
+      });
+      expect(yield* aristotle.findByName(first.config, "loop test")).toMatchObject({
+        state: "started",
+      });
+      const run = yield* started([proved, proved], { blockedAfter: "continue" });
+      expect(
+        yield* aristotle.continueProject(run.config, run.project, {
+          folder: run.upload,
+          prompt: "Prove it again.",
+          count: 1,
+        }),
+      ).toMatchObject({ state: "unknown" });
+      expect(run.read()!.projects[0]!.tasks).toHaveLength(2);
+    }),
+  );
+
+  it.live("tells a project Aristotle doesn't have from a look that got no answer", () =>
+    Effect.gen(function* () {
+      const since = yield* nowIso;
+      const find = (options: Parameters<typeof sending>[1], from: string | undefined = since) =>
+        Effect.gen(function* () {
+          const { config, sent } = yield* sending([proved], options);
+          expect(sent).toMatchObject({ state: "unknown" });
+          return yield* aristotle.findByName(config, "loop test", from);
+        });
+      const other = { id: "p-old", name: "An older one", files: {} };
+      const lost = { dropSubmits: 1, projects: [other] };
+      expect(yield* find(lost)).toEqual({ state: "absent" });
+      expect(yield* find({ ...lost, credits: [0] })).toEqual({
+        state: "absent",
+        short: "organization",
+      });
+      expect(yield* find({ ...lost, lookupLimited: true })).toEqual({ state: "unknown" });
+      // A proxy refuses with the exit a missing project has.
+      expect(yield* find({ ...lost, lookupBlocked: true })).toEqual({ state: "unknown" });
+      // Made, but cut off before it got its name.
+      expect(yield* find({ loseSubmit: true, unnamed: true })).toEqual({ state: "unknown" });
+      // It comes first in the list, before one from long ago.
+      expect(yield* find({ loseSubmit: true, unnamed: true, projects: [other] })).toEqual({
+        state: "unknown",
+      });
+      // Made, and archived since, which the lookup by name leaves out.
+      for (const unnamed of [false, true]) {
+        const archived = { loseSubmit: true, archivesNew: true, unnamed };
+        expect(yield* find(archived)).toEqual({ state: "unknown" });
+      }
+      const { config } = yield* sending([], lost);
+      expect(yield* aristotle.findByName(config, "loop test")).toEqual({ state: "unknown" });
+    }),
+  );
+
+  it.live("says whether credits are left, and nothing where the CLI doesn't", () =>
+    Effect.gen(function* () {
+      for (const [credits, left] of [
+        [1, "yes"],
+        [0, "no"],
+        ["out_of_credits", "no"],
+        ["disabled", "yes"],
+        ["unread", "unknown"],
+      ] as const) {
+        const { config } = yield* sending([proved], { credits: [credits] });
+        expect(yield* aristotle.credits(config)).toBe(left);
+      }
+    }),
+  );
+
   it.live("reads a run Aristotle doesn't list yet as still going, even from a wait cut off", () =>
     Effect.gen(function* () {
       for (const unlistedExit of [0, 130]) {
@@ -558,9 +696,9 @@ describe("the projects a login has", () => {
       });
       const listed = yield* aristotle.listProjects(config);
       expect(listed?.cut).toBe(false);
-      // The last is the one `started` made.
-      expect(listed?.projects.map(({ id }) => id).slice(0, 4)).toEqual(["a", "c", "d", "e"]);
-      expect(listed?.projects[0]?.name).toBe("Project a");
+      // The first is the one `started` made, as the newest.
+      expect(listed?.projects.map(({ id }) => id).slice(1)).toEqual(["a", "c", "d", "e"]);
+      expect(listed?.projects[1]?.name).toBe("Project a");
     }),
   );
 

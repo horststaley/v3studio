@@ -857,6 +857,15 @@ describe("a run the ticket asks for before the build", () => {
     expect(JSON.stringify(ended.steps.find(({ name }) => name === "spec/start")?.result)).toContain(
       why,
     );
+    // Nor does the dispatcher's look, which says where they are.
+    expect(ended.proofs).toEqual([
+      {
+        spec: expect.objectContaining({
+          state: "never",
+          why: "it was refused before it started, and its step says why",
+        }),
+      },
+    ]);
   });
 
   it("builds without it when the owner skips, and tells the builder why", async () => {
@@ -999,6 +1008,40 @@ describe("a proof the ticket asks for", () => {
     expect(steps(ended)).not.toContain("proof/1/ask");
     expect(sends(ended.world)).toEqual([]);
     expect(card(ended.world, `merge/${H1}`).title).toContain(`No proof: ${why}.`);
+  });
+
+  it("keeps no earlier send of a step cut off right before it sent", async () => {
+    const before = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+    const here = NodePath.join(import.meta.dirname, "..");
+    NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(before, "lib"), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(before, "ticket.ts"));
+    const path = NodePath.join(before, "lib", "proving.ts");
+    const source = NodeFS.readFileSync(path, "utf8");
+    const now = "      yield* noted.update((names) =>";
+    if (!source.includes(now)) throw new Error(`proving.ts no longer has ${now}`);
+    // It stops between what it keeps of the send and the send, once it asked for the balance.
+    const stops = "      yield* aristotle.credits(ctx.config);\n      yield* Effect.never;\n";
+    NodeFS.writeFileSync(path, source.replace(now, `${stops}${now}`));
+    try {
+      const ended = await runTicket(
+        scenario({
+          restart: {
+            from: NodePath.join(before, "ticket.ts"),
+            when: ({ calls }) => {
+              const dry = calls.findLastIndex((call) => call.includes("--dry-run"));
+              return dry >= 0 && calls.slice(dry).some(([command]) => command === "balance");
+            },
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(sends(ended.world)).toHaveLength(1);
+      const [kept] = ended.proofs as ReadonlyArray<Readonly<Record<string, unknown>>>;
+      expect(kept!["proof/1"]).toMatchObject({ state: "ended", sent: { into: RING_PROJECT } });
+      expect(kept!["proof/1"]).not.toHaveProperty("lost");
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 
   it("leaves a list refused before documents were left out as it was", async () => {

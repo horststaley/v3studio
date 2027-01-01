@@ -481,8 +481,16 @@ const studio = async () => {
     WORKFLOW.replace("FOLDER: .", "FOLDER: loop"),
   );
   github.state.files.set("loop/src/ring.rs", RING);
-  const w = world({ runs: 1, wakes: 60 }, { github: github.config, aristotle: aristotle.config });
-  const change = (to: (state: { projects: Array<object>; lookupLimited?: boolean }) => void) => {
+  const w = world(
+    { runs: 1, wakes: 60 },
+    { github: github.config, aristotle: aristotle.config, nightly: true },
+  );
+  interface Fake {
+    projects: Array<object>;
+    lookupLimited?: boolean;
+    lookupBlocked?: boolean;
+  }
+  const change = (to: (state: Fake) => void) => {
     const state = JSON.parse(NodeFS.readFileSync(fake, "utf8"));
     to(state);
     NodeFS.writeFileSync(fake, JSON.stringify(state));
@@ -905,7 +913,8 @@ describe("reading Aristotle's nights", () => {
               expect(yield* last).toBe(
                 "stopped: 1 new fault. Changed code: 1 refuted, and the rest not checked, as its run failed on Aristotle",
               );
-              s.change((state) => void (state.lookupLimited = true));
+              // Nor is a proxy's refusal Aristotle's word that it has none.
+              s.change((state) => void (state.lookupBlocked = true));
               yield* s.night(6, { how: 3 });
               expect(yield* last).toMatch(
                 /^stopped: .*not checked, as it didn't finish \(exit code 3\)\. V3 Studio couldn't read its run on Aristotle: ./,

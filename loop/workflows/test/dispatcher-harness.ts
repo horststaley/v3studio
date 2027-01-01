@@ -29,6 +29,7 @@ import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRunt
 import { WorkflowProjects } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
+import type { AristotleConfig } from "../lib/aristotle.ts";
 import type { GitHubConfig } from "../lib/github.ts";
 import { issue as sample, MIGRATIONS, REPO } from "./harness.ts";
 
@@ -140,6 +141,8 @@ export const world = (
     readonly refused?: ReadonlySet<string>;
     /** The GitHub the project's repo, `REPO`, is on; none answers by default. */
     readonly github?: GitHubConfig;
+    /** Aristotle's CLI and login; none by default. */
+    readonly aristotle?: AristotleConfig;
     /** The warden's port; none answers by default. */
     readonly warden?: number;
     /** The workflow whose runs the watcher takes for the tickets'. */
@@ -154,8 +157,8 @@ export const world = (
     readonly saves?: boolean;
     /** What this server has of projects and of models without tools; nothing by default. */
     readonly projects?: WorkflowProjects["Service"];
-    /** The fake Aristotle's command and login, for a project it checks each night. */
-    readonly aristotle?: { readonly cli: string; readonly config: string };
+    /** Whether Aristotle checks the project each night. */
+    readonly nightly?: boolean;
     /** What the dispatcher replies to a message; "Noted." by default. */
     readonly replies?: (prompt: string) => string;
   } = {},
@@ -177,18 +180,16 @@ export const world = (
       NodePath.join(folder, "projects.json"),
       JSON.stringify({
         warden: { port: options.warden ?? 1 },
+        aristotle: options.aristotle,
         github: options.github ?? {
           api: "http://127.0.0.1:1",
           app: { client_id: "Iv-test", private_key: "none.pem", installation: 1 },
           gate_app: "loop-gate[bot]",
         },
-        aristotle: options.aristotle,
         projects: {
           example: {
             ...example.projects.example,
-            ...(options.aristotle === undefined
-              ? {}
-              : { prove: { wait: "6 hours", each: "night" } }),
+            ...(options.nightly === true ? { prove: { wait: "6 hours", each: "night" } } : {}),
             project,
             repo: options.github === undefined ? "example/shop" : REPO,
             briefs: NodePath.join(folder, "briefs"),
