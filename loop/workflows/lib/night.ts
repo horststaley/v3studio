@@ -244,9 +244,9 @@ export const nightText = (night: Night, faults: number, fresh: number, late = fa
   ].join(". ");
 };
 
-/** Whether an ended night is news by itself: it found a fault, or didn't finish. */
+/** Whether an ended night is news by itself: it found a fault, or didn't finish or get read. */
 export const isNews = (run: { readonly status: string; readonly detail: string | null }) =>
-  run.status === "stopped" || /^\d+ (?:new )?fault/.test(run.detail ?? "");
+  ["stopped", "cancelled"].includes(run.status) || /^\d+ (?:new )?fault/.test(run.detail ?? "");
 
 /** Where a fault is, as `push in src/ring.rs:12`. */
 export const whereText = ({ file, line, within }: Omit<Fault, "name" | "states" | "why">) =>

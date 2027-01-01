@@ -1875,7 +1875,7 @@ const withoutProofs = () => {
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
     [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
     [
-      /\n {6}if \(proofs !== undefined\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,
+      /\n {6}if \(proofs !== undefined && proving\.provesHead\(proofs\)\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,
       "\n",
     ],
     [/\n {2}yield\* store\.entry\(keys\.proofStarts\(end\.id\)[^\n]*/, ""],

@@ -247,7 +247,7 @@ export const factsOf = (held: Held): string | undefined => {
       "Reviewed by Aristotle",
       nights.map(
         (run) =>
-          `${quote(run.title)}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,
+          `${quote(run.title)}${run.status === "cancelled" ? " was cancelled before it was read" : ""}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,
       ),
     ),
     ...part(

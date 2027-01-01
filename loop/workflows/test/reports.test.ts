@@ -190,6 +190,8 @@ describe("a digest's facts", () => {
     ]) {
       expect(factsOf({ ...quiet, nights: [one] })).toContain("**Reviewed by Aristotle**");
     }
+    const cut = { ...night("cancelled", ""), detail: null };
+    expect(factsOf({ ...quiet, nights: [cut] })).toContain("was cancelled before it was read");
   });
 });
 

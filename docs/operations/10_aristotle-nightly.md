@@ -32,9 +32,9 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 
 4. Its clock starts once it is on `main`. Start the first night by hand, to see what one costs.
 
-When the CLI has a new release, change the image's digest here and in each repository. Keep the names of the workflow,
-its job and its first step, its run name and its `Properties:` line: V3 Studio reads a night by them
-(`loop/workflows/lib/nightFile.ts`).
+When the CLI has a new release, change the image's digest here and in each repository. Keep the names of the workflow
+and its run, of its job (`review`), and of the steps that find what changed and review it, and the `Properties:` line: V3
+Studio reads a night by them (`loop/workflows/lib/nightFile.ts`). With another name, a night reads as one that it isn't.
 
 ## The file
 

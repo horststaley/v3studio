@@ -10,6 +10,7 @@ import {
   cameOf,
   clears,
   compared,
+  type Fault,
   faultPoint,
   inFolder,
   isWhole,
@@ -46,8 +47,15 @@ export const NIGHT = "loop-night";
 /** How long a read waits before it tries again, how often it does, and how often nights are looked for. */
 export const TIMES = { again: 2 * 60_000, tries: 5, look: 15 * 60_000 };
 
-/** The most faults one message to the dispatcher names; the night's page has them all. */
-const TOLD_MOST = 20;
+/** The most faults one event for the dispatcher holds, so that its message stays one the server takes. */
+const TOLD_AT_ONCE = 10;
+/** The most faults the night's page lists, which shows 12 lines of a step; its link has the rest. */
+const LISTED = 11;
+/** `faults` as the night's page lists them. */
+const listed = (faults: ReadonlyArray<Fault>) => [
+  ...faults.slice(0, LISTED).map(faultPoint),
+  ...(faults.length > LISTED ? [`And ${faults.length - LISTED} more, on Aristotle`] : []),
+];
 
 const Night = Schema.Struct({
   project: Schema.String,
@@ -294,18 +302,22 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             points: Schema.Array(Schema.String),
             /** How many of them the dispatcher was told of. */
             told: Schema.Number,
+            /** Whether the project had a dispatcher to tell. */
+            on: Schema.Boolean,
             /** Whether a newer night was compared before this one. */
             late: Schema.Boolean,
           }),
           label: {
             title: "Comparing with the faults of earlier nights",
-            outcome: ({ count, points, told }) =>
+            outcome: ({ count, points, told, on }) =>
               count === 0
                 ? undefined
                 : {
                     text:
                       told === 0
-                        ? "Found faults, none for the dispatcher to look at"
+                        ? on
+                          ? "Nothing new for the dispatcher"
+                          : "Told no one of its faults, as the project's dispatcher is off"
                         : `Told the dispatcher of ${told === 1 ? "a fault" : `${told} faults`} to look at`,
                     points,
                   },
@@ -317,12 +329,12 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const known = store.entry(keys.nightFaults(name), Known);
           const faults = came.changed.state === "checked" ? came.changed.faults : [];
           const madeAt = Date.parse(night.createdAt);
-          const none = { count: 0, fresh: 0, points: [], told: 0, late: false };
+          const none = { count: 0, fresh: 0, points: [], told: 0, on, late: false };
           const done = yield* store.transaction(
             Effect.gen(function* () {
               const before = Option.getOrElse(yield* known.get, () => ({ upTo: 0, faults: {} }));
               if (madeAt < before.upTo) {
-                const points = faults.map(faultPoint);
+                const points = listed(faults);
                 return { ...none, count: faults.length, points, late: true };
               }
               // A night that passed reviewed all since the last that did: what it found before is fixed.
@@ -333,9 +345,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               if (faults.length === 0) return none;
               const { next, fresh, untold } = compared(before.faults, faults, run.id);
               let reached = false;
-              if (on && untold.length > 0) {
+              for (let at = 0; on && at < untold.length; at += TOLD_AT_ONCE) {
                 const { queued, waits } = yield* queue(name, p.project, {
-                  id: `${run.id}/night`,
+                  id: `${run.id}/night/${at}`,
                   kind: "night",
                   runId: run.id,
                   title: `${name}: Aristotle's night of ${dated(night.createdAt)}`,
@@ -343,14 +355,13 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   status: null,
                   pauses: 0,
                   night: {
-                    faults: untold.slice(0, TOLD_MOST).map((fault) => ({
+                    faults: untold.slice(at, at + TOLD_AT_ONCE).map((fault) => ({
                       name: nameless(fault.name),
                       at: whereText(fault),
                       states: nameless(fault.states),
                       why: nameless(fault.why),
                       before: fault.before.slice(0, 5).map(nameless),
                     })),
-                    more: Math.max(0, untold.length - TOLD_MOST),
                   },
                 });
                 reached = queued || waits;
@@ -367,8 +378,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               return {
                 count: faults.length,
                 fresh,
-                points: faults.map(faultPoint),
+                points: listed(faults),
                 told: Object.values(marked).filter(({ told }) => told === run.id).length,
+                on,
                 late: false,
               };
             }),

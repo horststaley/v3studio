@@ -533,17 +533,26 @@ describe("reading Aristotle's nights", () => {
           yield* s.w.store(keys.nightFaults("example"), known(0));
           yield* s.w.serve(
             Effect.gen(function* () {
-              yield* s.night(1, { how: 1, found: [property("Ring.no_overflow", "refuted")] });
-              expect(ends(yield* s.w.nights)[0]).toMatch(
-                /^completed: 1 fault, at a place known before\./,
+              // More than one event or the night's page holds.
+              const many = Array.from({ length: 12 }, (_, at) =>
+                property(`Ring.n${at}`, "refuted"),
               );
+              yield* s.night(1, { how: 1, found: many });
+              const [read] = yield* s.w.nights;
+              expect(read?.detail).toMatch(/^12 faults, all at places known before\./);
+              const { steps } = yield* (yield* Workflows.Workflows).get(read!.runId);
+              const { points } = steps.find(({ name }) => name === "faults")!;
+              expect(points).toHaveLength(12);
+              expect(points?.at(-1)).toBe("And 1 more, on Aristotle");
               yield* s.w.restsAt("events/3");
             }),
           );
         }),
       )
       .finally(s.close);
-    expect(told(s)[0]?.prompt).toContain('Found in that function before: "Ring.push_in_bounds".');
+    const prompt = told(s)[0]?.prompt ?? "";
+    expect(prompt).toContain('Found in that function before: "Ring.push_in_bounds".');
+    for (let at = 0; at < 12; at++) expect(prompt).toContain(`"Ring.n${at}"`);
   });
 
   const standing = Effect.gen(function* () {
@@ -787,6 +796,8 @@ describe("the parts of reading a night", () => {
     expect(folderIn(WORKFLOW)).toBe(".");
     expect(folderIn(WORKFLOW.replace("FOLDER: .", 'FOLDER: "loop" # its Rust'))).toBe("loop");
     expect(folderIn("name: Aristotle nightly\n")).toBe(".");
+    expect(folderIn("  FOLDER: ./loop/\n")).toBe("loop");
+    expect(folderIn("  FOLDER: ./\n")).toBe(".");
   });
 
   it("misses a night 30 hours after the last, once for each reason, and none while no one looked", () => {

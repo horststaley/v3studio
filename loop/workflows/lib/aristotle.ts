@@ -947,12 +947,12 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
             id: marked(each).id,
             name: cut(scrub(text(field(each, "name"))), 200),
             outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
-            states: cut(scrub(text(field(each, "description"))), 2000),
+            states: cut(scrub(text(field(each, "description"))), 1000),
             why: cut(
               scrub(
                 text(field(each, "evidence_message")) || text(field(each, "failure_reason_name")),
               ),
-              2000,
+              1000,
             ),
             file: scrub(text(field(each, "source_file"))) || null,
             line: typeof line === "number" ? line : null,
