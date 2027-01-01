@@ -652,7 +652,7 @@ const PAUSED: Readonly<Record<NonNullable<Pause>, readonly [string, string]>> = 
   credits: [": the credits were used up", "Your organization's Aristotle credits were used up."],
   budget: [
     ": your monthly credits are used up",
-    "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or a new one starts next month.",
+    "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or you get a new budget next month.",
   ],
   "check-in": [
     " at a credit check-in",

@@ -313,7 +313,7 @@ describe("a proof Aristotle pauses", () => {
     ["without saying why", "", [1000, 0, 0, 50]],
     ["whose credits came right after the card", NO_CREDITS, [1000, 0, 50]],
     ["whose balance wasn't read right after it", NO_CREDITS, [1000, 0, "unread", 50]],
-    ["whose balance wasn't read for the card", NO_CREDITS, [1000, "unread", 0, 50]],
+    ["whose balance wasn't read for the card", NO_CREDITS, [1000, "unread", 50]],
   ] as const)(
     "asks again about a pause %s, once there are credits to continue it with",
     async (_, summary, credits) => {
@@ -499,6 +499,30 @@ describe("a restart while a proof is paused", () => {
     once(ended);
     expect(pauseCards(ended)).toHaveLength(1);
     expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
+});
+
+describe("a restart while a proof waits for credits", () => {
+  it("still asks again once there are some, where the card couldn't tell that there were none", async () => {
+    const balances = (world: World) =>
+      world.aristotle()!.calls.filter(([command]) => command === "balance").length;
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(FOR_GOOD))],
+        // At the yes, at the pause, before the restart, and after it.
+        aristotle: { credits: [1000, "unread", 0, 0, 50] },
+        answer: (name, world) =>
+          !PAUSED.test(name)
+            ? undefined
+            : world.answered.some((each) => PAUSED.test(each.name))
+              ? WITHOUT
+              : WAIT,
+        restart: { when: (_, world) => balances(world) >= 3 },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(2);
+    expect(balances(ended.world)).toBeGreaterThanOrEqual(5);
   });
 });
 

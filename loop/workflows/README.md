@@ -214,8 +214,8 @@ maintainer could get wrong:
   (`proof/<round>/paused/<n>`, or `spec/paused/<n>`). The `…/look` step beside that card takes it
   back once the run works again. After "Go on waiting" the `…/wait` step only looks, for as long as it
   takes, also through errors that pass. One that lasts goes to the next watch, which pauses the ticket's
-  run if the login is gone. The card comes back only for a new pause, told by `last_updated_at`, or when there are
-  credits again after a balance of 0. After "Go on without the rest", or no answer in the question's time,
+  run if the login is gone. The card comes back only for a new pause, told by `last_updated_at`, or once the
+  balance shows credits that the card before didn't know of. After "Go on without the rest", or no answer in the question's time,
   what it has counts as its result, and the merge question says it stopped before its end. Where its properties
   can't be read after a few looks, the card and the merge question say so instead. None of
   the pause counts against "Wait for a proof", and the run keeps its turn in a shared project.

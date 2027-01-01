@@ -855,8 +855,8 @@ const timed = Effect.fn("timed")(function* (
 /**
  * Looks at a paused proof until there is news of it, only reading. With `card`, the owner's open
  * question about it, that's also the question's end, and a proof that went on takes it back. Without
- * one, it's also credits where there were none, as the owner can then continue it, and an error that
- * lasts, such as a login that is gone, which the next watch tells.
+ * one, it's also credits that the card didn't tell of, as the owner can then continue it, and an error
+ * that lasts, such as a login that is gone, which the next watch tells.
  */
 const pauseOver = Effect.fn("pauseOver")(function* (
   ctx: Proving,
@@ -871,7 +871,7 @@ const pauseOver = Effect.fn("pauseOver")(function* (
   yield* onPage(sent.url);
   const every = Duration.toMillis(span(ctx.watch));
   const pause = card === undefined ? every : Math.min(CARD_LOOK, every);
-  let { credits } = paused;
+  const broke = paused.why !== "budget" && paused.credits !== "some";
   for (let since = pause; ; since += pause) {
     yield* Effect.sleep(pause);
     const end = card === undefined ? undefined : yield* T3.questionEnd(card);
@@ -890,10 +890,8 @@ const pauseOver = Effect.fn("pauseOver")(function* (
       if (took === "withdrawn") return "went on" as const;
     } else if (card === undefined && went === null) {
       return "unsaid" as const;
-    } else if (card === undefined && paused.why !== "budget" && credits !== "some") {
-      const none = credits === "none";
-      credits = (yield* aristotle.creditsLeft(ctx.config)) ?? credits;
-      if (none && credits === "some") return "came" as const;
+    } else if (card === undefined && broke) {
+      if ((yield* aristotle.creditsLeft(ctx.config)) === "some") return "came" as const;
     }
   }
 });

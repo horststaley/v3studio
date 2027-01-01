@@ -905,10 +905,7 @@ export const newer = (updated: string | null, than: string | null) =>
 const taskArgs = (task: string | null) => (task === null ? [] : ["--task", task]);
 const questionText = (question: unknown) => cut(scrub(text(field(question, "content"))), 4000);
 
-/**
- * The task as it stands, with its latest `events`, waiting for nothing; undefined when the CLI
- * doesn't give it.
- */
+/** How the CLI shows the task as it stands, with its latest `events`, waiting for nothing. */
 const shown = (
   config: AristotleConfig,
   project: string,
@@ -922,6 +919,7 @@ const shown = (
     LOOK_MS,
     signal,
   );
+/** The same read, or undefined when the CLI doesn't give it. */
 const look = async (...asked: Parameters<typeof shown>) => json(await shown(...asked));
 
 /**
