@@ -19,6 +19,7 @@ const HEAD = "0123456789abcdef0123456789abcdef01234567";
 describe("the merge question", () => {
   it("is asked under merge/<head>, with exactly the body the warden takes", () => {
     expect(mergeQuestion(HEAD)).toBe(`merge/${HEAD}`);
+    expect(mergeQuestion(HEAD, 2)).toBe(`merge/${HEAD}/2`);
     expect(mergeBody("owner/repo#7", "main", HEAD)).toBe(`Merge owner/repo#7 into main at ${HEAD}`);
     expect(mergeBody("my_org/my.repo#7", "release/1.2", HEAD)).toBe(
       `Merge my_org/my.repo#7 into release/1.2 at ${HEAD}`,

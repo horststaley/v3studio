@@ -19,8 +19,9 @@ export const ASKS = {
   proofLost: "Proof not found",
 } as const;
 
-/** The name the warden reads a run's merge question for `head` under. */
-export const mergeQuestion = (head: string) => `merge/${head}`;
+/** The name of the run's `asking`th merge question for `head`: the warden reads the newest. */
+export const mergeQuestion = (head: string, asking = 1) =>
+  asking === 1 ? `merge/${head}` : `merge/${head}/${asking}`;
 
 // The web app renders a body as Markdown and an older phone app drops `**`, `__` and backticks, so
 // the warden takes a merge body only of these, with `_` only between two letters or digits.
@@ -54,6 +55,7 @@ type Given = Option.Option<{
   readonly choice: string;
   readonly reason?: string;
   readonly asking?: string;
+  readonly answeredBy?: string;
   readonly answeredBySession?: string;
   readonly answeredAt?: string;
 }>;
@@ -74,6 +76,12 @@ const ownWords = (answer: Given): OwnWords | undefined => {
   return typeof session === "string" && session !== "" && reason !== undefined
     ? { text: reason.trim(), at }
     : undefined;
+};
+
+/** What V3 Studio calls the device an answer came from, cut short, if it says. */
+const deviceOf = (answer: Given) => {
+  const label = Option.isNone(answer) ? undefined : answer.value.answeredBy?.trim();
+  return label === undefined || label === "" ? undefined : cut(label, 60);
 };
 
 /** The answer's choice, or undefined when no one answered or the answer names no asking. */
@@ -201,7 +209,8 @@ const SEND_BACK = "Send it back";
 
 /** What the owner said to a merge question. */
 export type MergeSaid =
-  | "merge"
+  /** `device` is what V3 Studio calls the one it was answered on. */
+  | { readonly merge: true; readonly device: string | undefined }
   | "hold"
   /** Sent back, but from no app the owner signed in to: it doesn't count. */
   | "unsigned"
@@ -220,6 +229,8 @@ export const merge = (
     readonly pr: string;
     readonly base: string;
     readonly head: string;
+    /** Which asking about `head` this is, from 1. */
+    readonly asking: number;
     readonly ticket: string;
     readonly why: string;
     /** More on what was approved, which the title, cut short, could lose. */
@@ -234,7 +245,7 @@ export const merge = (
   if (body === undefined) return Effect.succeed<MergeSaid>("unaskable");
   const words = mergeWords(asked);
   return Effect.map(
-    T3.ask(mergeQuestion(asked.head), {
+    T3.ask(mergeQuestion(asked.head, asked.asking), {
       kind: "merge",
       ...(label === undefined ? {} : { label }),
       title: words.title,
@@ -260,7 +271,7 @@ export const merge = (
     }),
     (answer): MergeSaid => {
       const choice = chosen(answer);
-      if (choice === "Merge") return "merge";
+      if (choice === "Merge") return { merge: true, device: deviceOf(answer) };
       if (choice !== SEND_BACK) return "hold";
       const sentBack = ownWords(answer);
       return sentBack === undefined ? "unsigned" : { sentBack };

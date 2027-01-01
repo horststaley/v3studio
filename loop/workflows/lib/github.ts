@@ -739,7 +739,12 @@ export const land = Effect.fn("land")(function* <R = never>(
   if (first !== undefined) return first;
   const said = yield* gate;
   if (!said.allow || said.seq === null) {
-    return { outcome: "refused", why: gateRefusal(said), gate: true } satisfies Landed;
+    return {
+      outcome: "refused",
+      why: gateRefusal(said),
+      gate: true,
+      ...(said.unlisted === true ? { unlisted: true } : {}),
+    } satisfies Landed;
   }
   const { seq } = said;
   const statuses = (yield* attempt(() =>

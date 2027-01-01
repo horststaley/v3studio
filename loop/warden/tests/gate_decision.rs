@@ -480,6 +480,20 @@ proptest! {
         }
     }
 
+    /// The device is all that stops a gate only where the same answers, from confirmed sessions,
+    /// would pass or be the owner's own no; and no gate that passes says so.
+    #[test]
+    fn the_device_is_told_apart_only_when_it_is_all_that_stops_the_gate(mut case in case()) {
+        let decision = run(&case);
+        if decision.unlisted_device {
+            prop_assert!(!decision.allow);
+            prop_assert!(decision.reasons[..3].iter().all(|r| r.contains(": holds, ")));
+            let held = case.steps.iter().any(|k| matches!(k, Kind::Merge { merge: false, head: 0, .. }));
+            case.confirmed = vec![1, 2];
+            prop_assert!(run(&case).allow || held, "{:?}", run(&case).reasons);
+        }
+    }
+
     /// A forbid or a policy error refuses whatever else holds.
     #[test]
     fn a_forbid_or_error_always_refuses(case in case(), errored in any::<bool>()) {

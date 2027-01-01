@@ -107,9 +107,11 @@ pub const REVIEWERS: &str = "reviewers";
 
 /// The steps the gate decides on: the run's `reviewers` step, which names them; every
 /// review step the run lists, `review/<round>/<reviewer>` in any round, so the latest round is the
-/// run's own; and the merge question for `head`, named `merge/<head>`. A run whose list can't be
-/// read, a review step that names no reviewer or whose round isn't a number from 1 up, a listed
-/// review that can't then be read, or a read that takes longer than `READ_DEADLINE` is refused.
+/// run's own; and the run's newest asking of the merge question for `head` (see `merge_asking`), so
+/// no answer to an older one counts. A run whose list can't be read, a review step that names no
+/// reviewer or whose round isn't a number from 1 up, a merge question for `head` whose asking isn't
+/// one from 2 up, a listed review or newest asking that can't then be read, or a read that takes
+/// longer than `READ_DEADLINE` is refused.
 pub fn read_run(studio: &dyn Runs, run_id: &str, head: &str) -> Result<Run, String> {
     read_run_by(studio, run_id, head, Instant::now() + READ_DEADLINE)
 }
@@ -148,7 +150,13 @@ fn read_run_by(
         .map_err(|why| format!("listing the run's steps: {why}"))?
         .unwrap_or_default();
     let mut reviews = Vec::new();
+    let mut newest = 1;
     for name in &names {
+        if let Some(asking) = merge_asking(name, head) {
+            let asking = asking
+                .ok_or("the run has a merge question whose asking isn't a number from 2 up")?;
+            newest = newest.max(asking);
+        }
         let Some((round, reviewer)) = name
             .strip_prefix("review/")
             .and_then(|rest| rest.split_once('/'))
@@ -174,7 +182,10 @@ fn read_run_by(
         }
     }
     // A merge question the run lists but that can't be read holds, as it would if read.
-    let merge = format!("merge/{head}");
+    let merge = match newest {
+        1 => format!("merge/{head}"),
+        _ => format!("merge/{head}/{newest}"),
+    };
     match read(&merge)? {
         Some(step) => keep(&mut run, step)?,
         None if names.contains(&merge) => {
@@ -191,6 +202,18 @@ pub fn round_number(text: &str) -> Option<u64> {
     let canonical =
         !text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
     canonical.then(|| text.parse().ok()).flatten()
+}
+
+/// Which asking of the merge question for `head` the step `name` is: 1 for `merge/<head>`, and n
+/// for `merge/<head>/<n>`, from 2 up. None for another step, and `Some(None)` for one under that
+/// question's name that is no such asking.
+pub fn merge_asking(name: &str, head: &str) -> Option<Option<u64>> {
+    let rest = name.strip_prefix("merge/")?.strip_prefix(head)?;
+    if rest.is_empty() {
+        return Some(Some(1));
+    }
+    let asking = rest.strip_prefix('/')?;
+    Some(round_number(asking).filter(|asking| *asking > 1))
 }
 
 fn keep(run: &mut Run, read: StepRead) -> Result<(), String> {
@@ -355,6 +378,45 @@ mod tests {
             }
         }
         assert!(read_run(&Gone, "r1", "abc").unwrap().steps.is_empty());
+    }
+
+    #[test]
+    fn reads_the_newest_asking_of_the_merge_question_alone() {
+        // A gap, an order of its own, and another head's: the greatest number for this head counts.
+        let run = read_run(
+            &listed(&[
+                "merge/abc",
+                "merge/abc/10",
+                "merge/abc/9",
+                "merge/abd/11",
+                "merge/abcd",
+                "merged/abc/12",
+            ]),
+            "r1",
+            "abc",
+        )
+        .unwrap();
+        assert_eq!(names(&run), ["merge/abc/10"]);
+        // One it can't read holds the gate: an older answer never stands in for it.
+        let gone = Listed {
+            names: Ok(vec!["merge/abc", "merge/abc/2"]),
+            unreadable: Some("merge/abc/2"),
+        };
+        let why = read_run(&gone, "r1", "abc").unwrap_err();
+        assert!(why.contains("listed merge/abc/2"), "{why}");
+        for odd in [
+            "merge/abc/",
+            "merge/abc/0",
+            "merge/abc/1",
+            "merge/abc/02",
+            "merge/abc/+2",
+            "merge/abc/2/x",
+            "merge/abc/18446744073709551616",
+        ] {
+            let why = read_run(&listed(&["merge/abc", odd]), "r1", "abc").unwrap_err();
+            assert!(why.contains("whose asking isn't a number"), "{odd}: {why}");
+            assert!(!why.contains(odd), "{why}");
+        }
     }
 
     #[test]
