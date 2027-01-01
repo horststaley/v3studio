@@ -271,6 +271,7 @@ describe("a dispatcher's look at its project's proofs", () => {
       updated: null,
       summary: "",
       url: null,
+      left: [],
       uncounted: "it holds another version of src/ring.h",
     };
     const [run] = await look(
@@ -335,6 +336,19 @@ describe("a dispatcher's look at its project's proofs", () => {
       { conversation: "new" },
     );
     expect(given(answered).proofs).toMatchObject([{ state: "going", questions: [] }]);
+    // Also one whose run couldn't tell whether it left a question.
+    const { left: _, ...untold } = left;
+    const [untoldNow] = await look(
+      ([on]) => ({
+        "project-1": {
+          "run-1": { "proof/1": record({ state: "ended", on: on!, result: untold }) },
+        },
+      }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    expect(given(untoldNow).proofs).toMatchObject([{ state: "going", questions: [] }]);
     const [both] = await look(
       ([on]) => ({
         "project-1": {
@@ -428,6 +442,7 @@ describe("a dispatcher's look at its project's proofs", () => {
                 updated: null,
                 summary: "",
                 url: null,
+                left: [],
                 properties: [{ ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
               },
             }),
@@ -555,6 +570,24 @@ describe("a dispatcher's look at its project's proofs", () => {
       { state: "ended", why: "Aristotle didn't give its properties just now", questions: [] },
     ]);
     expect(given(bare).proofs[0]).not.toHaveProperty("properties");
+    // A run that took its result without them doesn't say either.
+    const taken = { status: "COMPLETE", updated: null, summary: "", url: null, properties: [] };
+    const on = { project: "project-a", task: "task-a", url: null };
+    const [silent, none] = await look(
+      () => ({
+        "project-1": {
+          "run-1": { "proof/1": record({ state: "ended", on, result: taken }) },
+          "run-2": { "proof/1": record({ state: "ended", on, result: { ...taken, left: [] } }) },
+        },
+      }),
+      [{ runId: "run-1" }, { runId: "run-2" }],
+    );
+    expect(given(silent).proofs).toMatchObject([
+      { state: "ended", why: "its run couldn't tell whether it left open questions" },
+    ]);
+    expect(given(silent).proofs[0]).not.toHaveProperty("questions");
+    expect(given(none).proofs).toMatchObject([{ state: "ended", questions: [] }]);
+    expect(given(none).proofs[0]).not.toHaveProperty("why");
     for (const run of [unlisted, mixed]) {
       expect(given(run).proofs).toMatchObject([{ state: "going", why }]);
       expect(given(run).proofs[0]).not.toHaveProperty("questions");

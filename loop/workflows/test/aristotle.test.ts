@@ -146,7 +146,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
       const result = { ...proved.result!, status: "OUT_OF_BUDGET" };
       for (const [conversation, questions, left] of [
         [true, [], ["Why?"]],
-        [true, ["q-1"], undefined],
+        [true, ["q-1"], []],
         // Unknown what was open before: nothing is said rather than another proof's question.
         [true, null, undefined],
         [false, null, ["Why?"]],
@@ -229,7 +229,9 @@ describe("Aristotle's CLI, as the client reads it", () => {
         const watched = yield* run.watch();
         expect([does, watched.state]).toEqual([does, state]);
         const asks = second.questions === undefined ? undefined : ["Why?"];
-        if (watched.state === "ended") expect([does, watched.result.left]).toEqual([does, asks]);
+        if (watched.state === "ended") {
+          expect([does, watched.result.left]).toEqual([does, asks ?? []]);
+        }
         if (watched.state === "asked") {
           expect(watched.questions.map(({ id }) => id)).toEqual(["q-1"]);
         }
@@ -250,7 +252,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(run.before.questions).toEqual(["q-0"]);
       // As if the only question it lists had been open before.
       const watched = yield* run.watch({ ...run.before, questions: ["q-1"] });
-      expect(watched.state === "ended" && [watched.result.left]).toEqual([undefined]);
+      expect(watched.state === "ended" && watched.result.left).toEqual([]);
       // Aristotle didn't list those: once this proof shows, the ones it waits on are its own.
       expect(yield* run.watch({ ...run.before, questions: null })).toMatchObject({
         state: "asked",

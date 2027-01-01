@@ -303,10 +303,11 @@ const marked = (declaration: unknown) => ({
 const resultOf = (
   reply: Record<string, unknown>,
   listed: ReadonlyArray<unknown>,
-  left: ReadonlyArray<string>,
+  /** Null when it can't be told. */
+  left: ReadonlyArray<string> | null,
 ): Result => {
   return {
-    ...(left.length === 0 ? {} : { left }),
+    ...(left === null ? {} : { left }),
     status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
     updated: text(field(field(reply, "task"), "last_updated_at")) || null,
     summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
@@ -1006,10 +1007,11 @@ export interface Live {
   readonly stands: "going" | "paused" | "ended" | "unknown";
   /** Why it is paused, if it is and Aristotle says. */
   readonly paused: Short | "check-in" | null;
-  /** As it is now: its own properties, past `before`, and in `left` its open questions. */
+  /**
+   * As it is now: its own properties, past `before`, and in `left` its open questions, unless they
+   * can't be told: not listed, or maybe an earlier proof's.
+   */
   readonly result: Result;
-  /** Whether its open questions can't be told: not listed, or maybe an earlier proof's. */
-  readonly unlisted: boolean;
   /** Whether its properties can't be told, as the CLI gave the task without them. */
   readonly unread: boolean;
 }
@@ -1052,9 +1054,8 @@ export const liveNow = (
       result: resultOf(
         reply,
         all.filter((each) => own.has(each) || before?.carried?.includes(marked(each).id) === true),
-        (open ?? []).map(({ content }) => content),
+        open?.map(({ content }) => content) ?? null,
       ),
-      unlisted: open === undefined,
       unread: !Array.isArray(listed),
     };
   }).pipe(Effect.orElseSucceed(() => null));
@@ -1275,17 +1276,14 @@ export const watch = (
     const listed = field(reply, "properties");
     if (ENDED.has(status) && Array.isArray(listed)) {
       const open = await openQuestions(config, project, task, signal);
+      // Of several in a conversation project, which are an earlier proof's isn't known.
       const left =
-        earlier === null && task === project
-          ? []
-          : (open ?? []).filter(({ id }) => earlier?.includes(id) !== true);
+        earlier === null && task === project && open?.length !== 0
+          ? null
+          : (open?.filter(({ id }) => earlier?.includes(id) !== true) ?? null);
       return {
         state: "ended",
-        result: resultOf(
-          reply,
-          listed,
-          left.map(({ content }) => content),
-        ),
+        result: resultOf(reply, listed, left?.map(({ content }) => content) ?? null),
       };
     }
     // Still going, or ended with its properties unread (null, after an error), or not listed yet

@@ -69,6 +69,7 @@ const REOPENED = `an answer may have set it going again since, and ${UNSAID}`;
 const UNWORDED = "Aristotle didn't say just now what its properties state";
 const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "Aristotle didn't say just now whether it has open questions";
+const UNASKED = "its run couldn't tell whether it left open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
 const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
@@ -138,13 +139,13 @@ const shown = Effect.fn("shown")(function* (
   // this one's task still says how it stands, but the properties are the project's.
   const later = followed && (on?.task === null || on?.task === on?.project);
   // What a run took as its result stands, but for one that may have gone on since: one that only
-  // paused, or a conversation project's that left a question, which an answer sets going again.
+  // paused, or a conversation project's that may have left a question: an answer sets it going.
   const open =
     !later &&
     (record.state === "started" ||
       (record.state === "ended" &&
         (record.result?.status === "PAUSED" ||
-          (on?.task === on?.project && (record.result?.left?.length ?? 0) > 0))));
+          (on?.task === on?.project && record.result?.left?.length !== 0))));
   const live =
     config === undefined || on === undefined || !open
       ? null
@@ -169,7 +170,11 @@ const shown = Effect.fn("shown")(function* (
     unread ? (followed ? MIXED : UNREAD) : undefined,
     followed && seen === null && worded.includes(true) ? RESTATED : undefined,
     whole && worded.includes(false) ? (stated === null ? UNWORDED : REWORDED) : undefined,
-    seen?.unlisted === true ? UNLISTED : undefined,
+    result !== undefined && result.left === undefined
+      ? seen === null
+        ? UNASKED
+        : UNLISTED
+      : undefined,
   ]
     .filter((each) => each !== undefined)
     .join("; ");
@@ -212,10 +217,7 @@ const shown = Effect.fn("shown")(function* (
                   };
                 }),
               }),
-          // A run's own result has none both when it asked nothing and when that can't be told.
-          ...(result.left === undefined && (seen === null || seen.unlisted)
-            ? {}
-            : { questions: result.left ?? [] }),
+          ...(result.left === undefined ? {} : { questions: result.left }),
         }),
   } satisfies Shown;
 });
