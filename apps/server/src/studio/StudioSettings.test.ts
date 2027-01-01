@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
-import { STUDIO_PROJECT_FIELDS } from "@t3tools/contracts/studio";
+import { STUDIO_PROJECT_FIELDS, StudioPage } from "@t3tools/contracts/studio";
 import { getBackgroundActivityPresetSettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -452,6 +452,12 @@ describe("the app's settings", () => {
       // Each page by its name in the app, and a setting that is on none with no link.
       assert.include(read, "[Source control & issues](/settings/source-control?machine=env-1)");
       assert.include(read, "[Notifications](/settings/general?machine=env-1#notifications)");
+      // Every page can be linked to, but for the one that only some servers have.
+      for (const page of StudioPage.literals) {
+        if (page === "secrets") continue;
+        assert.include(read, `(/settings/${page}?machine=env-1`);
+      }
+      assert.include(read, "Updates of this server");
       const none = (app as { readonly onNoPage: ReadonlyArray<{ readonly title: string }> })
         .onNoPage;
       assert.include(

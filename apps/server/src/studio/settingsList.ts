@@ -202,6 +202,15 @@ export const DEVICE_SETTINGS: ReadonlyArray<{
   { title: "Microphone, dictation and read aloud", page: "voice" },
 ];
 
+/** What the owner can ask about that is no setting above, and the page it is on. */
+export const OTHER_PAGES: ReadonlyArray<{ readonly title: string; readonly page: StudioPage }> = [
+  { title: "Updates of this server, and the servers the app is connected to", page: "connections" },
+  { title: "Trusted devices and who else has access", page: "access" },
+  { title: "Saved logins of websites", page: "logins" },
+  { title: "Scheduled tasks", page: "scheduled-tasks" },
+  { title: "The workflow settings of all projects", page: "workflows" },
+];
+
 /** The workflow settings with fields the chat may change, as `T3.settings` names them. */
 export const LOOP_SETTINGS = "loop";
 

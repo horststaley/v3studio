@@ -59,6 +59,7 @@ import {
   appSetting,
   DEVICE_SETTINGS,
   LOOP_SETTINGS,
+  OTHER_PAGES,
   type StudioWay,
   workflowWay,
 } from "./settingsList.ts";
@@ -129,7 +130,7 @@ export interface AskedField {
 export class StudioSettings extends Context.Service<
   StudioSettings,
   {
-    /** Every app setting by its page, those each device keeps, and the projects there are. */
+    /** Every app setting by its page, those each device keeps, other pages, and the projects. */
     readonly app: Effect.Effect<Schema.Json, StudioError>;
     /** A project's workflow settings as they are now. */
     readonly project: (project: string) => Effect.Effect<Schema.Json, StudioError>;
@@ -594,6 +595,10 @@ const make = Effect.gen(function* () {
             undefined,
             section,
           ),
+        })),
+        otherPages: OTHER_PAGES.map(({ title, page }) => ({
+          title,
+          link: link(page, SETTINGS_PAGE_NAMES[page]),
         })),
         projects: (yield* Effect.forEach(
           groups.filter(({ declaration }) => declaration.name === LOOP_SETTINGS),
