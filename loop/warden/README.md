@@ -751,9 +751,11 @@ A card that says your answer came from a device V3 Studio doesn't take merges fr
 device isn't on the list. Answer on one that is, or add it. No app can: it takes root on the server.
 
 1. On the device, answer any question of a run. A merge that was just refused will do.
-2. On the server, run `v3studio workflow show <run> --json`, find the step with that question's name,
-   such as `merge/<commit>`, and copy `answeredBySession` from its `result`. Take it only from an
-   answer that you gave yourself, on that device, just now.
+2. On the server, run `v3studio workflow show <run> --json`, find the step of the card you answered in
+   step 1, and copy `answeredBySession` from its `result`. Take it only from an answer that you gave
+   yourself, on that device, just now: the `answeredBy` beside it should name the device. Each time a
+   merge is asked again it has a step of its own, `merge/<commit>`, then `merge/<commit>/2`,
+   `merge/<commit>/3` and so on, and an earlier one may hold another device's answer.
 3. As root, add it to `gate.confirmed_sessions` in `/var/lib/loop-warden/config.json`. The file must
    stay `loop-warden`'s with mode 0600, or the warden won't start.
 4. Run `sudo systemctl restart loop-warden`.
