@@ -42,7 +42,7 @@ it.each([
     "the loop isn't set up to run this kind of agent here",
   ],
   [
-    `loop-box: the project example/shop names no image for the role "planner", so its steps start no box`,
+    `loop-box: the project example-proxy/shop names no image for the role "planner", so its steps start no box`,
     "the loop isn't set up to run this kind of agent here",
   ],
   [

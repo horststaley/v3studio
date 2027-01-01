@@ -816,7 +816,8 @@ What a maintainer could get wrong:
   the run after an hour's rest, and the next run tells the same events in that thread or a new one.
   A turn that finds its provider's sign-in changing waits up to 15 minutes for it to end, as any
   step's does; a wake or a brief whose turn still never started ends the run the same way, and the
-  next run sends it again. One whose turn did start counts as sent, even if it then failed.
+  next run sends it again. One whose turn did start counts as sent, even if it then failed, and so
+  does a first brief whose worktree couldn't be made: Retry in its thread sends that one.
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.

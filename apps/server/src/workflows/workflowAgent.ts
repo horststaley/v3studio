@@ -620,9 +620,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       if (lingers) problem = `${problem}; its turn could not be stopped`;
     }
     // A turn that died is not the job's fault the first time: once more, on a thread of its own, or
-    // on the same one for a step that continues it, since only that thread has its project. One a
-    // person stopped, one that never started, one that met a usage limit or waited out a sign-in,
-    // and one that did its work but gave no result aren't tried again behind a person's back.
+    // on the same one for a step that continues it, since only that thread has its project. Not if a
+    // person stopped it, it could not be started, it met a usage limit or waited out a sign-in, or
+    // it did its work but gave no result: those aren't tried again behind a person's back.
     if (round % 2 === 0 && died && !lingers && !limited) continue;
     if (onFailure === "return") {
       const tried: Attempt<A> = {

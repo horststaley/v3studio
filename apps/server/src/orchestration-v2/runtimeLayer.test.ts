@@ -4771,6 +4771,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+
+      // Retry sends this message, so no workflow is told to send it again itself.
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("setup-fails"),
+        threadId,
+        runId: runs[0]!.id,
+        failure: {
+          class: "validation_error",
+          message: "The worktree could not be made.",
+          code: null,
+          retryable: false,
+        },
+      });
+      const [failed] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.equal(failed?.status, "failed");
+      assert.isUndefined(failed?.promptNeverSent);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

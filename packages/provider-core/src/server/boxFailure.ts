@@ -14,6 +14,11 @@ const REASONS: ReadonlyArray<readonly [RegExp, string]> = [
     /^the warden refused credentials\b/u,
     "the warden, which guards what the loop's agents may do, refused it",
   ],
+  // Before the rules that look for a word, as it names a project, whose owner can hold any word.
+  [
+    /\bnames no image for the role\b|\bwith no role\b|^no provider\b|\bisn't a worktree of a project\b/u,
+    "the loop isn't set up to run this kind of agent here",
+  ],
   [
     /^[^/]*\bwarden\b/u,
     "the warden, which guards what the loop's agents may do, didn't give a proper answer",
@@ -22,10 +27,6 @@ const REASONS: ReadonlyArray<readonly [RegExp, string]> = [
   [
     /^can't (?:get|tell whether podman has) the image\b/u,
     "the system image it runs on couldn't be loaded",
-  ],
-  [
-    /\bnames no image for the role\b|\bwith no role\b|^no provider\b|\bisn't a worktree of a project\b/u,
-    "the loop isn't set up to run this kind of agent here",
   ],
   [
     /^the dispatcher's home isn't ready\b/u,
