@@ -84,6 +84,8 @@ const collapsed = (text: string, from: RegExp, to: string): string => {
   const next = text.replace(from, to);
   return next === text ? text : collapsed(next, from, to);
 };
+/** A C++ operator's own signs, before its brackets. */
+const OPERATOR = /\boperator\b\s*(@(?=\s*@)|[^@]+?)\s*@/;
 const inC = (header: string) => {
   // Each pair of brackets is an "@", which C doesn't have.
   let own = collapsed(header, /\([^()]*\)/g, "@")
@@ -93,9 +95,8 @@ const inC = (header: string) => {
     )
     .replace(/^(?:\s+|(?:public|private|protected)\s*:)+/, "");
   // By a plain name, as its own signs would read as others.
-  const operator = /\boperator\s*(@(?=\s*@)|[^@]+?)\s*@/.exec(own)?.[1];
-  if (operator !== undefined)
-    own = own.replace(/\boperator\s*(?:@(?=\s*@)|[^@]+?)\s*@/, "operator @");
+  const operator = OPERATOR.exec(own)?.[1];
+  if (operator !== undefined) own = own.replace(OPERATOR, "operator @");
   own = collapsed(own, /<[^<>]*>/g, " ")
     // Not what follows it: a type after an arrow, or what a constructor sets.
     .replace(/->[\s\S]*$/, "")

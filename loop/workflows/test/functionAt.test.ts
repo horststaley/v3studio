@@ -64,6 +64,8 @@ describe("the function a line is in", () => {
     ["int operator()(int v) {", "operator()"],
     ["Ring &operator<<(std::vector<int> v) {", "operator<<"],
     ["explicit operator bool() const {", "operator bool"],
+    ["int operator_count(int a) {", "operator_count"],
+    ["operator_t *make(void) {", "make"],
     ["void lock() EXCLUSIVE_LOCKS_REQUIRED(mu_) {", "lock"],
     ["void f() noexcept(noexcept(g(std::declval<T>()))) {", "f"],
     // What it returns is around it, or a macro that could be it is beside it.
