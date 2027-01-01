@@ -288,8 +288,9 @@ What a maintainer could get wrong:
 - A job's exit code 1 means a refuted property or a question only if the review itself exited with it: a
   download that failed exits with 1 too. `endsOf` in `lib/nightFile.ts` goes by the step that failed.
 - The login the server reads with must be of the same Aristotle account as the key GitHub has.
-- The function of a fault is a best effort, from the lines above the one Aristotle names. Where none is found, a
-  fault in other words counts as new, and the message names what was found in its file before, and says so.
+- The function of a fault is a best effort, from the lines above the one Aristotle names. Where none is
+  found, then or before, a fault in other words counts as new, and the message names what was found in its file
+  before, and says so.
 - A night can be read late, when GitHub or Aristotle didn't answer at first, and GitHub can run an old one again. One
   with older code than the newest night compared, or an earlier try of it, tells nothing and clears nothing: the
   newer one reviewed that code too. Its faults are on its page.

@@ -1001,6 +1001,12 @@ describe("the parts of reading a night", () => {
     const nested =
       "class Ring {\n  bool push(int v) const {\n    if (full(v)) {\n      return v;\n";
     expect(functionAt(nested, 4)).toBe("push");
+    // The end of a condition, or a word of the language, begins none.
+    for (const ends of ["n > 0 && check(p, n)) {", "n * len(p) <= cap) {", "else if (full(p)) {"]) {
+      const wrapped = `static int push(struct ring *p)\n{\n    if (p &&\n        ${ends}\n      f(p);\n`;
+      expect(functionAt(wrapped, 5)).toBe("push");
+    }
+    expect(functionAt("int push(int v)\n{\nif (v) {\n// fn other(\nf(v);\n", 5)).toBe("push");
     const body = "fn a() {\n    if let Some(v) = b() {\n        c::d(v, |e| {\n            f();\n";
     expect(functionAt(body, 4)).toBe("a");
     expect(functionAt("static int ring_push(struct ring *r)\n{\n  f(r);\n}\n", 3)).toBe(
@@ -1031,7 +1037,19 @@ describe("the parts of reading a night", () => {
     const { next } = compared({}, [fault, { ...fault, name: "c", file: "s.rs" }], "run-1");
     const known = Object.entries(next).map(([key, one]) => [key, { ...one, told: "run-1" }]);
     const later = compared(Object.fromEntries(known), [{ ...fault, name: "b" }], "run-2");
-    expect([later.fresh, later.untold[0]?.before]).toEqual([1, ["a"]]);
+    expect(later.fresh).toBe(1);
+    expect(later.untold).toMatchObject([{ before: ["a"], near: "file" }]);
+    // Then its function is known: the same words are the same fault, and others may be.
+    const found = { ...fault, within: "push" };
+    const named = compared(Object.fromEntries(known), [found, { ...found, name: "b" }], "run-2");
+    expect([named.fresh, named.untold.length]).toEqual([1, 1]);
+    expect(named.untold).toMatchObject([{ name: "b", before: ["a"], near: "file" }]);
+    const back = compared(
+      { "r.rs#push a": { ...next["r.rs# a"]!, place: "r.rs#push" } },
+      [fault],
+      "x",
+    );
+    expect([back.fresh, Object.keys(back.next)]).toEqual([0, ["r.rs#push a"]]);
   });
 
   it("reads each try of a night, also one that GitHub ran again before a look", () => {

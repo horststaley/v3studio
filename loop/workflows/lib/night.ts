@@ -39,21 +39,28 @@ export const Came = Schema.Union([
 export type Came = typeof Came.Type;
 export type Night = Readonly<Record<Part, Came>>;
 
-/** A line that begins a function in C, C++, Rust or Verilog, with its name. */
+/** A line that begins a function in Rust or Verilog, with its name. */
 const BEGINS = [
   /\bfn\s+([A-Za-z_]\w*)/,
   /^\s*(?:module|task|function)\b.*?\b([A-Za-z_]\w*)\s*(?:#?\(|;)/,
+];
+/** One in C or C++, where a statement or a call can look much the same. */
+const BEGINS_C = [
   /^[A-Za-z_][\w\s*&:<>,~]*?[\s*&:~]([A-Za-z_]\w*)\s*\([^;]*$/,
   // With what it returns on the line before.
   /^([A-Za-z_]\w*)\s*\([^;]*$/,
-  // In a class or a namespace, where a statement or a call can look much the same.
-  /^\s+(?!(?:if|else|while|for|match|switch|do|let|loop|unsafe|return|new|delete|throw|case|co_\w+)\b)[A-Za-z_][\w\s*&:<>,~]*?[\s*&](?:\w+::)*~?([A-Za-z_]\w*)\s*\([^;|]*\{\s*$/,
+  // In a class or a namespace: whole on its line, as the end of a condition has a bracket too many.
+  /^\s+[A-Za-z_][\w\s*&:<>,~]*?[\s*&](?:\w+::)*~?([A-Za-z_]\w*)\s*\([^();|]*\)[^();|]*\{\s*$/,
 ];
+const COMMENT = /^\s*(?:\/[/*]|\*)/;
+const STATEMENT =
+  /^\s*(?:if|else|while|for|match|switch|do|let|loop|return|new|delete|throw|case|co_\w+)\b/;
 /** The function that line `line` of `text` is in, or null; a best effort, by the lines above it. */
 export const functionAt = (text: string, line: number) => {
   const above = text.split("\n").slice(0, line).toReversed();
   for (const one of above) {
-    for (const begins of BEGINS) {
+    if (COMMENT.test(one)) continue;
+    for (const begins of STATEMENT.test(one) ? BEGINS : [...BEGINS, ...BEGINS_C]) {
       const name = begins.exec(one)?.[1];
       if (name !== undefined) return name;
     }
@@ -154,10 +161,12 @@ export const Known = Schema.Struct({
   faults: Schema.Record(Schema.String, KnownFault),
 });
 
-/** A fault to tell the dispatcher of, with those known before in its function, or its file without one. */
+/** A fault to tell the dispatcher of, with those known before in its function, or maybe in it. */
 export interface Untold extends Fault {
   readonly key: string;
   readonly before: ReadonlyArray<string>;
+  /** What they share with it: only the file, where the function of one or the other isn't known. */
+  readonly near: "function" | "file";
 }
 
 /** Where a fault is, for comparing: an edit above it moves its line, and a night renames it. */
@@ -169,31 +178,39 @@ const placeOf = ({ file, within }: Fault) => `${file ?? ""}#${within ?? ""}`;
  */
 export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: string) => {
   const next: Record<string, Faults[string]> = { ...known };
+  /** Whether it can be in the fault's function, as far as one of the two isn't known. */
+  const maybe = ({ file, within }: Fault, { place }: Faults[string]) =>
+    file !== null && (within === null ? place.startsWith(`${file}#`) : place === `${file}#`);
   const keyed = faults.map((fault) => {
     const place = placeOf(fault);
-    const key = `${place} ${fault.name}`;
+    const own = `${place} ${fault.name}`;
+    const same = Object.entries(next).find(
+      ([, one]) => one.name === fault.name && maybe(fault, one),
+    )?.[0];
+    const key = own in next ? own : (same ?? own);
     next[key] ??= { name: fault.name, place, first: run, told: null };
     return { ...fault, key, place };
   });
   const earlier = Object.values(next).filter(({ first }) => first !== run);
-  const near = ({ file, within, place }: (typeof keyed)[number]) =>
-    earlier.filter((one) =>
-      within === null ? file !== null && one.place.startsWith(`${file}#`) : one.place === place,
-    );
+  const at = ({ within, place }: (typeof keyed)[number]) =>
+    within === null ? [] : earlier.filter((one) => one.place === place);
   return {
     next,
-    // In a function no one could name, it can be another than those of its file.
-    fresh: keyed.filter(
-      (fault) =>
-        next[fault.key]?.first === run && (fault.within === null || near(fault).length === 0),
-    ).length,
+    // One that is only maybe in the function of another counts as new.
+    fresh: keyed.filter((fault) => next[fault.key]?.first === run && at(fault).length === 0).length,
     untold: keyed
       .filter(({ key }) => next[key]?.told === null)
       .map((fault): Untold => {
         const { place: _, ...rest } = fault;
         // Only those it was told of: it can't have a ticket for another.
-        const told = near(fault).filter((one) => one.told !== null);
-        return { ...rest, before: told.map(({ name }) => name) };
+        const told = ({ told }: Faults[string]) => told !== null;
+        const here = at(fault).filter(told);
+        const others = earlier.filter((one) => told(one) && maybe(fault, one));
+        return {
+          ...rest,
+          before: [...here, ...others].map(({ name }) => name),
+          near: others.length === 0 ? "function" : "file",
+        };
       }),
   };
 };

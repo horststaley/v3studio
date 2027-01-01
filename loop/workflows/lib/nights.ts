@@ -392,7 +392,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                       states: nameless(fault.states),
                       why: nameless(fault.why),
                       before: fault.before.slice(0, 5).map(nameless),
-                      near: fault.within === null ? "file" : "function",
+                      near: fault.near,
                     })),
                   },
                 });
