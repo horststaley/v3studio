@@ -329,6 +329,31 @@ mod tests {
     }
 
     #[test]
+    fn a_make_puts_its_own_file_in_place_and_not_the_one_of_another_cut_short() {
+        let server = Identity::generate();
+        for at in &STEPS[..4] {
+            let path = folder("own-name").join("logins.age");
+            let (recovery, _) = make_after(&path, &server.to_public(), &mut |step| {
+                if step == *at {
+                    let other = catch_unwind(AssertUnwindSafe(|| {
+                        make_after(&path, &server.to_public(), &mut |step| {
+                            if step == Step::Place {
+                                panic_any("killed");
+                            }
+                            Ok(())
+                        })
+                    }));
+                    assert!(other.is_err());
+                }
+                Ok(())
+            })
+            .unwrap();
+            let key = recovery.expose_secret().parse().unwrap();
+            assert!(open(&fs::read(&path).unwrap(), &key).is_some(), "{at:?}");
+        }
+    }
+
+    #[test]
     fn a_make_that_is_cut_short_or_fails_is_in_no_one_s_way() {
         let server = Identity::generate().to_public();
         for failing in STEPS {

@@ -18,6 +18,7 @@ KEY=$KEYS/server-key.cred
 # The key of a store that was made here, until its recovery key has been shown.
 UNSEEN=$KEYS/server-key.unseen.cred
 STORE=/var/lib/loop-vault/logins.age
+LOCK=/run/loop-vault-setup.lock
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 built=$here/target/release/loop-vault
@@ -87,8 +88,10 @@ if ((!dry)); then
   command -v systemd-creds >/dev/null || die "this needs systemd 250 or newer, for systemd-creds"
   [[ -x $built ]] || die "build $built first (README.md, \"Setup\")"
   [[ -z $backup || -f $backup ]] || die "no file $backup"
-  # Two runs at once would seal two keys, and a store opens with one of them.
-  exec 9>/run/loop-vault-setup.lock
+  # Two runs at once would seal two keys, and a store opens with one of them. Only root may read the
+  # file, as whoever reads it can hold its lock.
+  (umask 077 && : >>"$LOCK")
+  exec 9<"$LOCK"
   flock --nonblock 9 ||
     die "another run of this setup is still going. This one changed nothing. Wait until that one ends, then run this again."
 fi
@@ -101,15 +104,27 @@ elif ((dry)) || [[ ! -e $STORE ]]; then
 elif [[ ! -e $KEY && -e $UNSEEN ]]; then
   die "stopped. This run changed nothing.
 
-An earlier run made the store, but ended before it had shown the recovery key. Nothing can show
-that key now. The store was never started, so no login is in it. Make a new one:
+An earlier run made the store, but was cut short. It may never have shown the recovery key, and
+nothing can show that key again. The store was never started, so no login is in it. Make a new one:
 
   1. Move the old store away:
      sudo mv $STORE $STORE.unseen
   2. Run this setup again. Write down the recovery key it shows: no earlier one opens the new store.
 "
 elif [[ ! -e $KEY ]]; then
-  die "$STORE is there, but not the key that opens it, $KEY: put a downloaded file back with --restore"
+  die "stopped. This run changed nothing.
+
+The store is there, $STORE,
+but not this machine's key to it, $KEY.
+
+If you have the recovery key, open the store with it:
+     sudo $0 --restore $STORE $owner
+
+If you don't, no one can read its logins. Make a new store:
+  1. Move the old store away:
+     sudo mv $STORE $STORE.unopened
+  2. Run this setup again, and write down the recovery key it shows.
+"
 fi
 # The recovery key goes to and from the terminal alone, never through a pipe or a log.
 if ((!dry && make)) || [[ $dry == 0 && -n $backup ]]; then
@@ -135,6 +150,8 @@ if [[ -n $backup ]]; then
   # A new machine has no key, and another machine's doesn't open here. The new one takes its place
   # only once the store is written for it. Cut short between the two, the store doesn't open, as it
   # didn't before without its key: the same command again puts the file back.
+  # The store may hold logins from here on, so it's no longer one that was never started.
+  run rm -f "$UNSEEN"
   key=$KEY
   if ((dry)) || ! systemd-creds decrypt --name=server-key "$KEY" - >/dev/null 2>&1; then
     key=$KEY.new
@@ -158,7 +175,6 @@ if [[ -n $backup ]]; then
     unset recovery
   fi
   [[ $key == "$KEY" ]] || run mv -f "$key" "$KEY"
-  run rm -f "$UNSEEN"
 elif ((make)); then
   # A key without a store opens nothing yet, so a setup cut short here starts over. Cut short once the
   # store is there, the key still has its first name, and the next run says what to do.

@@ -17,11 +17,11 @@ GEN-290 changed `store.rs`, `server.rs` and `main.rs`. For what changed, the tes
   service fail. A warden's answer is taken for an allow only where the rules say so.
 - **Replacing the file:** at every moment, a kill or a power cut leaves the whole old file or the whole new one, and
   "saved", "not saved" and "unsure" mean what they say. No other file in the folder is touched.
-- **Making and restoring:** make refuses where a file is, and gives the recovery key back exactly when its store is in
+- **Making and restoring:** one make at a time refuses where a file is, and gives the recovery key back exactly when its store is in
   place, and writes it nowhere. A restore with a wrong key or a broken file changes nothing.
 - **Answers:** nothing is saved without the warden's allow. No reply and no log line held a password or a setup key,
   but for the encrypted file; the reply that gives a login out for a signed Yes came later, with GEN-280.
-  Every file saved is sealed for both keys. Changes are made one at a time, and each served connection gets one reply.
+  Every file saved is sealed for both keys. Changes are made one at a time. A served connection gets one reply at most, and one if it sent a whole line.
 
 ## Refuted: the code was wrong
 

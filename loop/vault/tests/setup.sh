@@ -108,7 +108,7 @@ test_ "without a terminal the setup makes no store, as nobody would see the reco
 grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reason"
 [[ ! -e $store && ! -e $key ]] || fail "it made something"
 
-test_ "after a setup that ended before it showed the recovery key, the next one says so and what to do"
+test_ "after a setup that was cut short before it showed the recovery key, the next one says so and what to do"
 # The setup shows the key with its first `cat`. This one kills the setup instead: it stands in for a
 # terminal that is closed, or a power cut, at that moment.
 install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"'
@@ -116,7 +116,7 @@ install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"
 [[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
 before=$(sha256sum "$store" "$unseen")
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
-grep -q 'ended before it had shown the recovery key' "$work/out" || fail "it stopped for another reason"
+grep -q 'may never have shown the recovery key' "$work/out" || fail "it stopped for another reason"
 [[ $(sha256sum "$store" "$unseen") == "$before" ]] || fail "it changed something"
 ! systemctl is-active --quiet loop-vault || fail "it started the store"
 bash -c "$(grep -o 'sudo mv .*' "$work/out")" || fail "the step it gives"
@@ -139,7 +139,7 @@ pid=$(systemctl show --property MainPID --value loop-vault)
 [[ $(stat -c '%U %a' "$store") == "loop-vault 600" ]] || fail "the file's owner or mode"
 [[ $(stat -c '%U %a' "$key") == root\ ?00 ]] || fail "the key's owner or mode"
 for user in studio loop-agent loop-warden nobody; do
-  for path in "$store" "$key" /run/credentials/loop-vault.service/server-key "/proc/$pid/mem" "/proc/$pid/environ"; do
+  for path in "$store" "$key" /run/loop-vault-setup.lock /run/credentials/loop-vault.service/server-key "/proc/$pid/mem" "/proc/$pid/environ"; do
     ! runuser -u "$user" -- head -c 1 "$path" >/dev/null 2>&1 || fail "$user reads $path"
   done
   ! runuser -u "$user" -- ls /var/lib/loop-vault >/dev/null 2>&1 || fail "$user lists the store's folder"
@@ -240,7 +240,16 @@ rm "$key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store and no key"
 grep -q -- '--restore' "$work/out" || fail "it didn't name the way back"
 rm "$store"
-in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore on a new machine"
+# As after a setup that was cut short. This `mv` kills the restore once the file is back, before its key is.
+touch "$unseen"
+install -m 0755 /dev/stdin "$work/bin/mv" <<<$'#!/bin/sh\ncase "$*" in *server-key*) kill -KILL "$PPID" ;; *) exec /bin/mv "$@" ;; esac'
+rm "$work/bin/cat"
+! in_terminal "$recovery"$'\n' env PATH="$work/bin:$PATH" "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore wasn't cut short"
+[[ -e $store && ! -e $key ]] || fail "the restore wasn't cut short between the store and the key"
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
+! grep -q 'no login is in it' "$work/out" || fail "it takes the restored store for an empty one"
+grep -q -- "--restore $store" "$work/out" || fail "it didn't name the way back"
+in_terminal "$recovery"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "the restore on a new machine"
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list on a new machine"
 [[ $(add "$(change a 8)" "Weather key") == '{"ok":true,"id":2}' ]] || fail "a change on a new machine"

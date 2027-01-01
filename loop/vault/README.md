@@ -19,8 +19,8 @@ Keep that key somewhere else, in your password manager for one. **The install is
 the recovery key and written it down.** Then restart V3 Studio, so its server is in the group that may ask the
 store.
 
-If the setup stops before it shows the key, run it again. Where a store was made whose key no one saw, it says
-so, starts nothing, and gives the two steps to a new one. If it showed the key and you didn't write it down,
+If the setup stops before it's done, run it again. If a store was made whose key may never have been shown, it
+says so, starts nothing, and gives the two steps to a new one. If it showed the key and you didn't write it down,
 make a new store too, as under "If you lose the recovery key" below, before you type any login.
 
 The setup makes the user `loop-vault`, seals a key for this machine, makes an empty store, and installs and
